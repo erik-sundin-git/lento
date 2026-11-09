@@ -18,7 +18,7 @@ mod trim;
 
 use std::path::{Path, PathBuf};
 
-pub use pcm::{CHUNK_FRAMES, Cursor, Pcm, ReadStatus, StopReason};
+pub use pcm::{CHUNK_FRAMES, Cursor, Pcm, ReadStatus, StopReason, WaitStatus};
 pub use source::{DecodeJob, Progress, Source, open};
 
 /// Songs shorter than this are rejected (SPEC-PLAY-001 AC5).

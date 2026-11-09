@@ -2,7 +2,8 @@
 //! The decoded song in RAM: interleaved f32 in fixed-size chunks, readable while it grows.
 
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 /// Frames per chunk: 1.36 s at 48 kHz. The decoded prefix grows in steps of this size.
 pub const CHUNK_FRAMES: usize = 1 << 16;
@@ -34,6 +35,28 @@ struct Inner {
     frames: AtomicU64,
     state: AtomicU8,
     reason: AtomicU8,
+    /// Wakes [`Pcm::wait_ready`] when a chunk is published or decoding ends. Only the decode
+    /// thread and blocking waiters touch it; the lock-free read path never does.
+    progress: (Mutex<()>, Condvar),
+}
+
+impl Inner {
+    fn notify(&self) {
+        // Taking the lock orders the notify after a waiter's check-then-wait.
+        drop(self.progress.0.lock().unwrap_or_else(|e| e.into_inner()));
+        self.progress.1.notify_all();
+    }
+}
+
+/// Result of [`Pcm::wait_ready`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WaitStatus {
+    /// The frame is decoded and readable.
+    Ready,
+    /// Decoding has ended (complete or stopped) and the frame is past what it left.
+    End,
+    /// The timeout passed while the frame was still being decoded.
+    TimedOut,
 }
 
 /// Shared handle to decoded audio. Cloning is cheap. All reads are lock-free and
@@ -130,6 +153,39 @@ impl Pcm {
         done
     }
 
+    /// Block until `frame` is decoded, decoding ends, or `timeout` passes.
+    ///
+    /// For non-real-time consumers such as offline render (M1-07): they call this instead of
+    /// retrying [`Cursor::read`] after [`ReadStatus::NotReady`], which would busy-spin a core
+    /// while the decoder works. Never call it on the audio or DSP thread: it takes a lock and
+    /// sleeps.
+    pub fn wait_ready(&self, frame: u64, timeout: Duration) -> WaitStatus {
+        let deadline = Instant::now() + timeout;
+        let (lock, cvar) = &self.0.progress;
+        let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            if frame < self.frames_ready() {
+                return WaitStatus::Ready;
+            }
+            if self.0.state.load(Ordering::Acquire) != DECODING {
+                // A last chunk may have been published together with the state change.
+                return if frame < self.frames_ready() {
+                    WaitStatus::Ready
+                } else {
+                    WaitStatus::End
+                };
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return WaitStatus::TimedOut;
+            }
+            guard = cvar
+                .wait_timeout(guard, deadline - now)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+        }
+    }
+
     /// Copy everything decoded so far into one interleaved vector.
     pub fn to_interleaved(&self) -> Vec<f32> {
         let mut v = vec![0.0; self.frames_ready() as usize * self.channels() as usize];
@@ -145,7 +201,9 @@ pub enum ReadStatus {
     /// This many frames (at least 1) were copied, the rest of `out` is untouched.
     Frames(usize),
     /// The position is not decoded yet: `out` was filled with silence and the position did
-    /// not move. Try again later.
+    /// not move. Try again later. The real-time reader just plays the silence; a
+    /// non-real-time caller must not retry in a loop (that busy-spins a core against the
+    /// decoder) but block in [`Pcm::wait_ready`] first.
     NotReady,
     /// The position is at or past the end of the song (or of what a stopped decode left).
     End,
@@ -175,7 +233,8 @@ impl Cursor {
         self.pos = self.pcm.frame_at(secs);
     }
 
-    /// `rt-critical`. Read the next frames into `out`.
+    /// `rt-critical`. Read the next frames into `out`. Never blocks: see
+    /// [`ReadStatus::NotReady`] and [`Cursor::wait_ready`] for offline callers.
     pub fn read(&mut self, out: &mut [f32]) -> ReadStatus {
         let n = self.pcm.read(self.pos, out);
         if n > 0 {
@@ -197,6 +256,12 @@ impl Cursor {
         }
         out.fill(0.0);
         ReadStatus::NotReady
+    }
+
+    /// Block until the frame at the cursor is readable (see [`Pcm::wait_ready`]). Not for
+    /// the real-time thread.
+    pub fn wait_ready(&self, timeout: Duration) -> WaitStatus {
+        self.pcm.wait_ready(self.pos, timeout)
     }
 
     fn decoding(&self) -> bool {
@@ -227,6 +292,7 @@ impl PcmWriter {
             frames: AtomicU64::new(0),
             state: AtomicU8::new(DECODING),
             reason: AtomicU8::new(0),
+            progress: (Mutex::new(()), Condvar::new()),
         };
         Self {
             pcm: Pcm(Arc::new(inner)),
@@ -281,6 +347,7 @@ impl PcmWriter {
         let _ = slot.set(full.into_boxed_slice());
         self.next_chunk += 1;
         self.pcm.0.frames.fetch_add(frames, Ordering::Release);
+        self.pcm.0.notify();
         Ok(())
     }
 
@@ -288,6 +355,7 @@ impl PcmWriter {
     pub(crate) fn complete(mut self) -> Result<Pcm, TooLong> {
         self.publish()?;
         self.pcm.0.state.store(COMPLETE, Ordering::Release);
+        self.pcm.0.notify();
         Ok(self.pcm.clone())
     }
 
@@ -306,6 +374,7 @@ impl PcmWriter {
         };
         self.pcm.0.reason.store(code, Ordering::Release);
         self.pcm.0.state.store(STOPPED, Ordering::Release);
+        self.pcm.0.notify();
     }
 }
 
@@ -394,6 +463,40 @@ mod tests {
         assert_eq!(pcm.stop_reason(), Some(StopReason::Cancelled));
         assert_eq!(pcm.frames_ready(), 0, "a stopped tail is not published");
         assert_eq!(Cursor::new(pcm).read(&mut [0.0; 2]), ReadStatus::End);
+    }
+
+    /// Review follow-up: an offline reader blocks instead of spinning, and wakes on publish
+    /// and on the end of decoding.
+    #[test]
+    fn wait_ready_blocks_until_published_or_ended() {
+        let mut w = PcmWriter::new(48_000, 1, None);
+        let pcm = w.pcm().clone();
+        let short = Duration::from_millis(20);
+        assert_eq!(pcm.wait_ready(0, short), WaitStatus::TimedOut);
+        let waiter = {
+            let pcm = pcm.clone();
+            std::thread::spawn(move || pcm.wait_ready(10, Duration::from_secs(10)))
+        };
+        std::thread::sleep(short);
+        w.push(&ramp(CHUNK_FRAMES)[..CHUNK_FRAMES]).expect("push");
+        assert_eq!(waiter.join().expect("waiter"), WaitStatus::Ready);
+        let waiter = {
+            let pcm = pcm.clone();
+            std::thread::spawn(move || {
+                pcm.wait_ready(CHUNK_FRAMES as u64 + 5, Duration::from_secs(10))
+            })
+        };
+        std::thread::sleep(short);
+        w.push(&[0.5; 3]).expect("push");
+        let pcm = w.complete().expect("complete");
+        assert_eq!(waiter.join().expect("waiter"), WaitStatus::End);
+        assert_eq!(
+            pcm.wait_ready(CHUNK_FRAMES as u64 + 2, short),
+            WaitStatus::Ready
+        );
+        let mut c = Cursor::new(pcm);
+        c.seek(99.0);
+        assert_eq!(c.wait_ready(short), WaitStatus::End);
     }
 
     /// Review #3: a writer dropped mid-decode (panic) never leaves the audio "decoding".
