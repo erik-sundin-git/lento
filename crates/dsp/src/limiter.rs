@@ -107,9 +107,15 @@ impl Limiter {
     }
 
     /// `rt-critical`. Limit one interleaved frame in place: `frame` goes in and comes out
-    /// [`Limiter::latency`] frames later.
+    /// [`Limiter::latency`] frames later. Non-finite samples (NaN, ±inf) are replaced by 0.
     pub fn process(&mut self, frame: &mut [f32]) {
         let ch = self.channels;
+        // NaN would skip the peak and ±inf would poison the gain: treat them as silence.
+        for x in &mut frame[..ch] {
+            if !x.is_finite() {
+                *x = 0.0;
+            }
+        }
         let peak = frame[..ch].iter().fold(0.0f32, |m, x| m.max(x.abs()));
         let need = if self.enabled && peak > self.ceiling {
             self.ceiling / peak

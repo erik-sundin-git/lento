@@ -131,6 +131,30 @@ fn ac5_off_clamps_to_full_scale() {
     assert_eq!(lim.take_gain_reduction_db(), 0.0);
 }
 
+/// Review M1-06 #3: NaN and ±inf never reach the output or the gain-reduction report;
+/// they are treated as silence and the signal around them is unharmed.
+#[test]
+fn non_finite_samples_become_silence() {
+    let mut input = stereo(&sine(SR, 0.5, 440.0, 0.5));
+    let bad = [
+        (1000, f32::NAN),
+        (1001, f32::INFINITY),
+        (5000, f32::NEG_INFINITY),
+    ];
+    for (i, v) in bad {
+        input[i] = v;
+    }
+    let mut lim = Limiter::new(SR, 2);
+    let out = run(&mut lim, &input);
+    assert!(out.iter().all(|x| x.is_finite()));
+    assert_eq!(lim.take_gain_reduction_db(), 0.0);
+    let d = lim.latency();
+    for (i, v) in bad {
+        assert_eq!(out[i + 2 * d], 0.0, "sample {i} ({v})");
+    }
+    assert_eq!(out[2 * d + 2], input[2]);
+}
+
 /// CLAUDE.md rule 3: `process` never allocates.
 #[test]
 fn process_does_not_allocate() {
