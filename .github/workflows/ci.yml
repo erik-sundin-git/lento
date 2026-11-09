@@ -12,5 +12,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: cachix/install-nix-action@v31
       - name: cargo xtask check (inside the flake dev shell)
+        env:
+          # In CI, a missing ffmpeg/fdkaac must fail decode tests instead of skipping them.
+          SLOWDOWN_REQUIRE_FIXTURES: "1"
         run: nix develop -c cargo xtask check
   # TODO(M0+): macOS and Windows build-only jobs (no Nix; system rubberband via brew/vcpkg).
