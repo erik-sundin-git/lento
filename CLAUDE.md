@@ -8,7 +8,7 @@
 - It ships as a GUI (`slowdown-gui`) and a CLI (`slowdown`) that share one engine.
 - It is Linux first and portable to macOS and Windows later.
 
-**Status: M0, skeleton plus technical experiments.** The roadmap is in `PLAN.md`, and the detailed research behind it is in `docs/research/` (files are prefixed with team and agent, e.g. `t2-a1-timestretch.md`). Start with `PLAN.md` §3 for the current milestone.
+**Status: M1 (core engine + CLI render).** Current work and handoff notes: `docs/milestones/M1.md`. Roadmap: `PLAN.md`. Background research: `docs/research/` (read only when an issue points to it).
 
 ## Stack
 - Rust Cargo workspace. GUI: egui/eframe. CLI: clap + ratatui.
@@ -24,12 +24,16 @@
 - `dsp` has no I/O and starts no threads.
 - Export (`render`) runs the same `dsp::Chain` as live playback.
 
+## Context packs (read these, not the source)
+`docs/api/<crate>.md` is a one-page summary per merged crate: public API, invariants, gotchas. Read the pack for each crate you *use*; open source files only for crates you *change*. When your PR changes a crate's public API, update its pack in the same PR.
+
 ## Commands
-The workspace exists (M0 skeleton):
+Commands:
 - `cargo xtask check` runs everything CI runs (fmt, clippy, tests, `cargo deny`, the vendor-name grep). Run it before opening a PR.
 - `nix develop` gives the toolchain and native libraries (NixOS: add any new tool or library to `flake.nix`, never install globally). Run one-off commands with `nix develop -c <cmd>`.
 - `cargo test -p slowdown-<crate>` tests one crate (packages are `slowdown-<dir>`). `cargo run -p slowdown-cli -- render in.wav -o out.wav --speed 70%` renders a file (from M1).
 - Tests run headless on a null audio backend. Don't rely on a real sound card in tests.
+- **Keep tool output small.** `cargo xtask check` prints only failures and a summary. For other cargo commands use `-q` and filter, e.g. `cargo test -q -p slowdown-dsp 2>&1 | tail -20` or `| grep -E 'test result|FAILED|panicked|error'`. Never paste full build logs into your context.
 - GUI snapshot tests (`egui_kittest`) can render in software: `VK_DRIVER_FILES=$LAVAPIPE_ICD cargo test`.
 - `spikes/` holds throwaway prototypes, outside the workspace. **Gotcha:** `cargo new` or `cargo add` inside `spikes/` silently adds the project to the root `Cargo.toml` `members`, despite `exclude`. Revert that edit every time.
 
@@ -51,6 +55,20 @@ The workspace exists (M0 skeleton):
 
 ## Workflow
 - Branch `agent/<issue>-slug`, one issue per PR, about 400 changed lines or fewer. Write tests first, from the issue's acceptance criteria.
+- Issue prompts name the exact spec IDs, ADR sections and files to read. Don't read whole folders (`docs/spec/`, `docs/research/`) unless told to.
 - Compare reference audio renders within tolerances, never bit for bit. Updating them needs `cargo xtask golden-update` and a PR label.
 - The human must approve changes to licences, dependencies, CI, this file, public engine API or ADRs, `docs/legal/` and `docs/spec/`, and release tags.
 - Out of scope: Spotify or any streaming or DRM integration, and mobile apps.
+
+## Agent orchestration (token budget)
+- **Model per task.**
+  - **Opus:** real-time code (`rt-critical`), `unsafe`/FFI, engine threading, DSP algorithms, and reviews of those.
+  - **Sonnet:** CLI/config wiring, fixtures, render/IO plumbing, docs, single-pass reviews, small review fixes.
+  - **Haiku:** mechanical edits (renames, tables, adding a test case to an existing pattern).
+- **Review tiers.**
+  - Issues labelled `rt-critical` or touching `unsafe`: an independent reviewer with a fresh context, up to 2 rounds.
+  - Everything else: one review pass; the orchestrator fixes small findings directly instead of starting another agent round.
+  - Docs-only and test-only changes: the orchestrator checks the diff, no reviewer.
+  - Reviewer prompts are scoped to the diff plus the named spec IDs, with a capped reply length.
+- **Parallelism:** at most 3 coding agents at once. Prefer one agent doing related issues back to back while its context is fresh. Don't resume an agent after a long break; start a fresh one with the context packs.
+- **State lives in files, not chat:** progress, decisions and follow-ups go in `docs/milestones/M<n>.md` (handoff section at the top), so a new orchestrator session can start from there.
