@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Pitch shift (`SPEC-PLAY-030`).
 
-use crate::{Clamped, ParseError, RangeWarning, parse_decimal};
+use crate::{Clamped, ParseError, RangeWarning, Ties, parse_scaled};
 use std::fmt;
 
 /// A pitch shift, held as total cents in −1250…+1250.
@@ -58,37 +58,56 @@ impl Pitch {
     }
 
     /// Parses `-2st+15c`, `+3st`, `-35c`, a fractional semitone count such
-    /// as `-1.85`, or the display form `−2 st +15 c`.
+    /// as `-1.85`, or the display form `−2 st +15 c`. A number without a unit
+    /// (semitones) must stand alone. Fractional cents round half toward zero.
     pub fn parse(input: &str) -> Result<Clamped<Pitch>, ParseError> {
         let err = |reason| ParseError::new("pitch", input, reason);
         let s = input.replace('\u{2212}', "-");
-        let mut rest = s.trim_start();
-        let (mut semis, mut cents) = (None, None);
+        let mut rest = s.trim();
+        let (mut semis, mut cents, mut bare) = (None, None, false);
+        let mut terms = 0;
         while !rest.is_empty() {
             let sign_len = usize::from(rest.starts_with(['+', '-']));
             let num_len = rest[sign_len..]
                 .find(|c: char| !(c.is_ascii_digit() || c == '.'))
                 .map_or(rest.len(), |i| i + sign_len);
-            let n = parse_decimal(&rest[..num_len]).ok_or_else(|| err("expected a number"))?;
+            let num = &rest[..num_len];
             rest = rest[num_len..].trim_start();
-            let (slot, twice) = if let Some(r) = rest.strip_prefix('c') {
+            let (slot, scale, twice) = if let Some(r) = rest.strip_prefix('c') {
                 rest = r;
-                (&mut cents, "cents given twice")
+                (&mut cents, 0, "cents given twice")
             } else {
-                rest = rest.strip_prefix("st").unwrap_or(rest);
-                (&mut semis, "semitones given twice")
+                match rest.strip_prefix("st") {
+                    Some(r) => rest = r,
+                    None => bare = true,
+                }
+                (&mut semis, 2, "semitones given twice")
             };
+            let n = parse_scaled(num, scale, Ties::TowardZero);
+            let n = n.ok_or_else(|| err("expected a number"))?;
             if slot.replace(n).is_some() {
                 return Err(err(twice));
             }
+            terms += 1;
             rest = rest.trim_start();
         }
-        if semis.is_none() && cents.is_none() {
+        if terms == 0 {
             return Err(err("expected e.g. -2st+15c, -1.85 or +50c"));
         }
-        let total = semis.unwrap_or(0.0) * 100.0 + cents.unwrap_or(0.0);
-        // Saturating float-to-int cast; the clamp then reports the warning.
-        Ok(Self::from_cents(total.round() as i32))
+        if bare && terms > 1 {
+            return Err(err("a number without `st` or `c` must stand alone"));
+        }
+        let total = semis.unwrap_or(0).saturating_add(cents.unwrap_or(0));
+        let max = i64::from(Self::MAX_CENTS);
+        let mut c = Self::from_cents(total.clamp(-max, max) as i32);
+        if total.abs() > max {
+            c.warning = Some(RangeWarning {
+                what: "pitch",
+                requested: input.trim().to_owned(),
+                used: c.value.to_string(),
+            });
+        }
+        Ok(c)
     }
 }
 

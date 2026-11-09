@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Playback speed (`SPEC-PLAY-020`).
 
-use crate::{Clamped, ParseError, RangeWarning, parse_decimal};
+use crate::{Clamped, ParseError, RangeWarning, Ties, parse_scaled, split_decimal};
 use std::fmt;
 
 /// Speed as a percentage of the original tempo, 20.0%–200.0% in 0.1% steps.
@@ -66,14 +66,24 @@ impl Speed {
         } else {
             (s, None)
         };
-        let n =
-            parse_decimal(num.trim_end()).ok_or_else(|| err("expected e.g. 75%, 0.75 or 0.75x"))?;
-        let percent = unit.unwrap_or(n >= 5.0);
-        Ok(if percent {
-            Self::from_percent(n)
-        } else {
-            Self::from_ratio(n)
-        })
+        let num = num.trim_end();
+        let (neg, int, _) =
+            split_decimal(num).ok_or_else(|| err("expected e.g. 75%, 0.75 or 0.75x"))?;
+        let whole = int.trim_start_matches('0');
+        let below_5 = neg || whole.len() < 2 && whole.parse::<u8>().unwrap_or(0) < 5;
+        // Tenths of a percent are thousandths of the ratio: both forms use integer math.
+        let scale = if unit.unwrap_or(!below_5) { 1 } else { 3 };
+        let tenths = parse_scaled(num, scale, Ties::AwayFromZero).unwrap_or_default();
+        let clamped = tenths.clamp(200, 2000);
+        let value = Speed {
+            tenths: clamped as u16,
+        };
+        let warning = (clamped != tenths).then(|| RangeWarning {
+            what: "speed",
+            requested: s.to_owned(),
+            used: value.to_string(),
+        });
+        Ok(Clamped { value, warning })
     }
 }
 
