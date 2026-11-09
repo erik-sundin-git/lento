@@ -64,10 +64,13 @@ fn name_offsets_and_whitespace() {
 /// Review 3: names that `@name` could not find are rejected up front.
 #[test]
 fn validate_name_rejects_ambiguous_names() {
-    for ok in ["verse", "a-b", "take 2", "solo+", "x-1a"] {
+    for ok in ["verse", "a-b", "take 2", "x-1a"] {
         assert!(validate_name(ok).is_ok(), "{ok}");
     }
-    for bad in ["", " ", " verse", "3", "verse-2", "solo+0.5", "a - 1"] {
+    let bad_names = [
+        "", " ", " verse", "3", "verse-2", "solo+0.5", "a - 1", "solo+", "a-",
+    ];
+    for bad in bad_names {
         assert!(validate_name(bad).is_err(), "{bad:?}");
     }
 }

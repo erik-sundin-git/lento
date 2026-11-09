@@ -101,8 +101,10 @@ pub enum TimeRef {
     Start(f64),
     /// `end`, plus an offset in seconds.
     End(f64),
-    /// `@name` or `@name+2.0`: the text after `@`, trimmed. Resolving tries
-    /// the whole text as a name first, then splits off a trailing offset.
+    /// `@name` or `@name+2.0`: the text after `@` in normal form, with no
+    /// space around a trailing offset (`@verse +2.0` gives `verse+2`). Resolving
+    /// tries the whole text as a name first, then splits off a trailing offset;
+    /// [`TimeRef::name_offset`] gives the split.
     Name(String),
     /// `@3`, a 1-based marker number in time order, plus an offset in seconds.
     Marker(usize, f64),
@@ -168,7 +170,20 @@ pub fn validate_name(name: &str) -> Result<(), ParseError> {
     if split_offset(name).is_some() {
         return err("must not end in an offset such as `-2` or `+0.5`");
     }
+    if name.ends_with(['+', '-']) {
+        return err("must not end in `+` or `-`");
+    }
     Ok(())
+}
+
+/// The normal form of `@name+offset`: no space around the sign, and the offset
+/// written in its shortest form (`2.0` → `2`), so equal references compare equal.
+fn normal_name(head: &str, off: f64, body: &str) -> String {
+    if split_offset(body).is_none() {
+        return head.to_owned();
+    }
+    let sign = if off.is_sign_negative() { '-' } else { '+' };
+    format!("{head}{sign}{}", off.abs())
 }
 
 /// Parses `83.5`, `1:23.450` or `1:02:03.250` into seconds.
@@ -210,9 +225,12 @@ impl TimeRef {
             if head.is_empty() {
                 return Err(err("expected a name or marker number after `@`"));
             }
+            if head.ends_with(['+', '-']) {
+                return Err(err("expected an offset after `+` or `-`"));
+            }
             return match marker_number(head) {
                 Some(n) => n.map(|n| TimeRef::Marker(n, off)).map_err(err),
-                None => Ok(TimeRef::Name(body.to_owned())),
+                None => Ok(TimeRef::Name(normal_name(head, off, body))),
             };
         }
         let (word, off) = split_offset(s).unwrap_or((s, 0.0));
@@ -224,6 +242,17 @@ impl TimeRef {
         parse_clock(s)
             .map(TimeRef::Seconds)
             .ok_or_else(|| err("expected seconds, m:ss.fff, h:mm:ss.fff, start, end or @name"))
+    }
+
+    /// For [`TimeRef::Name`], the name and the offset in seconds, splitting off a
+    /// trailing offset (`@verse+2` gives `("verse", 2.0)`, `@a-b` gives `("a-b", 0.0)`).
+    /// Names never end in an offset ([`validate_name`]), so this is what `--loop @name`
+    /// looks up. Other variants give `None`.
+    pub fn name_offset(&self) -> Option<(&str, f64)> {
+        match self {
+            TimeRef::Name(body) => Some(split_offset(body).unwrap_or((body, 0.0))),
+            _ => None,
+        }
     }
 
     /// Resolves against `ctx`, clamping into `[0, duration]` with a warning.
