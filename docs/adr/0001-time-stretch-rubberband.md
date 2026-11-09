@@ -1,6 +1,6 @@
 # ADR 0001: Time-stretch with Rubber Band through our own C-API bindings
 
-- Status: proposed
+- Status: accepted (owner, 2026-11-09)
 - Date: 2026-11-09
 
 ## Context

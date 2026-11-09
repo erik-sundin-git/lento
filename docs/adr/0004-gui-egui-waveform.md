@@ -1,6 +1,6 @@
 # ADR 0004: egui/eframe (wgpu) for the GUI, with a mesh-drawn waveform and egui_kittest tests
 
-- Status: proposed
+- Status: accepted (owner, 2026-11-09)
 - Date: 2026-11-09
 
 ## Context

@@ -1,6 +1,6 @@
 # ADR 0003: Audio output through cpal 0.18, native PipeWire host first
 
-- Status: proposed
+- Status: accepted (owner, 2026-11-09)
 - Date: 2026-11-09
 
 ## Context
@@ -18,6 +18,8 @@ Test machine: an i7-8650U laptop running NixOS. **It runs PulseAudio 17, not Pip
 5. **Detect xruns twice:** from cpal's `ErrorKind::Xrun`, and from our own frame-clock check (frames consumed against stream time). Some hosts never report xruns (see Evidence).
 6. **Device policy:** open the *default* device and let the sound server route it. Treat `DeviceChanged` as "re-read latency". Treat `DeviceNotAvailable` and `StreamInvalidated` as "rebuild on default, pause, notify". Also count a stream that stops calling back for more than 500 ms while playing as lost. The error callback can run on the audio thread, so it may only push to a lock-free queue.
 7. Tests use the `NullOutput` backend, a thread driven by an injectable `Clock`. Its `ManualClock` makes tests deterministic.
+
+**Owner amendment (2026-11-09):** the Linux host order is **PipeWire → PulseAudio → ALSA**. The PulseAudio host always runs with a fixed buffer, never the default. Reason: the development machine runs PulseAudio 17, where ALSA through the pulse plugin gives about 90 ms of latency in bursts.
 
 ## Consequences
 - The `pipewire` feature links `libpipewire-0.3` through bindgen. The flake already provides `pipewire` and `libclang`, so `flake.nix` needs no change. Flatpak gets the PipeWire socket by default.

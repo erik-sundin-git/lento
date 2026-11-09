@@ -1,6 +1,6 @@
 # ADR 0002: Decoding with Symphonia, FFmpeg as an optional feature
 
-- Status: proposed
+- Status: accepted (owner, 2026-11-09)
 - Date: 2026-11-09
 
 ## Context

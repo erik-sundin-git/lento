@@ -24,11 +24,11 @@ This plan combines 15 research drafts written by 5 agent teams. The drafts are i
 | Language | **Rust** (Cargo workspace) | Two independent teams picked it (`t3-a1` scored it 91/95; `t4-a3` chose it for the waveform). Its type system rules out data races on the audio thread, and everything tests headless with `cargo test`. |
 | GUI | **egui / eframe (wgpu)**, tested with `egui_kittest` | Runner-up: GTK4/libadwaita via gtk-rs. Only `apps/gui` would change. Rejected JUCE (AGPL on Linux, X11 only, no portals) and Slint (no custom drawing). |
 | CLI | `clap` + `ratatui` for the terminal player | `t4-a2` |
-| Time-stretch | **Rubber Band v3**, using the R3 "finer" engine for playback and export | R2 "faster" while dragging the speed slider and in low-CPU mode. Signalsmith Stretch (MIT) is a second engine behind the `Stretcher` trait. SoundTouch is optional. |
-| Decoding | **Symphonia** (pure Rust) by default | **FFmpeg as an optional feature** for video containers, WMA, HE-AAC and any formats Symphonia lacks. *Resolved conflict:* `t2-a2` wanted FFmpeg only. Symphonia wins on packaging (`t5-a2`, `t3-a1`), and FFmpeg covers the gaps. Symphonia's Opus support is checked in the M0 spike (see M0). |
-| Audio out | `cpal` (ALSA → PipeWire) behind our own `AudioOutput` trait | A native PipeWire backend can be added later. Buffers are 20–40 ms. |
+| Time-stretch | **Rubber Band v3**, using the R3 "finer" engine for playback and export | **R3 short-window** while dragging the speed slider and in low-CPU mode. R2 is optional, and only with TransientsMixed, because its default "crisp" mode shifts sustained pitch by up to 34 cents. Instances are warmed up off the audio thread (R3 allocates heavily on its first calls). Signalsmith Stretch (MIT) is a second engine behind the `Stretcher` trait. See ADR 0001. |
+| Decoding | **Symphonia 0.6** (pure Rust) by default, plus `symphonia-adapter-libopus` for Opus | We apply the AAC/MP4 edit-list trim and the Matroska end padding ourselves, and correct libopus's seek offset ourselves. **The optional FFmpeg feature** covers HE-AAC, WMA and rare formats. See ADR 0002. |
+| Audio out | `cpal` 0.18 behind our own `AudioOutput` trait. Linux host order: **PipeWire → PulseAudio → ALSA** | Always use `BufferSize::Fixed(1024)` (21 ms at 48 kHz). Latency comes from callback timestamps. We detect xruns ourselves from the frame clock, and 500 ms without callbacks means the device is lost. See ADR 0003. |
 | Buffering | **Decode the whole song into memory as f32** (~230 MB for a 10-minute stereo song at 48 kHz), with progressive start | Long files are stored as 16-bit or in an mmap'd temp file. |
-| Threading | **The stretcher runs on a render-ahead DSP thread** (~50 ms lock-free ring buffer). The audio callback only copies and applies gain. | *Resolved conflict:* R3's CPU load comes in bursts (`t2-a1`). An in-callback mode for R2 stays available as an option (`t3-a2`). |
+| Threading | **The stretcher runs on a render-ahead DSP thread** (~50 ms lock-free ring buffer). The audio callback only copies and applies gain. | *Resolved conflict:* R3's CPU load comes in bursts (`t2-a1`). Measured worst blocks were 22 ms (R3) and 12.5 ms (R2) against a 10.7 ms budget, so there is **no in-callback mode** (ADR 0001). |
 | Looping | The loop crossfade (equal-power, 5–20 ms) happens in the source reader **before** the stretcher, so the stretcher never resets on a loop wrap. | Every DSP draft agreed. |
 | DSP order | decode → [stems] → loop reader → channel matrix → stretch/pitch → EQ → volume → limiter (-1 dBFS) → out | `t2-a3` |
 | Sessions | One JSON file per song in `$XDG_DATA_HOME`, keyed by BLAKE3 `fast_id` (first and last MiB plus file size). An optional sidecar file sits next to the song. Times are stored as seconds of the original song. | `t3-a2`; the CLI and GUI share the same files. |
@@ -59,7 +59,7 @@ Each milestone ends with something that can be demoed. Issues are sized at one P
   2. Symphonia's coverage of the fixture formats, including Opus and M4A. Count the gaps.
   3. `cpal` on PipeWire: latency reporting and device hot-plug.
   4. An egui waveform at 60 fps for a 10-minute song, with a smooth playhead.
-- **Exit:** CI is green, and four ADRs are merged.
+- **Exit:** CI is green, and four ADRs are merged. ✅ **Done 2026-11-09:** ADRs 0001–0004 are accepted, and the prototypes are in `spikes/`.
 
 ### M1: Core engine, driven from the CLI
 - Crates `types`, `decode`, `dsp` (Stretcher trait plus the Rubber Band adapter), `audio-out`, `engine` (state machine, command and event channels, DSP thread, atomic position), `render`.
