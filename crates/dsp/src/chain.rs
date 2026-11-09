@@ -2,7 +2,7 @@
 //! The processing chain (SPEC-DSP-001, MVP stages):
 //!
 //! ```text
-//! Source ─▶ [v1 channel matrix] ─▶ Stretcher ─▶ [v1 EQ] ─▶ [count-in] ─▶ volume ─▶ output stage ─▶ out
+//! Source ─▶ [v1 channel matrix] ─▶ Stretcher ─▶ [v1 EQ] ─▶ [count-in] ─▶ volume ─▶ limiter ─▶ out
 //! ```
 //!
 //! One [`Chain`] serves live playback and offline render (`SPEC-EXP-001`). It pulls
@@ -27,6 +27,7 @@
 //! build and warm up a new instance with [`Chain::speed`]/[`Chain::pitch`] off-thread and
 //! hand it over with [`Chain::swap_stretcher`].
 
+use crate::limiter::Limiter;
 use crate::ramp::Ramp;
 use crate::stretch::{MAX_CHANNELS, ProcessMode, Stretcher};
 use slowdown_types::{Pitch, Speed};
@@ -35,8 +36,6 @@ use slowdown_types::{Pitch, Speed};
 pub const VOLUME_RAMP_MS: f64 = 20.0;
 /// Length of each half (down, then up) of a bypass or stretcher-swap fade, in ms.
 pub const SWITCH_FADE_MS: f64 = 5.0;
-/// Output samples are clamped to ± this value when the limiter is off (SPEC-DSP-031).
-pub const HARD_CLAMP: f32 = 1.0;
 
 /// Result of one [`Source::read`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,7 +64,7 @@ pub struct Rendered {
     pub frames: usize,
     /// Of those, frames of silence written because the source was not ready (underrun).
     pub starved: usize,
-    /// The stream is finished: everything has been output, later calls return 0 frames.
+    /// The stream is finished, including the limiter's delay: later calls return 0 frames.
     pub ended: bool,
 }
 
@@ -117,6 +116,11 @@ pub struct Chain<Src, S> {
     incoming: Option<S>,
     retired: Option<S>,
     started: bool,
+    limiter: Limiter,
+    /// Silent frames still to push through the limiter after the stream ended.
+    tail_left: usize,
+    finished: bool,
+    gain_reduction_db: f32,
 }
 
 /// `rt-critical`. Per-channel sub-slices `range` of a planar buffer with `block` frames per
@@ -182,7 +186,12 @@ impl<Src: Source, S: Stretcher> Chain<Src, S> {
             incoming: None,
             retired: None,
             started: false,
+            limiter: Limiter::new(cfg.sample_rate, channels),
+            tail_left: 0,
+            finished: false,
+            gain_reduction_db: 0.0,
         };
+        chain.tail_left = chain.limiter.latency();
         chain.prime();
         chain.apply_stretch_params();
         chain
@@ -194,7 +203,7 @@ impl<Src: Source, S: Stretcher> Chain<Src, S> {
         let ch = self.channels;
         let total = out.len() / ch;
         let mut r = Rendered::default();
-        while r.frames < total && !self.ended {
+        while r.frames < total && !self.finished {
             if self.switch_pending() && !self.started {
                 self.apply_switches();
             }
@@ -214,20 +223,54 @@ impl<Src: Source, S: Stretcher> Chain<Src, S> {
             if self.fade.target() == 0.0 {
                 n = n.min(self.fade.remaining());
             }
-            let (got, starved) = self.pull(n);
+            let (got, starved) = if self.ended {
+                // Flush the limiter's delay with silence.
+                let k = n.min(self.tail_left);
+                self.starve(0, k);
+                self.tail_left -= k;
+                self.finished = self.tail_left == 0;
+                (k, 0)
+            } else {
+                self.pull(n)
+            };
             for i in 0..got {
                 let g = self.fade.next() * self.volume.next();
                 let frame = &mut out[(r.frames + i) * ch..(r.frames + i + 1) * ch];
                 for (c, o) in frame.iter_mut().enumerate() {
-                    *o = (self.work[c * self.block + i] * g).clamp(-HARD_CLAMP, HARD_CLAMP);
+                    *o = self.work[c * self.block + i] * g;
                 }
+                self.limiter.process(frame);
             }
             self.started |= got > 0;
             r.frames += got;
             r.starved += starved;
         }
-        r.ended = self.ended;
+        self.gain_reduction_db = self.limiter.take_gain_reduction_db();
+        r.ended = self.finished;
         r
+    }
+
+    /// Switch the output limiter on (the default) or off; off, samples are hard-clamped to
+    /// ±1.0 instead (SPEC-DSP-030 AC5, SPEC-DSP-031). `rt-critical`.
+    pub fn set_limiter(&mut self, on: bool) {
+        self.limiter.set_enabled(on);
+    }
+
+    /// Whether the limiter is on.
+    pub fn limiter(&self) -> bool {
+        self.limiter.enabled()
+    }
+
+    /// The highest limiter gain reduction during the last [`Chain::process`] call, in dB
+    /// (SPEC-DSP-030 AC4; compare with [`crate::limiter::CLIP_INDICATOR_DB`]).
+    pub fn gain_reduction_db(&self) -> f32 {
+        self.gain_reduction_db
+    }
+
+    /// Output delay of the chain in frames, after the stretcher's own alignment: the
+    /// limiter look-ahead (SPEC-DSP-030 AC3). Position reporting adds it (SPEC-PLAY-012).
+    pub fn latency_frames(&self) -> usize {
+        self.limiter.latency()
     }
 
     /// Set the playback speed. Passed to the engine at once when its live changes are

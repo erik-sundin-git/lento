@@ -3,6 +3,7 @@
 //! and allocation-free `process`.
 
 use slowdown_dsp::chain::{Chain, Rendered, Source, SourceRead};
+use slowdown_dsp::limiter::CLIP_INDICATOR_DB;
 use slowdown_dsp::stretch::{
     Latency, ProcessMode, RubberBand, RubberBandEngine, StretchConfig, StretchError, Stretcher,
     warm_up,
@@ -229,11 +230,13 @@ fn volume_sweeps_do_not_click_and_reach_their_targets() {
             c.set_volume_db(steps[at / 1440 % steps.len()]);
         }
     });
-    assert_no_clicks(&channel(&out, 2, 0), SR);
+    // Skip the tone's own onset after the limiter delay's silence (testkit follow-up).
+    assert_no_clicks(&channel(&out, 2, 0)[1000..], SR);
     assert_eq!(chain.volume_db(), 0.0, "+3 dB is clamped to 0 dB");
-    // Once that change has settled, the output equals the input.
-    for i in 31_000..out.len() / 2 {
-        assert_eq!(out[2 * i], input[2 * i], "frame {i}");
+    // Once that change has settled, the output equals the input, delayed by the limiter.
+    let d = chain.latency_frames();
+    for i in 31_000..input.len() / 2 {
+        assert_eq!(out[2 * (i + d)], input[2 * i], "frame {i}");
     }
     let mut muted = Chain::new(VecSource::new(input), Fifo::new(true));
     muted.set_volume_db(f32::NEG_INFINITY);
@@ -273,10 +276,11 @@ fn bypass_nulls_against_the_input() {
     chain.set_pitch(pitch);
     chain.set_bypass(true);
     let out = render(&mut chain, 512, usize::MAX, |_, _| {});
-    assert_eq!(out.len(), input.len());
+    let d = chain.latency_frames();
+    assert_eq!(out.len(), input.len() + 2 * d);
     for ch in 0..2 {
         let n = null_test(&channel(&input, 2, ch), &channel(&out, 2, ch), 4096).expect("null");
-        assert_eq!(n.lag, 0);
+        assert_eq!(n.lag, d as isize, "only the limiter's look-ahead delays it");
         assert!(n.residual_dbfs < -90.0, "ch {ch}: {n:?}");
     }
     assert_eq!((chain.speed(), chain.pitch()), (speed, pitch));
@@ -335,7 +339,27 @@ fn source_underrun_and_end_are_reported() {
         }
     }
     assert!(starved > 0, "the stalls were not reported");
-    assert_eq!(frames, 24_000 + starved);
+    assert_eq!(frames, 24_000 + starved + chain.latency_frames());
+}
+
+/// SPEC-DSP-030 AC1/AC4/AC5/AC6: the chain (live and export alike) ends in the limiter:
+/// a source 12 dB over full scale stays under −1 dBFS with the reduction reported, and
+/// with the limiter off it is hard-clamped to ±1.0 (SPEC-DSP-031).
+#[test]
+fn limiter_is_the_last_stage_of_the_chain() {
+    let loud: Vec<f32> = tone(1.0).iter().map(|x| x * 8.0).collect();
+    let mut chain = Chain::new(VecSource::new(loud.clone()), Fifo::new(true));
+    assert!(chain.limiter(), "on by default");
+    let mut buf = vec![0.0f32; 2 * 4800];
+    chain.process(&mut buf);
+    let peak = |x: &[f32]| x.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+    assert!(peak(&buf) <= 10f32.powf(-1.0 / 20.0), "peak {}", peak(&buf));
+    assert!(chain.gain_reduction_db() > CLIP_INDICATOR_DB);
+    let mut chain = Chain::new(VecSource::new(loud), Fifo::new(true));
+    chain.set_limiter(false);
+    chain.process(&mut buf);
+    assert_eq!(peak(&buf), 1.0);
+    assert_eq!(chain.gain_reduction_db(), 0.0);
 }
 
 /// One place maps quality modes to engines (M1.md follow-up, SPEC-PLAY-040).
