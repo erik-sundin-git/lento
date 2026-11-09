@@ -10,9 +10,7 @@ pub enum Quality {
     /// `best`: highest quality, the default.
     #[default]
     Best,
-    /// `balanced`: lower CPU, slightly lower quality.
-    Balanced,
-    /// `fast`: lowest CPU and latency.
+    /// `fast`: lowest CPU and latency (also used while dragging speed or pitch).
     Fast,
 }
 
@@ -24,29 +22,27 @@ pub enum StretchEngineKind {
     R3Finer,
     /// Rubber Band R3 with the short window.
     R3Short,
-    /// Rubber Band R2 with mixed transients.
+    /// Rubber Band R2 with mixed transients. Not user-selectable (owner decision
+    /// 2026-11-09); kept for internal use and comparison only.
     R2Mixed,
 }
 
 impl Quality {
     /// Every mode, in display order.
-    pub const ALL: [Quality; 3] = [Quality::Best, Quality::Balanced, Quality::Fast];
+    pub const ALL: [Quality; 2] = [Quality::Best, Quality::Fast];
 
     /// The user-facing name used by the CLI, config and sessions.
     pub fn name(self) -> &'static str {
         match self {
             Quality::Best => "best",
-            Quality::Balanced => "balanced",
             Quality::Fast => "fast",
         }
     }
 
-    /// The engine behind this mode. This is the only place the mapping lives;
-    /// the owner has not settled `balanced` yet (ADR 0001).
+    /// The engine behind this mode. This is the only place the mapping lives (ADR 0001).
     pub fn engine(self) -> StretchEngineKind {
         match self {
             Quality::Best => StretchEngineKind::R3Finer,
-            Quality::Balanced => StretchEngineKind::R2Mixed,
             Quality::Fast => StretchEngineKind::R3Short,
         }
     }
@@ -55,12 +51,12 @@ impl Quality {
 impl FromStr for Quality {
     type Err = ParseError;
 
-    /// Parses `best`, `balanced` or `fast`.
+    /// Parses `best` or `fast`.
     fn from_str(s: &str) -> Result<Self, ParseError> {
         Quality::ALL
             .into_iter()
             .find(|q| q.name() == s.trim())
-            .ok_or_else(|| ParseError::new("quality", s, "expected best, balanced or fast"))
+            .ok_or_else(|| ParseError::new("quality", s, "expected best or fast"))
     }
 }
 

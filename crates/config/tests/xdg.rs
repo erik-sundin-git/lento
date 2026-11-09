@@ -43,12 +43,12 @@ fn spec_cli_030_ac1_xdg_paths_with_temporary_home() {
 
     let paths = Paths::system().unwrap();
     fs::create_dir_all(paths.config_file.parent().unwrap()).unwrap();
-    fs::write(&paths.config_file, "[defaults]\nquality = \"balanced\"\n").unwrap();
+    fs::write(&paths.config_file, "[defaults]\nquality = \"fast\"\n").unwrap();
     let loaded = load(&Overrides::default()).unwrap();
     let quality = loaded.config.resolve(None).quality;
     assert_eq!(
         (quality.value, quality.source),
-        (Quality::Balanced, Source::File)
+        (Quality::Fast, Source::File)
     );
     assert_eq!(loaded.config.source, Some(paths.config_file));
     assert_eq!(loaded.config.session_dir, paths.session_dir);

@@ -70,9 +70,8 @@ At speed 100.0% and pitch 0 st 0 c, with all effects neutral, the output matches
 ## Quality modes
 
 ### SPEC-PLAY-040 [MVP] Stretch quality
-Three quality modes trade sound quality against CPU and response time:
+Two quality modes trade sound quality against CPU and response time (owner decision 2026-11-09, ADR 0001):
 - `best` (default): highest quality, for slow solos and dense mixes.
-- `balanced`: lower CPU, slightly lower quality.
 - `fast`: lowest CPU and latency, for weak machines.
 
 Criteria:

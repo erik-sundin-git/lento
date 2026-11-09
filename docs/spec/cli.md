@@ -11,7 +11,7 @@ The CLI is a thin client of the shared engine: every flag maps to a setting defi
 - AC4: `NO_COLOR` and `--no-color` turn off colour.
 
 ### SPEC-CLI-002 [MVP] Global flags
-`-v` / `-q` (more or less output, repeatable), `--json` (machine-readable output), `--config PATH`, `--no-session` (ignore and don't write the session), `--session PATH` (use this session file), `--quality best|balanced|fast` (`SPEC-PLAY-040`). [v1] `--engine NAME` selects the stretch engine (default `rubberband`; `signalsmith` when built).
+`-v` / `-q` (more or less output, repeatable), `--json` (machine-readable output), `--config PATH`, `--no-session` (ignore and don't write the session), `--session PATH` (use this session file), `--quality best|fast` (`SPEC-PLAY-040`). [v1] `--engine NAME` selects the stretch engine (default `rubberband`; `signalsmith` when built).
 
 ### SPEC-CLI-003 [MVP] Exit codes
 | Code | Meaning |

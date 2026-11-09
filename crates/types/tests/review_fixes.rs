@@ -119,7 +119,6 @@ fn display_with_duration_and_nan() {
 #[test]
 fn quality_engine_mapping() {
     assert_eq!(Quality::Best.engine(), StretchEngineKind::R3Finer);
-    assert_eq!(Quality::Balanced.engine(), StretchEngineKind::R2Mixed);
     assert_eq!(Quality::Fast.engine(), StretchEngineKind::R3Short);
 }
 

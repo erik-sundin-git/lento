@@ -59,11 +59,7 @@ fn speed_display() {
 #[test]
 fn spec_play_040_quality_names() {
     assert_eq!(Quality::default(), Quality::Best);
-    for (s, q) in [
-        ("best", Quality::Best),
-        ("balanced", Quality::Balanced),
-        ("fast", Quality::Fast),
-    ] {
+    for (s, q) in [("best", Quality::Best), ("fast", Quality::Fast)] {
         assert_eq!(s.parse::<Quality>().unwrap(), q);
         assert_eq!(q.to_string(), s);
     }

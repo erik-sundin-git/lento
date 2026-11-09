@@ -55,9 +55,14 @@ Spike 1 (`spikes/rubberband/`) did the following:
    real-time mode, RB emits extra frames after `final`: +3 000 to +10 000 frames for R3, and about pad × (ratio − 1) for
    R2. Studied offline mode was exact (0 frames) for every engine and speed, so export uses
    offline mode as `t2-a2` §4 suggests. Keep it behind a flag, since it sounds slightly different from playback.
-6. **Linking:** link librubberband statically by default (the `static` feature works), with a
-   `system-rubberband` feature for distro builds, as PLAN.md says. With the Nix build, FFTW and libsamplerate stay
+6. **Linking (amended by the owner, 2026-11-09):** link the **system** librubberband through pkg-config by
+   default (Nix and distro builds), with an opt-in `static` feature for bundles (Flatpak, AppImage) that
+   want `librubberband.a`. With the Nix build, FFTW and libsamplerate stay
    dynamic (both are GPL-compatible).
+
+**Owner amendment (2026-11-09), quality modes:** the user-facing modes are `best` (R3 finer) and `fast`
+(R3 short-window). `balanced` (R2) is dropped from the UI, CLI and config: it is no cheaper than R3 short,
+and its live speed changes allocate. R2 TransientsMixed stays available internally.
 
 ## Consequences
 - The `dsp` adapter adds a prewarm step, a spare instance for seeks, and truncation at end of

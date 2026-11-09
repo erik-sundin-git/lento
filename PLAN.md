@@ -55,7 +55,7 @@ Each milestone ends with something that can be demoed. Issues are sized at one P
   - `cargo deny` licence checks
   - a grep that fails on the vendor names
 - **Spikes,** each one a throwaway branch plus a decision record (ADR):
-  1. Rubber Band bindings: our own bindgen wrapper, statically linked, with a `system-rubberband` feature. Measure R2 and R3 CPU and latency.
+  1. Rubber Band bindings: our own bindgen wrapper, system library via pkg-config by default, opt-in `static` (ADR 0001 amendment). Measure R2 and R3 CPU and latency.
   2. Symphonia's coverage of the fixture formats, including Opus and M4A. Count the gaps.
   3. `cpal` on PipeWire: latency reporting and device hot-plug.
   4. An egui waveform at 60 fps for a 10-minute song, with a smooth playhead.

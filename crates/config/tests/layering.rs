@@ -188,9 +188,9 @@ fn spec_cli_030_ac2_environment() {
     let (dir, paths) = home("env");
     let env_file = dir.join("env.toml");
     let flag_file = dir.join("flag.toml");
-    fs::write(&paths.config_file, "[defaults]\nquality = \"fast\"\n").unwrap();
-    fs::write(&env_file, "[defaults]\nquality = \"balanced\"\n").unwrap();
-    fs::write(&flag_file, "[defaults]\nquality = \"best\"\n").unwrap();
+    fs::write(&paths.config_file, "[audio]\ndevice = \"home\"\n").unwrap();
+    fs::write(&env_file, "[audio]\ndevice = \"env\"\n").unwrap();
+    fs::write(&flag_file, "[audio]\ndevice = \"flag\"\n").unwrap();
     let env_file_s = env_file.to_str().unwrap();
     let env = [
         ("SLOWDOWN_CONFIG", env_file_s),
@@ -198,7 +198,7 @@ fn spec_cli_030_ac2_environment() {
         ("SLOWDOWN_LOG", "debug"),
     ];
     let (cfg, _) = load(Some(&paths), &env, &Overrides::default()).unwrap();
-    assert_eq!(cfg.resolve(None).quality.value, Quality::Balanced);
+    assert_eq!(cfg.resolve(None).device.value.as_deref(), Some("env"));
     assert_eq!(cfg.session_dir, PathBuf::from("/srv/sessions"));
     assert_eq!(cfg.log.as_deref(), Some("debug"));
 
@@ -207,12 +207,12 @@ fn spec_cli_030_ac2_environment() {
         flags: Layer::default(),
     };
     let (cfg, _) = load(Some(&paths), &env, &flags).unwrap();
-    assert_eq!(cfg.resolve(None).quality.value, Quality::Best);
+    assert_eq!(cfg.resolve(None).device.value.as_deref(), Some("flag"));
 
     // An empty variable counts as unset.
     let empty = [("SLOWDOWN_CONFIG", "")];
     let (cfg, _) = load(Some(&paths), &empty, &Overrides::default()).unwrap();
-    assert_eq!(cfg.resolve(None).quality.value, Quality::Fast);
+    assert_eq!(cfg.resolve(None).device.value.as_deref(), Some("home"));
 }
 
 /// Review 7: no home directory is fine when the config file and session dir are given.
