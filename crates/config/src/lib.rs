@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Application configuration and XDG paths (`SPEC-CLI-030`).
 //!
-//! Layers, lowest first: built-in defaults, `config.toml`, `SLOWDOWN_*`
-//! environment variables, command-line flags. The per-song session sits
-//! between the file and the environment (spec README); the session crate
-//! applies it, and no MVP environment variable overlaps a session setting.
+//! Per-run settings are kept as separate [`Layer`]s (file, environment,
+//! flags) and combined by [`Config::resolve`], which also takes the per-song
+//! session layer, in the precedence of the spec README:
+//! flag > env > session > file > built-in default.
 
 mod file;
 
-use slowdown_types::{ParseError, Pitch, Quality, RangeWarning, Speed};
+use slowdown_types::{Pitch, Quality, RangeWarning, Speed};
 use std::{collections::BTreeMap, fmt, io, path::PathBuf};
 use toml::Table;
 
@@ -32,22 +32,54 @@ impl Paths {
     }
 }
 
-/// The `[defaults]` section: processing settings for a song without a session.
+/// One layer of per-run settings; `None` means "not set in this layer".
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct Defaults {
-    /// `speed`, e.g. `"70%"` or `0.7`.
-    pub speed: Speed,
-    /// `pitch`, e.g. `"-2st+15c"` or `-2`.
-    pub pitch: Pitch,
-    /// `quality`: `best`, `balanced` or `fast`.
-    pub quality: Quality,
+pub struct Layer {
+    /// Speed (`[defaults] speed`, `--speed`).
+    pub speed: Option<Speed>,
+    /// Pitch (`[defaults] pitch`, `--pitch`).
+    pub pitch: Option<Pitch>,
+    /// Quality (`[defaults] quality`, `--quality`).
+    pub quality: Option<Quality>,
+    /// Output device (`[audio] device`, `SLOWDOWN_DEVICE`, `--device`).
+    pub device: Option<String>,
 }
 
-/// The `[audio]` section.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct Audio {
-    /// `device`: the output device name; `None` means the system default.
-    pub device: Option<String>,
+/// The layer an effective setting came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    /// The built-in default.
+    Default,
+    /// The config file.
+    File,
+    /// The per-song session.
+    Session,
+    /// An environment variable.
+    Env,
+    /// A command-line flag.
+    Flag,
+}
+
+/// An effective value and where it came from.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Setting<T> {
+    /// The value.
+    pub value: T,
+    /// The layer that set it.
+    pub source: Source,
+}
+
+/// The effective per-run settings, from [`Config::resolve`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct Settings {
+    /// Speed.
+    pub speed: Setting<Speed>,
+    /// Pitch.
+    pub pitch: Setting<Pitch>,
+    /// Quality.
+    pub quality: Setting<Quality>,
+    /// Output device; `None` means the system default.
+    pub device: Setting<Option<String>>,
 }
 
 /// The `[render]` section. Values are checked by the render front end.
@@ -59,20 +91,22 @@ pub struct Render {
     pub dither: Option<String>,
 }
 
-/// The effective configuration after all layers are applied.
+/// The loaded configuration, with each settings layer kept apart.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
-    /// `[defaults]`.
-    pub defaults: Defaults,
-    /// `[audio]`.
-    pub audio: Audio,
+    /// `[defaults]` and `[audio]` from the config file.
+    pub file: Layer,
+    /// `SLOWDOWN_*` environment variables.
+    pub env: Layer,
+    /// Command-line flags.
+    pub flags: Layer,
     /// `[render]`.
     pub render: Render,
     /// `[keys]`: action name to key, used from v1.
     pub keys: BTreeMap<String, String>,
     /// `[eq.presets.NAME]` tables, used from v1.
     pub eq_presets: BTreeMap<String, Table>,
-    /// The session store (`SLOWDOWN_SESSION_DIR`).
+    /// The session store (`SLOWDOWN_SESSION_DIR`, else the XDG default).
     pub session_dir: PathBuf,
     /// The log filter (`SLOWDOWN_LOG`).
     pub log: Option<String>,
@@ -80,19 +114,50 @@ pub struct Config {
     pub source: Option<PathBuf>,
 }
 
-/// Values given on the command line; `Some` wins over every other layer.
+impl Config {
+    /// Combines the layers: flag > env > `session` > file > built-in default.
+    pub fn resolve(&self, session: Option<&Layer>) -> Settings {
+        let none = Layer::default();
+        let layers = [
+            (Source::File, &self.file),
+            (Source::Session, session.unwrap_or(&none)),
+            (Source::Env, &self.env),
+            (Source::Flag, &self.flags),
+        ];
+        Settings {
+            speed: pick(&layers, Speed::default(), |l| l.speed),
+            pitch: pick(&layers, Pitch::default(), |l| l.pitch),
+            quality: pick(&layers, Quality::default(), |l| l.quality),
+            device: pick(&layers, None, |l| l.device.clone().map(Some)),
+        }
+    }
+}
+
+/// The value from the highest layer that sets it, else `default`.
+fn pick<T>(
+    layers: &[(Source, &Layer)],
+    default: T,
+    get: impl Fn(&Layer) -> Option<T>,
+) -> Setting<T> {
+    let found = layers.iter().rev().find_map(|(source, l)| {
+        get(l).map(|value| Setting {
+            value,
+            source: *source,
+        })
+    });
+    found.unwrap_or(Setting {
+        value: default,
+        source: Source::Default,
+    })
+}
+
+/// Command-line input to [`load`].
 #[derive(Debug, Clone, Default)]
 pub struct Overrides {
     /// `--config PATH`.
     pub config: Option<PathBuf>,
-    /// `--speed`.
-    pub speed: Option<Speed>,
-    /// `--pitch`.
-    pub pitch: Option<Pitch>,
-    /// `--quality`.
-    pub quality: Option<Quality>,
-    /// `--device`.
-    pub device: Option<String>,
+    /// `--speed`, `--pitch`, `--quality`, `--device`.
+    pub flags: Layer,
 }
 
 /// A problem that does not stop loading.
@@ -100,6 +165,8 @@ pub struct Overrides {
 pub enum Warning {
     /// A key or section this version does not know (`SPEC-CLI-030` AC3).
     UnknownKey(String),
+    /// A known key has a bad value; the default is used instead.
+    Invalid(String, String),
     /// A value was out of range and was clamped.
     Clamped(String, RangeWarning),
 }
@@ -108,6 +175,7 @@ impl fmt::Display for Warning {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Warning::UnknownKey(key) => write!(f, "config: unknown key `{key}` ignored"),
+            Warning::Invalid(key, why) => write!(f, "config `{key}` ignored: {why}"),
             Warning::Clamped(key, w) => write!(f, "config `{key}`: {w}"),
         }
     }
@@ -116,7 +184,7 @@ impl fmt::Display for Warning {
 /// The configuration could not be loaded.
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
-    /// The file could not be read.
+    /// The file could not be read (a missing default file is not an error).
     #[error("cannot read config {}: {source}", path.display())]
     Io {
         /// The file.
@@ -132,23 +200,7 @@ pub enum ConfigError {
         /// The cause.
         source: Box<toml::de::Error>,
     },
-    /// A known key has a value of the wrong type.
-    #[error("config `{key}` must be {expected}")]
-    Type {
-        /// The dotted key.
-        key: String,
-        /// What was expected, e.g. `"a string"`.
-        expected: &'static str,
-    },
-    /// A known key has a value that does not parse.
-    #[error("config `{key}`: {source}")]
-    Value {
-        /// The dotted key.
-        key: String,
-        /// The cause.
-        source: ParseError,
-    },
-    /// No home directory, so there are no default paths.
+    /// No home directory, and a default path was needed.
     #[error("cannot find the home directory for the config paths")]
     NoHome,
 }
@@ -156,7 +208,7 @@ pub enum ConfigError {
 /// The result of loading: the configuration and any warnings to report.
 #[derive(Debug, Clone)]
 pub struct Loaded {
-    /// The effective configuration.
+    /// The configuration.
     pub config: Config,
     /// Warnings to show the user.
     pub warnings: Vec<Warning>,
@@ -164,26 +216,32 @@ pub struct Loaded {
 
 /// Loads with the platform paths and the process environment.
 pub fn load(flags: &Overrides) -> Result<Loaded, ConfigError> {
-    let paths = Paths::system().ok_or(ConfigError::NoHome)?;
-    load_with(flags, &paths, |k| std::env::var(k).ok())
+    load_with(flags, Paths::system().as_ref(), |k| std::env::var(k).ok())
 }
 
-/// Loads with the given default paths and environment lookup.
+/// Loads with the given default paths and environment lookup. `paths` is
+/// only needed when the config file or session directory is not given.
 pub fn load_with(
     flags: &Overrides,
-    paths: &Paths,
+    paths: Option<&Paths>,
     env: impl Fn(&str) -> Option<String>,
 ) -> Result<Loaded, ConfigError> {
     let env = |k: &str| env(k).filter(|v| !v.is_empty());
     let mut warnings = Vec::new();
+    let session_dir = env("SLOWDOWN_SESSION_DIR").map(PathBuf::from);
+    let session_dir = session_dir.or_else(|| paths.map(|p| p.session_dir.clone()));
     let mut config = Config {
-        defaults: Defaults::default(),
-        audio: Audio::default(),
+        file: Layer::default(),
+        env: Layer {
+            device: env("SLOWDOWN_DEVICE"),
+            ..Layer::default()
+        },
+        flags: flags.flags.clone(),
         render: Render::default(),
         keys: BTreeMap::new(),
         eq_presets: BTreeMap::new(),
-        session_dir: paths.session_dir.clone(),
-        log: None,
+        session_dir: session_dir.ok_or(ConfigError::NoHome)?,
+        log: env("SLOWDOWN_LOG"),
         source: None,
     };
 
@@ -191,23 +249,12 @@ pub fn load_with(
     let explicit = flags.config.clone();
     let explicit = explicit.or_else(|| env("SLOWDOWN_CONFIG").map(PathBuf::from));
     let named = explicit.is_some();
-    let path = explicit.unwrap_or_else(|| paths.config_file.clone());
+    let default = || {
+        paths
+            .map(|p| p.config_file.clone())
+            .ok_or(ConfigError::NoHome)
+    };
+    let path = explicit.map_or_else(default, Ok)?;
     file::read(&mut config, path, named, &mut warnings)?;
-
-    if let Some(v) = env("SLOWDOWN_DEVICE") {
-        config.audio.device = Some(v);
-    }
-    if let Some(v) = env("SLOWDOWN_SESSION_DIR") {
-        config.session_dir = PathBuf::from(v);
-    }
-    config.log = env("SLOWDOWN_LOG");
-
-    let d = &mut config.defaults;
-    d.speed = flags.speed.unwrap_or(d.speed);
-    d.pitch = flags.pitch.unwrap_or(d.pitch);
-    d.quality = flags.quality.unwrap_or(d.quality);
-    if let Some(v) = &flags.device {
-        config.audio.device = Some(v.clone());
-    }
     Ok(Loaded { config, warnings })
 }

@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Reading `config.toml` (`SPEC-CLI-030` AC1, AC3).
+//!
+//! Only unreadable files and invalid TOML are errors. Unknown keys, and
+//! known keys with bad values, are warnings, so a config file written for a
+//! newer version still loads.
 
 use crate::{Config, ConfigError, Warning};
 use slowdown_types::{Pitch, RangeWarning, Speed};
@@ -22,17 +26,13 @@ pub(crate) fn read(
         path: path.clone(),
         source: Box::new(e),
     })?;
-    apply(config, &root, warnings)?;
+    apply(config, &root, warnings);
     config.source = Some(path);
     Ok(())
 }
 
 /// Reads the known keys of `root` into `config` and warns about the rest.
-fn apply(
-    config: &mut Config,
-    root: &Table,
-    warnings: &mut Vec<Warning>,
-) -> Result<(), ConfigError> {
+fn apply(config: &mut Config, root: &Table, warnings: &mut Vec<Warning>) {
     for (name, value) in root {
         let known: &[&str] = match name.as_str() {
             "defaults" => &["speed", "pitch", "quality"],
@@ -44,74 +44,77 @@ fn apply(
                 continue;
             }
         };
-        for (key, value) in table(value, name)? {
+        let Some(section) = table(value, name, warnings) else {
+            continue;
+        };
+        for (key, value) in section {
             let dotted = format!("{name}.{key}");
-            let text = match (name.as_str(), key.as_str()) {
-                ("keys", _) => {
-                    let v = value
-                        .as_str()
-                        .ok_or_else(|| type_err(&dotted, "a string"))?;
-                    config.keys.insert(key.clone(), v.to_owned());
-                    continue;
-                }
+            match (name.as_str(), key.as_str()) {
+                ("keys", _) => match value.as_str() {
+                    Some(v) => drop(config.keys.insert(key.clone(), v.to_owned())),
+                    None => warnings.push(Warning::Invalid(dotted, "expected a string".into())),
+                },
                 ("eq", "presets") => {
-                    for (preset, body) in table(value, &dotted)? {
-                        let body = table(body, &format!("{dotted}.{preset}"))?;
-                        config.eq_presets.insert(preset.clone(), body.clone());
+                    for (preset, body) in table(value, &dotted, warnings).into_iter().flatten() {
+                        if let Some(body) = table(body, &format!("{dotted}.{preset}"), warnings) {
+                            config.eq_presets.insert(preset.clone(), body.clone());
+                        }
                     }
-                    continue;
                 }
-                _ if known.contains(&key.as_str()) => scalar(value, &dotted)?,
-                _ => {
-                    warnings.push(Warning::UnknownKey(dotted));
-                    continue;
+                _ if known.contains(&key.as_str()) => {
+                    if let Err(why) = set(config, key, value, &dotted, warnings) {
+                        warnings.push(Warning::Invalid(dotted, why));
+                    }
                 }
-            };
-            let bad = |source| ConfigError::Value {
-                key: dotted.clone(),
-                source,
-            };
-            let mut clamp = |w: Option<RangeWarning>| {
-                warnings.extend(w.map(|w| Warning::Clamped(dotted.clone(), w)));
-            };
-            match key.as_str() {
-                "speed" => {
-                    let c = Speed::parse(&text).map_err(bad)?;
-                    clamp(c.warning);
-                    config.defaults.speed = c.value;
-                }
-                "pitch" => {
-                    let c = Pitch::parse(&text).map_err(bad)?;
-                    clamp(c.warning);
-                    config.defaults.pitch = c.value;
-                }
-                "quality" => config.defaults.quality = text.parse().map_err(bad)?,
-                "device" => config.audio.device = Some(text),
-                "bits" => config.render.bits = Some(text),
-                _ => config.render.dither = Some(text),
+                _ => warnings.push(Warning::UnknownKey(dotted)),
             }
         }
+    }
+}
+
+/// Sets one known scalar key. On a bad value the key stays unset, so the
+/// default (or a lower layer) applies.
+fn set(
+    config: &mut Config,
+    key: &str,
+    value: &Value,
+    dotted: &str,
+    warnings: &mut Vec<Warning>,
+) -> Result<(), String> {
+    let text = match value {
+        Value::String(s) => s.clone(),
+        Value::Integer(i) => i.to_string(),
+        Value::Float(f) => f.to_string(),
+        _ => return Err("expected a string or a number".into()),
+    };
+    let mut clamp = |w: Option<RangeWarning>| {
+        warnings.extend(w.map(|w| Warning::Clamped(dotted.to_owned(), w)));
+    };
+    let file = &mut config.file;
+    match key {
+        "speed" => {
+            let c = Speed::parse(&text).map_err(|e| e.to_string())?;
+            clamp(c.warning);
+            file.speed = Some(c.value);
+        }
+        "pitch" => {
+            let c = Pitch::parse(&text).map_err(|e| e.to_string())?;
+            clamp(c.warning);
+            file.pitch = Some(c.value);
+        }
+        "quality" => file.quality = Some(text.parse().map_err(|e| format!("{e}"))?),
+        "device" => file.device = Some(text),
+        "bits" => config.render.bits = Some(text),
+        _ => config.render.dither = Some(text),
     }
     Ok(())
 }
 
-fn type_err(key: &str, expected: &'static str) -> ConfigError {
-    ConfigError::Type {
-        key: key.to_owned(),
-        expected,
+/// `value` as a table, or a warning naming `key`.
+fn table<'a>(value: &'a Value, key: &str, warnings: &mut Vec<Warning>) -> Option<&'a Table> {
+    let t = value.as_table();
+    if t.is_none() {
+        warnings.push(Warning::Invalid(key.to_owned(), "expected a table".into()));
     }
-}
-
-fn table<'a>(value: &'a Value, key: &str) -> Result<&'a Table, ConfigError> {
-    value.as_table().ok_or_else(|| type_err(key, "a table"))
-}
-
-/// A string or a number, as text for the shared value parsers.
-fn scalar(value: &Value, key: &str) -> Result<String, ConfigError> {
-    match value {
-        Value::String(s) => Ok(s.clone()),
-        Value::Integer(i) => Ok(i.to_string()),
-        Value::Float(f) => Ok(f.to_string()),
-        _ => Err(type_err(key, "a string or a number")),
-    }
+    t
 }
