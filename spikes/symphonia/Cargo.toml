@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Throwaway M0 spike: Symphonia format coverage, gapless trimming and seek accuracy.
+[package]
+name = "spike-symphonia"
+version = "0.0.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[workspace]
+
+[dependencies]
+symphonia = { version = "0.6.1", features = ["all"] }
+symphonia-adapter-libopus = "0.3.0"

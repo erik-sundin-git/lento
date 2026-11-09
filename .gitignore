@@ -4,3 +4,5 @@
 .DS_Store
 .idea/
 .vscode/
+spikes/*/target/
+spikes/symphonia/fixtures/

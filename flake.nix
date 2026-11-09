@@ -27,6 +27,8 @@
               rubberband
               # Tooling
               git-lfs reuse jq
+              # Test-fixture generation only (spikes, xtask fixtures). Never linked.
+              ffmpeg fdk-aac-encoder
             ] ++ runtimeLibs;
 
             LIBCLANG_PATH = "${pkgs.llvmPackages.libclang.lib}/lib";
