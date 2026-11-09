@@ -182,7 +182,17 @@ impl Cursor {
             self.pos += n as u64;
             return ReadStatus::Frames(n);
         }
-        if self.pcm.length().is_some_and(|len| self.pos >= len) || !self.decoding() {
+        if self.pcm.length().is_some_and(|len| self.pos >= len) {
+            return ReadStatus::End;
+        }
+        if !self.decoding() {
+            // The decoder may have published its last chunk between our read and the state
+            // check: read once more before declaring the end (review round 2, N1).
+            let n = self.pcm.read(self.pos, out);
+            if n > 0 {
+                self.pos += n as u64;
+                return ReadStatus::Frames(n);
+            }
             return ReadStatus::End;
         }
         out.fill(0.0);

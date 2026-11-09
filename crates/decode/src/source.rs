@@ -18,6 +18,9 @@ use crate::pcm::{CHUNK_FRAMES, PcmWriter, StopReason};
 use crate::trim::{self, Trim};
 use crate::{DecodeError, ErrorKind, MIN_DURATION_SECS, Pcm, SongInfo, support};
 
+/// Longest timestamp gap filled with silence; larger jumps are treated as corrupt timing.
+const MAX_GAP_SECS: u64 = 2;
+
 /// Decoding progress, reported about once per [`CHUNK_FRAMES`] and at the end.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Progress {
@@ -248,7 +251,10 @@ impl Source {
             // in the timestamps: fill it with silence too (rule 4).
             let (pts, dur) = (packet.pts.get(), packet.dur.get());
             if let Some(gap) = next_pts.map(|n| pts.saturating_sub(n)).filter(|&g| g > 0) {
-                let gap = self.packet_frames(gap as u64);
+                // A corrupt or jumping timestamp must not produce gigabytes of zeros: a real
+                // resync gap is a few frames' worth (review round 2, N2).
+                let max_gap = u64::from(self.info.sample_rate) * MAX_GAP_SECS;
+                let gap = self.packet_frames(gap as u64).min(max_gap);
                 let (from, to) = self.trim.window(raw, gap);
                 raw += gap;
                 w.push_silence(to - from).map_err(too_long)?;
