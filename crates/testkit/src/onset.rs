@@ -5,6 +5,12 @@
 //! timing tests use the start of the energy rise instead: an onset is a 1 ms hop whose
 //! energy rises `rise_db` above the mean of the preceding `history_ms`. The time is then
 //! refined to the first sample whose power crosses that threshold.
+//!
+//! Limits: this is for sharp transients (clicks, drum hits, plucks). A slow attack,
+//! one whose energy rises by less than `rise_db` within about `history_ms`, such as a
+//! bowed note or a fade-in, is never detected, because the background rises with it.
+//! A single-sample click over loud broadband material adds too little energy to a hop
+//! to be seen.
 
 /// Settings for [`OnsetDetector::find`]. [`Default`] suits clicks and drum hits.
 #[derive(Debug, Clone, Copy, PartialEq)]

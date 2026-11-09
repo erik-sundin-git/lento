@@ -19,7 +19,11 @@ pub fn cents(freq: f64, reference: f64) -> f64 {
 ///
 /// Analyses the centre of `x` (up to 65 536 frames) with a Hann window, zero-padded
 /// to at least 4× its length, and refines the peak by parabolic interpolation of the
-/// log magnitude. On a clean sine the error is well under 0.1 cent.
+/// log magnitude. On a clean sine of at least 0.2 s the error is under 0.1 cent;
+/// shorter signals work but are less accurate.
+///
+/// It measures **one** tone: with several partials it returns the loudest, and a
+/// chord or noise gives a meaningless answer. Measure windows of a sweep separately.
 ///
 /// # Panics
 /// If `x` is shorter than 1024 frames.
@@ -86,34 +90,70 @@ pub fn assert_duration(actual: usize, expected: usize, tolerance: usize, sr: u32
 pub struct NullTest {
     /// Frames by which `actual` lags `reference`: `actual[i + lag] ≈ reference[i]`.
     pub lag: isize,
-    /// RMS of `actual − reference` after alignment, over the overlap, in dBFS.
+    /// Normalised cross-correlation at `lag`, −1..=1. Near −1 means `actual` is inverted.
+    pub correlation: f64,
+    /// Frames compared after alignment.
+    pub overlap: usize,
+    /// RMS of `actual − reference` over the overlap, in dBFS.
     pub residual_dbfs: f64,
+    /// The same residual relative to the reference's RMS over the overlap, in dB
+    /// (0 dB: the residual is as loud as the reference, e.g. `actual` is silent).
+    pub residual_db: f64,
 }
 
 /// Latency-aligned null test.
 ///
-/// Finds the lag in `-max_lag..=max_lag` that maximises the cross-correlation of the
-/// two signals, then reports the RMS residual of their difference over the overlap.
-/// It does not compensate gain, and length differences beyond the overlap are ignored
-/// (check those with [`assert_duration`]).
-pub fn null_test(reference: &[f32], actual: &[f32], max_lag: usize) -> NullTest {
+/// Finds the lag in `-max_lag..=max_lag` with the largest absolute cross-correlation,
+/// then reports the residual of `actual − reference` over the overlap. It does not
+/// compensate gain or polarity: an inverted `actual` shows `correlation ≈ −1` and a
+/// +6 dB residual. Check lengths separately with [`assert_duration`].
+///
+/// Use a broadband reference (chirp, clicks, [`crate::signal::stereo_pattern`], music):
+/// a pure tone correlates equally well a whole period off, so its lag is ambiguous.
+///
+/// # Errors
+/// If either signal is empty, the reference is silent over the overlap, or the overlap
+/// is under 90% of the longer signal (e.g. `actual` is truncated or mostly missing).
+pub fn null_test(reference: &[f32], actual: &[f32], max_lag: usize) -> Result<NullTest, String> {
+    if reference.is_empty() || actual.is_empty() {
+        return Err(format!(
+            "null test on an empty signal (reference {} frames, actual {})",
+            reference.len(),
+            actual.len()
+        ));
+    }
     let lag = best_lag(reference, actual, max_lag);
-    let mut sum = 0.0f64;
-    let mut count = 0usize;
+    let (mut diff, mut rr, mut aa, mut ra, mut overlap) = (0.0f64, 0.0f64, 0.0f64, 0.0f64, 0);
     for (i, &r) in reference.iter().enumerate() {
         let j = i as isize + lag;
         if let Some(&a) = usize::try_from(j).ok().and_then(|j| actual.get(j)) {
-            sum += (f64::from(a) - f64::from(r)).powi(2);
-            count += 1;
+            let (r, a) = (f64::from(r), f64::from(a));
+            diff += (a - r).powi(2);
+            rr += r * r;
+            aa += a * a;
+            ra += r * a;
+            overlap += 1;
         }
     }
-    NullTest {
-        lag,
-        residual_dbfs: to_db((sum / count.max(1) as f64).sqrt()),
+    let longer = reference.len().max(actual.len());
+    if overlap * 10 < longer * 9 {
+        return Err(format!(
+            "null test overlap is {overlap} frames at lag {lag}, under 90% of {longer}"
+        ));
     }
+    if rr == 0.0 {
+        return Err("null test reference is silent over the overlap".into());
+    }
+    Ok(NullTest {
+        lag,
+        correlation: ra / (rr * aa).sqrt().max(1e-300),
+        overlap,
+        residual_dbfs: to_db((diff / overlap as f64).sqrt()),
+        residual_db: 10.0 * (diff / rr).max(1e-24).log10(),
+    })
 }
 
-/// Lag maximising `sum_i reference[i] * actual[i + lag]`, by FFT cross-correlation.
+/// Lag maximising `|sum_i reference[i] * actual[i + lag]|`, by FFT cross-correlation.
 fn best_lag(reference: &[f32], actual: &[f32], max_lag: usize) -> isize {
     let n_fft = (reference.len() + actual.len()).next_power_of_two().max(2);
     let mut planner = RealFftPlanner::<f64>::new();
@@ -142,7 +182,7 @@ fn best_lag(reference: &[f32], actual: &[f32], max_lag: usize) -> isize {
     (-max_lag..=max_lag)
         .max_by(|&p, &q| {
             let at = |l: isize| corr[l.rem_euclid(n_fft as isize) as usize];
-            at(p).total_cmp(&at(q))
+            at(p).abs().total_cmp(&at(q).abs())
         })
         .unwrap_or(0)
 }
@@ -156,7 +196,7 @@ mod tests {
     fn sine_pitch_within_a_tenth_of_a_cent() {
         for sr in [44_100, 48_000, 96_000] {
             for f in [55.0, 220.0, 440.0, 1000.3, 3000.0, 7919.0] {
-                let c = pitch_cents(&sine(sr, 1.0, f, 0.5), sr, f);
+                let c = pitch_cents(&sine(sr, 0.2, f, 0.5), sr, f);
                 assert!(c.abs() < 0.1, "{f} Hz @ {sr}: {c} cents");
             }
         }
@@ -193,11 +233,11 @@ mod tests {
         for delay in [0usize, 1, 1280, 2048] {
             let mut y = vec![0.0; delay];
             y.extend_from_slice(&x);
-            let t = null_test(&x, &y, 4096);
+            let t = null_test(&x, &y, 4096).expect("valid");
             assert_eq!(t.lag, delay as isize);
             assert!(t.residual_dbfs < -200.0, "{t:?}");
         }
-        let early = null_test(&x[100..], &x, 4096);
+        let early = null_test(&x[100..], &x, 4096).expect("valid");
         assert_eq!(early.lag, 100);
     }
 
@@ -206,8 +246,37 @@ mod tests {
         let x = sine(48_000, 1.0, 440.0, 0.5);
         let y: Vec<f32> = x.iter().map(|v| v * 0.9).collect();
         // Residual is a 0.05-amplitude sine: 20 log10(0.05 / sqrt 2) = -29.03 dBFS.
-        let t = null_test(&x, &y, 64);
+        let t = null_test(&x, &y, 64).expect("valid");
         assert_eq!(t.lag, 0);
         assert!((t.residual_dbfs + 29.03).abs() < 0.01, "{t:?}");
+        assert!((t.residual_db + 20.0).abs() < 0.01, "{t:?}");
+    }
+
+    /// Review regression: empty or truncated output must not null.
+    #[test]
+    fn null_test_rejects_empty_and_truncated_output() {
+        let x = log_chirp(48_000, 1.0, 100.0, 8000.0, 0.5);
+        assert!(null_test(&x, &[], 64).is_err());
+        assert!(null_test(&x, &x[..4800], 64).is_err());
+        assert!(null_test(&[0.0; 4800], &x[..4800], 64).is_err());
+    }
+
+    /// Review regression: silence against a quiet reference is a 0 dB residual, not a pass.
+    #[test]
+    fn silent_output_against_a_quiet_reference_fails_relative() {
+        let x = log_chirp(48_000, 1.0, 100.0, 8000.0, 0.001);
+        let t = null_test(&x, &vec![0.0; x.len()], 64).expect("valid");
+        assert!(t.residual_db.abs() < 0.01, "{t:?}");
+    }
+
+    /// Review regression: an inverted tone aligns at lag 0 and reports the inversion.
+    #[test]
+    fn inverted_output_is_reported() {
+        let x = sine(48_000, 1.0, 440.0, 0.5);
+        let y: Vec<f32> = x.iter().map(|v| -v).collect();
+        let t = null_test(&x, &y, 256).expect("valid");
+        assert_eq!(t.lag, 0, "{t:?}");
+        assert!((t.correlation + 1.0).abs() < 1e-9, "{t:?}");
+        assert!((t.residual_db - 6.02).abs() < 0.01, "{t:?}");
     }
 }
