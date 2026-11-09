@@ -9,6 +9,7 @@ use std::thread::JoinHandle;
 use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
 use symphonia::core::errors::Error as SymError;
 use symphonia::core::formats::probe::Hint;
+use symphonia::core::formats::well_known::FORMAT_ID_ISOMP4;
 use symphonia::core::formats::{FormatOptions, FormatReader, TrackType};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::{MetadataOptions, StandardTag, Tag};
@@ -16,7 +17,7 @@ use symphonia::core::units::TimeBase;
 
 use crate::pcm::{CHUNK_FRAMES, PcmWriter, StopReason};
 use crate::trim::{self, Trim};
-use crate::{DecodeError, ErrorKind, MIN_DURATION_SECS, Pcm, SongInfo, support};
+use crate::{DecodeError, ErrorKind, MIN_DURATION_SECS, Pcm, SongInfo, mp4, support};
 
 /// Longest timestamp gap filled with silence; larger jumps are treated as corrupt timing.
 const MAX_GAP_SECS: u64 = 2;
@@ -89,9 +90,13 @@ pub fn open(path: &Path) -> Result<Source, DecodeError> {
         .make_audio_decoder(&params, &AudioDecoderOptions::default().gapless(true))
         .ok();
     let codec = decoder.as_ref().map(|d| d.codec_info().short_name);
-    support::check(container, &params, codec).map_err(err)?;
+    let mp4 = (container == FORMAT_ID_ISOMP4)
+        .then(|| mp4::read(path, track.id))
+        .flatten();
+    let container_rate = mp4.as_ref().and_then(|m| m.media_timescale);
+    support::check(container, &params, codec, container_rate).map_err(err)?;
     let decoder = decoder.ok_or_else(|| err(ErrorKind::UnsupportedCodec("?".into())))?;
-    let trim = trim::plan(format.as_ref(), &track);
+    let trim = trim::plan(&track, &params, mp4.as_ref());
 
     let sample_rate = params
         .sample_rate

@@ -157,6 +157,15 @@ pub const RECIPES: &[Recipe] = &[
         input: "mp3_noxing",
         args: &["-i", "{in}", "-c:a", "pcm_f32le", "{out}"],
     },
+    // AAC trims (M1-04b): AAC-LC from the FDK CLI, which records its 2048-frame delay only in
+    // `iTunSMPB` (no edit list).
+    Recipe {
+        name: "aac_lc_fdk",
+        file: "aac_lc_fdk.m4a",
+        program: "fdkaac",
+        input: "wav16",
+        args: &["--silent", "-p", "2", "-b", "192000", "-o", "{out}", "{in}"],
+    },
     // A black H.264 video track plus AAC-LC audio.
     Recipe {
         name: "video_aac",
@@ -493,8 +502,8 @@ mod tests {
     fn names_and_files_are_unique() {
         assert_eq!(
             RECIPES.len(),
-            20,
-            "the ADR 0002 set (15) plus 5 decode extras"
+            21,
+            "the ADR 0002 set (15) plus 6 decode extras"
         );
         for (i, a) in RECIPES.iter().enumerate() {
             for b in &RECIPES[i + 1..] {

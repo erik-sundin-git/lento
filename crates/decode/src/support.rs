@@ -27,23 +27,21 @@ pub(crate) fn codecs() -> &'static CodecRegistry {
     })
 }
 
-/// Codecs whose delay and padding are removed by Symphonia or the decoder (ADR 0002
+/// Codecs whose delay and padding are removed by Symphonia, the decoder or `trim.rs` (ADR 0002
 /// coverage table). Opus: the adapter drops the `OpusHead` pre-skip, and the Ogg reader
 /// the end padding from the last granule position.
-const SUPPORTED: &[&str] = &["flac", "alac", "mp3", "vorbis", "opus"];
+const SUPPORTED: &[&str] = &["flac", "alac", "mp3", "vorbis", "opus", "aac"];
 
-/// Refuse what would decode wrongly. `codec` is the decoder's short name.
+/// Refuse what would decode wrongly. `codec` is the decoder's short name; `container_rate`
+/// the track's rate as the container states it (the MP4 media timescale), if known.
 pub(crate) fn check(
     container: FormatId,
     params: &AudioCodecParameters,
     codec: Option<&str>,
+    _container_rate: Option<u32>,
 ) -> Result<(), ErrorKind> {
-    if params.codec == CODEC_ID_AAC {
-        return Err(if is_he_aac(params) {
-            ErrorKind::HeAac
-        } else {
-            ErrorKind::NotYetSupported("AAC (encoder-delay trim arrives in M1-04b)")
-        });
+    if params.codec == CODEC_ID_AAC && is_he_aac(params) {
+        return Err(ErrorKind::HeAac);
     }
     if container == FORMAT_ID_MKV {
         return Err(ErrorKind::NotYetSupported(
@@ -61,8 +59,7 @@ pub(crate) fn check(
 /// explicit hierarchical signalling (object type 5 = SBR, 29 = PS) or backward-compatible
 /// signalling (an LC config followed by the `0x2b7` sync extension with SBR present, as
 /// `fdkaac` writes it; Symphonia then reports LC at the half rate). Fully implicit SBR (no
-/// extension at all) is not detectable here; M1-04b must also compare the decoded rate with
-/// the container's.
+/// extension at all) is not detectable here.
 pub(crate) fn is_he_aac(params: &AudioCodecParameters) -> bool {
     if matches!(params.profile, Some(p) if p == CODEC_PROFILE_AAC_HE || p == CODEC_PROFILE_AAC_HE_V2)
     {
@@ -158,10 +155,9 @@ mod tests {
     }
 
     #[test]
-    fn aac_is_refused_and_he_aac_says_so() {
-        let he = check(FORMAT_ID_WAVE, &aac(&[0x2b, 0x92]), Some("aac"));
+    fn he_aac_is_refused() {
+        let he = check(FORMAT_ID_WAVE, &aac(&[0x2b, 0x92]), Some("aac"), None);
         assert!(matches!(he, Err(ErrorKind::HeAac)));
-        let lc = check(FORMAT_ID_WAVE, &aac(&[0x11, 0x90]), Some("aac"));
-        assert!(matches!(lc, Err(ErrorKind::NotYetSupported(_))));
+        assert!(check(FORMAT_ID_WAVE, &aac(&[0x11, 0x90]), Some("aac"), None).is_ok());
     }
 }

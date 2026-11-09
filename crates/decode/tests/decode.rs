@@ -184,8 +184,6 @@ fn song_info() {
 #[test]
 fn refusals_are_clear() {
     let kind = |name: &str| fixture(name).map(|p| open(&p).expect_err(name).kind);
-    let Some(aac) = kind("aac_lc") else { return };
-    assert!(matches!(aac, ErrorKind::NotYetSupported(_)));
     assert!(matches!(
         kind("vorbis_mka"),
         Some(ErrorKind::NotYetSupported(_))
