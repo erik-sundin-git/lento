@@ -38,9 +38,11 @@ pub(crate) fn check(
     container: FormatId,
     params: &AudioCodecParameters,
     codec: Option<&str>,
-    _container_rate: Option<u32>,
+    container_rate: Option<u32>,
 ) -> Result<(), ErrorKind> {
-    if params.codec == CODEC_ID_AAC && is_he_aac(params) {
+    if params.codec == CODEC_ID_AAC
+        && (is_he_aac(params) || implicit_sbr(params, &[params.sample_rate, container_rate]))
+    {
         return Err(ErrorKind::HeAac);
     }
     if container == FORMAT_ID_MKV {
@@ -55,11 +57,34 @@ pub(crate) fn check(
     }
 }
 
+/// Implicit SBR (no signalling in the config at all): the decoder runs at the config's core
+/// rate, half the rate the sample entry or the container (`stated`) gives. Raw ADTS states
+/// only the core rate, so there it stays undetectable without an SBR decoder; the decode
+/// loop still refuses a decoded rate that differs from [`AudioCodecParameters::sample_rate`].
+fn implicit_sbr(params: &AudioCodecParameters, stated: &[Option<u32>]) -> bool {
+    let core = params.extra_data.as_deref().and_then(asc_core_rate);
+    core.is_some_and(|c| stated.iter().flatten().any(|&s| s == 2 * c))
+}
+
+/// The sampling frequency of an AudioSpecificConfig (ISO 14496-3 Table 1.18).
+fn asc_core_rate(asc: &[u8]) -> Option<u32> {
+    const RATES: [u32; 13] = [
+        96_000, 88_200, 64_000, 48_000, 44_100, 32_000, 24_000, 22_050, 16_000, 12_000, 11_025,
+        8_000, 7_350,
+    ];
+    let mut r = Bits { data: asc, pos: 0 };
+    r.object_type()?;
+    match r.read(4)? {
+        0xf => r.read(24),
+        i => RATES.get(i as usize).copied(),
+    }
+}
+
 /// HE-AAC v1/v2, from the profile or the AudioSpecificConfig (ISO 14496-3 §1.6.2.1):
 /// explicit hierarchical signalling (object type 5 = SBR, 29 = PS) or backward-compatible
 /// signalling (an LC config followed by the `0x2b7` sync extension with SBR present, as
 /// `fdkaac` writes it; Symphonia then reports LC at the half rate). Fully implicit SBR (no
-/// extension at all) is not detectable here.
+/// extension at all) is caught by [`implicit_sbr`] instead.
 pub(crate) fn is_he_aac(params: &AudioCodecParameters) -> bool {
     if matches!(params.profile, Some(p) if p == CODEC_PROFILE_AAC_HE || p == CODEC_PROFILE_AAC_HE_V2)
     {
@@ -155,9 +180,19 @@ mod tests {
     }
 
     #[test]
-    fn he_aac_is_refused() {
+    fn he_aac_is_refused_also_when_implicit() {
         let he = check(FORMAT_ID_WAVE, &aac(&[0x2b, 0x92]), Some("aac"), None);
         assert!(matches!(he, Err(ErrorKind::HeAac)));
-        assert!(check(FORMAT_ID_WAVE, &aac(&[0x11, 0x90]), Some("aac"), None).is_ok());
+        // LC at 24 kHz, no extension: fine at 24 kHz, implicit SBR if anything says 48 kHz.
+        let mut lc = aac(&[0x13, 0x10]);
+        lc.with_sample_rate(24_000);
+        assert!(check(FORMAT_ID_WAVE, &lc, Some("aac"), Some(24_000)).is_ok());
+        assert!(check(FORMAT_ID_WAVE, &lc, Some("aac"), None).is_ok());
+        let by_container = check(FORMAT_ID_WAVE, &lc, Some("aac"), Some(48_000));
+        assert!(matches!(by_container, Err(ErrorKind::HeAac)));
+        lc.with_sample_rate(48_000);
+        let by_entry = check(FORMAT_ID_WAVE, &lc, Some("aac"), Some(48_000));
+        assert!(matches!(by_entry, Err(ErrorKind::HeAac)));
+        assert_eq!(asc_core_rate(&[0x11, 0x90]), Some(48_000));
     }
 }

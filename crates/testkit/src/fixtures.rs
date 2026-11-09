@@ -158,13 +158,21 @@ pub const RECIPES: &[Recipe] = &[
         args: &["-i", "{in}", "-c:a", "pcm_f32le", "{out}"],
     },
     // AAC trims (M1-04b): AAC-LC from the FDK CLI, which records its 2048-frame delay only in
-    // `iTunSMPB` (no edit list).
+    // `iTunSMPB` (no edit list), and HE-AAC remuxed by FFmpeg, which states the 48 kHz output
+    // rate in `mdhd` (the implicit-SBR check compares it with the 24 kHz core rate).
     Recipe {
         name: "aac_lc_fdk",
         file: "aac_lc_fdk.m4a",
         program: "fdkaac",
         input: "wav16",
         args: &["--silent", "-p", "2", "-b", "192000", "-o", "{out}", "{in}"],
+    },
+    Recipe {
+        name: "he_aac_ffmux",
+        file: "he_aac_ffmux.m4a",
+        program: "ffmpeg",
+        input: "he_aac",
+        args: &["-i", "{in}", "-c", "copy", "{out}"],
     },
     // A black H.264 video track plus AAC-LC audio.
     Recipe {
@@ -502,8 +510,8 @@ mod tests {
     fn names_and_files_are_unique() {
         assert_eq!(
             RECIPES.len(),
-            21,
-            "the ADR 0002 set (15) plus 6 decode extras"
+            22,
+            "the ADR 0002 set (15) plus 7 decode extras"
         );
         for (i, a) in RECIPES.iter().enumerate() {
             for b in &RECIPES[i + 1..] {

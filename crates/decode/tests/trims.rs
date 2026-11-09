@@ -5,6 +5,7 @@
 mod common;
 
 use common::{assert_matches_reference, decode, left};
+use slowdown_decode::{ErrorKind, open};
 use slowdown_testkit::fixtures::FRAMES;
 
 fn reference() -> Option<Vec<f32>> {
@@ -53,4 +54,30 @@ fn aac_adts() {
         return;
     };
     assert_matches_reference("aac_lc_adts", &pcm, &r, 470 * 1024 - 1024);
+}
+
+/// Review follow-up: HE-AAC whose config says nothing about SBR (implicit signalling) is
+/// still refused, because the decoder rate is half the container's. Made by clearing the
+/// sbrPresentFlag in the FFmpeg-remuxed file's AudioSpecificConfig.
+#[test]
+fn he_aac_implicit_sbr_is_refused() {
+    let Some(path) = slowdown_testkit::fixture("he_aac_ffmux") else {
+        return;
+    };
+    let explicit = open(&path).expect_err("signalled HE-AAC");
+    assert!(matches!(explicit.kind, ErrorKind::HeAac), "{explicit}");
+    let mut bytes = std::fs::read(&path).expect("read");
+    let asc = [0x13, 0x10, 0x56, 0xe5, 0x98]; // LC 24 kHz + sync extension, SBR present
+    let at = bytes
+        .windows(asc.len())
+        .position(|w| w == asc)
+        .expect("fdkaac's AudioSpecificConfig");
+    bytes[at + 4] = 0x18; // sbrPresentFlag = 0
+    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("decode-trims");
+    std::fs::create_dir_all(&dir).expect("scratch dir");
+    let patched = dir.join("he_aac_implicit.m4a");
+    std::fs::write(&patched, bytes).expect("write");
+    let implicit = open(&patched).expect_err("implicit HE-AAC");
+    assert!(matches!(implicit.kind, ErrorKind::HeAac), "{implicit}");
+    assert!(implicit.to_string().contains("FFmpeg"), "{implicit}");
 }

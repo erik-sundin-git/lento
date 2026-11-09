@@ -269,6 +269,15 @@ impl Source {
                     if decoded.spec().channels().count() != ch {
                         return Err(corrupt("channel count changed mid-stream"));
                     }
+                    // The output must have the rate we promised (HE-AAC the checks in
+                    // `support` missed would come out at half rate, silently wrong).
+                    if decoded.spec().rate() != self.info.sample_rate {
+                        return Err(if self.info.codec == "aac" {
+                            ErrorKind::HeAac
+                        } else {
+                            corrupt("sample rate differs from the stream's")
+                        });
+                    }
                     buf.resize(decoded.samples_interleaved(), 0.0);
                     decoded.copy_to_slice_interleaved(&mut buf);
                     let len = (buf.len() / ch) as u64;
