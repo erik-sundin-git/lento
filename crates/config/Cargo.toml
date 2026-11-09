@@ -8,6 +8,10 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+directories = "6"
+slowdown-types = { path = "../types" }
+thiserror = "2"
+toml = "1"
 
 [lints]
 workspace = true
