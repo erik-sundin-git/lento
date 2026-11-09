@@ -20,3 +20,6 @@ thiserror = "2"
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+slowdown-testkit = { path = "../testkit" }

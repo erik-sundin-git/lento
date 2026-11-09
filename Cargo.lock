@@ -1258,6 +1258,7 @@ version = "0.0.1"
 dependencies = [
  "cpal",
  "rtrb",
+ "slowdown-testkit",
  "thiserror 2.0.21",
 ]
 
@@ -1279,6 +1280,7 @@ dependencies = [
 name = "slowdown-decode"
 version = "0.0.1"
 dependencies = [
+ "slowdown-testkit",
  "symphonia",
  "thiserror 2.0.21",
 ]

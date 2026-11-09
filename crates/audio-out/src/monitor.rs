@@ -405,15 +405,13 @@ mod tests {
 
     /// Review #9: the callback, including its xrun path, and the error sink are allocation
     /// free.
-    // TODO(M1-02): switch to testkit::rt
     #[test]
-    #[ignore = "allocation check moves to testkit::rt (M1-02)"]
     fn event_sink_and_callback_do_not_allocate() {
         let shared = Arc::new(Shared::default());
         let (mut sink, _poll) = event_queue(&shared);
         let mut cb = Callback::new(Box::new(|o, _| o.fill(0.0)), shared, 48_000, 64, 2);
         let mut buf = vec![0.0f32; 128];
-        crate::alloc_check::assert_no_alloc(|| {
+        slowdown_testkit::rt::assert_no_alloc(|| {
             for i in 0..100 {
                 let t = if i % 10 == 0 { i * 10 * MS } else { i * MS }; // late: xruns
                 cb.run(&mut buf, t, t + 5 * MS);

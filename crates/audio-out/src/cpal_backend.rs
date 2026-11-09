@@ -240,9 +240,7 @@ mod tests {
     use std::time::Duration;
 
     /// Review #9: the cpal closures, including the xrun path, do not allocate.
-    // TODO(M1-02): switch to testkit::rt
     #[test]
-    #[ignore = "allocation check moves to testkit::rt (M1-02)"]
     fn cpal_closures_do_not_allocate() {
         use cpal::{OutputStreamTimestamp, StreamInstant};
         let shared = Arc::new(Shared::default());
@@ -250,14 +248,14 @@ mod tests {
         let cb = Callback::new(Box::new(|o, _| o.fill(0.0)), shared, 48_000, 64, 2);
         let (mut data, mut error) = (data_callback(cb), error_callback(sink));
         let mut buf = vec![0.0f32; 128];
-        let errors: Vec<cpal::Error> = [ErrorKind::Xrun, ErrorKind::DeviceChanged]
+        let mut errors: Vec<cpal::Error> = [ErrorKind::Xrun, ErrorKind::DeviceChanged]
             .iter()
             .cycle()
             .take(100)
             .map(|&k| cpal::Error::new(k))
             .collect();
-        crate::alloc_check::assert_no_alloc(|| {
-            for (i, e) in (0..100u64).zip(errors) {
+        slowdown_testkit::rt::assert_no_alloc(|| {
+            for (i, e) in (0..100u64).zip(errors.drain(..)) {
                 let t = if i % 10 == 0 { i * 10 } else { i } * 1_000_000; // late: xruns
                 let ts = OutputStreamTimestamp {
                     callback: StreamInstant::from_nanos(t),
