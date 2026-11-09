@@ -7,9 +7,9 @@
 //! readable (SPEC-PLAY-001 AC3). Encoder delay and padding are removed (SPEC-PLAY-002, CLAUDE.md
 //! rule 4), so frame 0 is the first real sample and seeking is plain indexing ([`Cursor`]).
 //!
-//! Supported: WAV, AIFF, FLAC, ALAC, MP3 (LAME/Xing gapless) and Ogg Vorbis. AAC, Opus and
-//! Matroska/WebM are recognised and refused until their trims land (M1-04b); see `support.rs`
-//! and `trim.rs` for the extension points. HE-AAC is refused with its own error.
+//! Supported: WAV, AIFF, FLAC, ALAC, MP3 (LAME/Xing gapless), Ogg Vorbis and Ogg Opus. AAC
+//! and Matroska/WebM are recognised and refused until their trims land (M1-04b); see
+//! `support.rs` and `trim.rs`. HE-AAC is refused with its own error.
 
 mod pcm;
 mod source;

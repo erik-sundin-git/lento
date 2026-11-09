@@ -97,11 +97,7 @@ pub fn open(path: &Path) -> Result<Source, DecodeError> {
         .sample_rate
         .ok_or_else(|| err(corrupt("no sample rate")))?;
     let channels = params.channels.as_ref().map_or(0, |c| c.count()) as u16;
-    // `num_frames` already excludes the delay and padding Symphonia trims; apply ours.
-    let frames = track.num_frames.map(|n| {
-        let n = n.saturating_sub(trim.start);
-        trim.keep.map_or(n, |k| n.min(k))
-    });
+    let frames = trim::reported_frames(&track, &params, trim);
     let mut info = SongInfo {
         path: path.to_path_buf(),
         container: format.format_info().short_name.to_string(),

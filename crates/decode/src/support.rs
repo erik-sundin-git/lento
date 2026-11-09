@@ -1,34 +1,36 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Which container/codec pairs we decode, and the codec registry.
 //!
-//! Extension point for M1-04b: register `symphonia-adapter-libopus` in [`codecs`], and move
-//! AAC, Opus and Matroska from "not yet" to supported in [`check`] once `trim.rs` handles them.
+//! Opus decodes through `symphonia-adapter-libopus` (ADR 0002), registered in [`codecs`].
 
 use std::sync::OnceLock;
 
 use symphonia::core::codecs::audio::AudioCodecParameters;
+use symphonia::core::codecs::audio::well_known::CODEC_ID_AAC;
 use symphonia::core::codecs::audio::well_known::profiles::{
     CODEC_PROFILE_AAC_HE, CODEC_PROFILE_AAC_HE_V2,
 };
-use symphonia::core::codecs::audio::well_known::{CODEC_ID_AAC, CODEC_ID_OPUS};
 use symphonia::core::codecs::registry::CodecRegistry;
 use symphonia::core::formats::FormatId;
 use symphonia::core::formats::well_known::FORMAT_ID_MKV;
 
 use crate::ErrorKind;
 
-/// Symphonia's built-in decoders. M1-04b adds the libopus adapter here.
+/// Symphonia's built-in decoders plus libopus.
 pub(crate) fn codecs() -> &'static CodecRegistry {
     static REG: OnceLock<CodecRegistry> = OnceLock::new();
     REG.get_or_init(|| {
         let mut r = CodecRegistry::new();
         symphonia::default::register_enabled_codecs(&mut r);
+        r.register_audio_decoder::<symphonia_adapter_libopus::OpusDecoder>();
         r
     })
 }
 
-/// Codecs whose delay and padding Symphonia removes itself (ADR 0002 coverage table).
-const SUPPORTED: &[&str] = &["flac", "alac", "mp3", "vorbis"];
+/// Codecs whose delay and padding are removed by Symphonia or the decoder (ADR 0002
+/// coverage table). Opus: the adapter drops the `OpusHead` pre-skip, and the Ogg reader
+/// the end padding from the last granule position.
+const SUPPORTED: &[&str] = &["flac", "alac", "mp3", "vorbis", "opus"];
 
 /// Refuse what would decode wrongly. `codec` is the decoder's short name.
 pub(crate) fn check(
@@ -42,9 +44,6 @@ pub(crate) fn check(
         } else {
             ErrorKind::NotYetSupported("AAC (encoder-delay trim arrives in M1-04b)")
         });
-    }
-    if params.codec == CODEC_ID_OPUS {
-        return Err(ErrorKind::NotYetSupported("Opus (arrives in M1-04b)"));
     }
     if container == FORMAT_ID_MKV {
         return Err(ErrorKind::NotYetSupported(

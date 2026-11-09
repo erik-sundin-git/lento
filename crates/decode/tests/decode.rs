@@ -5,7 +5,10 @@ use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::Duration;
 
-use slowdown_decode::{CHUNK_FRAMES, Cursor, ErrorKind, Pcm, StopReason, open};
+mod common;
+
+use common::{decode, lag, left};
+use slowdown_decode::{CHUNK_FRAMES, Cursor, ErrorKind, StopReason, open};
 use slowdown_testkit::fixture;
 use slowdown_testkit::fixtures::FRAMES;
 
@@ -13,39 +16,8 @@ use slowdown_testkit::fixtures::FRAMES;
 const CLICK_FRAME: usize = 48_000;
 
 const SUPPORTED: &[&str] = &[
-    "wav16", "wav24", "flac", "aiff", "alac", "mp3_cbr", "mp3_vbr", "vorbis",
+    "wav16", "wav24", "flac", "aiff", "alac", "mp3_cbr", "mp3_vbr", "vorbis", "opus",
 ];
-
-fn decode(name: &str) -> Option<Pcm> {
-    let path = fixture(name)?;
-    Some(open(&path).expect(name).decode(|_| {}).expect(name))
-}
-
-fn left(pcm: &Pcm) -> Vec<f32> {
-    let ch = pcm.channels() as usize;
-    pcm.to_interleaved().chunks(ch).map(|f| f[0]).collect()
-}
-
-/// Lag `l` maximising the normalised correlation of `dec[at + l..]` with `reference[at..]`.
-/// Positive = `dec` has extra leading frames.
-fn lag(dec: &[f32], reference: &[f32], at: usize, win: usize, max: i64) -> i64 {
-    let r = &reference[at..at + win];
-    let mut best = (0, f64::MIN);
-    for l in -max..=max {
-        let s = (at as i64 + l) as usize;
-        let Some(d) = dec.get(s..s + win) else {
-            continue;
-        };
-        let (xy, yy) = r.iter().zip(d).fold((0.0, 0.0), |(xy, yy), (a, b)| {
-            (xy + *a as f64 * *b as f64, yy + *b as f64 * *b as f64)
-        });
-        let c = xy / yy.sqrt().max(1e-12);
-        if c > best.1 {
-            best = (l, c);
-        }
-    }
-    best.0
-}
 
 fn scratch(name: &str) -> PathBuf {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("decode-tests");
@@ -214,10 +186,6 @@ fn refusals_are_clear() {
     let kind = |name: &str| fixture(name).map(|p| open(&p).expect_err(name).kind);
     let Some(aac) = kind("aac_lc") else { return };
     assert!(matches!(aac, ErrorKind::NotYetSupported(_)));
-    assert!(matches!(
-        kind("opus"),
-        Some(ErrorKind::NotYetSupported(_) | ErrorKind::UnsupportedCodec(_))
-    ));
     assert!(matches!(
         kind("vorbis_mka"),
         Some(ErrorKind::NotYetSupported(_))

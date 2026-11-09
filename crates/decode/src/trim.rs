@@ -6,7 +6,8 @@
 //! without a tag. M1-04b fills [`plan`] with the MP4 edit list (`elst`/`iTunSMPB`) and the
 //! Matroska/WebM end padding.
 
-use symphonia::core::codecs::audio::well_known::CODEC_ID_MP3;
+use symphonia::core::codecs::audio::AudioCodecParameters;
+use symphonia::core::codecs::audio::well_known::{CODEC_ID_MP3, CODEC_ID_OPUS};
 use symphonia::core::formats::{FormatReader, Track};
 
 /// Frames to drop at the start and the number of frames to keep after that.
@@ -50,6 +51,22 @@ pub(crate) fn plan(_format: &dyn FormatReader, track: &Track) -> Trim {
         };
     }
     Trim::default()
+}
+
+/// The trimmed length the container reports, if any. `num_frames` already excludes the delay
+/// and padding Symphonia trims, except Ogg Opus, where it still counts the pre-skip (the
+/// decoder, not the reader, drops it); then ours is applied.
+pub(crate) fn reported_frames(
+    track: &Track,
+    params: &AudioCodecParameters,
+    trim: Trim,
+) -> Option<u64> {
+    let mut n = track.num_frames?;
+    if params.codec == CODEC_ID_OPUS {
+        n = n.saturating_sub(track.delay.map_or(0, u64::from));
+    }
+    let n = n.saturating_sub(trim.start);
+    Some(trim.keep.map_or(n, |k| n.min(k)))
 }
 
 #[cfg(test)]
