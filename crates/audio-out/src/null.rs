@@ -65,6 +65,9 @@ impl ManualClock {
 
     /// Advance in steps of `step`, waiting after each one until the driver has caught up, so
     /// a test sees every callback that falls inside the interval.
+    ///
+    /// Panics if the driver has not caught up within 10 s of wall time (a stuck or dead
+    /// driver thread), rather than silently letting the test continue.
     pub fn advance_and_settle(&self, d: Duration, step: Duration) {
         let mut left = d;
         while !left.is_zero() {
@@ -72,9 +75,11 @@ impl ManualClock {
             self.advance(s);
             let now = self.now_ns();
             let t0 = Instant::now();
-            while self.waiting_for.load(Ordering::Acquire) <= now
-                && t0.elapsed() < Duration::from_secs(1)
-            {
+            while self.waiting_for.load(Ordering::Acquire) <= now {
+                assert!(
+                    t0.elapsed() < Duration::from_secs(10),
+                    "ManualClock: the driver thread did not reach t = {now} ns within 10 s"
+                );
                 std::thread::yield_now();
             }
             left -= s;
@@ -168,11 +173,7 @@ impl<C: Clock> OutputStream for NullStream<C> {
         self.shared.latency_ns()
     }
     fn poll_event(&mut self) -> Option<Event> {
-        let ev = self.poller.poll(self.clock.now_ns());
-        if !self.shared.is_playing() {
-            self.poller.rearm();
-        }
-        ev
+        self.poller.poll(self.clock.now_ns())
     }
 }
 
@@ -378,6 +379,36 @@ mod tests {
         assert_eq!(drain(&mut s), vec![Event::DeviceLost]);
         clock.advance_and_settle(Duration::from_millis(600), STEP);
         assert_eq!(drain(&mut s), vec![], "reported once");
+    }
+
+    /// Review #1: the watchdog re-arms when callbacks resume and on `play`, without needing
+    /// a poll while paused.
+    #[test]
+    fn device_loss_is_reported_again_after_recovery() {
+        let clock = Arc::new(ManualClock::default());
+        let mut s = NullOutput::new(clock.clone())
+            .open(req(480), Box::new(|_, _| {}))
+            .expect("open");
+        let hang_until_lost = |s: &mut NullStream<ManualClock>| {
+            s.set_hung(true);
+            clock.advance_and_settle(Duration::from_millis(600), STEP);
+            assert_eq!(drain(s), vec![Event::DeviceLost]);
+        };
+        s.play().expect("play");
+        clock.advance_and_settle(Duration::from_millis(100), STEP);
+        hang_until_lost(&mut s);
+        s.set_hung(false); // recover: callbacks resume
+        clock.advance_and_settle(Duration::from_millis(100), STEP);
+        let gap = Event::Xrun {
+            source: XrunSource::FrameClock,
+            count: 1,
+        };
+        assert_eq!(drain(&mut s), vec![gap], "the hang itself was a dropout");
+        hang_until_lost(&mut s);
+        // Pause and play with no poll in between, still hung: lost again after 500 ms.
+        s.pause().expect("pause");
+        s.play().expect("play");
+        hang_until_lost(&mut s);
     }
 
     #[test]

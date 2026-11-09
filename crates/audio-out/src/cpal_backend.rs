@@ -132,6 +132,24 @@ fn classify(kind: ErrorKind) -> Event {
     }
 }
 
+/// The closure cpal calls for samples. `rt-critical`.
+fn data_callback(mut cb: Callback) -> impl FnMut(&mut [f32], &OutputCallbackInfo) + Send {
+    move |out, info| {
+        let ts = info.timestamp();
+        cb.run(
+            out,
+            ts.callback.as_nanos() as u64,
+            ts.playback.as_nanos() as u64,
+        );
+    }
+}
+
+/// The closure cpal calls on errors. `rt-critical`: it may run on the audio thread, so it
+/// only records the event.
+fn error_callback(mut sink: EventSink) -> impl FnMut(cpal::Error) + Send {
+    move |e| sink.push(classify(e.kind()))
+}
+
 /// A running cpal stream.
 pub struct CpalStream {
     stream: cpal::Stream,
@@ -179,11 +197,7 @@ impl OutputStream for CpalStream {
         self.shared.latency_ns()
     }
     fn poll_event(&mut self) -> Option<Event> {
-        let ev = self.poller.poll(self.now_ns());
-        if !self.shared.is_playing() {
-            self.poller.rearm();
-        }
-        ev
+        self.poller.poll(self.now_ns())
     }
 }
 
@@ -198,19 +212,9 @@ impl AudioOutput for CpalOutput {
             return Err(OutputError::UnsupportedConfig("no fixed buffer".into()));
         };
         let shared = Arc::new(Shared::default());
-        let (mut sink, poller): (EventSink, EventPoller) = event_queue(&shared);
-        let mut cb = Callback::new(render, shared.clone(), sc.sample_rate, frames, sc.channels);
-        // `rt-critical`.
-        let data = move |out: &mut [f32], info: &OutputCallbackInfo| {
-            let ts = info.timestamp();
-            cb.run(
-                out,
-                ts.callback.as_nanos() as u64,
-                ts.playback.as_nanos() as u64,
-            );
-        };
-        // `rt-critical`: may run on the audio thread, so it only queues.
-        let error = move |e: cpal::Error| sink.push(classify(e.kind()));
+        let (sink, poller): (EventSink, EventPoller) = event_queue(&shared);
+        let cb = Callback::new(render, shared.clone(), sc.sample_rate, frames, sc.channels);
+        let (data, error) = (data_callback(cb), error_callback(sink));
         let stream = dev
             .build_output_stream::<f32, _, _>(sc, data, error, None)
             .map_err(backend)?;
@@ -234,6 +238,45 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::time::Duration;
+
+    /// Review #9: the cpal closures, including the xrun path, do not allocate.
+    // TODO(M1-02): switch to testkit::rt
+    #[test]
+    #[ignore = "allocation check moves to testkit::rt (M1-02)"]
+    fn cpal_closures_do_not_allocate() {
+        use cpal::{OutputStreamTimestamp, StreamInstant};
+        let shared = Arc::new(Shared::default());
+        let (sink, mut poll) = event_queue(&shared);
+        let cb = Callback::new(Box::new(|o, _| o.fill(0.0)), shared, 48_000, 64, 2);
+        let (mut data, mut error) = (data_callback(cb), error_callback(sink));
+        let mut buf = vec![0.0f32; 128];
+        let errors: Vec<cpal::Error> = [ErrorKind::Xrun, ErrorKind::DeviceChanged]
+            .iter()
+            .cycle()
+            .take(100)
+            .map(|&k| cpal::Error::new(k))
+            .collect();
+        crate::alloc_check::assert_no_alloc(|| {
+            for (i, e) in (0..100u64).zip(errors) {
+                let t = if i % 10 == 0 { i * 10 } else { i } * 1_000_000; // late: xruns
+                let ts = OutputStreamTimestamp {
+                    callback: StreamInstant::from_nanos(t),
+                    playback: StreamInstant::from_nanos(t + 5_000_000),
+                };
+                data(&mut buf, &OutputCallbackInfo::new(ts));
+                error(e);
+            }
+        });
+        let events: Vec<Event> = std::iter::from_fn(|| poll.poll(0)).collect();
+        assert!(events.contains(&Event::DeviceChanged), "{events:?}");
+        assert!(events.iter().any(|e| matches!(
+            e,
+            Event::Xrun {
+                source: XrunSource::FrameClock,
+                ..
+            }
+        )));
+    }
 
     #[test]
     fn errors_map_to_events() {

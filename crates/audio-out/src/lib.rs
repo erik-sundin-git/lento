@@ -22,9 +22,55 @@ pub use cpal_backend::{CpalOutput, CpalStream, HostKind};
 pub use monitor::XrunDetector;
 pub use null::{Clock, ManualClock, NullOutput, NullStream, SystemClock};
 
+/// Minimal allocation trap for the (ignored) real-time tests.
+// TODO(M1-02): switch to testkit::rt
 #[cfg(test)]
-#[global_allocator]
-static ALLOC: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
+mod alloc_check {
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::cell::Cell;
+
+    thread_local! {
+        static ARMED: Cell<bool> = const { Cell::new(false) };
+        static COUNT: Cell<usize> = const { Cell::new(0) };
+    }
+
+    struct Counting;
+
+    // SAFETY: forwards to `System`; only touches const-initialised thread locals.
+    unsafe impl GlobalAlloc for Counting {
+        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+            if ARMED.try_with(Cell::get).unwrap_or(false) {
+                let _ = COUNT.try_with(|c| c.set(c.get() + 1));
+            }
+            // SAFETY: same contract as the caller's.
+            unsafe { System.alloc(layout) }
+        }
+        unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+            // SAFETY: same contract as the caller's.
+            unsafe { System.dealloc(ptr, layout) }
+        }
+    }
+
+    #[global_allocator]
+    static ALLOC: Counting = Counting;
+
+    /// Run `f` and panic if it allocated on this thread.
+    pub(crate) fn assert_no_alloc<R>(f: impl FnOnce() -> R) -> R {
+        COUNT.with(|c| c.set(0));
+        ARMED.with(|a| a.set(true));
+        let r = f();
+        ARMED.with(|a| a.set(false));
+        let n = COUNT.with(Cell::get);
+        assert_eq!(n, 0, "{n} allocation(s) in real-time code");
+        r
+    }
+
+    #[test]
+    #[should_panic(expected = "allocation(s) in real-time code")]
+    fn the_trap_catches_allocations() {
+        assert_no_alloc(|| std::hint::black_box(vec![1u8; 16]).len());
+    }
+}
 
 /// Frames per callback we always request: 21.3 ms at 48 kHz. Never use the host default
 /// (cpal's PulseAudio host then buffers about 2 s).
