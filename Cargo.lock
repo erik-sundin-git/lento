@@ -295,6 +295,7 @@ dependencies = [
  "bindgen",
  "pkg-config",
  "rustfft",
+ "slowdown-testkit",
 ]
 
 [[package]]

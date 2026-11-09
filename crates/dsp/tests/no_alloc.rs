@@ -1,12 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! CLAUDE.md rule 3 / ADR 0001 §4: after `warm_up`, `process`/`retrieve` make no allocations.
 //!
-//! A Rust `#[global_allocator]` would only see Rust allocations, not the C++ `new` inside
-//! librubberband. So this test binary interposes the C `malloc` family (the dynamic linker
-//! binds librubberband's calls to the executable's symbols first) and forwards to glibc's
-//! `__libc_*` entry points. Rust's `System` allocator goes through the same symbols, so every
-//! allocation is counted. Counting is per thread, so the test harness does not interfere.
-// TODO(M1-02): switch to testkit's assert_no_alloc for the Rust side; keep the malloc hook.
+//! Heap operations are counted by `slowdown_testkit::rt`, which interposes the C `malloc`
+//! family, so the C++ `new` inside librubberband is seen as well as Rust allocations.
+//! Counting is per thread, so the test harness does not interfere.
 
 mod common;
 
@@ -14,130 +11,7 @@ use common::{BLOCK, sine};
 use slowdown_dsp::stretch::{
     ProcessMode, RubberBand, RubberBandEngine, StretchConfig, Stretcher, warm_up,
 };
-use std::cell::Cell;
-use std::ffi::{c_int, c_void};
-
-thread_local! {
-    // Const-initialised and without `Drop`: plain TLS that never allocates on access.
-    static COUNTING: Cell<bool> = const { Cell::new(false) };
-    static ALLOCS: Cell<usize> = const { Cell::new(0) };
-    static FREES: Cell<usize> = const { Cell::new(0) };
-}
-
-fn note_alloc() {
-    if COUNTING.with(Cell::get) {
-        ALLOCS.with(|a| a.set(a.get() + 1));
-    }
-}
-
-fn note_free(p: *mut c_void) {
-    if !p.is_null() && COUNTING.with(Cell::get) {
-        FREES.with(|f| f.set(f.get() + 1));
-    }
-}
-
-/// Run `f` and return its result and the heap operations it made on this thread:
-/// allocations (including reallocations) plus frees.
-fn count<R>(f: impl FnOnce() -> R) -> (R, usize) {
-    let before = ALLOCS.with(Cell::get) + FREES.with(Cell::get);
-    COUNTING.with(|c| c.set(true));
-    let r = f();
-    COUNTING.with(|c| c.set(false));
-    (r, ALLOCS.with(Cell::get) + FREES.with(Cell::get) - before)
-}
-
-unsafe extern "C" {
-    fn __libc_malloc(size: usize) -> *mut c_void;
-    fn __libc_calloc(n: usize, size: usize) -> *mut c_void;
-    fn __libc_realloc(p: *mut c_void, size: usize) -> *mut c_void;
-    fn __libc_free(p: *mut c_void);
-    fn __libc_memalign(align: usize, size: usize) -> *mut c_void;
-}
-
-/// Counting `malloc`.
-///
-/// # Safety
-/// Same contract as C `malloc`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn malloc(size: usize) -> *mut c_void {
-    note_alloc();
-    // SAFETY: forwards the caller's arguments to glibc's own implementation.
-    unsafe { __libc_malloc(size) }
-}
-
-/// Counting `calloc`.
-///
-/// # Safety
-/// Same contract as C `calloc`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn calloc(n: usize, size: usize) -> *mut c_void {
-    note_alloc();
-    // SAFETY: forwards the caller's arguments to glibc's own implementation.
-    unsafe { __libc_calloc(n, size) }
-}
-
-/// Counting `realloc`.
-///
-/// # Safety
-/// Same contract as C `realloc`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn realloc(p: *mut c_void, size: usize) -> *mut c_void {
-    note_alloc();
-    // SAFETY: `p` came from this allocator family (glibc underneath); forwarded unchanged.
-    unsafe { __libc_realloc(p, size) }
-}
-
-/// Counting `free`.
-///
-/// # Safety
-/// Same contract as C `free`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn free(p: *mut c_void) {
-    note_free(p);
-    // SAFETY: `p` came from this allocator family (glibc underneath); forwarded unchanged.
-    unsafe { __libc_free(p) }
-}
-
-/// Counting `memalign`.
-///
-/// # Safety
-/// Same contract as C `memalign`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn memalign(align: usize, size: usize) -> *mut c_void {
-    note_alloc();
-    // SAFETY: forwards the caller's arguments to glibc's own implementation.
-    unsafe { __libc_memalign(align, size) }
-}
-
-/// Counting `aligned_alloc`.
-///
-/// # Safety
-/// Same contract as C `aligned_alloc`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn aligned_alloc(align: usize, size: usize) -> *mut c_void {
-    note_alloc();
-    // SAFETY: glibc's memalign accepts every alignment aligned_alloc does.
-    unsafe { __libc_memalign(align, size) }
-}
-
-/// Counting `posix_memalign`.
-///
-/// # Safety
-/// Same contract as C `posix_memalign`; `out` must be writable.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn posix_memalign(out: *mut *mut c_void, align: usize, size: usize) -> c_int {
-    note_alloc();
-    // SAFETY: forwards to glibc; `out` is writable per the caller's contract.
-    unsafe {
-        let p = __libc_memalign(align, size);
-        if p.is_null() {
-            12 // ENOMEM
-        } else {
-            *out = p;
-            0
-        }
-    }
-}
+use slowdown_testkit::rt::count_allocs as count;
 
 fn cfg() -> StretchConfig {
     StretchConfig {
