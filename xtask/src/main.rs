@@ -36,18 +36,75 @@ fn root() -> PathBuf {
         .to_path_buf()
 }
 
+/// Run a step quietly: on success print one line; on failure print only the relevant
+/// part of its output (keeps agent contexts small). `XTASK_VERBOSE=1` streams everything.
 fn run(args: &[&str]) -> Result<(), String> {
-    eprintln!("$ {}", args.join(" "));
-    let status = Command::new(args[0])
-        .args(&args[1..])
-        .current_dir(root())
-        .status()
-        .map_err(|e| format!("failed to start {}: {e}", args[0]))?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(format!("`{}` failed ({status})", args.join(" ")))
+    let label = args.join(" ");
+    let mut cmd = Command::new(args[0]);
+    cmd.args(&args[1..]).current_dir(root());
+    if std::env::var_os("XTASK_VERBOSE").is_some() {
+        eprintln!("$ {label}");
+        let status = cmd
+            .status()
+            .map_err(|e| format!("failed to start {}: {e}", args[0]))?;
+        return if status.success() {
+            Ok(())
+        } else {
+            Err(format!("`{label}` failed ({status})"))
+        };
     }
+    let out = cmd
+        .output()
+        .map_err(|e| format!("failed to start {}: {e}", args[0]))?;
+    if out.status.success() {
+        eprintln!("ok   {label}");
+        return Ok(());
+    }
+    eprintln!("FAIL {label}");
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    for line in failure_lines(&text) {
+        eprintln!("  {line}");
+    }
+    Err(format!(
+        "`{label}` failed ({}); rerun with XTASK_VERBOSE=1 for full output",
+        out.status
+    ))
+}
+
+/// The useful part of a failed step's output: error/warning blocks and test failures,
+/// capped so a broken build cannot flood the terminal.
+fn failure_lines(text: &str) -> Vec<&str> {
+    const MAX: usize = 80;
+    let keep = |l: &str| {
+        let t = l.trim_start();
+        t.starts_with("error")
+            || t.starts_with("warning")
+            || t.starts_with("-->")
+            || t.starts_with("|")
+            || t.starts_with("= ")
+            || t.starts_with("Diff in")
+            || t.starts_with("thread '")
+            || t.contains("panicked")
+            || t.contains("FAILED")
+            || t.starts_with("failures:")
+            || t.starts_with("---- ")
+            || t.starts_with("assertion")
+            || t.starts_with("left:")
+            || t.starts_with("right:")
+            || t.starts_with("test result:")
+            || (t.starts_with('+') || t.starts_with('-')) && !t.starts_with("---")
+    };
+    let picked: Vec<&str> = text.lines().filter(|l| keep(l)).collect();
+    if picked.is_empty() {
+        // Unknown failure shape: show the tail.
+        let all: Vec<&str> = text.lines().collect();
+        return all[all.len().saturating_sub(40)..].to_vec();
+    }
+    picked.into_iter().take(MAX).collect()
 }
 
 fn check() -> Result<(), String> {

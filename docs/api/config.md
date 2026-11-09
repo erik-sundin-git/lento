@@ -1,0 +1,43 @@
+# slowdown-config
+Loads the TOML config file, `SLOWDOWN_*` env and CLI flag overrides as separate layers and resolves them. Package `slowdown-config`. Uses `slowdown-types`.
+
+## Public API (crate root)
+```rust
+pub struct Paths { pub config_file: PathBuf, pub session_dir: PathBuf }   // Paths::system() -> Option<Paths> (XDG)
+pub struct Layer { pub speed: Option<Speed>, pub pitch: Option<Pitch>, pub quality: Option<Quality>, pub device: Option<String> } // Default
+pub enum Source { Default, File, Session, Env, Flag }
+pub struct Setting<T> { pub value: T, pub source: Source }
+pub struct Settings { pub speed: Setting<Speed>, pub pitch: Setting<Pitch>, pub quality: Setting<Quality>, pub device: Setting<Option<String>> }
+pub struct Render { pub bits: Option<String>, pub dither: Option<String> }   // unchecked strings: "16"|"24"|"32f", "tpdf"|"none"
+pub struct Config { pub file: Layer, pub env: Layer, pub flags: Layer, pub render: Render,
+    pub keys: BTreeMap<String,String>, pub eq_presets: BTreeMap<String, toml::Table>,
+    pub session_dir: PathBuf, pub log: Option<String>, pub source: Option<PathBuf> }
+Config::resolve(&self, session: Option<&Layer>) -> Settings
+pub struct Overrides { pub config: Option<PathBuf>, pub flags: Layer }   // Default
+pub enum Warning { UnknownKey(String), Invalid(String, String), Clamped(String, RangeWarning) }  // Display
+pub enum ConfigError { Io{path,source}, Toml{path,source}, NoHome }
+pub struct Loaded { pub config: Config, pub warnings: Vec<Warning> }
+pub fn load(flags: &Overrides) -> Result<Loaded, ConfigError>
+pub fn load_with(flags: &Overrides, paths: Option<&Paths>, env: impl Fn(&str) -> Option<String>) -> Result<Loaded, ConfigError>
+```
+
+## Invariants
+- Precedence: flag > env > session > file > built-in default (`Setting::source` says which won).
+- Env keys read: `SLOWDOWN_DEVICE`, `SLOWDOWN_SESSION_DIR`, `SLOWDOWN_LOG`, `SLOWDOWN_CONFIG`; empty values count as unset. Only `device` comes from env as a settings-layer value.
+- Config file: `--config` > `SLOWDOWN_CONFIG` > default path. A missing default file is fine; a missing explicitly named file is an error.
+- Bad or unknown keys never fail loading: they become `Warning`s (bad value -> key unset, lower layer/default applies).
+- Device `None` means system default.
+
+## Gotchas
+- Use `load_with` in tests (inject `Paths` in a temp dir and a fake env closure); `load` reads the real process env and XDG dirs.
+- `NoHome` is returned when a default path is needed but `paths` is `None`.
+- `keys` and `eq_presets` are parsed but "used from v1".
+- `Render` values are validated by the render front end, not here.
+
+## Typical use
+```rust
+let loaded = load_with(&Overrides::default(), Some(&paths), |k| env.get(k).cloned())?;
+for w in &loaded.warnings { eprintln!("{w}"); }
+let s = loaded.config.resolve(session_layer.as_ref());   // Option<&Layer>
+assert_eq!(s.speed.source, Source::File);
+```
