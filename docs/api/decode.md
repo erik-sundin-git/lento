@@ -26,6 +26,9 @@ Pcm::{ sample_rate(&self) -> u32, channels(&self) -> u16, frames_ready(&self) ->
 pub enum StopReason { Error, Cancelled, Aborted }
 Cursor::{ new(pcm: Pcm) -> Self, position(&self) -> u64, seek(&mut self, secs: f64), read(&mut self, out: &mut [f32]) -> ReadStatus }  // read is rt-critical
 pub enum ReadStatus { Frames(usize), NotReady, End }
+Pcm::wait_ready(&self, frame: u64, timeout: Duration) -> WaitStatus   // blocking; NOT rt-safe. Overflowing timeout = wait forever
+Cursor::wait_ready(&self, timeout: Duration) -> WaitStatus           // waits for the cursor's position
+pub enum WaitStatus { Ready, End, TimedOut }
 ```
 
 ## Invariants and contracts
@@ -38,6 +41,9 @@ pub enum ReadStatus { Frames(usize), NotReady, End }
 - `Pcm::read` takes whole frames only: `out.len()` should be a multiple of `channels()`.
 
 ## Gotchas
+- Offline readers (render) use `wait_ready` instead of polling `NotReady`; real-time readers never call it.
+- Untrusted-file safety: container trims (MP4 edit list, iTunSMPB, Matroska DiscardPadding, Opus pre-skip) are capped at 1 s each and clamped to the stream length; bogus values fall back to codec defaults silently (no warning field yet).
+- Formats: WAV, AIFF, FLAC, ALAC, MP3, Vorbis, Opus (bundled libopus), AAC-LC (.m4a/.mp4/.aac), Matroska/WebM. HE-AAC is refused (needs the FFmpeg feature). Raw ADTS AAC keeps unknowable end padding (+256 frames).
 - Mono/multi-channel: samples stay interleaved at the file's channel count; no resampling here (output rate may differ, see audio-out).
 - Loop crossfades belong in the source reader before the stretcher (CLAUDE.md rule 4), not here.
 - `to_interleaved` copies only what is decoded so far.
