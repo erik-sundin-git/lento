@@ -7,6 +7,8 @@
 
 mod api;
 mod playback;
+mod snapshot;
 
 pub use api::{Command, EngineError, EngineWarning, Event, Params, PlayState};
 pub use playback::{NoAudio, Playback, PlaybackEvent};
+pub use snapshot::PlayerSnapshot;
