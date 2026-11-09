@@ -1,0 +1,60 @@
+# slowdown-audio-out
+Audio output behind the `AudioOutput`/`OutputStream` traits (ADR 0003): cpal backend and a deterministic headless null backend, sharing latency/xrun/device-loss monitoring. Package `slowdown-audio-out`.
+
+## Public API (crate root)
+```rust
+pub const DEFAULT_BUFFER_FRAMES: u32 = 1024;  pub const DEVICE_LOST_AFTER: Duration = 500 ms;
+pub struct OutputRequest { pub sample_rate: Option<u32>, pub channels: u16, pub buffer_frames: u32 }  // Default: None, 2, 1024
+pub struct OutputConfig  { pub sample_rate: u32, pub channels: u16, pub buffer_frames: u32 }
+pub struct Timing { pub frames_before: u64, pub callback_ns: u64, pub playback_ns: u64 }  // Timing::latency_ns(&self) -> u64
+pub enum XrunSource { Backend, FrameClock }
+#[non_exhaustive] pub enum Event { Xrun{source: XrunSource, count: u32}, DeviceChanged, DeviceLost, Backend{count: u32} }
+pub enum OutputError { NoDevice, UnsupportedConfig(String), Backend(String) }
+pub type RenderFn = Box<dyn FnMut(&mut [f32], &Timing) + Send + 'static>;   // rt-critical
+pub trait OutputStream: Send {
+    fn config(&self) -> OutputConfig;
+    fn play(&self) -> Result<(), OutputError>;   fn pause(&self) -> Result<(), OutputError>;
+    fn now_ns(&self) -> u64;  fn latency_ns(&self) -> u64;
+    fn poll_event(&mut self) -> Option<Event>;
+}
+pub trait AudioOutput { type Stream: OutputStream; fn open(&self, req: OutputRequest, render: RenderFn) -> Result<Self::Stream, OutputError>; }
+
+// cpal
+CpalOutput::default() /* PipeWire, PulseAudio, ALSA */;  CpalOutput::with_hosts(hosts: Vec<HostKind>) -> Self
+pub enum HostKind { PipeWire, PulseAudio, Alsa };  CpalStream::host(&self) -> HostKind
+// null (tests)
+pub trait Clock: Send + Sync + 'static { fn now_ns(&self) -> u64; fn wait_until(&self, deadline: u64, stop: &AtomicBool); }
+SystemClock (Default);  ManualClock (Default): advance(&self, d: Duration); advance_and_settle(&self, d: Duration, step: Duration)
+pub struct NullOutput<C: Clock> { pub clock: Arc<C>, pub default_rate: u32, pub latency: Duration, pub xrun_every: u64 }
+NullOutput::new(clock: Arc<C>) -> Self        // 48 kHz, 20 ms latency, no xruns
+NullStream<C>::stall(&self, periods: u32);  NullStream<C>::set_hung(&self, hung: bool)
+// monitor
+XrunDetector::new(rate: u32, period_frames: u32) -> Self;  with_threshold(rate: u32, threshold_ns: i64) -> Self;
+reset(&mut self);  observe(&mut self, callback_ns: u64, frames_before: u64) -> bool   // observe is rt-critical
+```
+
+## Invariants and contracts
+- `RenderFn` runs on the audio thread (`rt-critical`): fill `out` completely (interleaved f32); no alloc, locks, syscalls, logging or panics.
+- Streams start PAUSED; call `play()`.
+- Call `poll_event` regularly from a non-real-time thread: it drains the lock-free event queue AND runs the `DEVICE_LOST_AFTER` watchdog. On `DeviceLost`: rebuild on the default device, pause, notify. On `DeviceChanged`: re-read latency.
+- Read `Timing::latency_ns()` on every callback; it changes with the route (e.g. Bluetooth).
+- Always use the sample rate from `OutputStream::config()`; `sample_rate: None` = device rate (PipeWire graph rate), never assume the file's. Resampling is the caller's job.
+- `buffer_frames` is a hint: callbacks may be shorter/longer (ALSA via Pulse plugin ~2/3, Pulse host up to 2x). Fixed 1024 is always requested, never the host default (Pulse would buffer ~2 s).
+- `NullStream` drop stops its driver thread. Dropping a stream stops callbacks.
+
+## Gotchas
+- Null backend with `ManualClock`: time only moves via `advance*`. Use `advance_and_settle` (panics after 10 s wall if the driver is stuck) so every callback in the interval is seen; plain `advance` does not wait.
+- Event queue is bounded; dropped events are counted into `Event::Backend`.
+- `XrunDetector` tolerates <=100 ppm clock drift; more can cause rare false xruns.
+- `HostKind` variants resolve only if the cpal feature (`pipewire`/`pulseaudio`) is compiled in; others are skipped.
+
+## Typical use (from `null.rs` tests)
+```rust
+let clock = Arc::new(ManualClock::default());
+let mut s = NullOutput::new(clock.clone())
+    .open(OutputRequest { sample_rate: None, channels: 2, buffer_frames: 480 },
+          Box::new(move |buf, t| { /* fill buf; 960 samples */ }))?;
+s.play()?;
+clock.advance_and_settle(Duration::from_secs(1), Duration::from_millis(10)); // ~100 callbacks
+while let Some(ev) = s.poll_event() { /* Event::Xrun ... */ }
+```

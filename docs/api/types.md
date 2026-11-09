@@ -1,0 +1,61 @@
+# slowdown-types
+Plain shared data types and the parsers every front end uses (CLI, GUI, IPC). No I/O. Package `slowdown-types`.
+
+## Public API (all re-exported at the crate root)
+```rust
+pub struct Clamped<T> { pub value: T, pub warning: Option<RangeWarning> }   // Clamped::ok(value)
+pub struct RangeWarning { pub what: &'static str, pub requested: String, pub used: String } // Display
+pub struct ParseError { pub what: &'static str, pub input: String, pub reason: &'static str } // thiserror
+
+// Speed: percent of original, 20.0..=200.0 in 0.1% steps (stored as tenths)
+Speed::{MIN, MAX, NORMAL}                       // Default == NORMAL
+Speed::from_percent(percent: f64) -> Clamped<Speed>
+Speed::from_ratio(ratio: f64) -> Clamped<Speed>
+Speed::percent(self) -> f64;  Speed::ratio(self) -> f64
+Speed::parse(input: &str) -> Result<Clamped<Speed>, ParseError>   // "75%", "0.75x", bare <5 = ratio else percent
+
+// Pitch: total cents, -1250..=+1250
+Pitch::{MAX_CENTS: i32, ZERO}                   // Default == ZERO
+Pitch::from_cents(total: i32) -> Clamped<Pitch>
+Pitch::from_parts(semitones: i32, cents: i32) -> Clamped<Pitch>
+Pitch::total_cents(self) -> i32; semitones(self) -> i32; cents(self) -> i32; ratio(self) -> f64 // 2^(c/1200)
+Pitch::parse(input: &str) -> Result<Clamped<Pitch>, ParseError>   // "-2st+15c", "+3st", "-35c", "-1.85", "−2 st +15 c"
+
+// Time: seconds of ORIGINAL song (source time)
+pub struct Time(f64);  Time::ZERO; Time::from_secs(f64); secs(self) -> f64   // Display, Default
+Time::to_sample_pos(self, rate: u32) -> SamplePos       // nearest frame, ties up; negative/NaN -> 0
+Time::display_with_duration(self, duration: Time) -> TimeDisplay   // h:mm:ss.fff if duration >= 1 h
+pub struct SamplePos(pub u64);  SamplePos::to_time(self, rate: u32) -> Time   // frame index, not samples
+pub enum TimeRef { Seconds(f64), Start(f64), End(f64), Name(String), Marker(usize, f64) }
+TimeRef::parse(input: &str) -> Result<TimeRef, ParseError>   // "83.5", "1:23.450", "start", "end-2", "@verse +2", "@3"
+TimeRef::resolve(&self, ctx: &impl TimeContext) -> Result<Clamped<Time>, ResolveError>  // clamps to [0, duration]
+pub trait TimeContext { fn duration(&self) -> Time; fn named(&self, name: &str) -> Option<Time>; fn marker(&self, number: usize) -> Option<Time>; }
+pub enum ResolveError { UnknownName(String), NoMarker(usize) }
+pub fn validate_name(name: &str) -> Result<(), ParseError>
+
+pub enum Quality { Best /*default*/, Fast }   Quality::ALL: [Quality; 2]; name(self) -> &'static str ("best"/"fast")
+Quality::engine(self) -> StretchEngineKind     // Best->R3Finer, Fast->R3Short (only place the mapping lives, ADR 0001)
+pub enum StretchEngineKind { R3Finer, R3Short, R2Mixed }   // mirrors slowdown_dsp RubberBandEngine 1:1
+```
+
+## Invariants
+- Out-of-range input is clamped, not an error: check `Clamped::warning` and show it (SPEC-CLI-003 AC2). `Err(ParseError)` only for unparseable text.
+- Parsers use integer math so equal decimals give equal results; no exponent/inf/nan accepted.
+- Times are always seconds of the original song, never of stretched output.
+- `SamplePos` counts frames (not interleaved samples).
+
+## Gotchas
+- `validate_name`: a marker/loop name must be non-empty, no surrounding spaces, not all digits (`@3` is marker 3), and not end in an offset like `-2` / `+0.5`.
+- `TimeRef::Name` resolution tries the whole text as a name first, then splits a trailing offset.
+- `StretchEngineKind::R2Mixed` is not user-selectable (owner decision 2026-11-09); `Quality` has no variant for it.
+- `types` does not depend on `dsp`; the dsp enum mapping is done on the dsp side.
+
+## Typical use
+```rust
+let s = Speed::parse("70%").unwrap();          // Clamped<Speed>
+if let Some(w) = &s.warning { eprintln!("{w}"); }
+let ratio = s.value.ratio();                    // 0.7
+let p = Pitch::parse("-2st+15c").unwrap().value;
+let engine = Quality::Fast.engine();            // StretchEngineKind::R3Short
+let frame = TimeRef::parse("@verse +2")?.resolve(&ctx)?.value.to_sample_pos(48_000);
+```
