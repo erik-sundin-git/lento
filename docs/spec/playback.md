@@ -91,7 +91,7 @@ An option processes a single mono channel (L+R)/2, to save CPU. The stereo image
 ## Volume, balance, channel modes
 
 ### SPEC-PLAY-050 [MVP] Volume
-- AC1: MVP range −∞ (mute) to 0 dB, default 0 dB, 0.5 dB steps, with a dB-tapered control. [v1] Range extends to +12 dB once the limiter exists (`SPEC-DSP-030`).
+- AC1: MVP range −∞ (mute) to 0 dB, default 0 dB, 0.5 dB steps, with a dB-tapered control. [v1] Range extends to +12 dB (relies on the limiter, `SPEC-DSP-030`).
 - AC2: changes are smoothed over about 20 ms: no zipper noise or clicks.
 - AC3: volume does not affect exported files unless the user turns on "apply volume to export" (`SPEC-EXP-004`).
 

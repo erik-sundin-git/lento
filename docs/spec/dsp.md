@@ -16,7 +16,7 @@ The audio passes through these stages in this order:
 7. [v1] EQ (preamp, then bands)
 8. count-in clicks are mixed in here
 9. volume
-10. [v1] limiter (in MVP: a hard clamp to ±1.0)
+10. [MVP] limiter (when switched off in settings: a hard clamp to ±1.0)
 11. output (resampled to the device rate if needed)
 
 Criteria:
@@ -84,7 +84,7 @@ Criteria:
 
 ## Limiter
 
-### SPEC-DSP-030 [v1] Output limiter
+### SPEC-DSP-030 [MVP] Output limiter
 A look-ahead peak limiter sits last in the chain.
 - AC1: ceiling −1 dBFS (sample peak). A full-scale sine with +12 dB EQ and +12 dB volume never exceeds −1 dBFS at the output.
 - AC2: a signal whose peaks stay below −1 dBFS passes unchanged (gain reduction 0, null within −120 dBFS after latency alignment).
@@ -94,7 +94,7 @@ A look-ahead peak limiter sits last in the chain.
 - AC6: export uses the same limiter.
 
 ### SPEC-DSP-031 [MVP] MVP output safety
-Until the limiter exists, output samples are clamped to ±1.0, and volume is capped at 0 dB (`SPEC-PLAY-050`).
+With the limiter switched off, output samples are clamped to ±1.0 instead.
 
 ## Later
 

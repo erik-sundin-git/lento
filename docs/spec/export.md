@@ -16,7 +16,7 @@ Export runs the same processing chain as live playback (`SPEC-DSP-001`) with the
 - AC2: rendering uses no audio device and works headless.
 
 ### SPEC-EXP-003 [MVP] What is exported
-- AC1: speed, pitch, quality mode and bypass apply. [v1] Balance, channel mode, karaoke, EQ and the limiter apply as well.
+- AC1: speed, pitch, quality mode and bypass apply. The limiter applies. [v1] Balance, channel mode, karaoke and EQ apply as well.
 - AC2: the loop crossfade, pre-roll, gap and count-in apply only in loop export (`SPEC-EXP-021`).
 - AC3: the exported file is always stereo, unless the song is mono and no stereo effect is active, in which case it is mono.
 
