@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[package]
+name = "cpal-pipewire"
+version = "0.0.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+# Standalone: spikes/ is excluded from the main workspace.
+[workspace]
+
+[dependencies]
+cpal = "0.18.2"
+
+[features]
+pulseaudio = ["cpal/pulseaudio"]
+pipewire = ["cpal/pipewire"]
+jack = ["cpal/jack"]
