@@ -22,7 +22,7 @@ Speed: HTDemucs-6s over ONNX Runtime on a modern CPU separates at about **0.2× 
 1. **The `StemSeparator` trait** lives in `crates/analysis` (or a new `crates/stems`):
    - `separate(&Pcm, StemSet, progress, cancel) -> Stems`
    - Backends:
-     - `onnx` (built in, the default): `ort` loading the HTDemucs ONNX graphs. **htdemucs_6s by default**, because guitar and piano stems are what musicians want. htdemucs_ft is the "best 4-stem" option.
+     - `onnx` (built in, the default): `ort` loading the HTDemucs ONNX graphs. **htdemucs_ft by default** (4 stems at the best quality). htdemucs is the faster option.
      - `external:audio-separator` and `external:demucs`: run the user's installed CLI on a temp WAV, read the stem files back, and stream its progress output.
      - Later, possibly `burn` (demucs-rs) for GPU without CUDA.
 2. **Models are downloaded on demand**, never bundled. Each is checked against a SHA-256 manifest, stored in `$XDG_DATA_HOME/slowdown/models/` and listed in `docs/legal/MODELS.md`.
@@ -40,7 +40,7 @@ Speed: HTDemucs-6s over ONNX Runtime on a modern CPU separates at about **0.2× 
 - UVR and RoFormer weights reached through audio-separator have mixed or unclear licences. Because the user installs that tool and its models themselves, those weights never pass through our distribution.
 - `ort` downloads ONNX Runtime binaries at build time by default. For Nix and Flatpak builds, use its `load-dynamic` feature with the system `onnxruntime` instead (nixpkgs has it).
 
-## Open questions
+## Decisions (owner, 2026-11-09)
 
-- Priority: v1, between M4 and M5, rather than v2?
-- Default model: 6-stem (guitar and piano, slightly lower quality per stem) or htdemucs_ft (4 stems, best quality)? We can offer both, but we need to pick a default.
+- **Four stems are enough, as long as bass and drums are separate**: vocals, drums, bass, other. The default model is **htdemucs_ft**. The 6-stem model is not needed for now.
+- **Timing: after 1.0**, as milestone M7 in `PLAN.md`.
