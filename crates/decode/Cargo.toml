@@ -8,6 +8,13 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+# ADR 0002. AAC and Matroska are compiled in so they are recognised and refused clearly until
+# their trims land (M1-04b).
+symphonia = { version = "0.6.1", default-features = false, features = [
+    "opt-simd", "all-meta",
+    "wav", "aiff", "flac", "alac", "isomp4", "mp3", "ogg", "vorbis", "pcm", "aac", "mkv",
+] }
+thiserror = "2"
 
 [lints]
 workspace = true
