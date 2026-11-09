@@ -12,8 +12,9 @@ use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::{FormatOptions, FormatReader, TrackType};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::{MetadataOptions, StandardTag, Tag};
+use symphonia::core::units::TimeBase;
 
-use crate::pcm::{CHUNK_FRAMES, PcmWriter};
+use crate::pcm::{CHUNK_FRAMES, PcmWriter, StopReason};
 use crate::trim::{self, Trim};
 use crate::{DecodeError, ErrorKind, MIN_DURATION_SECS, Pcm, SongInfo, support};
 
@@ -41,6 +42,7 @@ pub struct Source {
     format: Box<dyn FormatReader>,
     decoder: Box<dyn AudioDecoder>,
     track_id: u32,
+    time_base: Option<TimeBase>,
     trim: Trim,
 }
 
@@ -117,6 +119,7 @@ pub fn open(path: &Path) -> Result<Source, DecodeError> {
         format,
         decoder,
         track_id: track.id,
+        time_base: track.time_base,
         trim,
     })
 }
@@ -163,17 +166,17 @@ impl Source {
 
     /// Decode the whole file on this thread.
     pub fn decode(self, mut progress: impl FnMut(Progress)) -> Result<Pcm, DecodeError> {
-        let mut w = PcmWriter::new(self.info.sample_rate, self.info.channels);
+        let mut w = self.writer();
         let path = self.info.path.clone();
         let r = self.run(&mut w, &mut progress, &AtomicBool::new(false));
-        let pcm = w.finish(r.is_ok());
-        r.map(|()| pcm).map_err(|k| DecodeError::new(&path, k))
+        finish(w, r).map_err(|k| DecodeError::new(&path, k))
     }
 
     /// Decode on a background thread. [`DecodeJob::pcm`] is readable at once and grows
-    /// while decoding runs; `progress` is called on the decode thread.
+    /// while decoding runs; `progress` is called on the decode thread. If the thread cannot
+    /// start or panics, the audio is marked stopped ([`crate::StopReason::Aborted`]).
     pub fn spawn(self, mut progress: impl FnMut(Progress) + Send + 'static) -> DecodeJob {
-        let mut w = PcmWriter::new(self.info.sample_rate, self.info.channels);
+        let mut w = self.writer();
         let pcm = w.pcm().clone();
         let cancel = Arc::new(AtomicBool::new(false));
         let c2 = cancel.clone();
@@ -183,8 +186,7 @@ impl Source {
             .name("decode".into())
             .spawn(move || {
                 let r = self.run(&mut w, &mut progress, &c2);
-                w.finish(r.is_ok());
-                r.map_err(|k| DecodeError::new(&p2, k))
+                finish(w, r).map(drop).map_err(|k| DecodeError::new(&p2, k))
             })
             .ok();
         DecodeJob {
@@ -192,6 +194,23 @@ impl Source {
             cancel,
             thread,
             path,
+        }
+    }
+
+    fn writer(&self) -> PcmWriter {
+        PcmWriter::new(self.info.sample_rate, self.info.channels, self.info.frames)
+    }
+
+    /// Frames in a packet's `dur` (valid frames, delay and padding already excluded).
+    fn packet_frames(&self, dur: u64) -> u64 {
+        match self.time_base {
+            Some(tb) => {
+                let f =
+                    dur as u128 * u128::from(tb.numer.get()) * u128::from(self.info.sample_rate)
+                        / u128::from(tb.denom.get());
+                f as u64
+            }
+            None => dur,
         }
     }
 
@@ -203,8 +222,15 @@ impl Source {
     ) -> Result<(), ErrorKind> {
         let ch = self.info.channels.max(1) as usize;
         let total = self.info.frames;
+        let mut report = |p: Progress| {
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| progress(p)))
+                .map_err(|_| ErrorKind::Internal("the progress callback panicked"))
+        };
+        let too_long = |_| corrupt("longer than 12 hours");
         let mut buf: Vec<f32> = Vec::new();
-        let (mut raw, mut errors, mut next_report) = (0u64, 0usize, CHUNK_FRAMES as u64);
+        let (mut raw, mut next_report) = (0u64, CHUNK_FRAMES as u64);
+        let (mut errors, mut decoded_ok) = (0usize, 0usize);
+        let mut next_pts: Option<i64> = None;
         loop {
             if cancel.load(Ordering::Relaxed) {
                 return Err(ErrorKind::Cancelled);
@@ -218,45 +244,78 @@ impl Source {
             if packet.track_id != self.track_id {
                 continue;
             }
-            let decoded = match self.decoder.decode(&packet) {
-                Ok(d) => d,
+            // A packet the reader skipped (a damaged frame it resynced past) leaves a gap
+            // in the timestamps: fill it with silence too (rule 4).
+            let (pts, dur) = (packet.pts.get(), packet.dur.get());
+            if let Some(gap) = next_pts.map(|n| pts.saturating_sub(n)).filter(|&g| g > 0) {
+                let gap = self.packet_frames(gap as u64);
+                let (from, to) = self.trim.window(raw, gap);
+                raw += gap;
+                w.push_silence(to - from).map_err(too_long)?;
+            }
+            // A packet spans its trimmed delay and padding frames as well as `dur`.
+            let span = packet.trim_start.get() + dur + packet.trim_end.get();
+            next_pts = Some(pts.saturating_add(span as i64));
+            let silence = self.packet_frames(dur);
+            match self.decoder.decode(&packet) {
+                Ok(decoded) => {
+                    if decoded.spec().channels().count() != ch {
+                        return Err(corrupt("channel count changed mid-stream"));
+                    }
+                    buf.resize(decoded.samples_interleaved(), 0.0);
+                    decoded.copy_to_slice_interleaved(&mut buf);
+                    let len = (buf.len() / ch) as u64;
+                    let (from, to) = self.trim.window(raw, len);
+                    raw += len;
+                    w.push(&buf[from as usize * ch..to as usize * ch])
+                        .map_err(too_long)?;
+                    decoded_ok += 1;
+                }
+                // A damaged packet becomes silence of its length, so later audio keeps its
+                // timestamps (CLAUDE.md rule 4).
                 Err(SymError::DecodeError(_)) => {
                     errors += 1;
-                    continue;
+                    let (from, to) = self.trim.window(raw, silence);
+                    raw += silence;
+                    w.push_silence(to - from).map_err(too_long)?;
                 }
                 Err(e) => return Err(map_err(e, corrupt("unsupported stream feature"))),
-            };
-            if decoded.spec().channels().count() != ch {
-                return Err(corrupt("channel count changed mid-stream"));
             }
-            buf.resize(decoded.samples_interleaved(), 0.0);
-            decoded.copy_to_slice_interleaved(&mut buf);
-            let len = (buf.len() / ch) as u64;
-            let (from, to) = self.trim.window(raw, len);
-            raw += len;
-            w.push(&buf[from as usize * ch..to as usize * ch])
-                .map_err(|_| corrupt("longer than 12 hours"))?;
             if w.frames() >= next_report {
                 next_report += CHUNK_FRAMES as u64;
-                progress(Progress {
+                report(Progress {
                     frames: w.frames(),
                     total,
-                });
+                })?;
             }
         }
         let frames = w.frames();
-        if frames == 0 && errors > 0 {
+        if errors > 0 && decoded_ok == 0 {
             return Err(corrupt("no packet could be decoded"));
         }
         let secs = frames as f64 / self.info.sample_rate as f64;
         if secs < MIN_DURATION_SECS {
             return Err(ErrorKind::TooShort { secs });
         }
-        progress(Progress {
+        report(Progress {
             frames,
             total: Some(frames),
-        });
-        Ok(())
+        })
+    }
+}
+
+/// Mark the audio complete or stopped, according to the decode result.
+fn finish(w: PcmWriter, r: Result<(), ErrorKind>) -> Result<Pcm, ErrorKind> {
+    match r {
+        Ok(()) => w.complete().map_err(|_| corrupt("longer than 12 hours")),
+        Err(e) => {
+            let reason = match e {
+                ErrorKind::Cancelled => StopReason::Cancelled,
+                _ => StopReason::Error,
+            };
+            w.stop(reason);
+            Err(e)
+        }
     }
 }
 
@@ -290,8 +349,10 @@ impl DecodeJob {
         let err = |k| DecodeError::new(&self.path, k);
         match self.thread.take().map(JoinHandle::join) {
             Some(Ok(r)) => r.map(|()| self.pcm.clone()),
-            Some(Err(_)) => Err(err(corrupt("decoder panicked"))),
-            None => Err(err(corrupt("could not start the decode thread"))),
+            Some(Err(_)) => Err(err(ErrorKind::Internal("the decoder panicked"))),
+            None => Err(err(ErrorKind::Internal(
+                "could not start the decode thread",
+            ))),
         }
     }
 }

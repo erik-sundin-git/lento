@@ -18,7 +18,7 @@ mod trim;
 
 use std::path::{Path, PathBuf};
 
-pub use pcm::{CHUNK_FRAMES, Cursor, Pcm};
+pub use pcm::{CHUNK_FRAMES, Cursor, Pcm, ReadStatus, StopReason};
 pub use source::{DecodeJob, Progress, Source, open};
 
 /// Songs shorter than this are rejected (SPEC-PLAY-001 AC5).
@@ -118,4 +118,7 @@ pub enum ErrorKind {
     /// The decode was cancelled.
     #[error("decoding cancelled")]
     Cancelled,
+    /// A bug: a panic in the decoder or the progress callback, or no decode thread.
+    #[error("internal error: {0}")]
+    Internal(&'static str),
 }

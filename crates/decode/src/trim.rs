@@ -2,9 +2,11 @@
 //! Container-level trims that Symphonia does not apply itself (CLAUDE.md rule 4).
 //!
 //! Symphonia's gapless mode already removes the encoder delay and padding of MP3 (LAME/Xing)
-//! and Ogg Vorbis, and lossless formats have none, so M1-04 needs no trim. M1-04b fills
-//! [`plan`] with the MP4 edit list (`elst`/`iTunSMPB`) and the Matroska/WebM end padding.
+//! and Ogg Vorbis, and lossless formats have none. M1-04 adds the decoder delay of MP3
+//! without a tag. M1-04b fills [`plan`] with the MP4 edit list (`elst`/`iTunSMPB`) and the
+//! Matroska/WebM end padding.
 
+use symphonia::core::codecs::audio::well_known::CODEC_ID_MP3;
 use symphonia::core::formats::{FormatReader, Track};
 
 /// Frames to drop at the start and the number of frames to keep after that.
@@ -29,9 +31,24 @@ impl Trim {
     }
 }
 
-/// The trim for this track. Nothing yet: every container we accept in M1-04 is trimmed by
-/// Symphonia (see `support::check`).
-pub(crate) fn plan(_format: &dyn FormatReader, _track: &Track) -> Trim {
+/// MP3 decoder delay (528 + 1 frames), present in every MP3 stream.
+pub(crate) const MP3_DECODER_DELAY: u64 = 529;
+
+/// The trim for this track. Only MP3 without a LAME/Xing tag needs one in M1-04: Symphonia
+/// then knows no delay and trims nothing, so we remove the standard decoder delay, as
+/// ffmpeg does. (The encoder's own delay is unknowable without the tag.)
+pub(crate) fn plan(_format: &dyn FormatReader, track: &Track) -> Trim {
+    let codec = track
+        .codec_params
+        .as_ref()
+        .and_then(|p| p.audio())
+        .map(|a| a.codec);
+    if codec == Some(CODEC_ID_MP3) && track.delay.is_none() {
+        return Trim {
+            start: MP3_DECODER_DELAY,
+            keep: None,
+        };
+    }
     Trim::default()
 }
 

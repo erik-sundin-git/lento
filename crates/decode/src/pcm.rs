@@ -13,13 +13,27 @@ const DECODING: u8 = 0;
 const COMPLETE: u8 = 1;
 const STOPPED: u8 = 2;
 
+/// Why a decode ended before the whole song was in RAM.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StopReason {
+    /// A decode error (see the job's `DecodeError`).
+    Error,
+    /// The decode was cancelled.
+    Cancelled,
+    /// The decode thread panicked or never started.
+    Aborted,
+}
+
 #[derive(Debug)]
 struct Inner {
     sample_rate: u32,
     channels: u16,
+    /// Length reported by the container, used for seeks while decoding.
+    expected: Option<u64>,
     chunks: Box<[OnceLock<Box<[f32]>>]>,
     frames: AtomicU64,
     state: AtomicU8,
+    reason: AtomicU8,
 }
 
 /// Shared handle to decoded audio. Cloning is cheap. All reads are lock-free and
@@ -48,9 +62,32 @@ impl Pcm {
         self.0.state.load(Ordering::Acquire) == COMPLETE
     }
 
-    /// True if decoding ended early (error or cancel). The prefix stays readable.
+    /// True if decoding ended early (error, cancel or a dead decode thread). The published
+    /// prefix stays readable; the last, partly filled chunk is dropped.
     pub fn is_stopped(&self) -> bool {
         self.0.state.load(Ordering::Acquire) == STOPPED
+    }
+
+    /// Why decoding stopped, if it did.
+    pub fn stop_reason(&self) -> Option<StopReason> {
+        if !self.is_stopped() {
+            return None;
+        }
+        Some(match self.0.reason.load(Ordering::Acquire) {
+            0 => StopReason::Error,
+            1 => StopReason::Cancelled,
+            _ => StopReason::Aborted,
+        })
+    }
+
+    /// The song length in frames: exact once decoding has ended, the container's figure while
+    /// it runs, `None` if that is unknown.
+    pub fn length(&self) -> Option<u64> {
+        if self.0.state.load(Ordering::Acquire) == DECODING {
+            self.0.expected
+        } else {
+            Some(self.frames_ready())
+        }
     }
 
     /// Duration of the frames ready so far, in seconds.
@@ -59,14 +96,15 @@ impl Pcm {
     }
 
     /// The frame for source time `secs`, rounded to the nearest frame and clamped to
-    /// `0..=frames_ready()`. This is the sample-accurate seek (SPEC-PLAY-002 AC2).
+    /// `0..=length()` (SPEC-PLAY-011 AC4). This is the sample-accurate seek (SPEC-PLAY-002
+    /// AC2). It does not depend on how much is decoded yet.
     pub fn frame_at(&self, secs: f64) -> u64 {
         let f = (secs * self.sample_rate() as f64).round();
         if f.is_nan() || f <= 0.0 {
-            0
-        } else {
-            (f as u64).min(self.frames_ready())
+            return 0;
         }
+        let f = f as u64;
+        self.length().map_or(f, |len| f.min(len))
     }
 
     /// `rt-critical`. Copy interleaved frames starting at `start` into `out` (whole frames
@@ -101,6 +139,18 @@ impl Pcm {
     }
 }
 
+/// Result of [`Cursor::read`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReadStatus {
+    /// This many frames (at least 1) were copied, the rest of `out` is untouched.
+    Frames(usize),
+    /// The position is not decoded yet: `out` was filled with silence and the position did
+    /// not move. Try again later.
+    NotReady,
+    /// The position is at or past the end of the song (or of what a stopped decode left).
+    End,
+}
+
 /// A playback position over a [`Pcm`].
 #[derive(Clone, Debug)]
 pub struct Cursor {
@@ -119,20 +169,33 @@ impl Cursor {
         self.pos
     }
 
-    /// Jump to source time `secs` (see [`Pcm::frame_at`]).
+    /// Jump to source time `secs` (see [`Pcm::frame_at`]). Works before that point is
+    /// decoded: [`Cursor::read`] then reports [`ReadStatus::NotReady`] until it is.
     pub fn seek(&mut self, secs: f64) {
         self.pos = self.pcm.frame_at(secs);
     }
 
-    /// `rt-critical`. Read the next frames into `out`; returns the frames read.
-    pub fn read(&mut self, out: &mut [f32]) -> usize {
+    /// `rt-critical`. Read the next frames into `out`.
+    pub fn read(&mut self, out: &mut [f32]) -> ReadStatus {
         let n = self.pcm.read(self.pos, out);
-        self.pos += n as u64;
-        n
+        if n > 0 {
+            self.pos += n as u64;
+            return ReadStatus::Frames(n);
+        }
+        if self.pcm.length().is_some_and(|len| self.pos >= len) || !self.decoding() {
+            return ReadStatus::End;
+        }
+        out.fill(0.0);
+        ReadStatus::NotReady
+    }
+
+    fn decoding(&self) -> bool {
+        self.pcm.0.state.load(Ordering::Acquire) == DECODING
     }
 }
 
-/// The decoder thread's side: fills chunks and publishes them.
+/// The decoder thread's side: fills chunks and publishes them. Dropping it without
+/// [`PcmWriter::complete`] or [`PcmWriter::stop`] (a panic) marks the audio aborted.
 #[derive(Debug)]
 pub(crate) struct PcmWriter {
     pcm: Pcm,
@@ -145,13 +208,15 @@ pub(crate) struct PcmWriter {
 pub(crate) struct TooLong;
 
 impl PcmWriter {
-    pub(crate) fn new(sample_rate: u32, channels: u16) -> Self {
+    pub(crate) fn new(sample_rate: u32, channels: u16, expected: Option<u64>) -> Self {
         let inner = Inner {
             sample_rate,
             channels: channels.max(1),
+            expected,
             chunks: (0..MAX_CHUNKS).map(|_| OnceLock::new()).collect(),
             frames: AtomicU64::new(0),
             state: AtomicU8::new(DECODING),
+            reason: AtomicU8::new(0),
         };
         Self {
             pcm: Pcm(Arc::new(inner)),
@@ -183,6 +248,18 @@ impl PcmWriter {
         Ok(())
     }
 
+    /// Append `frames` frames of silence.
+    pub(crate) fn push_silence(&mut self, frames: u64) -> Result<(), TooLong> {
+        const ZEROS: [f32; 1024] = [0.0; 1024];
+        let mut left = frames * self.pcm.channels() as u64;
+        while left > 0 {
+            let n = left.min(ZEROS.len() as u64) as usize;
+            self.push(&ZEROS[..n])?;
+            left -= n as u64;
+        }
+        Ok(())
+    }
+
     fn publish(&mut self) -> Result<(), TooLong> {
         if self.cur.is_empty() {
             return Ok(());
@@ -197,12 +274,36 @@ impl PcmWriter {
         Ok(())
     }
 
-    /// Publish the tail and mark the audio complete (`ok`) or stopped early.
-    pub(crate) fn finish(mut self, ok: bool) -> Pcm {
-        let ok = ok && self.publish().is_ok();
-        let state = if ok { COMPLETE } else { STOPPED };
-        self.pcm.0.state.store(state, Ordering::Release);
-        self.pcm
+    /// Publish the tail and mark the audio complete.
+    pub(crate) fn complete(mut self) -> Result<Pcm, TooLong> {
+        self.publish()?;
+        self.pcm.0.state.store(COMPLETE, Ordering::Release);
+        Ok(self.pcm.clone())
+    }
+
+    /// Mark the audio stopped early. The unpublished tail (less than one chunk) is dropped:
+    /// the prefix that readers may already hold stays exactly as it was.
+    pub(crate) fn stop(self, reason: StopReason) -> Pcm {
+        self.set_stopped(reason);
+        self.pcm.clone()
+    }
+
+    fn set_stopped(&self, reason: StopReason) {
+        let code = match reason {
+            StopReason::Error => 0,
+            StopReason::Cancelled => 1,
+            StopReason::Aborted => 2,
+        };
+        self.pcm.0.reason.store(code, Ordering::Release);
+        self.pcm.0.state.store(STOPPED, Ordering::Release);
+    }
+}
+
+impl Drop for PcmWriter {
+    fn drop(&mut self) {
+        if self.pcm.0.state.load(Ordering::Acquire) == DECODING {
+            self.set_stopped(StopReason::Aborted);
+        }
     }
 }
 
@@ -216,18 +317,14 @@ mod tests {
 
     #[test]
     fn reads_across_chunks_while_growing() {
-        let mut w = PcmWriter::new(48_000, 2);
+        let mut w = PcmWriter::new(48_000, 2, None);
         let src = ramp(CHUNK_FRAMES * 2 + 100);
         w.push(&src[..(CHUNK_FRAMES + 10) * 2]).expect("push");
         let pcm = w.pcm().clone();
-        assert_eq!(
-            pcm.frames_ready(),
-            CHUNK_FRAMES as u64,
-            "one chunk published"
-        );
+        assert_eq!(pcm.frames_ready(), CHUNK_FRAMES as u64);
         assert!(!pcm.is_complete());
         w.push(&src[(CHUNK_FRAMES + 10) * 2..]).expect("push");
-        let pcm = w.finish(true);
+        let pcm = w.complete().expect("complete");
         assert!(pcm.is_complete());
         assert_eq!(pcm.frames_ready(), (CHUNK_FRAMES * 2 + 100) as u64);
         assert_eq!(pcm.to_interleaved(), src);
@@ -241,28 +338,60 @@ mod tests {
     /// SPEC-PLAY-002 AC2: a seek lands on the exact frame, clamped to the song.
     #[test]
     fn seek_is_sample_accurate_and_clamped() {
-        let mut w = PcmWriter::new(48_000, 2);
+        let mut w = PcmWriter::new(48_000, 2, Some(480_000));
         w.push(&ramp(480_000)).expect("push");
-        let mut c = Cursor::new(w.finish(true));
+        let mut c = Cursor::new(w.complete().expect("complete"));
         c.seek(5.0);
         assert_eq!(c.position(), 240_000);
         let mut out = [0.0; 4];
-        assert_eq!(c.read(&mut out), 2);
+        assert_eq!(c.read(&mut out), ReadStatus::Frames(2));
         assert_eq!(out[0], 480_000.0);
         assert_eq!(c.position(), 240_002);
         c.seek(-1.0);
         assert_eq!(c.position(), 0);
         c.seek(99.0);
         assert_eq!(c.position(), 480_000);
-        assert_eq!(c.read(&mut out), 0);
+        assert_eq!(c.read(&mut out), ReadStatus::End);
+    }
+
+    /// Review #4: a seek past the decoded prefix keeps its target; the cursor reports
+    /// "not ready" with silence, then plays from exactly there.
+    #[test]
+    fn seek_beyond_decoded_prefix_waits_at_the_target() {
+        let rate = 1_000; // small rate keeps 4 minutes small
+        let mut w = PcmWriter::new(rate, 2, Some(240_000));
+        let src = ramp(240_000);
+        w.push(&src[..2 * 60_000 + 2 * CHUNK_FRAMES]).expect("push"); // > 1:00 decoded
+        let mut c = Cursor::new(w.pcm().clone());
+        c.seek(180.0);
+        assert_eq!(c.position(), 180_000);
+        let mut out = [1.0; 8];
+        assert_eq!(c.read(&mut out), ReadStatus::NotReady);
+        assert_eq!((out, c.position()), ([0.0; 8], 180_000));
+        w.push(&src[2 * 60_000 + 2 * CHUNK_FRAMES..]).expect("push");
+        w.complete().expect("complete");
+        assert_eq!(c.position(), 180_000);
+        assert_eq!(c.read(&mut out), ReadStatus::Frames(4));
+        assert_eq!(out[0], 360_000.0, "frame 180,000 (3:00)");
     }
 
     #[test]
-    fn stopped_keeps_prefix() {
-        let mut w = PcmWriter::new(44_100, 1);
+    fn stopped_keeps_prefix_and_reason() {
+        let mut w = PcmWriter::new(44_100, 1, None);
         w.push(&[1.0; 10]).expect("push");
-        let pcm = w.finish(false);
+        let pcm = w.stop(StopReason::Cancelled);
         assert!(pcm.is_stopped() && !pcm.is_complete());
+        assert_eq!(pcm.stop_reason(), Some(StopReason::Cancelled));
         assert_eq!(pcm.frames_ready(), 0, "a stopped tail is not published");
+        assert_eq!(Cursor::new(pcm).read(&mut [0.0; 2]), ReadStatus::End);
+    }
+
+    /// Review #3: a writer dropped mid-decode (panic) never leaves the audio "decoding".
+    #[test]
+    fn dropped_writer_marks_the_audio_aborted() {
+        let w = PcmWriter::new(44_100, 1, None);
+        let pcm = w.pcm().clone();
+        drop(w);
+        assert_eq!(pcm.stop_reason(), Some(StopReason::Aborted));
     }
 }
