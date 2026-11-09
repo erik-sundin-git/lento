@@ -20,6 +20,7 @@ allow = [
     "GPL-2.0-or-later",
     "GPL-3.0-or-later",
 ]
+include-dev = true
 confidence-threshold = 0.9
 unused-allowed-license = "allow"
 
