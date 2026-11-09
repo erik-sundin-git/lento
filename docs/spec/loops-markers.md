@@ -1,0 +1,107 @@
+# Loops, markers and the speed trainer
+
+All times are source time (see [README.md](README.md)). The *temporary loop* is the single active A-B region. *Named loops* are saved copies of it.
+
+## A-B loop
+
+### SPEC-LOOP-001 [MVP] Set and toggle an A-B loop
+- AC1: A and B can be set (a) at the playhead with one key each, also while playing and in time with the music; (b) by dragging on the waveform (`gui.md`); (c) by typing times (any time syntax).
+- AC2: setting A after B (or B before A) swaps them so A < B.
+- AC3: the minimum loop length is 50 ms. A shorter request is extended at B; if B would pass the song end, A moves instead.
+- AC4: the loop toggle turns looping on and off without losing A and B. Setting both points turns looping on.
+- AC5: with looping on, playback that reaches B continues at A. Starting play outside the loop plays normally until it enters the loop, then loops.
+- AC6: "clear loop" removes A and B.
+
+### SPEC-LOOP-002 [MVP] Seamless wrap
+- AC1: the wrap from B to A uses an equal-power crossfade of 10 ms (setting: 5–20 ms). For loops shorter than 4× the crossfade, the crossfade is a quarter of the loop length.
+- AC2: the loop-seam click detector reports no click across 100 consecutive wraps of a 2 s loop of a 1 kHz sine whose A and B fall at non-zero phases, at 50%, 100% and 150% speed.
+- AC3: the stretcher is not reset at a wrap: speed, pitch and EQ continue without a gap or a re-priming silence.
+- AC4: loop length in output is `(B − A) × 100 / speed` ±1 ms per pass (when gap and count-in are off).
+- AC5: each wrap emits a "loop wrapped" event carrying the pass number (1-based, counting from loop start).
+
+### SPEC-LOOP-003 [MVP] Nudge loop points
+The user selects A, B or the whole loop (cycle with one key) and moves it in steps.
+- AC1: steps of 1 ms (fine), 10 ms (normal) and 100 ms (coarse), forward and back. The step sizes are settings.
+- AC2: moving the whole loop keeps its length exactly.
+- AC3: nudges keep A ≥ 0, B ≤ duration and B − A ≥ 50 ms; a nudge that would break this stops at the limit.
+- AC4: during playback a nudge applies from the next pass; a nudged B that is now behind the playhead wraps at once.
+- AC5: [v1] after each nudge, the program plays a 0.5 s audition around the moved point (setting, default on in the GUI).
+
+### SPEC-LOOP-004 [v1] Loop editing helpers
+- AC1: halve and double the loop length (B moves; doubling stops at the song end).
+- AC2: shift the loop forward or back by its own length.
+- AC3: undo and redo restore earlier A/B values (at least 50 steps per song, not saved across sessions).
+- AC4: "reset to start/end": A to 0 or B to the song end.
+
+## Pre-roll, count-in, gap
+
+### SPEC-LOOP-010 [MVP] Pre-roll
+Pre-roll starts playback a set time before A so the player hears the lead-in.
+- AC1: range 0–10 s in 0.1 s steps, default 0. Limited by the song start.
+- AC2: pre-roll applies when playback starts at the loop (play from A, loop recall, trainer start). With "pre-roll every pass" on, each wrap goes to `A − pre-roll` instead of A.
+- AC3: the pre-roll region is shown before A in the waveform and does not count as part of the loop for pass counting.
+
+### SPEC-LOOP-011 [MVP] Gap between passes
+- AC1: a gap of 0–10 s (0.1 s steps) of silence is inserted after B before the next pass. [v1] A "gap equals loop length" option.
+- AC2: the output pass before the gap fades out over the crossfade time; the next pass fades in; no clicks.
+- AC3: the gap is in output (wall-clock) time, not scaled by speed.
+
+### SPEC-LOOP-012 [MVP] Count-in
+Clicks before the loop so the player can come in on time.
+- AC1: 0–8 beats, default 4 when on. Beat 1 is accented (higher pitch).
+- AC2: tempo comes from "beats per loop": beat length = `(B − A) / beats_per_loop × 100 / speed` seconds. [v1] A manual source BPM may be set instead (then beat length = `60 / (BPM × speed / 100)`). [v2] Detected BPM.
+- AC3: count-in plays when playback starts at the loop. With "count-in every pass" it plays before each pass, inside the gap; a gap shorter than the count-in is lengthened to fit.
+- AC4: the clicks are generated tones, not affected by EQ, karaoke or pitch, and go through volume and the limiter.
+- AC5: the last click's onset falls exactly one beat before the first sample of A (±2 ms).
+
+### SPEC-LOOP-013 [v1] Start delay and loop count
+- AC1: a start delay of 0–30 s of silence before playback begins (for walking to the instrument).
+- AC2: loop count: loop forever (default) or N passes (1–999), then stop at B.
+
+## Named loops (loop presets)
+
+### SPEC-LOOP-020 [MVP] Save and recall named loops
+- AC1: "save loop" stores the current A, B and a name (default: the nearest marker at or before A, else "Loop N"). Named loops per song are unlimited.
+- AC2: named loops 1–9 get slots (by creation order, re-assignable [v1]); one key recalls each slot, and "0" clears the active loop.
+- AC3: recall sets A and B, makes the loop active, turns looping on, moves the playhead to A (with pre-roll/count-in) and restores the loop's stored speed.
+- AC4: a named loop also stores the speed in effect when saved. [v1] With "loop owns settings" on, it also stores and restores pitch, EQ and karaoke.
+- AC5: rename and delete named loops. Editing A/B of a recalled loop changes the temporary loop only, until saved again ("update loop").
+- AC6: next/previous named loop (in time order) is available as an action.
+- AC7: [v1] export and import a song's named loops and markers as a JSON file (format in `docs/research/t3-a2-architecture.md` §3), to share loop packs.
+
+## Markers
+
+### SPEC-MARK-001 [MVP] Add, rename, delete markers
+- AC1: one key adds a marker at the playhead, also during playback; its default label is "Marker N".
+- AC2: markers are unlimited, kept sorted by time, and each has a label and an optional colour.
+- AC3: rename, move (type a time or drag in the GUI) and delete markers. Two markers within 1 ms are allowed.
+
+### SPEC-MARK-002 [MVP] Navigate markers
+- AC1: jump to the previous or next marker relative to the playhead. "Previous" within 0.5 s after a marker goes to the one before it.
+- AC2: jump to marker 1–9 (time order).
+- AC3: [v1] make a loop from marker i to marker i+1, or between any two chosen markers.
+
+### SPEC-MARK-003 [v2] Bar and beat markers
+Generate markers every N bars from detected beats, and snap loop points to the beat grid.
+
+## Speed trainer
+
+### SPEC-TRAIN-001 [MVP] Automatic speed ramp
+The trainer changes speed step by step while the loop repeats.
+- AC1: settings: start speed, target speed, step (0.1–50 percentage points) and "every N passes" (1–99). Defaults: 60%, 100%, 5, 2.
+- AC2: starting the trainer sets the speed to the start value, turns looping on and plays from A.
+- AC3: after every N completed passes, speed moves one step towards the target and never overshoots it. The new speed starts exactly at the wrap.
+- AC4: a start above the target ramps down.
+- AC5: when the target is reached, the default action is "keep looping at the target". [v1] Other actions: stop, or drop back to the start speed and ramp again.
+- AC6: the current speed, pass count within the step (e.g. "pass 1/2") and progress from start to target are reported to the frontends.
+- AC7: changing speed by hand during a run stops the trainer and keeps the current speed.
+- AC8: worked example: start 60, target 70, step 5, N 2 → passes 1–2 at 60%, 3–4 at 65%, 5 onward at 70%.
+
+### SPEC-TRAIN-002 [v1] Trainer extras
+- AC1: *manual gate*: speed only steps up after the user confirms a clean pass (key or pedal) during or at the end of the pass.
+- AC2: trainer settings and the reached speed are saved per named loop; restarting resumes from the saved speed (option).
+- AC3: the highest speed reached for each named loop ("personal best") is stored and shown in the loop list.
+- AC4: a soft chime marks reaching the target (setting, default on).
+- AC5: [v2] the same ramp applied to pitch.
+
+Sources: `docs/research/t1-a1-feature-inventory.md` (§3), `docs/research/t1-a3-stories-scope.md` (S3, S4, S9–S11, S16), `docs/research/t4-a1-gui-ux.md` (§3), `docs/research/t2-a1-timestretch.md` (looping), `PLAN.md` (§2 Looping, M2), `CLAUDE.md` (rule 4).
