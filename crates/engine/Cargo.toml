@@ -8,6 +8,13 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+crossbeam-channel = "0.5"
+slowdown-decode = { path = "../decode" }
+slowdown-types = { path = "../types" }
+thiserror = "2"
+
+[dev-dependencies]
+slowdown-testkit = { path = "../testkit" }
 
 [lints]
 workspace = true

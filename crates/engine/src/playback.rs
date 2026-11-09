@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The seam between the control thread and the audio side.
+//!
+//! The control thread owns the state machine and drives a [`Playback`]. M1-09b implements it
+//! with the render-ahead DSP thread and an `audio-out` stream; [`NoAudio`] stands in until
+//! then and in tests. Every method is called on the control thread only, never on a
+//! real-time thread, and must not block for long.
+
+use slowdown_decode::Pcm;
+use slowdown_types::Time;
+
+use crate::{EngineError, Params};
+
+/// Something the audio side noticed, drained by the control thread with
+/// [`Playback::poll_event`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum PlaybackEvent {
+    /// Underruns, coalesced.
+    Xrun {
+        /// How many, at least 1.
+        count: u32,
+    },
+    /// The output moved to another device and keeps running.
+    DeviceChanged,
+    /// The output device is gone. The backend's watchdog and the host may both report the
+    /// same loss; the engine handles repeats (M1 review follow-up).
+    DeviceLost,
+    /// Playback reached the end of the song with the loop off (`SPEC-PLAY-010` AC4).
+    EndOfSong,
+}
+
+/// The audio side, as the control thread sees it.
+pub trait Playback: Send + 'static {
+    /// Use `pcm` as the song, stopped at time 0. It may still be decoding; frames beyond
+    /// [`Pcm::frames_ready`] arrive later. On error the previous song, if any, must stay
+    /// attached and unchanged: the engine keeps playing it (`SPEC-PLAY-001` AC4).
+    fn attach(&mut self, pcm: Pcm) -> Result<(), EngineError>;
+    /// Drop the song and stop.
+    fn detach(&mut self);
+    /// Start or resume output at the playhead.
+    fn play(&mut self) -> Result<(), EngineError>;
+    /// Stop output, keeping the playhead.
+    fn pause(&mut self);
+    /// Move the playhead. `pos` is already clamped to the song.
+    fn seek(&mut self, pos: Time);
+    /// Apply new settings (already clamped).
+    fn set_params(&mut self, params: &Params);
+    /// The playhead: what the listener hears now (`SPEC-PLAY-012`).
+    fn position(&self) -> Time;
+    /// The next pending event, if any. Called about every 10 ms while a song is loaded.
+    fn poll_event(&mut self) -> Option<PlaybackEvent>;
+}
+
+/// A [`Playback`] with no audio: it only remembers the playhead. Used until M1-09b and for
+/// state-machine tests.
+#[derive(Debug, Default)]
+pub struct NoAudio {
+    pos: Time,
+}
+
+impl Playback for NoAudio {
+    fn attach(&mut self, _pcm: Pcm) -> Result<(), EngineError> {
+        self.pos = Time::ZERO;
+        Ok(())
+    }
+
+    fn detach(&mut self) {
+        self.pos = Time::ZERO;
+    }
+
+    fn play(&mut self) -> Result<(), EngineError> {
+        Ok(())
+    }
+
+    fn pause(&mut self) {}
+
+    fn seek(&mut self, pos: Time) {
+        self.pos = pos;
+    }
+
+    fn set_params(&mut self, _params: &Params) {}
+
+    fn position(&self) -> Time {
+        self.pos
+    }
+
+    fn poll_event(&mut self) -> Option<PlaybackEvent> {
+        None
+    }
+}

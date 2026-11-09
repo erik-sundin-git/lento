@@ -1,0 +1,258 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The commands the engine accepts and the events it sends back
+//! (`docs/research/t3-a2-architecture.md` §2).
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use slowdown_decode::{DecodeError, SongInfo};
+use slowdown_types::{Pitch, Quality, RangeWarning, Speed, Time};
+
+/// Where the player is. `Empty → Loading → Ready ⇄ Playing ⇄ Paused`, and `Error`
+/// when a song failed to load and none is playing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PlayState {
+    /// No song.
+    Empty,
+    /// Opening the first song (or the next one after `Empty` or `Error`).
+    Loading,
+    /// A song is loaded and stopped.
+    Ready,
+    /// Playing.
+    Playing,
+    /// Paused: play resumes at the playhead.
+    Paused,
+    /// The last load failed and no song is loaded. A new `Load` recovers.
+    Error,
+}
+
+impl PlayState {
+    /// Every state, for tables and tests.
+    pub const ALL: [PlayState; 6] = [
+        PlayState::Empty,
+        PlayState::Loading,
+        PlayState::Ready,
+        PlayState::Playing,
+        PlayState::Paused,
+        PlayState::Error,
+    ];
+
+    /// True when a song is loaded: `Ready`, `Playing` or `Paused`.
+    pub fn has_song(self) -> bool {
+        matches!(
+            self,
+            PlayState::Ready | PlayState::Playing | PlayState::Paused
+        )
+    }
+}
+
+/// The processing settings. Kept in every state, so a front end can set them before it
+/// loads a song.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Params {
+    /// Playback speed (`SPEC-PLAY-020`).
+    pub speed: Speed,
+    /// Pitch shift (`SPEC-PLAY-030`).
+    pub pitch: Pitch,
+    /// Volume in dB, `-inf` (mute) to `0.0` (`SPEC-PLAY-050`).
+    pub volume_db: f32,
+    /// Stretch quality (`SPEC-PLAY-040`).
+    pub quality: Quality,
+    /// Play unprocessed, keeping the settings above (`SPEC-PLAY-041`).
+    pub bypass: bool,
+}
+
+impl Default for Params {
+    fn default() -> Self {
+        Self {
+            speed: Speed::NORMAL,
+            pitch: Pitch::ZERO,
+            volume_db: 0.0,
+            quality: Quality::default(),
+            bypass: false,
+        }
+    }
+}
+
+/// Clamps a volume to `-inf..=0` dB; NaN gives 0 dB. Warns when the value changed.
+pub(crate) fn clamp_volume(db: f32) -> (f32, Option<RangeWarning>) {
+    let used = if db.is_nan() { 0.0 } else { db.min(0.0) };
+    let warning = (db.is_nan() || used != db).then(|| RangeWarning {
+        what: "volume",
+        requested: format!("{db} dB"),
+        used: format!("{used} dB"),
+    });
+    (used, warning)
+}
+
+/// A request to the engine. Sending never blocks; the engine answers with [`Event`]s.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub enum Command {
+    /// Open a song. Accepted in every state; it replaces a load still in flight
+    /// (`SPEC-PLAY-001` AC7). A loaded song keeps playing until the new one has decoded
+    /// audio, and keeps playing if it fails (AC4).
+    Load {
+        /// The file.
+        path: PathBuf,
+    },
+    /// Close the song (or cancel the load) and go to `Empty`.
+    Unload,
+    /// Start playing at the playhead (`SPEC-PLAY-010` AC1).
+    Play,
+    /// Pause, keeping the playhead.
+    Pause,
+    /// Pause and return to the last start point (`SPEC-PLAY-010` AC2), going to `Ready`.
+    Stop,
+    /// Play when stopped or paused, pause when playing.
+    TogglePlay,
+    /// Move the playhead, clamped to the song (`SPEC-PLAY-011`).
+    Seek {
+        /// Source time.
+        pos: Time,
+    },
+    /// Move the playhead by a signed number of seconds, clamped to the song.
+    Nudge {
+        /// Seconds of source time, negative to go back.
+        delta: f64,
+    },
+    /// Speed as a ratio (`1.0` = 100%), clamped to 20%–200%.
+    SetSpeed(f64),
+    /// Pitch shift, `100 × semitones + cents`, clamped to ±1250 cents.
+    SetPitch {
+        /// Whole semitones.
+        semitones: i32,
+        /// Cents.
+        cents: i32,
+    },
+    /// Volume in dB, clamped to `-inf..=0`.
+    SetVolume(f32),
+    /// Stretch quality.
+    SetQuality(Quality),
+    /// Process bypass on or off.
+    SetBypass(bool),
+    /// Stop the engine threads. Later commands are ignored.
+    Shutdown,
+}
+
+impl Command {
+    /// A short name, used in [`EngineWarning::Rejected`].
+    pub fn name(&self) -> &'static str {
+        match self {
+            Command::Load { .. } => "load",
+            Command::Unload => "unload",
+            Command::Play => "play",
+            Command::Pause => "pause",
+            Command::Stop => "stop",
+            Command::TogglePlay => "toggle-play",
+            Command::Seek { .. } => "seek",
+            Command::Nudge { .. } => "nudge",
+            Command::SetSpeed(_) => "set-speed",
+            Command::SetPitch { .. } => "set-pitch",
+            Command::SetVolume(_) => "set-volume",
+            Command::SetQuality(_) => "set-quality",
+            Command::SetBypass(_) => "set-bypass",
+            Command::Shutdown => "shutdown",
+        }
+    }
+}
+
+/// Something the engine reports. Events arrive in the order things happened.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub enum Event {
+    /// The state changed.
+    StateChanged(PlayState),
+    /// A `Load` was accepted and the file is being opened. The current song, if any,
+    /// keeps playing until the new one has decoded audio.
+    LoadStarted {
+        /// The file.
+        path: PathBuf,
+    },
+    /// The new song is open and playable; decoding goes on in the background
+    /// (`SPEC-PLAY-001` AC3). Followed by `StateChanged(Ready)`.
+    Loaded {
+        /// What the file says about itself (`SPEC-PLAY-003`).
+        info: SongInfo,
+    },
+    /// Decoding progress of the current song.
+    LoadProgress {
+        /// Frames decoded so far.
+        frames: u64,
+        /// Fraction done, if the length is known.
+        fraction: Option<f32>,
+    },
+    /// The whole song is decoded; `duration` is now exact.
+    Decoded {
+        /// The song length.
+        duration: Time,
+    },
+    /// The playhead moved by a seek, nudge or stop.
+    Position {
+        /// Source time.
+        pos: Time,
+    },
+    /// The settings now in use, after clamping. Sent after every parameter command.
+    ParamsChanged(Params),
+    /// The output had underruns.
+    Xrun {
+        /// How many, at least 1.
+        count: u32,
+    },
+    /// The output moved to another device and keeps playing.
+    DeviceChanged,
+    /// The output device is gone; playback paused. Sent once per loss, however many
+    /// times the backend reports it.
+    DeviceLost,
+    /// Something the user should know, that changed nothing or was corrected.
+    Warning(EngineWarning),
+    /// An operation failed.
+    Error(EngineError),
+}
+
+/// A non-fatal report.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub enum EngineWarning {
+    /// The command does not apply in this state and was ignored.
+    Rejected {
+        /// [`Command::name`].
+        command: &'static str,
+        /// The state it arrived in.
+        state: PlayState,
+    },
+    /// A value was out of range and clamped; [`Event::ParamsChanged`] has the result.
+    Clamped(RangeWarning),
+    /// A `Load` failed while a song was loaded; that song keeps playing
+    /// (`SPEC-PLAY-001` AC4). With no song loaded, a failed load is an [`Event::Error`].
+    LoadFailed(EngineError),
+    /// The current song stopped decoding partway. The decoded part stays playable and
+    /// the song now ends at `at`.
+    Truncated {
+        /// The new end of the song.
+        at: Time,
+        /// Why decoding stopped.
+        error: EngineError,
+    },
+}
+
+/// A failure, reported as [`Event::Error`] and never as a panic.
+#[derive(Debug, Clone, thiserror::Error)]
+#[non_exhaustive]
+pub enum EngineError {
+    /// The song could not be opened or decoded (`SPEC-PLAY-001` AC4).
+    #[error(transparent)]
+    Decode(Arc<DecodeError>),
+    /// The audio output failed.
+    #[error("audio output: {0}")]
+    Output(String),
+    /// An engine thread could not be started.
+    #[error("could not start the {0} thread")]
+    Thread(&'static str),
+}
+
+impl From<DecodeError> for EngineError {
+    fn from(e: DecodeError) -> Self {
+        EngineError::Decode(Arc::new(e))
+    }
+}

@@ -19,7 +19,36 @@ impl Speed {
     /// The original tempo, 100%.
     pub const NORMAL: Speed = Speed { tenths: 1000 };
 
+    /// Builds a speed from tenths of a percent (`755` = 75.5%), clamped. Exact: use it
+    /// for in-code steps such as the speed trainer or a slider.
+    pub fn from_tenths(tenths: i32) -> Clamped<Speed> {
+        let clamped = tenths.clamp(200, 2000);
+        let value = Speed {
+            tenths: clamped as u16,
+        };
+        let warning = (clamped != tenths).then(|| RangeWarning {
+            what: "speed",
+            requested: format!(
+                "{}{}.{}%",
+                if tenths < 0 { "-" } else { "" },
+                tenths.unsigned_abs() / 10,
+                tenths.unsigned_abs() % 10
+            ),
+            used: value.to_string(),
+        });
+        Clamped { value, warning }
+    }
+
+    /// Tenths of a percent, `200..=2000` (`755` = 75.5%).
+    pub fn tenths(self) -> i32 {
+        i32::from(self.tenths)
+    }
+
     /// Builds a speed from a percentage, rounded to 0.1% and clamped.
+    ///
+    /// Approximate: the value goes through floating point, so a value written exactly
+    /// halfway between two 0.1% steps may round differently from [`Speed::parse`] of the
+    /// same text. Use [`Speed::from_tenths`] when the exact step matters.
     pub fn from_percent(percent: f64) -> Clamped<Speed> {
         let tenths = (percent * 10.0).round();
         let clamped = tenths.clamp(200.0, 2000.0);
@@ -40,6 +69,8 @@ impl Speed {
     }
 
     /// Builds a speed from a ratio (`1.0` = 100%), rounded and clamped.
+    ///
+    /// Approximate, like [`Speed::from_percent`].
     pub fn from_ratio(ratio: f64) -> Clamped<Speed> {
         Self::from_percent(ratio * 100.0)
     }
