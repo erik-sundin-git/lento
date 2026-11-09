@@ -51,7 +51,7 @@ Clicks before the loop so the player can come in on time.
 - AC1: 0–8 beats, default 4 when on. Beat 1 is accented (higher pitch).
 - AC2: tempo comes from "beats per loop": beat length = `(B − A) / beats_per_loop × 100 / speed` seconds. [v1] A manual source BPM may be set instead (then beat length = `60 / (BPM × speed / 100)`). [v2] Detected BPM.
 - AC3: count-in plays when playback starts at the loop. With "count-in every pass" it plays before each pass, inside the gap; a gap shorter than the count-in is lengthened to fit.
-- AC4: the clicks are generated tones, not affected by EQ, karaoke or pitch, and go through volume and the limiter.
+- AC4: the clicks are generated tones, not affected by EQ or pitch, and go through volume and the limiter.
 - AC5: the last click's onset falls exactly one beat before the first sample of A (±2 ms).
 
 ### SPEC-LOOP-013 [v1] Start delay and loop count
@@ -64,7 +64,7 @@ Clicks before the loop so the player can come in on time.
 - AC1: "save loop" stores the current A, B and a name (default: the nearest marker at or before A, else "Loop N"). Named loops per song are unlimited.
 - AC2: named loops 1–9 get slots (by creation order, re-assignable [v1]); one key recalls each slot, and "0" clears the active loop.
 - AC3: recall sets A and B, makes the loop active, turns looping on, moves the playhead to A (with pre-roll/count-in) and restores the loop's stored speed.
-- AC4: a named loop also stores the speed in effect when saved. [v1] With "loop owns settings" on, it also stores and restores pitch, EQ and karaoke.
+- AC4: a named loop also stores the speed in effect when saved. [v1] With "loop owns settings" on, it also stores and restores pitch and EQ.
 - AC5: rename and delete named loops. Editing A/B of a recalled loop changes the temporary loop only, until saved again ("update loop").
 - AC6: next/previous named loop (in time order) is available as an action.
 - AC7: [v1] export and import a song's named loops and markers as a JSON file (format in `docs/research/t3-a2-architecture.md` §3), to share loop packs.

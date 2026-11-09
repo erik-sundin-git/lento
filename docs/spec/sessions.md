@@ -30,11 +30,11 @@ A session stores the following (MVP unless marked):
 - Speed, pitch (semitones and cents), quality mode, bypass state, volume.
 - Playhead position and the last start point.
 - The temporary loop (A, B, looping on/off) and which named loop is active.
-- Named loops: id, name, slot, A, B, stored speed; [v1] pitch, EQ and karaoke when "loop owns settings" is on.
+- Named loops: id, name, slot, A, B, stored speed; [v1] pitch and EQ when "loop owns settings" is on.
 - Markers: id, time, label, colour.
 - Pre-roll, gap and count-in settings, including the "every pass" switches.
 - Trainer settings; [v1] per-loop trainer progress and personal best.
-- [v1] Balance, channel mode, EQ (bypass, preamp, band gains), karaoke mode and settings.
+- [v1] Balance, channel mode, EQ (bypass, preamp, band gains).
 - [v1] Free-text song notes.
 - The time of the last update.
 
@@ -70,7 +70,7 @@ Device, buffer size, theme, key bindings, MIDI mappings, EQ presets and export d
 - AC3: the list can be cleared.
 
 ### SPEC-SESS-024 [v1] Reset song
-One action resets speed, pitch, volume, balance, channel mode, EQ and karaoke to defaults, keeping loops and markers. A second, confirmed action deletes the whole session.
+One action resets speed, pitch, volume, balance, channel mode and EQ to defaults, keeping loops and markers. A second, confirmed action deletes the whole session.
 
 ### SPEC-SESS-025 [v1] Playlists
 - AC1: a playlist is an ordered list of songs; each song keeps its own session.

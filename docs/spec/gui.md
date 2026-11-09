@@ -53,7 +53,7 @@ Ctrl+O opens a portal file dialog; files can be dropped on the window; `slowdown
 - AC4: [v1] the Loops & Markers drawer lists all loops and markers with times, editable fields, trainer progress and personal best.
 
 ### SPEC-GUI-014 [v1] Panels
-EQ & Mix: ten band sliders (`SPEC-DSP-010`), preamp, bypass, preset menu, karaoke mode and amount, balance, channel mode, volume, limiter switch with gain-reduction meter. Trainer: the settings of `SPEC-TRAIN-001/002` with Start and Reset. Export: format, range (song / range / loop × N), name and destination.
+EQ & Mix: ten band sliders (`SPEC-DSP-010`), preamp, bypass, preset menu, balance, channel mode, volume, limiter switch with gain-reduction meter. Trainer: the settings of `SPEC-TRAIN-001/002` with Start and Reset. Export: format, range (song / range / loop × N), name and destination.
 
 ### SPEC-GUI-015 [MVP] Settings
 Output device, buffer size, quality mode, loop crossfade, nudge steps, pre-roll and count-in defaults, playhead offset, theme, UI scale. [v1] Key bindings, MIDI and pedal learn, session storage mode.
@@ -89,7 +89,6 @@ Output device, buffer size, quality mode, loop crossfade, nudge steps, pre-roll 
 | Shift+↓ / ↑ | Pitch −/+5 cents |
 | Ctrl+↑ | Reset pitch |
 | B | Process bypass on / off |
-| K | [v1] Karaoke on / off |
 | E | [v1] EQ bypass |
 | Z / Shift+Z | Zoom to loop / to song |
 | F | Follow playhead on / off |

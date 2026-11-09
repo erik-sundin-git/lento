@@ -4,7 +4,7 @@
 `slowdown` (placeholder name) is an open-source, **clean-room** alternative to a commercial music slow-downer: practice software for musicians.
 - It slows audio down or speeds it up without changing pitch.
 - It shifts pitch, plays A-B loops, sets markers and has a speed trainer.
-- It also has an EQ, karaoke (vocal removal) and export.
+- It also has an EQ and export. (Karaoke/vocal removal was dropped by the owner.)
 - It ships as a GUI (`slowdown-gui`) and a CLI (`slowdown`) that share one engine.
 - It is Linux first and portable to macOS and Windows later.
 

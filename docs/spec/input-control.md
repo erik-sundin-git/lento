@@ -12,7 +12,7 @@ Each action has a stable name used in key, MIDI and IPC mappings:
 - **Markers:** `add-marker`, `next-marker`, `prev-marker`, `goto-marker` (n).
 - **Speed and pitch:** `speed-step` (points, signed), `set-speed` (value), `speed-reset`, `pitch-step` (semitones), `cents-step`, `pitch-reset`, `pitch-toggle`.
 - **Practice:** `toggle-count-in`, `trainer-toggle`, `trainer-clean-pass`, `toggle-bypass`.
-- **Effects:** `toggle-eq`, `eq-preset` (n), `toggle-karaoke`, `volume-step` (dB).
+- **Effects:** `toggle-eq`, `eq-preset` (n), `volume-step` (dB).
 - **App:** `open`, `save-session`, `export`, `next-track`, `prev-track`, `toggle-stage`, `show-help`.
 
 Criteria:

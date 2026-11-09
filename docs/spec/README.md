@@ -10,7 +10,7 @@ The spec describes **behaviour**: what a user or a test can observe. It does not
 |---|---|---|
 | [playback.md](playback.md) | Loading, transport, speed, pitch, quality modes, volume, balance, channel modes | `SPEC-PLAY` |
 | [loops-markers.md](loops-markers.md) | A-B loop, nudge, pre-roll, count-in, gap, loop presets, markers, speed trainer | `SPEC-LOOP`, `SPEC-MARK`, `SPEC-TRAIN` |
-| [dsp.md](dsp.md) | EQ, karaoke, limiter, processing order | `SPEC-DSP` |
+| [dsp.md](dsp.md) | EQ, limiter, processing order | `SPEC-DSP` |
 | [sessions.md](sessions.md) | Per-song memory, what is stored, recent files | `SPEC-SESS` |
 | [export.md](export.md) | Offline render, formats, range/loop export, batch | `SPEC-EXP` |
 | [cli.md](cli.md) | The `slowdown` command line: subcommands, flags, exit codes | `SPEC-CLI` |

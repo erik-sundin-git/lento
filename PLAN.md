@@ -30,7 +30,7 @@ This plan combines 15 research drafts written by 5 agent teams. The drafts are i
 | Buffering | **Decode the whole song into memory as f32** (~230 MB for a 10-minute stereo song at 48 kHz), with progressive start | Long files are stored as 16-bit or in an mmap'd temp file. |
 | Threading | **The stretcher runs on a render-ahead DSP thread** (~50 ms lock-free ring buffer). The audio callback only copies and applies gain. | *Resolved conflict:* R3's CPU load comes in bursts (`t2-a1`). An in-callback mode for R2 stays available as an option (`t3-a2`). |
 | Looping | The loop crossfade (equal-power, 5–20 ms) happens in the source reader **before** the stretcher, so the stretcher never resets on a loop wrap. | Every DSP draft agreed. |
-| DSP order | decode → [stems] → loop reader → karaoke → channel matrix → stretch/pitch → EQ → volume → limiter (-1 dBFS) → out | `t2-a3` |
+| DSP order | decode → [stems] → loop reader → channel matrix → stretch/pitch → EQ → volume → limiter (-1 dBFS) → out | `t2-a3` |
 | Sessions | One JSON file per song in `$XDG_DATA_HOME`, keyed by BLAKE3 `fast_id` (first and last MiB plus file size). An optional sidecar file sits next to the song. Times are stored as seconds of the original song. | `t3-a2`; the CLI and GUI share the same files. |
 | Platform | `souvlaki` (MPRIS media keys), `directories` (XDG paths), `rfd` (portal file dialogs), `midir` (MIDI), `ashpd` (Wayland global shortcuts portal), Fluent (i18n), AccessKit (screen readers) | `t3-a3` |
 | Packaging | GUI on **Flathub**. CLI as GitHub release binaries and `cargo install`, plus a Nix flake and an AUR package. | `t5-a2`. No telemetry, crash reports stay on the user's machine, and no AAC encoder is shipped. |
@@ -93,7 +93,7 @@ Each milestone ends with something that can be demoed. Issues are sized at one P
 - **Exit:** MVP user stories S1–S8 from `t1-a3` pass. Tag 0.1 and ship CLI binaries plus a test Flatpak.
 
 ### M4: Matching the original's features
-- 10-band EQ with presets, karaoke (plain L-R and band-limited modes), the channel matrix (L/R/mono/swap/invert), and the limiter.
+- 10-band EQ with presets, the channel matrix (L/R/mono/swap/invert), and the limiter.
 - Export to WAV, FLAC, Ogg, Opus and optionally MP3 (LAME), as a loop only or the whole song. `slowdown batch -j`.
 - Stage mode, the loops and markers drawer, the trainer panel, rewind-on-stop and hold-to-play.
 - Playlists. Video files through the FFmpeg feature, and audio CDs (later).

@@ -37,7 +37,7 @@ Accepted by `play`, `render` and [v1] `batch`:
 - `--range A-B` or `--from T --to T` (`--ss` is an alias of `--from`); `A-B` may use `..` between `@names`
 - `--loop A-B` or `--loop @name`, `--pre-roll SECONDS`, `--gap SECONDS`, `--count-in BEATS`, `--beats-per-loop N`
 - `--bypass`
-- [v1] `--loop-count N`, `--eq "FREQ:GAIN,…"` (nearest band, e.g. `60:+3,1k:-2`), `--eq-preset NAME`, `--preamp DB`, `--karaoke off|center-cut|center-cut-band`, `--karaoke-amount 0..100%`, `--channel stereo|left|right|mono|swap|invert`, `--balance -100..100`, `--gain DB`, `--fade-in T`, `--fade-out T`, `--normalize[=DB]`, `--formant`
+- [v1] `--loop-count N`, `--eq "FREQ:GAIN,…"` (nearest band, e.g. `60:+3,1k:-2`), `--eq-preset NAME`, `--preamp DB`, `--channel stereo|left|right|mono|swap|invert`, `--balance -100..100`, `--gain DB`, `--fade-in T`, `--fade-out T`, `--normalize[=DB]`, `--formant`
 
 AC1: an explicit flag overrides the session value for this run only; `--save` writes the effective settings to the session.
 

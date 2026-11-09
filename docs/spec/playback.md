@@ -81,7 +81,7 @@ Criteria:
 - AC3: *(manual)* `best` at 50% speed has no audible warble on a sustained guitar note.
 
 ### SPEC-PLAY-041 [MVP] Process bypass
-Bypass plays the song unprocessed (100%, no pitch, no EQ or karaoke) while keeping the loop, the position and all stored settings. Turning bypass off restores the settings.
+Bypass plays the song unprocessed (100%, no pitch, no EQ) while keeping the loop, the position and all stored settings. Turning bypass off restores the settings.
 - AC1: with bypass on, a render of the loop passes the null test of `SPEC-PLAY-021` whatever speed, pitch and EQ are set.
 - AC2: toggling bypass changes no stored setting and does not click.
 

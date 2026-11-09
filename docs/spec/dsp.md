@@ -1,4 +1,4 @@
-# DSP: EQ, karaoke, limiter, processing order
+# DSP: EQ, limiter, processing order
 
 Behaviour of the effects. Live playback and export run the same chain and MUST give the same result (`SPEC-EXP-001`).
 
@@ -10,22 +10,20 @@ The audio passes through these stages in this order:
 1. decode (encoder delay removed)
 2. [v2] stem mixer
 3. loop / transport reader (A-B wrap crossfade, pre-roll, gap)
-4. [v1] karaoke
-5. [v1] channel matrix (balance and channel mode, `playback.md`)
-6. time-stretch and pitch shift
-7. [v1] EQ (preamp, then bands)
-8. count-in clicks are mixed in here
-9. volume
-10. [MVP] limiter (when switched off in settings: a hard clamp to ±1.0)
-11. output (resampled to the device rate if needed)
+4. [v1] channel matrix (balance and channel mode, `playback.md`)
+5. time-stretch and pitch shift
+6. [v1] EQ (preamp, then bands)
+7. count-in clicks are mixed in here
+8. volume
+9. [MVP] limiter (when switched off in settings: a hard clamp to ±1.0)
+10. output (resampled to the device rate if needed)
 
 Criteria:
 - AC1: an EQ boost at 1 kHz with pitch +3 st boosts 1 kHz in the *output* (the EQ follows the pitch shift).
-- AC2: karaoke works on the original stereo signal: with channel mode `left`, karaoke still cancels a centred source, because the matrix follows it.
-- AC3: EQ and volume changes are heard within 50 ms even in `best` quality (they come after the stretcher).
-- AC4: the waveform display shows the decoded source, not the processed output.
+- AC2: EQ and volume changes are heard within 50 ms even in `best` quality (they come after the stretcher).
+- AC3: the waveform display shows the decoded source, not the processed output.
 
-*Informative:* karaoke and the channel matrix come before the stretcher because cancellation needs exact L/R phase, and a mono result halves stretcher CPU.
+*Informative:* the channel matrix comes before the stretcher because a mono result halves stretcher CPU.
 
 ### SPEC-DSP-002 [MVP] Smooth parameter changes
 Every effect parameter change is ramped (≤ 20 ms) or crossfaded.
@@ -62,25 +60,6 @@ Every effect parameter change is ramped (≤ 20 ms) or crossfaded.
 
 ### SPEC-DSP-013 [v2] Parametric and isolate bands
 One or two fully parametric bands (frequency, Q, gain), and a band-isolate mode (band-pass on one instrument range, e.g. 80–250 Hz).
-
-## Karaoke
-
-### SPEC-DSP-020 [v1] Karaoke modes
-Modes:
-- `off`.
-- `center-cut`: the classic L−R cancel, `out = (L − R) / 2` to both ears.
-- `center-cut-band` (the default when karaoke is turned on): only the middle band is cancelled. Below the low crossover (80–300 Hz, default 150 Hz) the original stereo is kept, preserving bass and kick. Above the high crossover (default 7 kHz) the original is kept when "keep highs" is on (default on). The crossovers sum flat (Linkwitz-Riley, 4th order).
-- [v2] `center-isolate`: keep only the centre (spectral method).
-
-Test signal for the criteria below: a centred source (the same sine in L and R) plus a side source (a sine in L only).
-
-Criteria:
-- AC1: `center-cut` on a centred 1 kHz sine: attenuation ≥ 40 dB. A 500 Hz sine in L only: level change within −6…0 dB.
-- AC2: `center-cut-band` with defaults: centred 1 kHz attenuated ≥ 30 dB; centred 60 Hz and centred 12 kHz changed by less than 1 dB.
-- AC3: *amount* 0–100% blends dry and processed signal (default 100%).
-- AC4: on a mono file (L = R), the program warns that karaoke has nothing to work with, and `center-cut` output is silent rather than an error.
-- AC5: the karaoke toggle restores the last used mode.
-- AC6: an optional make-up gain (0…+6 dB, default +3 dB) compensates the level drop.
 
 ## Limiter
 
