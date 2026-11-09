@@ -75,7 +75,8 @@ pub const REFERENCE: Recipe = Recipe {
     ],
 };
 
-/// The 15-format set from ADR 0002, all encoded from [`REFERENCE`] (`"ref"`).
+/// The 15-format set from ADR 0002 plus the decode extras (M1-04), all derived from
+/// [`REFERENCE`] (`"ref"`).
 pub const RECIPES: &[Recipe] = &[
     ff!("wav16", "wav16.wav", "-c:a", "pcm_s16le"),
     ff!("wav24", "wav24.wav", "-c:a", "pcm_s24le"),
@@ -113,6 +114,48 @@ pub const RECIPES: &[Recipe] = &[
         program: "fdkaac",
         input: "wav16",
         args: &["--silent", "-p", "5", "-b", "64000", "-o", "{out}", "{in}"],
+    },
+    // Decode extras (M1-04): tags, a too-short file, and MP3 without a LAME/Xing tag plus
+    // ffmpeg's own decode of it as the trim reference.
+    ff!(
+        "mp3_tagged",
+        "mp3_tagged.mp3",
+        "-c:a",
+        "libmp3lame",
+        "-b:a",
+        "192k",
+        "-metadata",
+        "title=Mp3 Song",
+        "-metadata",
+        "artist=Someone Else"
+    ),
+    ff!(
+        "flac_tagged",
+        "flac_tagged.flac",
+        "-c:a",
+        "flac",
+        "-metadata",
+        "title=Flac Song",
+        "-metadata",
+        "artist=Someone"
+    ),
+    ff!("short_wav", "short.wav", "-t", "0.1", "-c:a", "pcm_s16le"),
+    ff!(
+        "mp3_noxing",
+        "mp3_noxing.mp3",
+        "-c:a",
+        "libmp3lame",
+        "-b:a",
+        "192k",
+        "-write_xing",
+        "0"
+    ),
+    Recipe {
+        name: "mp3_noxing_ffdec",
+        file: "mp3_noxing_ffdec.wav",
+        program: "ffmpeg",
+        input: "mp3_noxing",
+        args: &["-i", "{in}", "-c:a", "pcm_f32le", "{out}"],
     },
     // A black H.264 video track plus AAC-LC audio.
     Recipe {
@@ -448,7 +491,11 @@ mod tests {
 
     #[test]
     fn names_and_files_are_unique() {
-        assert_eq!(RECIPES.len(), 15);
+        assert_eq!(
+            RECIPES.len(),
+            20,
+            "the ADR 0002 set (15) plus 5 decode extras"
+        );
         for (i, a) in RECIPES.iter().enumerate() {
             for b in &RECIPES[i + 1..] {
                 assert!(a.name != b.name && a.file != b.file, "{a:?} / {b:?}");

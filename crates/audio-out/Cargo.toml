@@ -7,7 +7,19 @@ license.workspace = true
 rust-version.workspace = true
 publish = false
 
+[features]
+# ADR 0003: Linux host order PipeWire -> PulseAudio -> ALSA. ALSA is always compiled in.
+default = ["pipewire", "pulseaudio"]
+pipewire = ["cpal/pipewire"]
+pulseaudio = ["cpal/pulseaudio"]
+
 [dependencies]
+cpal = "0.18.2"
+rtrb = "0.3"
+thiserror = "2"
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+slowdown-testkit = { path = "../testkit" }
