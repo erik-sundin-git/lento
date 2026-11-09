@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Audio output behind the [`AudioOutput`] trait (ADR 0003).
 //!
+//! - [`CpalOutput`] plays through cpal. On Linux it tries the PipeWire, PulseAudio and ALSA
+//!   hosts in that order, always with a fixed buffer ([`DEFAULT_BUFFER_FRAMES`]).
 //! - [`NullOutput`] is the headless backend for tests. Driven by a [`ManualClock`] it is
 //!   fully deterministic.
 //!
@@ -10,11 +12,13 @@
 //! The host's error callback only pushes into a lock-free queue; [`OutputStream::poll_event`]
 //! drains it on a normal thread.
 
+mod cpal_backend;
 mod monitor;
 mod null;
 
 use std::time::Duration;
 
+pub use cpal_backend::{CpalOutput, CpalStream, HostKind};
 pub use monitor::XrunDetector;
 pub use null::{Clock, ManualClock, NullOutput, NullStream, SystemClock};
 
