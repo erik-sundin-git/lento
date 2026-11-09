@@ -4,7 +4,7 @@
 #![allow(dead_code)]
 
 use rustfft::{FftPlanner, num_complex::Complex};
-use slowdown_dsp::stretch::RubberBand;
+use slowdown_dsp::stretch::Stretcher;
 use std::f64::consts::PI;
 
 /// Block size used to drive the stretchers, like the planned DSP thread.
@@ -49,7 +49,7 @@ pub fn cents(f: f64, reference: f64) -> f64 {
 }
 
 /// Pull everything that is ready out of `s` and append it to `out`.
-fn drain(s: &mut RubberBand, out: &mut [Vec<f32>], tmp: &mut [Vec<f32>]) {
+fn drain(s: &mut dyn Stretcher, out: &mut [Vec<f32>], tmp: &mut [Vec<f32>]) {
     while let Some(a) = s.available() {
         if a == 0 {
             return;
@@ -64,7 +64,7 @@ fn drain(s: &mut RubberBand, out: &mut [Vec<f32>], tmp: &mut [Vec<f32>]) {
 }
 
 /// Offline (studied) run: study the whole input, then process it and collect all output.
-pub fn run_offline(s: &mut RubberBand, input: &[Vec<f32>]) -> Vec<Vec<f32>> {
+pub fn run_offline(s: &mut dyn Stretcher, input: &[Vec<f32>]) -> Vec<Vec<f32>> {
     let len = input[0].len();
     s.set_expected_input_duration(len);
     let blocks = |from: usize| -> (Vec<&[f32]>, bool) {
@@ -91,7 +91,7 @@ pub fn run_offline(s: &mut RubberBand, input: &[Vec<f32>]) -> Vec<Vec<f32>> {
 
 /// Real-time-mode run with the ADR 0001 alignment recipe: feed the start pad as zeros, drop
 /// the start delay, send `last`, and cut to `round(len / speed)`.
-pub fn run_realtime(s: &mut RubberBand, input: &[Vec<f32>], speed: f64) -> Vec<Vec<f32>> {
+pub fn run_realtime(s: &mut dyn Stretcher, input: &[Vec<f32>], speed: f64) -> Vec<Vec<f32>> {
     let ch = input.len();
     let len = input[0].len();
     let lat = s.latency();

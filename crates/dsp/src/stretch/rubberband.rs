@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Safe wrapper over the Rubber Band C API (ADR 0001).
+//! Safe wrapper over the Rubber Band C API and the three [`Stretcher`] adapters (ADR 0001).
 
 use super::{
     Latency, MAX_CHANNELS, MAX_PITCH_CENTS, ProcessMode, SPEED_RANGE, StretchConfig, StretchError,
-    ffi,
+    Stretcher, ffi,
 };
 use std::ptr::NonNull;
 
@@ -19,7 +19,7 @@ pub enum RubberBandEngine {
     R2Mixed,
 }
 
-/// A Rubber Band instance.
+/// A Rubber Band instance implementing [`Stretcher`].
 #[derive(Debug)]
 pub struct RubberBand {
     state: NonNull<ffi::RubberBandState_>,
@@ -34,7 +34,8 @@ pub struct RubberBand {
 unsafe impl Send for RubberBand {}
 
 impl RubberBand {
-    /// Build an instance. Allocates heavily; never call on a real-time thread.
+    /// Build an instance. Allocates heavily; never call on a real-time thread. Call
+    /// [`super::warm_up`] before using it in real time.
     pub fn new(cfg: StretchConfig, engine: RubberBandEngine) -> Result<Self, StretchError> {
         let state = create(&cfg, engine)?;
         Ok(Self { state, cfg, engine })
@@ -119,20 +120,17 @@ impl Drop for RubberBand {
     }
 }
 
-impl RubberBand {
-    /// The fixed settings of this instance.
-    pub fn config(&self) -> StretchConfig {
+impl Stretcher for RubberBand {
+    fn config(&self) -> StretchConfig {
         self.cfg
     }
 
-    /// Rebuild for new settings. Allocates; never call on a real-time thread.
-    pub fn configure(&mut self, cfg: StretchConfig) -> Result<(), StretchError> {
+    fn configure(&mut self, cfg: StretchConfig) -> Result<(), StretchError> {
         // Engine, window, channel count and rate are fixed at construction: rebuild.
         self.rebuild(cfg)
     }
 
-    /// Set playback speed (1.0 = original), clamped to [`SPEED_RANGE`].
-    pub fn set_speed(&mut self, speed: f64) {
+    fn set_speed(&mut self, speed: f64) {
         if !speed.is_finite() {
             return;
         }
@@ -141,8 +139,7 @@ impl RubberBand {
         unsafe { ffi::rubberband_set_time_ratio(self.raw(), ratio) };
     }
 
-    /// Set the pitch shift in cents, clamped to ±[`MAX_PITCH_CENTS`].
-    pub fn set_pitch_cents(&mut self, cents: f64) {
+    fn set_pitch_cents(&mut self, cents: f64) {
         if !cents.is_finite() {
             return;
         }
@@ -151,8 +148,7 @@ impl RubberBand {
         unsafe { ffi::rubberband_set_pitch_scale(self.raw(), scale) };
     }
 
-    /// Alignment values for real-time mode.
-    pub fn latency(&self) -> Latency {
+    fn latency(&self) -> Latency {
         // SAFETY: valid handle; both are plain getters.
         unsafe {
             Latency {
@@ -162,14 +158,12 @@ impl RubberBand {
         }
     }
 
-    /// Input frames needed before more output can appear.
-    pub fn samples_required(&self) -> usize {
+    fn samples_required(&self) -> usize {
         // SAFETY: valid handle; plain getter.
         unsafe { ffi::rubberband_get_samples_required(self.raw()) as usize }
     }
 
-    /// Offline mode: a first pass over the whole input.
-    pub fn study(&mut self, input: &[&[f32]], last: bool) {
+    fn study(&mut self, input: &[&[f32]], last: bool) {
         let Some((ptrs, n)) = in_ptrs(input, self.cfg.channels) else {
             return;
         };
@@ -179,15 +173,13 @@ impl RubberBand {
         unsafe { ffi::rubberband_study(self.raw(), ptrs.as_ptr(), n, i32::from(last)) };
     }
 
-    /// Offline mode: the total input length in frames.
-    pub fn set_expected_input_duration(&mut self, frames: usize) {
+    fn set_expected_input_duration(&mut self, frames: usize) {
         let frames = u32::try_from(frames).unwrap_or(u32::MAX);
         // SAFETY: valid handle; plain setter.
         unsafe { ffi::rubberband_set_expected_input_duration(self.raw(), frames) };
     }
 
-    /// Push input; `last` marks the end of the stream. Wrong channel counts are ignored.
-    pub fn process(&mut self, input: &[&[f32]], last: bool) {
+    fn process(&mut self, input: &[&[f32]], last: bool) {
         let Some((mut ptrs, n)) = in_ptrs(input, self.cfg.channels) else {
             return;
         };
@@ -220,15 +212,13 @@ impl RubberBand {
         }
     }
 
-    /// Output frames ready, or `None` once everything has been retrieved after `last`.
-    pub fn available(&self) -> Option<usize> {
+    fn available(&self) -> Option<usize> {
         // SAFETY: valid handle; plain getter (-1 means finished).
         let a = unsafe { ffi::rubberband_available(self.raw()) };
         usize::try_from(a).ok()
     }
 
-    /// Pull up to `output[0].len()` frames and return how many were written.
-    pub fn retrieve(&mut self, output: &mut [&mut [f32]]) -> usize {
+    fn retrieve(&mut self, output: &mut [&mut [f32]]) -> usize {
         if output.len() != self.cfg.channels {
             return 0;
         }
@@ -248,8 +238,7 @@ impl RubberBand {
         unsafe { ffi::rubberband_retrieve(self.raw(), ptrs.as_ptr(), n) as usize }
     }
 
-    /// Clear audio state and keep the settings. Allocates on R3: not for real-time use.
-    pub fn reset(&mut self) {
+    fn reset(&mut self) {
         // SAFETY: valid handle.
         unsafe { ffi::rubberband_reset(self.raw()) };
     }

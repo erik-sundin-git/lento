@@ -4,7 +4,7 @@
 mod common;
 
 use common::{cents, peak_freq, run_offline, run_realtime, sine};
-use slowdown_dsp::stretch::{ProcessMode, RubberBand, RubberBandEngine, StretchConfig};
+use slowdown_dsp::stretch::{ProcessMode, RubberBand, RubberBandEngine, StretchConfig, Stretcher};
 
 const SR: u32 = 48_000;
 const ENGINES: [RubberBandEngine; 3] = [
