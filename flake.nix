@@ -27,7 +27,14 @@
               rubberband
               # Tooling
               git-lfs reuse jq
+              # Software Vulkan (lavapipe) for headless egui_kittest snapshots. Not forced:
+              # set VK_DRIVER_FILES=$LAVAPIPE_ICD to use only it (ADR 0004).
+              mesa
             ] ++ runtimeLibs;
+
+            shellHook = ''
+              export LAVAPIPE_ICD=$(echo ${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.*.json)
+            '';
 
             LIBCLANG_PATH = "${pkgs.llvmPackages.libclang.lib}/lib";
             LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath runtimeLibs;
