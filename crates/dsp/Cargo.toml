@@ -6,8 +6,20 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 publish = false
+links = "rubberband"
+
+[features]
+# Link librubberband.a (plus its C++ runtime) instead of the shared library (ADR 0001 §6).
+static = []
 
 [dependencies]
+
+[build-dependencies]
+bindgen = "0.72"
+pkg-config = "0.3"
+
+[dev-dependencies]
+rustfft = "6"
 
 [lints]
 workspace = true
