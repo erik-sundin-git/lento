@@ -130,6 +130,10 @@ fn walk(root: &Path, dir: &Path, hits: &mut Vec<String>) {
             continue;
         }
         if path.is_dir() {
+            // Build output anywhere in the tree (e.g. spikes/*/target) is never checked.
+            if entry.file_name() == "target" {
+                continue;
+            }
             walk(root, &path, hits);
             continue;
         }
