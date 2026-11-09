@@ -7,10 +7,12 @@
 //! readable (SPEC-PLAY-001 AC3). Encoder delay and padding are removed (SPEC-PLAY-002, CLAUDE.md
 //! rule 4), so frame 0 is the first real sample and seeking is plain indexing ([`Cursor`]).
 //!
-//! Supported: WAV, AIFF, FLAC, ALAC, MP3 (LAME/Xing gapless) and Ogg Vorbis. AAC, Opus and
-//! Matroska/WebM are recognised and refused until their trims land (M1-04b); see `support.rs`
-//! and `trim.rs` for the extension points. HE-AAC is refused with its own error.
+//! Supported: WAV, AIFF, FLAC, ALAC, MP3 (LAME/Xing gapless), Vorbis and Opus in Ogg or
+//! Matroska/WebM, and AAC-LC (MP4/M4A with its edit list or `iTunSMPB`, and raw ADTS). The
+//! trims Symphonia does not apply are in `trim.rs`. HE-AAC is refused with its own error.
 
+mod mkv;
+mod mp4;
 mod pcm;
 mod source;
 mod support;
@@ -18,7 +20,7 @@ mod trim;
 
 use std::path::{Path, PathBuf};
 
-pub use pcm::{CHUNK_FRAMES, Cursor, Pcm, ReadStatus, StopReason};
+pub use pcm::{CHUNK_FRAMES, Cursor, Pcm, ReadStatus, StopReason, WaitStatus};
 pub use source::{DecodeJob, Progress, Source, open};
 
 /// Songs shorter than this are rejected (SPEC-PLAY-001 AC5).

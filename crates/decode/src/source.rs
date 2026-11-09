@@ -9,6 +9,7 @@ use std::thread::JoinHandle;
 use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
 use symphonia::core::errors::Error as SymError;
 use symphonia::core::formats::probe::Hint;
+use symphonia::core::formats::well_known::{FORMAT_ID_ISOMP4, FORMAT_ID_MKV};
 use symphonia::core::formats::{FormatOptions, FormatReader, TrackType};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::{MetadataOptions, StandardTag, Tag};
@@ -16,7 +17,8 @@ use symphonia::core::units::TimeBase;
 
 use crate::pcm::{CHUNK_FRAMES, PcmWriter, StopReason};
 use crate::trim::{self, Trim};
-use crate::{DecodeError, ErrorKind, MIN_DURATION_SECS, Pcm, SongInfo, support};
+use crate::{DecodeError, ErrorKind, MIN_DURATION_SECS, Pcm, SongInfo, mkv, mp4, support};
+use symphonia::core::codecs::audio::well_known::CODEC_ID_OPUS;
 
 /// Longest timestamp gap filled with silence; larger jumps are treated as corrupt timing.
 const MAX_GAP_SECS: u64 = 2;
@@ -47,6 +49,8 @@ pub struct Source {
     track_id: u32,
     time_base: Option<TimeBase>,
     trim: Trim,
+    /// Ogg/Matroska Opus pre-skip (48 kHz frames), until the first packet has been checked.
+    opus_pre_skip: Option<u64>,
 }
 
 impl std::fmt::Debug for Source {
@@ -89,19 +93,22 @@ pub fn open(path: &Path) -> Result<Source, DecodeError> {
         .make_audio_decoder(&params, &AudioDecoderOptions::default().gapless(true))
         .ok();
     let codec = decoder.as_ref().map(|d| d.codec_info().short_name);
-    support::check(container, &params, codec).map_err(err)?;
+    let mp4 = (container == FORMAT_ID_ISOMP4)
+        .then(|| mp4::read(path, track.id))
+        .flatten();
+    let container_rate = mp4.as_ref().and_then(|m| m.media_timescale);
+    support::check(&params, codec, container_rate).map_err(err)?;
     let decoder = decoder.ok_or_else(|| err(ErrorKind::UnsupportedCodec("?".into())))?;
-    let trim = trim::plan(format.as_ref(), &track);
+    let mkv_padding = (container == FORMAT_ID_MKV)
+        .then(|| mkv::end_padding_ns(path, track.id))
+        .flatten();
+    let trim = trim::plan(&track, &params, mp4.as_ref(), mkv_padding);
 
     let sample_rate = params
         .sample_rate
         .ok_or_else(|| err(corrupt("no sample rate")))?;
     let channels = params.channels.as_ref().map_or(0, |c| c.count()) as u16;
-    // `num_frames` already excludes the delay and padding Symphonia trims; apply ours.
-    let frames = track.num_frames.map(|n| {
-        let n = n.saturating_sub(trim.start);
-        trim.keep.map_or(n, |k| n.min(k))
-    });
+    let frames = trim::reported_frames(&track, &params, trim);
     let mut info = SongInfo {
         path: path.to_path_buf(),
         container: format.format_info().short_name.to_string(),
@@ -124,6 +131,9 @@ pub fn open(path: &Path) -> Result<Source, DecodeError> {
         track_id: track.id,
         time_base: track.time_base,
         trim,
+        opus_pre_skip: (params.codec == CODEC_ID_OPUS)
+            .then(|| trim::opus_pre_skip(params.extra_data.as_deref()))
+            .flatten(),
     })
 }
 
@@ -202,6 +212,7 @@ impl Source {
 
     fn writer(&self) -> PcmWriter {
         PcmWriter::new(self.info.sample_rate, self.info.channels, self.info.frames)
+            .hold_back(self.trim.end)
     }
 
     /// Frames in a packet's `dur` (valid frames, delay and padding already excluded).
@@ -234,6 +245,7 @@ impl Source {
         let (mut raw, mut next_report) = (0u64, CHUNK_FRAMES as u64);
         let (mut errors, mut decoded_ok) = (0usize, 0usize);
         let mut next_pts: Option<i64> = None;
+        let coarse = self.packet_frames(1) > 1;
         loop {
             if cancel.load(Ordering::Relaxed) {
                 return Err(ErrorKind::Cancelled);
@@ -249,8 +261,15 @@ impl Source {
             }
             // A packet the reader skipped (a damaged frame it resynced past) leaves a gap
             // in the timestamps: fill it with silence too (rule 4).
+            // With a time base coarser than a frame (Matroska's 1 ms), each packet's
+            // rounded `pts + dur` can fall one tick short of the next `pts`: that is rounding,
+            // not a lost packet (which spans at least 2.5 ms, so two ticks or more).
             let (pts, dur) = (packet.pts.get(), packet.dur.get());
-            if let Some(gap) = next_pts.map(|n| pts.saturating_sub(n)).filter(|&g| g > 0) {
+            let rounding = |g: i64| g == 1 && coarse;
+            if let Some(gap) = next_pts
+                .map(|n| pts.saturating_sub(n))
+                .filter(|&g| g > 0 && !rounding(g))
+            {
                 // A corrupt or jumping timestamp must not produce gigabytes of zeros: a real
                 // resync gap is a few frames' worth (review round 2, N2).
                 let max_gap = u64::from(self.info.sample_rate) * MAX_GAP_SECS;
@@ -268,9 +287,26 @@ impl Source {
                     if decoded.spec().channels().count() != ch {
                         return Err(corrupt("channel count changed mid-stream"));
                     }
+                    // The output must have the rate we promised (HE-AAC the checks in
+                    // `support` missed would come out at half rate, silently wrong).
+                    if decoded.spec().rate() != self.info.sample_rate {
+                        return Err(if self.info.codec == "aac" {
+                            ErrorKind::HeAac
+                        } else {
+                            corrupt("sample rate differs from the stream's")
+                        });
+                    }
                     buf.resize(decoded.samples_interleaved(), 0.0);
                     decoded.copy_to_slice_interleaved(&mut buf);
                     let len = (buf.len() / ch) as u64;
+                    if let Some(skip) = self.opus_pre_skip.take() {
+                        // The adapter drops the pre-skip from the first packet only; what
+                        // does not fit in it is ours to trim (see `trim`).
+                        let first = trim::opus_packet_frames(&packet.data)
+                            .map_or(0, |f| f * u64::from(self.info.sample_rate) / 48_000);
+                        self.trim.start +=
+                            trim::opus_pre_skip_remainder(skip, self.info.sample_rate, first, len);
+                    }
                     let (from, to) = self.trim.window(raw, len);
                     raw += len;
                     w.push(&buf[from as usize * ch..to as usize * ch])

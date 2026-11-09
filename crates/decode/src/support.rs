@@ -1,55 +1,46 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Which container/codec pairs we decode, and the codec registry.
 //!
-//! Extension point for M1-04b: register `symphonia-adapter-libopus` in [`codecs`], and move
-//! AAC, Opus and Matroska from "not yet" to supported in [`check`] once `trim.rs` handles them.
+//! Opus decodes through `symphonia-adapter-libopus` (ADR 0002), registered in [`codecs`].
 
 use std::sync::OnceLock;
 
 use symphonia::core::codecs::audio::AudioCodecParameters;
+use symphonia::core::codecs::audio::well_known::CODEC_ID_AAC;
 use symphonia::core::codecs::audio::well_known::profiles::{
     CODEC_PROFILE_AAC_HE, CODEC_PROFILE_AAC_HE_V2,
 };
-use symphonia::core::codecs::audio::well_known::{CODEC_ID_AAC, CODEC_ID_OPUS};
 use symphonia::core::codecs::registry::CodecRegistry;
-use symphonia::core::formats::FormatId;
-use symphonia::core::formats::well_known::FORMAT_ID_MKV;
 
 use crate::ErrorKind;
 
-/// Symphonia's built-in decoders. M1-04b adds the libopus adapter here.
+/// Symphonia's built-in decoders plus libopus.
 pub(crate) fn codecs() -> &'static CodecRegistry {
     static REG: OnceLock<CodecRegistry> = OnceLock::new();
     REG.get_or_init(|| {
         let mut r = CodecRegistry::new();
         symphonia::default::register_enabled_codecs(&mut r);
+        r.register_audio_decoder::<symphonia_adapter_libopus::OpusDecoder>();
         r
     })
 }
 
-/// Codecs whose delay and padding Symphonia removes itself (ADR 0002 coverage table).
-const SUPPORTED: &[&str] = &["flac", "alac", "mp3", "vorbis"];
+/// Codecs whose delay and padding are removed by Symphonia, the decoder or `trim.rs` (ADR 0002
+/// coverage table). Opus: the adapter drops the `OpusHead` pre-skip, and the Ogg reader
+/// the end padding from the last granule position.
+const SUPPORTED: &[&str] = &["flac", "alac", "mp3", "vorbis", "opus", "aac"];
 
-/// Refuse what would decode wrongly. `codec` is the decoder's short name.
+/// Refuse what would decode wrongly. `codec` is the decoder's short name; `container_rate`
+/// the track's rate as the container states it (the MP4 media timescale), if known.
 pub(crate) fn check(
-    container: FormatId,
     params: &AudioCodecParameters,
     codec: Option<&str>,
+    container_rate: Option<u32>,
 ) -> Result<(), ErrorKind> {
-    if params.codec == CODEC_ID_AAC {
-        return Err(if is_he_aac(params) {
-            ErrorKind::HeAac
-        } else {
-            ErrorKind::NotYetSupported("AAC (encoder-delay trim arrives in M1-04b)")
-        });
-    }
-    if params.codec == CODEC_ID_OPUS {
-        return Err(ErrorKind::NotYetSupported("Opus (arrives in M1-04b)"));
-    }
-    if container == FORMAT_ID_MKV {
-        return Err(ErrorKind::NotYetSupported(
-            "Matroska/WebM (end-padding trim arrives in M1-04b)",
-        ));
+    if params.codec == CODEC_ID_AAC
+        && (is_he_aac(params) || implicit_sbr(params, &[params.sample_rate, container_rate]))
+    {
+        return Err(ErrorKind::HeAac);
     }
     match codec {
         Some(c) if c.starts_with("pcm_") || SUPPORTED.contains(&c) => Ok(()),
@@ -58,12 +49,34 @@ pub(crate) fn check(
     }
 }
 
+/// Implicit SBR (no signalling in the config at all): the decoder runs at the config's core
+/// rate, half the rate the sample entry or the container (`stated`) gives. Raw ADTS states
+/// only the core rate, so there it stays undetectable without an SBR decoder; the decode
+/// loop still refuses a decoded rate that differs from [`AudioCodecParameters::sample_rate`].
+fn implicit_sbr(params: &AudioCodecParameters, stated: &[Option<u32>]) -> bool {
+    let core = params.extra_data.as_deref().and_then(asc_core_rate);
+    core.is_some_and(|c| stated.iter().flatten().any(|&s| s == 2 * c))
+}
+
+/// The sampling frequency of an AudioSpecificConfig (ISO 14496-3 Table 1.18).
+fn asc_core_rate(asc: &[u8]) -> Option<u32> {
+    const RATES: [u32; 13] = [
+        96_000, 88_200, 64_000, 48_000, 44_100, 32_000, 24_000, 22_050, 16_000, 12_000, 11_025,
+        8_000, 7_350,
+    ];
+    let mut r = Bits { data: asc, pos: 0 };
+    r.object_type()?;
+    match r.read(4)? {
+        0xf => r.read(24),
+        i => RATES.get(i as usize).copied(),
+    }
+}
+
 /// HE-AAC v1/v2, from the profile or the AudioSpecificConfig (ISO 14496-3 §1.6.2.1):
 /// explicit hierarchical signalling (object type 5 = SBR, 29 = PS) or backward-compatible
 /// signalling (an LC config followed by the `0x2b7` sync extension with SBR present, as
 /// `fdkaac` writes it; Symphonia then reports LC at the half rate). Fully implicit SBR (no
-/// extension at all) is not detectable here; M1-04b must also compare the decoded rate with
-/// the container's.
+/// extension at all) is caught by [`implicit_sbr`] instead.
 pub(crate) fn is_he_aac(params: &AudioCodecParameters) -> bool {
     if matches!(params.profile, Some(p) if p == CODEC_PROFILE_AAC_HE || p == CODEC_PROFILE_AAC_HE_V2)
     {
@@ -132,7 +145,6 @@ impl Bits<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use symphonia::core::formats::well_known::FORMAT_ID_WAVE;
 
     fn aac(asc: &[u8]) -> AudioCodecParameters {
         let mut p = AudioCodecParameters::new();
@@ -159,10 +171,19 @@ mod tests {
     }
 
     #[test]
-    fn aac_is_refused_and_he_aac_says_so() {
-        let he = check(FORMAT_ID_WAVE, &aac(&[0x2b, 0x92]), Some("aac"));
+    fn he_aac_is_refused_also_when_implicit() {
+        let he = check(&aac(&[0x2b, 0x92]), Some("aac"), None);
         assert!(matches!(he, Err(ErrorKind::HeAac)));
-        let lc = check(FORMAT_ID_WAVE, &aac(&[0x11, 0x90]), Some("aac"));
-        assert!(matches!(lc, Err(ErrorKind::NotYetSupported(_))));
+        // LC at 24 kHz, no extension: fine at 24 kHz, implicit SBR if anything says 48 kHz.
+        let mut lc = aac(&[0x13, 0x10]);
+        lc.with_sample_rate(24_000);
+        assert!(check(&lc, Some("aac"), Some(24_000)).is_ok());
+        assert!(check(&lc, Some("aac"), None).is_ok());
+        let by_container = check(&lc, Some("aac"), Some(48_000));
+        assert!(matches!(by_container, Err(ErrorKind::HeAac)));
+        lc.with_sample_rate(48_000);
+        let by_entry = check(&lc, Some("aac"), Some(48_000));
+        assert!(matches!(by_entry, Err(ErrorKind::HeAac)));
+        assert_eq!(asc_core_rate(&[0x11, 0x90]), Some(48_000));
     }
 }

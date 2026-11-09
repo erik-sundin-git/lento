@@ -95,6 +95,17 @@ pub const RECIPES: &[Recipe] = &[
     ff!("vorbis", "vorbis.ogg", "-c:a", "libvorbis", "-q:a", "5"),
     ff!("vorbis_mka", "vorbis.mka", "-c:a", "libvorbis", "-q:a", "5"),
     ff!("opus", "opus.opus", "-c:a", "libopus", "-b:a", "128k"),
+    // 2.5 ms frames: the 312-frame pre-skip spans several packets, not just the first.
+    ff!(
+        "opus_short_frames",
+        "opus_short_frames.opus",
+        "-c:a",
+        "libopus",
+        "-b:a",
+        "128k",
+        "-frame_duration",
+        "2.5"
+    ),
     ff!("opus_webm", "opus.webm", "-c:a", "libopus", "-b:a", "128k"),
     ff!("aac_lc", "aac_lc.m4a", "-c:a", "aac", "-b:a", "192k"),
     ff!(
@@ -156,6 +167,23 @@ pub const RECIPES: &[Recipe] = &[
         program: "ffmpeg",
         input: "mp3_noxing",
         args: &["-i", "{in}", "-c:a", "pcm_f32le", "{out}"],
+    },
+    // AAC trims (M1-04b): AAC-LC from the FDK CLI, which records its 2048-frame delay only in
+    // `iTunSMPB` (no edit list), and HE-AAC remuxed by FFmpeg, which states the 48 kHz output
+    // rate in `mdhd` (the implicit-SBR check compares it with the 24 kHz core rate).
+    Recipe {
+        name: "aac_lc_fdk",
+        file: "aac_lc_fdk.m4a",
+        program: "fdkaac",
+        input: "wav16",
+        args: &["--silent", "-p", "2", "-b", "192000", "-o", "{out}", "{in}"],
+    },
+    Recipe {
+        name: "he_aac_ffmux",
+        file: "he_aac_ffmux.m4a",
+        program: "ffmpeg",
+        input: "he_aac",
+        args: &["-i", "{in}", "-c", "copy", "{out}"],
     },
     // A black H.264 video track plus AAC-LC audio.
     Recipe {
@@ -493,8 +521,8 @@ mod tests {
     fn names_and_files_are_unique() {
         assert_eq!(
             RECIPES.len(),
-            20,
-            "the ADR 0002 set (15) plus 5 decode extras"
+            23,
+            "the ADR 0002 set (15) plus 8 decode extras"
         );
         for (i, a) in RECIPES.iter().enumerate() {
             for b in &RECIPES[i + 1..] {
