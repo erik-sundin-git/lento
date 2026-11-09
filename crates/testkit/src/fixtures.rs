@@ -228,7 +228,15 @@ fn recipe_hash(r: &Recipe) -> u64 {
         h = fnv(fnv(h, part.as_bytes()), &[0]);
     }
     if r.input.is_empty() {
-        h
+        // The root recipe also depends on the generated signal itself, so a change to
+        // `stereo_pattern` invalidates every fixture without a manual version bump.
+        static SIGNAL_HASH: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+        let sig = *SIGNAL_HASH.get_or_init(|| {
+            reference_signal()
+                .iter()
+                .fold(0xcbf2_9ce4_8422_2325, |h, s| fnv(h, &s.to_le_bytes()))
+        });
+        fnv(h, &sig.to_le_bytes())
     } else {
         fnv(h, &recipe_hash(lookup(r.input)).to_le_bytes())
     }

@@ -135,10 +135,12 @@ pub fn null_test(reference: &[f32], actual: &[f32], max_lag: usize) -> Result<Nu
             overlap += 1;
         }
     }
-    let longer = reference.len().max(actual.len());
-    if overlap * 10 < longer * 9 {
+    // Coverage is judged against the reference only: extra or missing frames caused by
+    // latency are legitimate here; check output length separately with `assert_duration`.
+    if overlap * 10 < reference.len() * 9 {
         return Err(format!(
-            "null test overlap is {overlap} frames at lag {lag}, under 90% of {longer}"
+            "null test overlap is {overlap} frames at lag {lag}, under 90% of the {}-frame reference",
+            reference.len()
         ));
     }
     if rr == 0.0 {
@@ -259,6 +261,22 @@ mod tests {
         assert!(null_test(&x, &[], 64).is_err());
         assert!(null_test(&x, &x[..4800], 64).is_err());
         assert!(null_test(&[0.0; 4800], &x[..4800], 64).is_err());
+    }
+
+    /// Review round 2 regression: a latency-shifted but otherwise identical output is a valid
+    /// comparison, whether it is the reference plus latency or a same-length capture.
+    #[test]
+    fn null_test_accepts_latency_shifted_output() {
+        let x = log_chirp(48_000, 1.0, 100.0, 8000.0, 0.5);
+        let latency = 6000;
+        let mut delayed = vec![0.0f32; latency];
+        delayed.extend_from_slice(&x);
+        let t = null_test(&x, &delayed, 8192).expect("ref + latency is valid");
+        assert_eq!(t.lag, latency as isize);
+        assert!(t.residual_db < -100.0, "{t:?}");
+        let capture = &delayed[..x.len()];
+        let t = null_test(&x[..x.len() - latency], capture, 8192).expect("same-length capture");
+        assert_eq!(t.lag, latency as isize);
     }
 
     /// Review regression: silence against a quiet reference is a 0 dB residual, not a pass.
