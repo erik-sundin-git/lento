@@ -5,6 +5,7 @@ use super::{
     Latency, MAX_CHANNELS, MAX_PITCH_CENTS, ProcessMode, SPEED_RANGE, StretchConfig, StretchError,
     Stretcher, ffi,
 };
+use slowdown_types::{Quality, StretchEngineKind};
 use std::ptr::NonNull;
 
 /// Which Rubber Band engine an instance uses. Fixed at construction (SPEC-PLAY-040).
@@ -17,6 +18,26 @@ pub enum RubberBandEngine {
     /// R2 "faster" with transients `Mixed` (the default `Crisp` fails the pitch test).
     /// Speed changes allocate on R2, so [`Stretcher::live_changes_rt_safe`] is `false`.
     R2Mixed,
+}
+
+impl RubberBandEngine {
+    /// The engine for a user-facing quality mode. The policy itself lives in
+    /// [`Quality::engine`]; this only translates the shared kind.
+    pub fn for_quality(quality: Quality) -> Self {
+        quality.engine().into()
+    }
+}
+
+/// The one-to-one mapping from the shared engine kind (`slowdown-types`), the only place
+/// the two enums meet.
+impl From<StretchEngineKind> for RubberBandEngine {
+    fn from(kind: StretchEngineKind) -> Self {
+        match kind {
+            StretchEngineKind::R3Finer => Self::R3Finer,
+            StretchEngineKind::R3Short => Self::R3Short,
+            StretchEngineKind::R2Mixed => Self::R2Mixed,
+        }
+    }
 }
 
 /// A Rubber Band instance implementing [`Stretcher`].

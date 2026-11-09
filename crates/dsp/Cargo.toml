@@ -13,6 +13,7 @@ links = "rubberband"
 static = []
 
 [dependencies]
+slowdown-types = { path = "../types" }
 
 [build-dependencies]
 bindgen = "0.72"
