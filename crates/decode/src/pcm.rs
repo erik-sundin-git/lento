@@ -276,6 +276,9 @@ pub(crate) struct PcmWriter {
     pcm: Pcm,
     cur: Vec<f32>,
     next_chunk: usize,
+    /// Samples held back from the end (see [`PcmWriter::hold_back`]) and the held samples.
+    hold: usize,
+    held: Vec<f32>,
 }
 
 /// More frames than the chunk table holds.
@@ -298,7 +301,17 @@ impl PcmWriter {
             pcm: Pcm(Arc::new(inner)),
             cur: Vec::with_capacity(CHUNK_FRAMES * channels.max(1) as usize),
             next_chunk: 0,
+            hold: 0,
+            held: Vec::new(),
         }
+    }
+
+    /// Keep the last `frames` frames pushed out of the audio: they are held back and dropped
+    /// at the end (container end padding whose position is only known at end of stream).
+    pub(crate) fn hold_back(mut self, frames: u64) -> Self {
+        self.hold =
+            usize::try_from(frames).unwrap_or(usize::MAX / 2) * self.pcm.channels() as usize;
+        self
     }
 
     pub(crate) fn pcm(&self) -> &Pcm {
@@ -311,7 +324,23 @@ impl PcmWriter {
     }
 
     /// Append interleaved samples (whole frames).
-    pub(crate) fn push(&mut self, mut samples: &[f32]) -> Result<(), TooLong> {
+    pub(crate) fn push(&mut self, samples: &[f32]) -> Result<(), TooLong> {
+        if self.hold == 0 {
+            return self.append(samples);
+        }
+        self.held.extend_from_slice(samples);
+        let over = self.held.len().saturating_sub(self.hold);
+        if over > 0 {
+            let held = std::mem::take(&mut self.held);
+            let r = self.append(&held[..over]);
+            self.held = held;
+            self.held.drain(..over);
+            r?;
+        }
+        Ok(())
+    }
+
+    fn append(&mut self, mut samples: &[f32]) -> Result<(), TooLong> {
         let cap = CHUNK_FRAMES * self.pcm.channels() as usize;
         while !samples.is_empty() {
             let n = (cap - self.cur.len()).min(samples.len());
@@ -452,6 +481,16 @@ mod tests {
         assert_eq!(c.position(), 180_000);
         assert_eq!(c.read(&mut out), ReadStatus::Frames(4));
         assert_eq!(out[0], 360_000.0, "frame 180,000 (3:00)");
+    }
+
+    #[test]
+    fn hold_back_drops_the_end() {
+        let mut w = PcmWriter::new(48_000, 2, None).hold_back(3);
+        let src = ramp(10);
+        w.push(&src[..4]).expect("push");
+        w.push(&src[4..]).expect("push");
+        assert_eq!(w.frames(), 7);
+        assert_eq!(w.complete().expect("complete").to_interleaved(), src[..14]);
     }
 
     #[test]

@@ -81,3 +81,14 @@ fn he_aac_implicit_sbr_is_refused() {
     assert!(matches!(implicit.kind, ErrorKind::HeAac), "{implicit}");
     assert!(implicit.to_string().contains("FFmpeg"), "{implicit}");
 }
+
+/// Matroska/WebM: the end padding Symphonia leaves (+832 Vorbis, +648 Opus) is cut by the
+/// last block's `DiscardPadding`; the start was already right.
+#[test]
+fn matroska_end_padding() {
+    let Some(r) = reference() else { return };
+    for name in ["vorbis_mka", "opus_webm"] {
+        let Some(pcm) = decode(name) else { return };
+        assert_matches_reference(name, &pcm, &r, FRAMES as u64);
+    }
+}

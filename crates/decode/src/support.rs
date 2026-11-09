@@ -11,8 +11,6 @@ use symphonia::core::codecs::audio::well_known::profiles::{
     CODEC_PROFILE_AAC_HE, CODEC_PROFILE_AAC_HE_V2,
 };
 use symphonia::core::codecs::registry::CodecRegistry;
-use symphonia::core::formats::FormatId;
-use symphonia::core::formats::well_known::FORMAT_ID_MKV;
 
 use crate::ErrorKind;
 
@@ -35,7 +33,6 @@ const SUPPORTED: &[&str] = &["flac", "alac", "mp3", "vorbis", "opus", "aac"];
 /// Refuse what would decode wrongly. `codec` is the decoder's short name; `container_rate`
 /// the track's rate as the container states it (the MP4 media timescale), if known.
 pub(crate) fn check(
-    container: FormatId,
     params: &AudioCodecParameters,
     codec: Option<&str>,
     container_rate: Option<u32>,
@@ -44,11 +41,6 @@ pub(crate) fn check(
         && (is_he_aac(params) || implicit_sbr(params, &[params.sample_rate, container_rate]))
     {
         return Err(ErrorKind::HeAac);
-    }
-    if container == FORMAT_ID_MKV {
-        return Err(ErrorKind::NotYetSupported(
-            "Matroska/WebM (end-padding trim arrives in M1-04b)",
-        ));
     }
     match codec {
         Some(c) if c.starts_with("pcm_") || SUPPORTED.contains(&c) => Ok(()),
@@ -153,7 +145,6 @@ impl Bits<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use symphonia::core::formats::well_known::FORMAT_ID_WAVE;
 
     fn aac(asc: &[u8]) -> AudioCodecParameters {
         let mut p = AudioCodecParameters::new();
@@ -181,17 +172,17 @@ mod tests {
 
     #[test]
     fn he_aac_is_refused_also_when_implicit() {
-        let he = check(FORMAT_ID_WAVE, &aac(&[0x2b, 0x92]), Some("aac"), None);
+        let he = check(&aac(&[0x2b, 0x92]), Some("aac"), None);
         assert!(matches!(he, Err(ErrorKind::HeAac)));
         // LC at 24 kHz, no extension: fine at 24 kHz, implicit SBR if anything says 48 kHz.
         let mut lc = aac(&[0x13, 0x10]);
         lc.with_sample_rate(24_000);
-        assert!(check(FORMAT_ID_WAVE, &lc, Some("aac"), Some(24_000)).is_ok());
-        assert!(check(FORMAT_ID_WAVE, &lc, Some("aac"), None).is_ok());
-        let by_container = check(FORMAT_ID_WAVE, &lc, Some("aac"), Some(48_000));
+        assert!(check(&lc, Some("aac"), Some(24_000)).is_ok());
+        assert!(check(&lc, Some("aac"), None).is_ok());
+        let by_container = check(&lc, Some("aac"), Some(48_000));
         assert!(matches!(by_container, Err(ErrorKind::HeAac)));
         lc.with_sample_rate(48_000);
-        let by_entry = check(FORMAT_ID_WAVE, &lc, Some("aac"), Some(48_000));
+        let by_entry = check(&lc, Some("aac"), Some(48_000));
         assert!(matches!(by_entry, Err(ErrorKind::HeAac)));
         assert_eq!(asc_core_rate(&[0x11, 0x90]), Some(48_000));
     }

@@ -3,7 +3,8 @@
 //!
 //! Symphonia's gapless mode already removes the encoder delay and padding of MP3 (LAME/Xing)
 //! and Ogg Vorbis, the libopus adapter that of Ogg Opus, and lossless formats have none. We add
-//! the decoder delay of MP3 without a tag and the AAC priming (MP4 edit list, `iTunSMPB`).
+//! the decoder delay of MP3 without a tag, the AAC priming (MP4 edit list, `iTunSMPB`) and
+//! the Matroska/WebM end padding.
 
 use symphonia::core::codecs::audio::AudioCodecParameters;
 use symphonia::core::codecs::audio::well_known::{CODEC_ID_AAC, CODEC_ID_MP3, CODEC_ID_OPUS};
@@ -18,6 +19,8 @@ pub(crate) struct Trim {
     pub(crate) start: u64,
     /// Frames to keep after `start` (`None` = all).
     pub(crate) keep: Option<u64>,
+    /// Frames to drop from the end of the stream (Matroska `DiscardPadding`).
+    pub(crate) end: u64,
 }
 
 impl Trim {
@@ -45,15 +48,29 @@ pub(crate) const AAC_PRIMING: u64 = 1024;
 ///   standard decoder delay, as ffmpeg does. (The encoder's delay is unknowable without it.)
 /// - AAC: Symphonia ignores the MP4 edit list and `iTunSMPB`, so we apply them (`mp4`, read
 ///   from the file; `None` for raw ADTS, which has no metadata).
-pub(crate) fn plan(track: &Track, params: &AudioCodecParameters, mp4: Option<&Mp4Timing>) -> Trim {
+/// - Matroska/WebM: Symphonia drops the last block's `DiscardPadding` (`mkv_padding_ns`).
+pub(crate) fn plan(
+    track: &Track,
+    params: &AudioCodecParameters,
+    mp4: Option<&Mp4Timing>,
+    mkv_padding_ns: Option<i64>,
+) -> Trim {
+    let rate = params.sample_rate.unwrap_or(0);
+    if let Some(ns) = mkv_padding_ns.filter(|&ns| ns > 0) {
+        let end = (i128::from(ns) * i128::from(rate) + 500_000_000) / 1_000_000_000;
+        return Trim {
+            end: end as u64,
+            ..Trim::default()
+        };
+    }
     if params.codec == CODEC_ID_MP3 && track.delay.is_none() {
         return Trim {
             start: MP3_DECODER_DELAY,
-            keep: None,
+            ..Trim::default()
         };
     }
     if params.codec == CODEC_ID_AAC {
-        return aac(mp4, params.sample_rate.unwrap_or(0));
+        return aac(mp4, rate);
     }
     Trim::default()
 }
@@ -69,7 +86,7 @@ fn aac(mp4: Option<&Mp4Timing>, rate: u32) -> Trim {
     let Some(m) = mp4 else {
         return Trim {
             start: AAC_PRIMING,
-            keep: None,
+            ..Trim::default()
         };
     };
     if let Some((time, dur, movie_scale)) = m.edit.filter(|e| e.0 > 0) {
@@ -77,17 +94,19 @@ fn aac(mp4: Option<&Mp4Timing>, rate: u32) -> Trim {
         return Trim {
             start: scale(time as u64, media_scale),
             keep: Some(scale(dur, movie_scale)).filter(|&k| k > 0),
+            end: 0,
         };
     }
     if let Some((delay, _, len)) = m.smpb {
         return Trim {
             start: delay,
             keep: Some(len).filter(|&k| k > 0),
+            end: 0,
         };
     }
     Trim {
         start: AAC_PRIMING,
-        keep: None,
+        ..Trim::default()
     }
 }
 
@@ -121,7 +140,11 @@ mod tests {
 
     #[test]
     fn aac_prefers_the_edit_list_then_itunsmpb_then_1024() {
-        let t = |start, keep| Trim { start, keep };
+        let t = |start, keep| Trim {
+            start,
+            keep,
+            end: 0,
+        };
         // FFmpeg: 1024 priming, 10 s at a 1000 Hz movie timescale.
         let ff = timing(Some((1024, 10_000, 1000)), Some((2112, 0, 1)));
         assert_eq!(aac(Some(&ff), 48_000), t(1024, Some(480_000)));
@@ -137,6 +160,7 @@ mod tests {
         let t = Trim {
             start: 1024,
             keep: Some(2000),
+            end: 0,
         };
         assert_eq!(t.window(0, 1024), (1024, 1024));
         assert_eq!(t.window(1024, 1024), (0, 1024));

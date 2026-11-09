@@ -9,7 +9,7 @@ use std::thread::JoinHandle;
 use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
 use symphonia::core::errors::Error as SymError;
 use symphonia::core::formats::probe::Hint;
-use symphonia::core::formats::well_known::FORMAT_ID_ISOMP4;
+use symphonia::core::formats::well_known::{FORMAT_ID_ISOMP4, FORMAT_ID_MKV};
 use symphonia::core::formats::{FormatOptions, FormatReader, TrackType};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::{MetadataOptions, StandardTag, Tag};
@@ -17,7 +17,7 @@ use symphonia::core::units::TimeBase;
 
 use crate::pcm::{CHUNK_FRAMES, PcmWriter, StopReason};
 use crate::trim::{self, Trim};
-use crate::{DecodeError, ErrorKind, MIN_DURATION_SECS, Pcm, SongInfo, mp4, support};
+use crate::{DecodeError, ErrorKind, MIN_DURATION_SECS, Pcm, SongInfo, mkv, mp4, support};
 
 /// Longest timestamp gap filled with silence; larger jumps are treated as corrupt timing.
 const MAX_GAP_SECS: u64 = 2;
@@ -94,9 +94,12 @@ pub fn open(path: &Path) -> Result<Source, DecodeError> {
         .then(|| mp4::read(path, track.id))
         .flatten();
     let container_rate = mp4.as_ref().and_then(|m| m.media_timescale);
-    support::check(container, &params, codec, container_rate).map_err(err)?;
+    support::check(&params, codec, container_rate).map_err(err)?;
     let decoder = decoder.ok_or_else(|| err(ErrorKind::UnsupportedCodec("?".into())))?;
-    let trim = trim::plan(&track, &params, mp4.as_ref());
+    let mkv_padding = (container == FORMAT_ID_MKV)
+        .then(|| mkv::end_padding_ns(path, track.id))
+        .flatten();
+    let trim = trim::plan(&track, &params, mp4.as_ref(), mkv_padding);
 
     let sample_rate = params
         .sample_rate
@@ -203,6 +206,7 @@ impl Source {
 
     fn writer(&self) -> PcmWriter {
         PcmWriter::new(self.info.sample_rate, self.info.channels, self.info.frames)
+            .hold_back(self.trim.end)
     }
 
     /// Frames in a packet's `dur` (valid frames, delay and padding already excluded).
@@ -235,6 +239,7 @@ impl Source {
         let (mut raw, mut next_report) = (0u64, CHUNK_FRAMES as u64);
         let (mut errors, mut decoded_ok) = (0usize, 0usize);
         let mut next_pts: Option<i64> = None;
+        let coarse = self.packet_frames(1) > 1;
         loop {
             if cancel.load(Ordering::Relaxed) {
                 return Err(ErrorKind::Cancelled);
@@ -250,8 +255,15 @@ impl Source {
             }
             // A packet the reader skipped (a damaged frame it resynced past) leaves a gap
             // in the timestamps: fill it with silence too (rule 4).
+            // With a time base coarser than a frame (Matroska's 1 ms), each packet's
+            // rounded `pts + dur` can fall one tick short of the next `pts`: that is rounding,
+            // not a lost packet (which spans at least 2.5 ms, so two ticks or more).
             let (pts, dur) = (packet.pts.get(), packet.dur.get());
-            if let Some(gap) = next_pts.map(|n| pts.saturating_sub(n)).filter(|&g| g > 0) {
+            let rounding = |g: i64| g == 1 && coarse;
+            if let Some(gap) = next_pts
+                .map(|n| pts.saturating_sub(n))
+                .filter(|&g| g > 0 && !rounding(g))
+            {
                 // A corrupt or jumping timestamp must not produce gigabytes of zeros: a real
                 // resync gap is a few frames' worth (review round 2, N2).
                 let max_gap = u64::from(self.info.sample_rate) * MAX_GAP_SECS;
