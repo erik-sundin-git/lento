@@ -10,7 +10,7 @@
 //! ```
 //!
 //! - `Load` is accepted in every state and supersedes a load still opening. A song that is
-//!   loaded keeps playing until the new one opens, and keeps playing if it fails
+//!   loaded keeps playing until the new one has decoded audio, and keeps playing if it fails
 //!   (`SPEC-PLAY-001` AC4, AC7). A new song starts in `Ready`.
 //! - Parameter commands are accepted in every state, stored, and echoed clamped with
 //!   [`Event::ParamsChanged`].
@@ -105,11 +105,22 @@ impl Engine {
         let _ = self.commands.send(cmd);
     }
 
-    /// The latest state, read without locks.
+    /// The latest state, read without locks. It retries while the control thread is
+    /// writing, with no bound, so it is not for real-time threads: use
+    /// [`Engine::try_snapshot`] there.
     pub fn snapshot(&self) -> PlayerSnapshot {
         self.cell.load()
     }
+
+    /// Like [`Engine::snapshot`], but gives up after a few retries, returning `None` if
+    /// each one overlapped a write. Its running time is bounded.
+    pub fn try_snapshot(&self) -> Option<PlayerSnapshot> {
+        self.cell.try_load(SNAPSHOT_ATTEMPTS)
+    }
 }
+
+/// Retries of [`Engine::try_snapshot`]. A write takes well under a microsecond.
+const SNAPSHOT_ATTEMPTS: u32 = 16;
 
 /// Clamps starting settings the same way the parameter commands do. Speed and pitch
 /// types are always in range; only the volume needs it.

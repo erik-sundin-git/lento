@@ -42,6 +42,10 @@ fn name_normal_form_and_accessor() {
     assert_eq!(p("@take 2").name_offset(), Some(("take 2", 0.0)));
     assert_eq!(p("@a-b").name_offset(), Some(("a-b", 0.0)));
     assert_eq!(p("@3").name_offset(), None);
+    assert_eq!(p("@verse-0"), p("@verse+0"));
+    assert_eq!(p("@verse - 0.0"), p("@verse"));
+    assert!(p("@verse-0").name_offset().unwrap().1.is_sign_positive());
+    assert_eq!(p("@2-0"), p("@2+0"));
     assert_eq!(p("@verse +2").resolve(&Song).unwrap().value.secs(), 12.0);
 }
 

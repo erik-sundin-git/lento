@@ -140,10 +140,13 @@ fn split_offset(s: &str) -> Option<(&str, f64)> {
         return None;
     }
     let off = parse_decimal(suffix)?;
-    Some((
-        s[..i].trim(),
-        if s[i..].starts_with('-') { -off } else { off },
-    ))
+    // `-0` is +0.0, so `@verse-0` and `@verse+0` are equal.
+    let off = if s[i..].starts_with('-') && off != 0.0 {
+        -off
+    } else {
+        off.abs()
+    };
+    Some((s[..i].trim(), off))
 }
 
 /// A marker number, if `s` is all digits.
@@ -177,9 +180,11 @@ pub fn validate_name(name: &str) -> Result<(), ParseError> {
 }
 
 /// The normal form of `@name+offset`: no space around the sign, and the offset
-/// written in its shortest form (`2.0` → `2`), so equal references compare equal.
+/// written in its shortest form (`2.0` → `2`) and dropped when zero, so equal references
+/// compare equal.
 fn normal_name(head: &str, off: f64, body: &str) -> String {
-    if split_offset(body).is_none() {
+    // A zero offset is dropped: `@verse+0` is `@verse`.
+    if split_offset(body).is_none() || off == 0.0 {
         return head.to_owned();
     }
     let sign = if off.is_sign_negative() { '-' } else { '+' };

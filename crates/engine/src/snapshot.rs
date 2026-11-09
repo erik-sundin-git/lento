@@ -89,10 +89,22 @@ impl SnapshotCell {
         self.seq.store(seq.wrapping_add(2), Ordering::Release);
     }
 
-    /// Read a consistent snapshot. Lock-free: retries only while a store is in progress.
+    /// Read a consistent snapshot. Lock-free: retries only while a store is in progress,
+    /// with no bound on the retries.
     pub(crate) fn load(&self) -> PlayerSnapshot {
-        let r = Ordering::Relaxed;
         loop {
+            if let Some(s) = self.try_load(64) {
+                return s;
+            }
+            std::thread::yield_now();
+        }
+    }
+
+    /// Like [`Self::load`], but gives up with `None` after `attempts` tries that each
+    /// overlapped a store.
+    pub(crate) fn try_load(&self, attempts: u32) -> Option<PlayerSnapshot> {
+        let r = Ordering::Relaxed;
+        for _ in 0..attempts {
             let before = self.seq.load(Ordering::Acquire);
             if before % 2 == 1 {
                 std::hint::spin_loop();
@@ -112,7 +124,7 @@ impl SnapshotCell {
             if self.seq.load(r) != before {
                 continue;
             }
-            return PlayerSnapshot {
+            return Some(PlayerSnapshot {
                 state: PlayState::ALL[usize::from(state).min(PlayState::ALL.len() - 1)],
                 loading,
                 params: Params {
@@ -125,8 +137,9 @@ impl SnapshotCell {
                 position: Time::from_secs(f64::from_bits(position)),
                 duration: (!duration.is_nan()).then(|| Time::from_secs(duration)),
                 song,
-            };
+            });
         }
+        None
     }
 }
 
@@ -154,6 +167,8 @@ mod tests {
         assert_eq!(cell.load(), PlayerSnapshot::default());
         cell.store(&s);
         assert_eq!(cell.load(), s);
+        assert_eq!(cell.try_load(1), Some(s));
+        assert_eq!(cell.try_load(0), None);
     }
 
     /// A reader racing the writer only ever sees whole snapshots.
