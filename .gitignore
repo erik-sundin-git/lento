@@ -1,0 +1,6 @@
+/target/
+**/*.rs.bk
+*.wav.tmp
+.DS_Store
+.idea/
+.vscode/

@@ -1,0 +1,172 @@
+# Plan: open-source music slow-downer (GUI + CLI)
+
+Working name: **`slowdown`** (placeholder; final name chosen at Phase 0).
+A clean-room, GPL-3.0-or-later alternative to Roni Music's Amazing Slow Downer. It is Linux first and portable to macOS and Windows later.
+
+This plan combines 15 research drafts written by 5 agent teams. The drafts are in [`docs/research/`](docs/research/) and contain the details, numbers and sources. Where drafts disagreed, the resolution is recorded in §2.
+
+---
+
+## 1. Decisions already made
+
+| Topic | Decision | Why |
+|---|---|---|
+| Approach | **Clean-room rebuild of the feature set. No decompilation.** | Decompiling for feature parity isn't covered by the DMCA §1201(f) or EU Art. 6 interoperability exceptions, and the hard part (DSP) is already solved by open-source libraries. Watching and testing the trial version as a user is allowed. See `t5-a3`. |
+| Platforms | Linux first. CI builds macOS and Windows from day 1, but they aren't shipped yet. | User decision. |
+| License | **GPL-3.0-or-later** | Rubber Band is GPL-2+, aubio and libKeyFinder are GPL-3, and GPL-3 is compatible with Apache-2.0 and LGPL-3 code. |
+| Spotify | **Out of scope** | User decision. DRM and the Spotify terms also rule out processing its audio. |
+| Forking | **Don't fork.** Start fresh and lean on libraries. | PlayIt Slowly is GTK3 and unmaintained, and other candidates are far too large. See `t1-a2`. |
+
+## 2. Technical stack (team recommendations, conflicts resolved)
+
+| Layer | Choice | Fallback / notes |
+|---|---|---|
+| Language | **Rust** (Cargo workspace) | Two independent teams picked it (`t3-a1` scored it 91/95; `t4-a3` chose it for the waveform). Its type system rules out data races on the audio thread, and everything tests headless with `cargo test`. |
+| GUI | **egui / eframe (wgpu)**, tested with `egui_kittest` | Runner-up: GTK4/libadwaita via gtk-rs. Only `apps/gui` would change. Rejected JUCE (AGPL on Linux, X11 only, no portals) and Slint (no custom drawing). |
+| CLI | `clap` + `ratatui` for the terminal player | `t4-a2` |
+| Time-stretch | **Rubber Band v3**, using the R3 "finer" engine for playback and export | R2 "faster" while dragging the speed slider and in low-CPU mode. Signalsmith Stretch (MIT) is a second engine behind the `Stretcher` trait. SoundTouch is optional. |
+| Decoding | **Symphonia** (pure Rust) by default | **FFmpeg as an optional feature** for video containers, WMA, HE-AAC and any formats Symphonia lacks. *Resolved conflict:* `t2-a2` wanted FFmpeg only. Symphonia wins on packaging (`t5-a2`, `t3-a1`), and FFmpeg covers the gaps. Symphonia's Opus support is checked in the M0 spike (see M0). |
+| Audio out | `cpal` (ALSA → PipeWire) behind our own `AudioOutput` trait | A native PipeWire backend can be added later. Buffers are 20–40 ms. |
+| Buffering | **Decode the whole song into memory as f32** (~230 MB for a 10-minute stereo song at 48 kHz), with progressive start | Long files are stored as 16-bit or in an mmap'd temp file. |
+| Threading | **The stretcher runs on a render-ahead DSP thread** (~50 ms lock-free ring buffer). The audio callback only copies and applies gain. | *Resolved conflict:* R3's CPU load comes in bursts (`t2-a1`). An in-callback mode for R2 stays available as an option (`t3-a2`). |
+| Looping | The loop crossfade (equal-power, 5–20 ms) happens in the source reader **before** the stretcher, so the stretcher never resets on a loop wrap. | Every DSP draft agreed. |
+| DSP order | decode → [stems] → loop reader → karaoke → channel matrix → stretch/pitch → EQ → volume → limiter (-1 dBFS) → out | `t2-a3` |
+| Sessions | One JSON file per song in `$XDG_DATA_HOME`, keyed by BLAKE3 `fast_id` (first and last MiB plus file size). An optional sidecar file sits next to the song. Times are stored as seconds of the original song. | `t3-a2`; the CLI and GUI share the same files. |
+| Platform | `souvlaki` (MPRIS media keys), `directories` (XDG paths), `rfd` (portal file dialogs), `midir` (MIDI), `ashpd` (Wayland global shortcuts portal), Fluent (i18n), AccessKit (screen readers) | `t3-a3` |
+| Packaging | GUI on **Flathub**. CLI as GitHub release binaries and `cargo install`, plus a Nix flake and an AUR package. | `t5-a2`. No telemetry, crash reports stay on the user's machine, and no AAC encoder is shipped. |
+| Analysis (later) | aubio (beats), qm-dsp (downbeats), libKeyFinder (key), HTDemucs over ONNX Runtime (stems, model downloaded on demand) | Avoid Essentia (AGPL) and madmom (non-commercial models). |
+
+## 3. Step-by-step plan
+
+Each milestone ends with something that can be demoed. Issues are sized at one PR of **about 400 changed lines or fewer**, each with tests for its acceptance criteria (see §5).
+
+### Phase 0: Decisions and groundwork (human plus 1–2 agents, a few days)
+1. **Name:** ~~decide now~~ the placeholder `slowdown` stays until before 1.0. Candidates for later: Woodshed (`shed`), Lentando, Ritardo, Tardigrade (`tardi`), Earmill. **Never use "ASD", "Amazing Slow Downer", "Roni" or "clone".**
+2. **Legal checks:** ✅ the owner reviewed the EULA (no issues). The licence is GPL-3.0-or-later.
+3. **Write the clean-room spec:** a spec-writer (a human, or an agent with no repo access) turns `t1-a1-feature-inventory.md` and black-box use of the trial into `docs/spec/*.md`, each with a `Sources:` footer. Coding agents read only `docs/spec/`.
+4. **Ranges:** ✅ speed is 20–200%, pitch is ±12 semitones plus ±50 cents, and the EQ has 10 bands.
+
+### M0: Skeleton, CI and technical spikes
+- Set up the Cargo workspace (layout in §4), `rust-toolchain.toml`, the LICENSE and REUSE/SPDX headers, CLAUDE.md, and the PR template with clean-room and real-time safety checkboxes.
+- Set up GitHub Actions:
+  - fmt and clippy, with the real-time ban-list
+  - tests on ubuntu-24.04, with build-only jobs on macOS and Windows
+  - `cargo deny` licence checks
+  - a grep that fails on the vendor names
+- **Spikes,** each one a throwaway branch plus a decision record (ADR):
+  1. Rubber Band bindings: our own bindgen wrapper, statically linked, with a `system-rubberband` feature. Measure R2 and R3 CPU and latency.
+  2. Symphonia's coverage of the fixture formats, including Opus and M4A. Count the gaps.
+  3. `cpal` on PipeWire: latency reporting and device hot-plug.
+  4. An egui waveform at 60 fps for a 10-minute song, with a smooth playhead.
+- **Exit:** CI is green, and four ADRs are merged.
+
+### M1: Core engine, driven from the CLI
+- Crates `types`, `decode`, `dsp` (Stretcher trait plus the Rubber Band adapter), `audio-out`, `engine` (state machine, command and event channels, DSP thread, atomic position), `render`.
+- `slowdown render in.mp3 -o out.wav --speed 70% --pitch -2st+15c`, and `slowdown info`.
+- Remove each format's encoder silence at the start, with a regression test per format.
+- Tests:
+  - pitch is preserved within ±3 cents
+  - duration within ±1 ms
+  - a null test when no effect is applied
+  - `assert_no_alloc` around the audio callback
+  - fake audio device tests of the engine
+- **Exit:** a batch of files renders at 70% speed and sounds right in a human listening test.
+
+### M2: Loops, markers, sessions, terminal player
+- A-B loops (crossfade in the source reader), with nudging in 1, 10 and 100 ms steps. Pre-roll, count-in and a gap between loop passes.
+- Named markers, loop presets (slots 1–9), and the speed trainer (+X% every N loops).
+- The `session` crate: storage keyed by hash, migrations, atomic writes, sidecar mode.
+- `slowdown play` as a ratatui terminal player with live keys, and `session show/set`.
+- A loop-seam click detector test.
+- **Exit:** the guitarist persona can learn a solo entirely from the terminal.
+
+### M3: GUI MVP → **release 0.1**
+- The eframe app:
+  - the waveform widget (peak pyramid and column query in core code, the drawing as a thin layer)
+  - transport controls and speed/pitch dials
+  - drag on the waveform to create a loop
+  - keyboard shortcuts (`t4-a1` map)
+  - drag-and-drop to open files
+  - settings restored per song
+- The playhead estimator corrects for output and stretcher latency, and has a manual offset for Bluetooth.
+- Dark, light and high-contrast themes. Controls are at least 44 px.
+- **Exit:** MVP user stories S1–S8 from `t1-a3` pass. Tag 0.1 and ship CLI binaries plus a test Flatpak.
+
+### M4: Matching the original's features
+- 10-band EQ with presets, karaoke (plain L-R and band-limited modes), the channel matrix (L/R/mono/swap/invert), and the limiter.
+- Export to WAV, FLAC, Ogg, Opus and optionally MP3 (LAME), as a loop only or the whole song. `slowdown batch -j`.
+- Stage mode, the loops and markers drawer, the trainer panel, rewind-on-stop and hold-to-play.
+- Playlists. Video files through the FFmpeg feature, and audio CDs (later).
+- **Exit:** user stories S9–S19 pass, and every v1 item in the feature inventory is checked off.
+
+### M5: Hands-free control and desktop integration
+- One shared `Command` type that every input maps to:
+  - MIDI learn with templates (`midir`)
+  - remappable keys, which covers keyboard-style page-turner pedals
+  - raw USB pedals via `hidapi` (not available under Flatpak)
+  - MPRIS media keys
+  - global shortcuts through the Wayland portal or on X11
+- `slowdown ctl` over a JSON-RPC Unix socket or D-Bus; this also keeps the app to a single instance.
+- Accessibility: the waveform and loop handles expose roles and values, tested with Orca. Fluent translations.
+- **Exit:** a full practice session can be run with a foot pedal, without touching the laptop.
+
+### M6: Packaging and **release 1.0**
+- Flathub submission, AppStream metadata, .desktop file and MIME types, the AUR package and Nix flake.
+- release-please plus `dist`, an SBOM, and a GPL source tarball for each release.
+- User docs and man pages. Freeze the CLI flags and session format version 1.
+- **Exit:** 1.0 is on Flathub.
+
+### M7+: Beyond the original (v2)
+- BPM, beat and bar detection with loops that snap to bars. Key detection, with the key shown before and after the pitch shift.
+- A spectrogram view and a chord lane.
+- **Stem separation** (HTDemucs over ONNX, run offline, model downloaded on demand; licence review needed because of the MUSDB18 training data).
+- Ports to macOS (notarised DMG) and Windows (SignPath signing, MSI, winget).
+- A phone remote over the local network.
+
+## 4. Repository layout
+
+```
+crates/  types decode dsp audio-out analysis session engine render config platform
+apps/    cli (binary `slowdown`)   gui (binary `slowdown-gui`)
+tests/   fixtures/ (signals generated by code + CC0/CC-BY clips in LFS, with a manifest)  integration/
+docs/    spec/ (clean-room spec)  adr/  legal/  research/ (these 15 drafts)
+packaging/ flatpak aur nix desktop
+xtask/   check, dist, fixtures, golden-update
+```
+Frontends talk only to `engine` and `render`. `dsp` has no I/O and starts no threads. Export uses the same `dsp::Chain` code as playback.
+
+## 5. How the agents work (build phase)
+
+- **Team size: 4–5 coding agents working in parallel, plus a reviewer agent and a planner agent,** not 15. Suggested split from M1 onward:
+  - Engine/DSP
+  - I/O and sessions
+  - CLI
+  - GUI (from M3)
+  - QA/CI, which writes the test harnesses ahead of the features
+- Each agent has its own branch and worktree (`agent/<issue>-slug`) and writes tests first. `cargo xtask check` must pass, and the PR is a draft until it does.
+- A separate reviewer agent (fresh context) reviews every PR. PRs labelled `rt-critical` get a second reviewer focused on real-time safety. At most 2 fix rounds, then escalate to the human.
+- **The human approves:**
+  - new dependencies and licence changes
+  - CI and CLAUDE.md edits
+  - public API changes and ADRs
+  - `docs/legal/` and `docs/spec/`
+  - release tags
+- The human also does a weekly A/B listening test on the reference renders, because only a person can judge sound quality.
+- Definition of done is in `t5-a3` §B6: tests pass, the real-time trap is clean, docs and the CHANGELOG are updated, the provenance checkbox is ticked, and there is no CPU regression over 5%.
+
+## 6. Risks
+
+| Risk | Mitigation |
+|---|---|
+| R3 delay (~0.1–0.2 s) makes the speed slider feel slow | Switch to R2 while dragging, then cross over to R3 after release |
+| The drawn playhead drifts from what is heard | Latency-compensated estimator, a nightly loopback test, a manual offset |
+| Symphonia format gaps | Optional FFmpeg feature, measured in M0 spike 2 |
+| egui doesn't look native | Careful theming. GTK4 fallback; only the GUI crate changes. |
+| AI-written code copies licensed code it has memorised, or touches trademarks | Clean-room spec, provenance checkbox, vendor-name grep, licence checks in CI |
+| Stem-separation model licences | Download models on demand, track them in `docs/legal/MODELS.md`, legal review |
+
+## 7. Human decisions (resolved 2026-11-09)
+1. Name: keep the placeholder `slowdown` for now. Rename, with a trademark search, before 1.0.
+2. EULA: reviewed by the owner. No issues for this project.
+3. Ranges: speed is 20–200%, pitch is ±12 semitones plus ±50 cents, and the EQ has 10 bands.
+4. Repository: local git repo for now. No remote yet.
