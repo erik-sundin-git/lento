@@ -1,0 +1,13 @@
+[package]
+name = "slowdown-decode"
+description = "Audio file decoding to f32 PCM"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+
+[lints]
+workspace = true

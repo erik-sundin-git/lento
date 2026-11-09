@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+      - name: cargo xtask check (inside the flake dev shell)
+        run: nix develop -c cargo xtask check
+  # TODO(M0+): macOS and Windows build-only jobs (no Nix; system rubberband via brew/vcpkg).

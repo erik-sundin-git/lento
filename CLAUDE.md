@@ -8,7 +8,7 @@
 - It ships as a GUI (`slowdown-gui`) and a CLI (`slowdown`) that share one engine.
 - It is Linux first and portable to macOS and Windows later.
 
-**Status: planning. No code yet.** The roadmap is in `PLAN.md`, and the detailed research behind it is in `docs/research/` (files are prefixed with team and agent, e.g. `t2-a1-timestretch.md`). Start with `PLAN.md` §3 for the current milestone.
+**Status: M0, skeleton plus technical experiments.** The roadmap is in `PLAN.md`, and the detailed research behind it is in `docs/research/` (files are prefixed with team and agent, e.g. `t2-a1-timestretch.md`). Start with `PLAN.md` §3 for the current milestone.
 
 ## Stack
 - Rust Cargo workspace. GUI: egui/eframe. CLI: clap + ratatui.
@@ -24,9 +24,10 @@
 - Export (`render`) runs the same `dsp::Chain` as live playback.
 
 ## Commands
-Once M0 has created the workspace:
+The workspace exists (M0 skeleton):
 - `cargo xtask check` runs everything CI runs (fmt, clippy, tests, `cargo deny`, the vendor-name grep). Run it before opening a PR.
-- `cargo test -p <crate>` tests one crate. `cargo run -p cli -- render in.wav -o out.wav --speed 70%` renders a file.
+- `nix develop` gives the toolchain and native libraries (NixOS: add any new tool or library to `flake.nix`, never install globally). Run one-off commands with `nix develop -c <cmd>`.
+- `cargo test -p slowdown-<crate>` tests one crate (packages are `slowdown-<dir>`). `cargo run -p slowdown-cli -- render in.wav -o out.wav --speed 70%` renders a file (from M1).
 - Tests run headless on a null audio backend. Don't rely on a real sound card in tests.
 
 ## Rules you must not break

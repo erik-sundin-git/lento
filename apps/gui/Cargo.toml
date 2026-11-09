@@ -1,0 +1,17 @@
+[package]
+name = "slowdown-gui"
+description = "Desktop GUI for slowdown"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[[bin]]
+name = "slowdown-gui"
+path = "src/main.rs"
+
+[dependencies]
+
+[lints]
+workspace = true

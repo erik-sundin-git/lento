@@ -1,0 +1,13 @@
+[package]
+name = "slowdown-render"
+description = "Offline render/export using the live DSP chain"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+
+[lints]
+workspace = true

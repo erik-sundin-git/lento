@@ -1,0 +1,38 @@
+{
+  description = "slowdown - clean-room music slow-downer (GUI + CLI)";
+
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+
+  outputs = { self, nixpkgs }:
+    let
+      systems = [ "x86_64-linux" "aarch64-linux" ];
+      forAll = f: nixpkgs.lib.genAttrs systems (s: f nixpkgs.legacyPackages.${s});
+    in {
+      devShells = forAll (pkgs:
+        let
+          # Libraries loaded at runtime by winit/wgpu/cpal (dlopen'd, so they must be on LD_LIBRARY_PATH).
+          runtimeLibs = with pkgs; [
+            alsa-lib pipewire libjack2
+            libxkbcommon wayland vulkan-loader libGL
+            libx11 libxcursor libxi libxrandr
+          ];
+        in {
+          default = pkgs.mkShell {
+            packages = with pkgs; [
+              # Rust toolchain
+              rustc cargo clippy rustfmt rust-analyzer cargo-deny
+              # Native build
+              pkg-config clang llvmPackages.libclang cmake
+              # Audio / DSP
+              rubberband
+              # Tooling
+              git-lfs reuse jq
+            ] ++ runtimeLibs;
+
+            LIBCLANG_PATH = "${pkgs.llvmPackages.libclang.lib}/lib";
+            LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath runtimeLibs;
+            RUST_BACKTRACE = "1";
+          };
+        });
+    };
+}
