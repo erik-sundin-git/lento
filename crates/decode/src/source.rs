@@ -18,6 +18,7 @@ use symphonia::core::units::TimeBase;
 use crate::pcm::{CHUNK_FRAMES, PcmWriter, StopReason};
 use crate::trim::{self, Trim};
 use crate::{DecodeError, ErrorKind, MIN_DURATION_SECS, Pcm, SongInfo, mkv, mp4, support};
+use symphonia::core::codecs::audio::well_known::CODEC_ID_OPUS;
 
 /// Longest timestamp gap filled with silence; larger jumps are treated as corrupt timing.
 const MAX_GAP_SECS: u64 = 2;
@@ -48,6 +49,8 @@ pub struct Source {
     track_id: u32,
     time_base: Option<TimeBase>,
     trim: Trim,
+    /// Ogg/Matroska Opus pre-skip (48 kHz frames), until the first packet has been checked.
+    opus_pre_skip: Option<u64>,
 }
 
 impl std::fmt::Debug for Source {
@@ -128,6 +131,9 @@ pub fn open(path: &Path) -> Result<Source, DecodeError> {
         track_id: track.id,
         time_base: track.time_base,
         trim,
+        opus_pre_skip: (params.codec == CODEC_ID_OPUS)
+            .then(|| trim::opus_pre_skip(params.extra_data.as_deref()))
+            .flatten(),
     })
 }
 
@@ -293,6 +299,14 @@ impl Source {
                     buf.resize(decoded.samples_interleaved(), 0.0);
                     decoded.copy_to_slice_interleaved(&mut buf);
                     let len = (buf.len() / ch) as u64;
+                    if let Some(skip) = self.opus_pre_skip.take() {
+                        // The adapter drops the pre-skip from the first packet only; what
+                        // does not fit in it is ours to trim (see `trim`).
+                        let first = trim::opus_packet_frames(&packet.data)
+                            .map_or(0, |f| f * u64::from(self.info.sample_rate) / 48_000);
+                        self.trim.start +=
+                            trim::opus_pre_skip_remainder(skip, self.info.sample_rate, first, len);
+                    }
                     let (from, to) = self.trim.window(raw, len);
                     raw += len;
                     w.push(&buf[from as usize * ch..to as usize * ch])

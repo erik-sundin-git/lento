@@ -129,4 +129,61 @@ mod tests {
         );
         assert_eq!(read(&[0x00], false), None);
     }
+
+    fn scan(bytes: &[u8]) -> Option<i64> {
+        let path = std::env::temp_dir().join(format!(
+            "slowdown-mkv-{}-{:x}",
+            std::process::id(),
+            bytes
+                .iter()
+                .fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(b.into()))
+        ));
+        std::fs::write(&path, bytes).expect("test file");
+        let r = end_padding_ns(&path, 1);
+        let _ = std::fs::remove_file(&path);
+        r
+    }
+
+    /// Segment (unknown size) > Cluster (unknown size) > BlockGroup { Block, DiscardPadding }.
+    fn stream(padding: &[u8]) -> Vec<u8> {
+        let mut b = vec![0x18, 0x53, 0x80, 0x67, 0xff, 0x1F, 0x43, 0xB6, 0x75, 0xff];
+        let block = [0x81, 0, 0, 0x80, 1, 2];
+        let mut g = vec![0xA1, 0x80 | block.len() as u8];
+        g.extend(block);
+        g.extend([0x75, 0xA2, 0x80 | padding.len() as u8]);
+        g.extend(padding);
+        b.extend([0xA0, 0x80 | g.len() as u8]);
+        b.extend(g);
+        b
+    }
+
+    #[test]
+    fn discard_padding_extremes() {
+        assert_eq!(
+            scan(&stream(&[0x7f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff])),
+            Some(i64::MAX)
+        );
+        assert_eq!(scan(&stream(&[0x80, 0, 0, 0, 0, 0, 0, 0])), Some(i64::MIN));
+        assert_eq!(scan(&stream(&[0x01, 0x02])), Some(0x102));
+        // A 9-byte value does not fit: stop, no panic.
+        assert_eq!(scan(&stream(&[0; 9])), None);
+    }
+
+    #[test]
+    fn malformed_streams_end_quickly() {
+        // Huge element sizes, truncated headers and bodies, empty input.
+        let huge = [
+            0x1F, 0x43, 0xB6, 0x75, 0x01, 0x7f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xfe,
+        ];
+        assert_eq!(scan(&huge), Some(0));
+        let skip = [
+            0xEC, 0x01, 0x7f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xfe, 1, 2,
+        ];
+        assert_eq!(scan(&skip), None);
+        let mut cut = stream(&[1, 2]);
+        cut.truncate(cut.len() - 3);
+        let _ = scan(&cut);
+        assert_eq!(scan(&[]), Some(0));
+        assert_eq!(scan(&[0x1A]), None);
+    }
 }

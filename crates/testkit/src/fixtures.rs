@@ -95,6 +95,17 @@ pub const RECIPES: &[Recipe] = &[
     ff!("vorbis", "vorbis.ogg", "-c:a", "libvorbis", "-q:a", "5"),
     ff!("vorbis_mka", "vorbis.mka", "-c:a", "libvorbis", "-q:a", "5"),
     ff!("opus", "opus.opus", "-c:a", "libopus", "-b:a", "128k"),
+    // 2.5 ms frames: the 312-frame pre-skip spans several packets, not just the first.
+    ff!(
+        "opus_short_frames",
+        "opus_short_frames.opus",
+        "-c:a",
+        "libopus",
+        "-b:a",
+        "128k",
+        "-frame_duration",
+        "2.5"
+    ),
     ff!("opus_webm", "opus.webm", "-c:a", "libopus", "-b:a", "128k"),
     ff!("aac_lc", "aac_lc.m4a", "-c:a", "aac", "-b:a", "192k"),
     ff!(
@@ -510,8 +521,8 @@ mod tests {
     fn names_and_files_are_unique() {
         assert_eq!(
             RECIPES.len(),
-            22,
-            "the ADR 0002 set (15) plus 7 decode extras"
+            23,
+            "the ADR 0002 set (15) plus 8 decode extras"
         );
         for (i, a) in RECIPES.iter().enumerate() {
             for b in &RECIPES[i + 1..] {

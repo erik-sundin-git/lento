@@ -49,8 +49,8 @@ pub(crate) fn read(path: &Path, track_id: u32) -> Option<Mp4Timing> {
 /// Walk the top-level boxes of the file and return the body of `moov`.
 fn find_moov(f: &mut File) -> Option<Vec<u8>> {
     let end = f.seek(SeekFrom::End(0)).ok()?;
-    let mut pos = 0;
-    while pos + 8 <= end {
+    let mut pos = 0u64;
+    while pos.checked_add(8).is_some_and(|p| p <= end) {
         f.seek(SeekFrom::Start(pos)).ok()?;
         let mut h = [0u8; 16];
         f.read_exact(&mut h[..8]).ok()?;
@@ -60,13 +60,13 @@ fn find_moov(f: &mut File) -> Option<Vec<u8>> {
             size = u64::from_be_bytes(h[8..16].try_into().ok()?);
             header = 16;
         } else if size == 0 {
-            size = end - pos;
+            size = end.saturating_sub(pos);
         }
         if size < header {
             return None;
         }
         if &h[4..8] == b"moov" {
-            let len = (size - header).min(end - pos - header);
+            let len = (size - header).min(end.saturating_sub(pos).saturating_sub(header));
             if len > MAX_MOOV {
                 return None;
             }
@@ -123,10 +123,14 @@ fn first_edit(b: &[u8]) -> Option<(i64, u64)> {
     let v1 = *b.first()? == 1;
     let count = be32(b.get(4..)?)? as usize;
     let size = if v1 { 20 } else { 12 };
-    (0..count).find_map(|i| {
-        let e = b.get(8 + i * size..8 + (i + 1) * size)?;
+    // The count comes from the file: never walk past the body, whatever it claims.
+    b.get(8..)?.chunks_exact(size).take(count).find_map(|e| {
         let (dur, time, rate) = if v1 {
-            (be64(e)?, be64(&e[8..])? as i64, be32(&e[16..])?)
+            (
+                be64(e)?,
+                i64::try_from(be64(&e[8..])?).unwrap_or(-1),
+                be32(&e[16..])?,
+            )
         } else {
             (
                 u64::from(be32(e)?),
@@ -192,5 +196,67 @@ mod tests {
         .concat();
         let meta = [&[0u8, 0, 0, 0][..], &bx(b"ilst", &bx(b"----", &item))].concat();
         assert_eq!(smpb(&meta), Some((2112, 458, 480_000)));
+    }
+
+    #[test]
+    fn huge_box_sizes_do_not_panic_or_hang() {
+        // A 64-bit size of u64::MAX, then of u64::MAX - 7, in a child list.
+        for size in [u64::MAX, u64::MAX - 7, 1 << 63] {
+            let mut b = vec![0, 0, 0, 1];
+            b.extend(b"moov");
+            b.extend(size.to_be_bytes());
+            assert_eq!(boxes(&b).count(), 0);
+            let path = std::env::temp_dir().join(format!("slowdown-mp4-{size}-{}", line!()));
+            std::fs::write(&path, &b).expect("test file");
+            assert!(read(&path, 1).is_none());
+            let _ = std::fs::remove_file(&path);
+        }
+        // `pos + 8` near u64::MAX cannot be reached with a real file, but a size that
+        // pushes `pos` there must end the walk.
+        let mut b = bx(b"ftyp", b"isom");
+        b.extend([0, 0, 0, 1]);
+        b.extend(b"free");
+        b.extend((u64::MAX - 4).to_be_bytes());
+        let path = std::env::temp_dir().join(format!("slowdown-mp4-{}", line!()));
+        std::fs::write(&path, &b).expect("test file");
+        assert!(read(&path, 1).is_none());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn elst_count_is_bounded_by_the_body() {
+        // entry_count 0xFFFFFFFF with room for one unusable entry: returns at once.
+        let mut e = vec![0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff];
+        e.extend([0, 0, 0, 10, 0xff, 0xff, 0xff, 0xff, 0, 1, 0, 0]);
+        assert_eq!(first_edit(&e), None);
+        // Version 1 with a negative 64-bit media time and a truncated entry.
+        let mut e = vec![1, 0, 0, 0, 0xff, 0xff, 0xff, 0xff];
+        e.extend([0xff; 8 + 8 + 4]);
+        e.extend([0; 7]);
+        assert_eq!(first_edit(&e), None);
+        // A huge media_time is returned as is; the trim layer bounds it.
+        let mut e = vec![0, 0, 0, 0, 0, 0, 0, 1];
+        e.extend([0, 0, 0, 10, 0x7f, 0xff, 0xff, 0xff, 0, 1, 0, 0]);
+        assert_eq!(first_edit(&e), Some((0x7fff_ffff, 10)));
+        assert_eq!(first_edit(&[0, 0, 0]), None);
+        assert_eq!(first_edit(&[]), None);
+    }
+
+    #[test]
+    fn smpb_with_huge_or_truncated_fields() {
+        let data = |text: &[u8]| {
+            let mut d = vec![0, 0, 0, 1, 0, 0, 0, 0];
+            d.extend(text);
+            let name = [&[0u8, 0, 0, 0][..], b"iTunSMPB"].concat();
+            let item = [bx(b"name", &name), bx(b"data", &d)].concat();
+            [&[0u8, 0, 0, 0][..], &bx(b"ilst", &bx(b"----", &item))].concat()
+        };
+        assert_eq!(
+            smpb(&data(b" 0 ffffffff 0 ffffffffffffffff")),
+            Some((0xffff_ffff, 0, u64::MAX))
+        );
+        assert_eq!(smpb(&data(b" 0 ffffffff")), None);
+        assert_eq!(smpb(&data(b" 0 zz 0 0")), None);
+        assert_eq!(smpb(&[0, 0, 0, 0, 0, 0, 0, 20, b'i']), None);
     }
 }

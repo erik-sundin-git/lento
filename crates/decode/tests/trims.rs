@@ -23,6 +23,16 @@ fn opus_ogg() {
     assert_matches_reference("opus", &pcm, &r, FRAMES as u64);
 }
 
+/// Ogg Opus with 2.5 ms packets (120 frames): the pre-skip is longer than the first packet,
+/// which the libopus adapter does not handle; our trim layer drops the remainder.
+#[test]
+fn opus_pre_skip_longer_than_first_packet() {
+    let (Some(r), Some(pcm)) = (reference(), decode("opus_short_frames")) else {
+        return;
+    };
+    assert_matches_reference("opus_short_frames", &pcm, &r, FRAMES as u64);
+}
+
 /// AAC-LC in MP4 (FFmpeg's encoder and muxer): the edit list's 1024 priming frames and the
 /// end padding are cut; also for AAC audio in an mp4 video, where the track's own edit list
 /// applies.

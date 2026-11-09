@@ -160,7 +160,8 @@ impl Pcm {
     /// while the decoder works. Never call it on the audio or DSP thread: it takes a lock and
     /// sleeps.
     pub fn wait_ready(&self, frame: u64, timeout: Duration) -> WaitStatus {
-        let deadline = Instant::now() + timeout;
+        // A timeout too large to represent means "wait forever".
+        let deadline = Instant::now().checked_add(timeout);
         let (lock, cvar) = &self.0.progress;
         let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
         loop {
@@ -175,14 +176,18 @@ impl Pcm {
                     WaitStatus::End
                 };
             }
-            let now = Instant::now();
-            if now >= deadline {
-                return WaitStatus::TimedOut;
-            }
-            guard = cvar
-                .wait_timeout(guard, deadline - now)
-                .unwrap_or_else(|e| e.into_inner())
-                .0;
+            guard = match deadline {
+                Some(d) => {
+                    let now = Instant::now();
+                    if now >= d {
+                        return WaitStatus::TimedOut;
+                    }
+                    cvar.wait_timeout(guard, d - now)
+                        .unwrap_or_else(|e| e.into_inner())
+                        .0
+                }
+                None => cvar.wait(guard).unwrap_or_else(|e| e.into_inner()),
+            };
         }
     }
 
@@ -308,9 +313,11 @@ impl PcmWriter {
 
     /// Keep the last `frames` frames pushed out of the audio: they are held back and dropped
     /// at the end (container end padding whose position is only known at end of stream).
+    /// The hold is capped at one second: more is a bogus value from the file, and holding it
+    /// would buffer the whole stream.
     pub(crate) fn hold_back(mut self, frames: u64) -> Self {
-        self.hold =
-            usize::try_from(frames).unwrap_or(usize::MAX / 2) * self.pcm.channels() as usize;
+        let frames = frames.min(u64::from(self.pcm.sample_rate()));
+        self.hold = frames as usize * self.pcm.channels() as usize;
         self
     }
 
@@ -327,6 +334,11 @@ impl PcmWriter {
     pub(crate) fn push(&mut self, samples: &[f32]) -> Result<(), TooLong> {
         if self.hold == 0 {
             return self.append(samples);
+        }
+        // Held frames count against the length limit too.
+        let held = (self.held.len() + samples.len()) / self.pcm.channels() as usize;
+        if self.frames().saturating_add(held as u64) > (MAX_CHUNKS * CHUNK_FRAMES) as u64 {
+            return Err(TooLong);
         }
         self.held.extend_from_slice(samples);
         let over = self.held.len().saturating_sub(self.hold);
@@ -356,7 +368,7 @@ impl PcmWriter {
     /// Append `frames` frames of silence.
     pub(crate) fn push_silence(&mut self, frames: u64) -> Result<(), TooLong> {
         const ZEROS: [f32; 1024] = [0.0; 1024];
-        let mut left = frames * self.pcm.channels() as u64;
+        let mut left = frames.saturating_mul(u64::from(self.pcm.channels()));
         while left > 0 {
             let n = left.min(ZEROS.len() as u64) as usize;
             self.push(&ZEROS[..n])?;
