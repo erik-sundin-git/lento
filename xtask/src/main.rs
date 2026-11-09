@@ -78,7 +78,6 @@ fn check() -> Result<(), String> {
 const NAME_ALLOWED: &[&str] = &[
     "docs/legal",
     "docs/research",
-    "docs/spec",
     "PLAN.md",
     "CLAUDE.md",
     "xtask/src/main.rs",
