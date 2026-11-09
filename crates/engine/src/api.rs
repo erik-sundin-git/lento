@@ -90,8 +90,8 @@ pub(crate) fn clamp_volume(db: f32) -> (f32, Option<RangeWarning>) {
 #[non_exhaustive]
 pub enum Command {
     /// Open a song. Accepted in every state; it replaces a load still in flight
-    /// (`SPEC-PLAY-001` AC7). A loaded song keeps playing until the new one opens, and
-    /// keeps playing if it fails (AC4).
+    /// (`SPEC-PLAY-001` AC7). A loaded song keeps playing until the new one has decoded
+    /// audio, and keeps playing if it fails (AC4).
     Load {
         /// The file.
         path: PathBuf,
@@ -163,7 +163,8 @@ impl Command {
 pub enum Event {
     /// The state changed.
     StateChanged(PlayState),
-    /// A `Load` was accepted and the file is being opened.
+    /// A `Load` was accepted and the file is being opened. The current song, if any,
+    /// keeps playing until the new one has decoded audio.
     LoadStarted {
         /// The file.
         path: PathBuf,
@@ -210,7 +211,7 @@ pub enum Event {
 }
 
 /// A non-fatal report.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 #[non_exhaustive]
 pub enum EngineWarning {
     /// The command does not apply in this state and was ignored.
@@ -222,6 +223,17 @@ pub enum EngineWarning {
     },
     /// A value was out of range and clamped; [`Event::ParamsChanged`] has the result.
     Clamped(RangeWarning),
+    /// A `Load` failed while a song was loaded; that song keeps playing
+    /// (`SPEC-PLAY-001` AC4). With no song loaded, a failed load is an [`Event::Error`].
+    LoadFailed(EngineError),
+    /// The current song stopped decoding partway. The decoded part stays playable and
+    /// the song now ends at `at`.
+    Truncated {
+        /// The new end of the song.
+        at: Time,
+        /// Why decoding stopped.
+        error: EngineError,
+    },
 }
 
 /// A failure, reported as [`Event::Error`] and never as a panic.

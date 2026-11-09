@@ -10,6 +10,8 @@ Engine::new(EngineConfig) -> Result<(Engine, Receiver<Event>), EngineError>   //
 Engine::with_playback(EngineConfig, impl Playback) -> Result<(Engine, Receiver<Event>), EngineError>
 engine.send(Command)            // never blocks; ignored after shutdown
 engine.snapshot() -> PlayerSnapshot   // lock-free (seqlock): state, loading, params, position, duration, song
+                                      // retries without bound while a write is in progress: not for RT threads
+engine.try_snapshot() -> Option<PlayerSnapshot>   // bounded retries; None if every try overlapped a write
 EngineConfig { params: Params }       // #[non_exhaustive]; EngineConfig::with_params(p)
 Params { speed: Speed, pitch: Pitch, volume_db: f32 /* -inf..=0 */, quality: Quality, bypass: bool }
 ```
@@ -23,10 +25,12 @@ Params { speed: Speed, pitch: Pitch, volume_db: f32 /* -inf..=0 */, quality: Qua
 **Event:** `StateChanged(PlayState)`, `LoadStarted{path}`, `Loaded{info: SongInfo}`,
 `LoadProgress{frames, fraction: Option<f32>}`, `Decoded{duration}`, `Position{pos}`,
 `ParamsChanged(Params)`, `Xrun{count}`, `DeviceChanged`, `DeviceLost`,
-`Warning(EngineWarning::{Rejected{command, state}, Clamped(RangeWarning)})`,
+`Warning(EngineWarning::{Rejected{command, state}, Clamped(RangeWarning), LoadFailed(EngineError),
+Truncated{at: Time, error}})`,
 `Error(EngineError::{Decode(Arc<DecodeError>), Output(String), Thread(&str)})`.
 
-**Playback** (the seam, called only on the control thread): `attach(Pcm)`, `detach()`, `play()`,
+**Playback** (the seam, called only on the control thread): `attach(Pcm)` (on error the old
+song must stay attached and unchanged), `detach()`, `play()`,
 `pause()`, `seek(Time)`, `set_params(&Params)`, `position() -> Time`,
 `poll_event() -> Option<PlaybackEvent::{Xrun, DeviceChanged, DeviceLost, EndOfSong}>`.
 
@@ -46,13 +50,20 @@ Params { speed: Speed, pitch: Pitch, volume_db: f32 /* -inf..=0 */, quality: Qua
 
 ## Invariants
 
-- **Load:** `LoadStarted`, then `StateChanged(Loading)` only if no song is loaded. On open:
-  `Loaded`, `Position 0`, `StateChanged(Ready)` (sent even Ready → Ready: new song, stopped).
-  `LoadProgress`/`Decoded` follow while decoding goes on in the background.
-- A newer `Load` (or `Unload`) supersedes a load still opening; its result is dropped silently.
-- A failed open sends `Error`; with no song, the state goes to `Error`. A loaded song keeps its
-  state and keeps playing (`SPEC-PLAY-001` AC4). A decode failure *after* `Ready` unloads the
-  song → `Error`.
+- **Load:** `LoadStarted`, then `StateChanged(Loading)` only if no song is loaded. The current
+  song keeps playing until the new file is open **and** its first chunk (65,536 frames) is
+  decoded; then `Loaded`, `Position 0`, `StateChanged(Ready)` (sent even Ready → Ready: new
+  song, stopped). `LoadProgress`/`Decoded` continue while decoding goes on in the background.
+- A newer `Load` (or `Unload`) supersedes a load still opening or still decoding its first
+  chunk; its result is dropped silently.
+- `LoadProgress` is tagged with the load that opened the song being decoded, so a later
+  `Load` (even one that fails) does not hide the current song's progress.
+- **Error only when nothing playable is loaded.** A failed load (open, first chunk, or
+  `attach`) with a song loaded sends `Warning(LoadFailed)` and that song keeps its state and
+  playhead (`SPEC-PLAY-001` AC4); with no song it sends `Error` and goes to `Error`. A decode
+  that fails after the switch sends `Warning(Truncated{at})`; the decoded part stays playable
+  and `duration` becomes `at`. (Symphonia rarely fails mid-file: cut or damaged files usually
+  just decode shorter.)
 - Seek clamps to `[0, duration]` (`SPEC-PLAY-011` AC4). `Stop` returns to where the last
   `Play` began (`SPEC-PLAY-010` AC2). `EndOfSong` while playing → `Paused`.
 - `DeviceLost` while playing → `Paused` + one `DeviceLost`; repeats are ignored until the next

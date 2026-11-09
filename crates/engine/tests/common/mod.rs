@@ -4,9 +4,10 @@
 #![allow(dead_code, clippy::unwrap_used)] // Each test binary uses part of it.
 
 use std::collections::VecDeque;
+#[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -39,6 +40,8 @@ pub fn name(e: &Event) -> Option<String> {
         Event::ParamsChanged(_) => "Params".into(),
         Event::Warning(EngineWarning::Rejected { command, .. }) => format!("Rejected {command}"),
         Event::Warning(EngineWarning::Clamped(w)) => format!("Clamped {}", w.what),
+        Event::Warning(EngineWarning::LoadFailed(_)) => "LoadFailed".into(),
+        Event::Warning(EngineWarning::Truncated { at, .. }) => format!("Truncated {at}"),
         Event::Error(_) => "Failed".into(),
         other => format!("{other:?}"),
     })
@@ -47,15 +50,21 @@ pub fn name(e: &Event) -> Option<String> {
 /// Playback events a test can inject; shared with [`Scripted`].
 pub type Script = Arc<Mutex<VecDeque<PlaybackEvent>>>;
 
-/// A [`Playback`] that remembers the playhead and replays injected events.
+/// A [`Playback`] that remembers the playhead, replays injected events, and can be told
+/// to fail `attach`.
 #[derive(Debug, Default)]
 pub struct Scripted {
     pos: Time,
     script: Script,
+    fail_attach: Arc<AtomicBool>,
 }
 
 impl Playback for Scripted {
     fn attach(&mut self, _pcm: Pcm) -> Result<(), EngineError> {
+        if self.fail_attach.load(Ordering::Relaxed) {
+            // The contract: on failure the old song stays attached, playhead and all.
+            return Err(EngineError::Output("test: attach fails".into()));
+        }
         self.pos = Time::ZERO;
         Ok(())
     }
@@ -81,6 +90,8 @@ pub struct Harness {
     pub engine: Engine,
     pub events: Receiver<Event>,
     pub script: Script,
+    /// Makes the next `attach` calls fail while set.
+    pub fail_attach: Arc<AtomicBool>,
     fifos: Vec<PathBuf>,
 }
 
@@ -88,11 +99,13 @@ impl Harness {
     pub fn new() -> Self {
         let p = Scripted::default();
         let script = p.script.clone();
+        let fail_attach = p.fail_attach.clone();
         let (engine, events) = Engine::with_playback(EngineConfig::default(), p).unwrap();
         Self {
             engine,
             events,
             script,
+            fail_attach,
             fifos: Vec::new(),
         }
     }
@@ -159,35 +172,17 @@ impl Harness {
 
     /// A FIFO: opening it blocks until [`Harness::release_fifos`], so a load of it stays
     /// in flight as long as the test wants.
+    #[cfg(unix)]
     pub fn fifo(&mut self) -> PathBuf {
-        static N: AtomicU32 = AtomicU32::new(0);
-        let n = N.fetch_add(1, Ordering::Relaxed);
-        let path =
-            std::env::temp_dir().join(format!("slowdown-engine-{}-{n}.fifo", std::process::id()));
-        let _ = std::fs::remove_file(&path);
-        let ok = std::process::Command::new("mkfifo").arg(&path).status();
-        assert!(ok.unwrap().success(), "mkfifo");
+        let path = make_fifo();
         self.fifos.push(path.clone());
         path
     }
 
     /// Let every blocked FIFO open finish (it then fails: the FIFO is empty).
+    #[cfg(unix)]
     pub fn release_fifos(&mut self) {
-        for path in self.fifos.drain(..) {
-            let deadline = Instant::now() + Duration::from_secs(2);
-            // Opening for write without blocking fails until the reader is waiting.
-            while Instant::now() < deadline {
-                let w = std::fs::OpenOptions::new()
-                    .write(true)
-                    .custom_flags(0o4000) // O_NONBLOCK
-                    .open(&path);
-                if w.is_ok() {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(2));
-            }
-            let _ = std::fs::remove_file(&path);
-        }
+        self.fifos.drain(..).for_each(|p| release_fifo(&p));
     }
 
     pub fn state(&self) -> PlayState {
@@ -210,6 +205,38 @@ impl Harness {
 
 impl Drop for Harness {
     fn drop(&mut self) {
+        #[cfg(unix)]
         self.release_fifos();
     }
+}
+
+/// A new FIFO in the temp directory. Opening it for reading blocks until a writer opens it.
+#[cfg(unix)]
+pub fn make_fifo() -> PathBuf {
+    static N: AtomicU32 = AtomicU32::new(0);
+    let n = N.fetch_add(1, Ordering::Relaxed);
+    let name = format!("slowdown-engine-{}-{n}.fifo", std::process::id());
+    let path = std::env::temp_dir().join(name);
+    let _ = std::fs::remove_file(&path);
+    let ok = std::process::Command::new("mkfifo").arg(&path).status();
+    assert!(ok.unwrap().success(), "mkfifo");
+    path
+}
+
+/// Unblock a reader waiting on `path` (it then reads end-of-file), and delete the FIFO.
+#[cfg(unix)]
+pub fn release_fifo(path: &std::path::Path) {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    // Opening for write without blocking fails until a reader is waiting.
+    while Instant::now() < deadline {
+        let w = std::fs::OpenOptions::new()
+            .write(true)
+            .custom_flags(0o4000) // O_NONBLOCK
+            .open(path);
+        if w.is_ok() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let _ = std::fs::remove_file(path);
 }

@@ -33,7 +33,8 @@ pub enum PlaybackEvent {
 /// The audio side, as the control thread sees it.
 pub trait Playback: Send + 'static {
     /// Use `pcm` as the song, stopped at time 0. It may still be decoding; frames beyond
-    /// [`Pcm::frames_ready`] arrive later.
+    /// [`Pcm::frames_ready`] arrive later. On error the previous song, if any, must stay
+    /// attached and unchanged: the engine keeps playing it (`SPEC-PLAY-001` AC4).
     fn attach(&mut self, pcm: Pcm) -> Result<(), EngineError>;
     /// Drop the song and stop.
     fn detach(&mut self);

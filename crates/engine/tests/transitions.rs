@@ -2,6 +2,8 @@
 //! The state machine, table-driven: every transport command in every state, accepted or
 //! rejected, with no audio (`SPEC-PLAY-010`, `SPEC-PLAY-011`).
 #![allow(clippy::unwrap_used)]
+// Holding the engine in `Loading` needs a FIFO.
+#![cfg(unix)]
 
 mod common;
 

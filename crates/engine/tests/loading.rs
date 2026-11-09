@@ -43,6 +43,7 @@ fn load_reports_progress() {
 
 /// A second load supersedes one still opening: the first never reports (`SPEC-PLAY-001`
 /// AC7). The first load is a FIFO, so it is still in flight for certain.
+#[cfg(unix)]
 #[test]
 fn second_load_cancels_the_first() {
     let Some(path) = song() else { return };
@@ -108,12 +109,100 @@ fn load_error_keeps_the_current_song() {
     h.load_song();
     h.run(Command::Play, 1);
     let path = "/nonexistent/x.mp3".into();
-    assert_eq!(h.run(Command::Load { path }, 2), ["LoadStarted", "Failed"]);
+    assert_eq!(
+        h.run(Command::Load { path }, 2),
+        ["LoadStarted", "LoadFailed"]
+    );
     let snap = h.engine.snapshot();
     assert_eq!(
         (snap.state, snap.loading, snap.song),
         (PlayState::Playing, false, 1)
     );
+}
+
+/// Review fix 1: the audio side refusing the new song leaves the old one playing.
+#[test]
+fn attach_failure_keeps_the_current_song() {
+    let Some(path) = song() else { return };
+    let h = Harness::new();
+    h.load_song();
+    h.run(
+        Command::Seek {
+            pos: Time::from_secs(4.0),
+        },
+        1,
+    );
+    h.run(Command::Play, 1);
+    h.fail_attach
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    let got = h.run_until(Command::Load { path }, "LoadFailed");
+    assert_eq!(got, ["LoadStarted", "LoadFailed"]);
+    let snap = h.engine.snapshot();
+    assert_eq!(
+        (snap.state, snap.loading, snap.song),
+        (PlayState::Playing, false, 1)
+    );
+    assert_eq!(snap.position, Time::from_secs(4.0));
+    assert_eq!(snap.duration, Some(Time::from_secs(10.0)));
+}
+
+/// Review fix 1: a file cut off partway, loaded while a song plays, replaces it and plays
+/// what it has (the decoder ends it cleanly at the cut).
+#[test]
+fn truncated_file_plays_what_it_has() {
+    let Some(path) = song() else { return };
+    let bytes = std::fs::read(&path).unwrap();
+    let cut = std::env::temp_dir().join(format!("slowdown-engine-cut-{}.wav", std::process::id()));
+    std::fs::write(&cut, &bytes[..bytes.len() * 6 / 10]).unwrap();
+    let h = Harness::new();
+    h.load_song();
+    h.run(Command::Play, 1);
+    let got = h.run_until(Command::Load { path: cut.clone() }, "Ready");
+    assert_eq!(got, ["LoadStarted", "Loaded", "Position 0:00.000", "Ready"]);
+    h.wait_decoded();
+    let snap = h.engine.snapshot();
+    let secs = snap.duration.unwrap().secs();
+    assert!((5.5..6.5).contains(&secs), "{secs}");
+    assert_eq!(snap.song, 2);
+    let _ = std::fs::remove_file(cut);
+}
+
+/// Review fix 1: the old song keeps playing while the new file is open but has no
+/// decoded chunk yet. A FIFO feeds the new file in two parts.
+#[cfg(unix)]
+#[test]
+fn old_song_plays_until_the_new_one_has_audio() {
+    use std::io::Write;
+    let Some(path) = song() else { return };
+    let bytes = std::fs::read(&path).unwrap();
+    let mut h = Harness::new();
+    h.load_song();
+    h.run(Command::Play, 1);
+    let fifo = h.fifo();
+    let (go_tx, go_rx) = crossbeam_channel::bounded::<()>(0);
+    let writer = {
+        let fifo = fifo.clone();
+        std::thread::spawn(move || {
+            let mut w = std::fs::OpenOptions::new().write(true).open(&fifo).unwrap();
+            // Header plus well under one chunk (65,536 frames = 256 KiB).
+            w.write_all(&bytes[..64 * 1024]).unwrap();
+            go_rx.recv().unwrap();
+            let _ = w.write_all(&bytes[64 * 1024..]);
+        })
+    };
+    h.engine.send(Command::Load { path: fifo });
+    assert_eq!(h.next(), "LoadStarted");
+    std::thread::sleep(Duration::from_millis(200));
+    let snap = h.engine.snapshot();
+    assert_eq!(
+        (snap.state, snap.loading, snap.song),
+        (PlayState::Playing, true, 1)
+    );
+    go_tx.send(()).unwrap();
+    let got: Vec<_> = (0..3).map(|_| h.next()).collect();
+    assert_eq!(got, ["Loaded", "Position 0:00.000", "Ready"]);
+    writer.join().unwrap();
+    assert_eq!(h.engine.snapshot().song, 2);
 }
 
 /// Out-of-range settings are clamped, warned about, and echoed (`SPEC-PLAY-020` AC1).

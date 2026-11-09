@@ -7,7 +7,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use crossbeam_channel::{Receiver, Sender, select};
-use slowdown_decode::{DecodeError, DecodeJob, ErrorKind, Pcm, Progress, Source};
+use slowdown_decode::{DecodeError, DecodeJob, ErrorKind, Pcm, Progress, SongInfo, Source};
 use slowdown_types::{Pitch, RangeWarning, Speed, Time};
 
 use crate::api::clamp_volume;
@@ -25,15 +25,24 @@ const OPENER_WAIT: Duration = Duration::from_secs(1);
 pub(crate) enum Internal {
     /// `decode::open` finished for load `gen`.
     Opened(u64, Result<Box<Source>, DecodeError>),
-    /// Decoding progress for load `gen`.
+    /// Decoding progress of the song opened by load `gen`.
     Progress(u64, Progress),
 }
 
-/// The song being played.
+/// A decoded (or decoding) song.
 struct Song {
+    /// The load that opened it; tags its progress messages.
+    generation: u64,
     pcm: Pcm,
     /// The background decode, until it ends.
     job: Option<DecodeJob>,
+}
+
+/// A song that is open and decoding but not playable yet: it replaces the current song
+/// once its first chunk is decoded (`SPEC-PLAY-001` AC4).
+struct Pending {
+    info: SongInfo,
+    song: Song,
 }
 
 pub(crate) struct Control<P> {
@@ -45,6 +54,8 @@ pub(crate) struct Control<P> {
     /// Counts `Load` commands; results of older loads are ignored.
     load_gen: u64,
     song: Option<Song>,
+    /// The next song, until its first chunk is decoded.
+    pending: Option<Pending>,
     /// Where the most recent play began (`SPEC-PLAY-010` AC2).
     last_start: Time,
     /// Set by a `DeviceLost`, cleared by the next successful play.
@@ -69,6 +80,7 @@ impl<P: Playback> Control<P> {
             snap,
             load_gen: 0,
             song: None,
+            pending: None,
             last_start: Time::ZERO,
             device_lost: false,
             openers: Vec::new(),
@@ -79,7 +91,7 @@ impl<P: Playback> Control<P> {
     pub(crate) fn run(mut self, commands: Receiver<Command>, internal: Receiver<Internal>) {
         self.playback.set_params(&self.snap.params);
         loop {
-            let busy = self.snap.loading || self.song.is_some();
+            let busy = self.snap.loading || self.song.is_some() || self.pending.is_some();
             let timeout = if busy {
                 TICK
             } else {
@@ -127,6 +139,7 @@ impl<P: Playback> Control<P> {
             (Command::Unload, PlayState::Empty) => self.reject(&c),
             (Command::Unload, _) => {
                 self.load_gen += 1;
+                self.pending = None;
                 self.snap.loading = false;
                 self.unload();
                 self.set_state(PlayState::Empty);
@@ -213,6 +226,8 @@ impl<P: Playback> Control<P> {
     /// superseded: its result carries an old generation and is dropped.
     fn load(&mut self, path: PathBuf) {
         self.load_gen += 1;
+        // A song still decoding its first chunk is superseded too (`SPEC-PLAY-001` AC7).
+        self.pending = None;
         let generation = self.load_gen;
         self.snap.loading = true;
         self.emit(Event::LoadStarted { path: path.clone() });
@@ -236,18 +251,30 @@ impl<P: Playback> Control<P> {
 
     fn internal(&mut self, m: Internal) {
         match m {
-            Internal::Opened(g, _) | Internal::Progress(g, _) if g != self.load_gen => {}
+            Internal::Opened(g, _) if g != self.load_gen => {}
             Internal::Opened(_, Ok(source)) => self.opened(*source),
             Internal::Opened(_, Err(e)) => self.load_failed(e.into()),
-            Internal::Progress(_, p) => self.emit(Event::LoadProgress {
+            // Progress belongs to the song being decoded, not to the latest `Load`.
+            Internal::Progress(g, p) if self.is_decoding(g) => self.emit(Event::LoadProgress {
                 frames: p.frames,
                 fraction: p.fraction().map(|f| f as f32),
             }),
+            Internal::Progress(..) => {}
         }
     }
 
+    /// True if load `g` opened the current or the pending song.
+    fn is_decoding(&self, g: u64) -> bool {
+        let pending = self.pending.as_ref().map(|p| &p.song);
+        [self.song.as_ref(), pending]
+            .into_iter()
+            .flatten()
+            .any(|s| s.generation == g)
+    }
+
+    /// The file is open: decode it in the background. The current song keeps playing
+    /// until the first chunk is ready ([`Self::poll_pending`]).
     fn opened(&mut self, source: Source) {
-        self.snap.loading = false;
         let info = source.info().clone();
         let generation = self.load_gen;
         let tx = self.internal.clone();
@@ -255,18 +282,49 @@ impl<P: Playback> Control<P> {
             let _ = tx.send(Internal::Progress(generation, p));
         });
         let pcm = job.pcm().clone();
-        // Replacing the old song cancels its decode (dropping a job joins its thread).
-        self.unload();
-        if let Err(e) = self.playback.attach(pcm.clone()) {
-            self.emit(Event::Error(e));
-            return self.set_state(PlayState::Error);
-        }
-        self.snap.duration = song_length(&pcm);
-        self.snap.song += 1;
-        self.song = Some(Song {
+        let song = Song {
+            generation,
             pcm,
             job: Some(job),
-        });
+        };
+        self.pending = Some(Pending { info, song });
+    }
+
+    /// Switch to the pending song once it has decoded audio, or fail the load if its
+    /// decode ended with none.
+    fn poll_pending(&mut self) {
+        let Some(p) = &self.pending else { return };
+        let pcm = &p.song.pcm;
+        let playable = pcm.frames_ready() > 0 || pcm.is_complete();
+        if !playable && !pcm.is_stopped() {
+            return;
+        }
+        let Some(Pending { info, mut song }) = self.pending.take() else {
+            return;
+        };
+        if playable {
+            return self.switch(info, song);
+        }
+        let error = match song.job.take().map(DecodeJob::join) {
+            Some(Err(e)) => e.into(),
+            _ => EngineError::Thread("decode"),
+        };
+        self.load_failed(error);
+    }
+
+    /// Make `song` current. The old song's decode is cancelled when it is dropped.
+    fn switch(&mut self, info: SongInfo, song: Song) {
+        self.snap.loading = false;
+        if let Err(e) = self.playback.attach(song.pcm.clone()) {
+            // `Playback::attach` keeps the old song on failure.
+            return self.load_failed(e);
+        }
+        self.song = None;
+        self.snap.duration = song_length(&song.pcm);
+        self.snap.position = Time::ZERO;
+        self.last_start = Time::ZERO;
+        self.snap.song += 1;
+        self.song = Some(song);
         // A new song always starts stopped, even when the old one was playing, and
         // `StateChanged(Ready)` is sent even when the old one was `Ready` too.
         self.snap.state = PlayState::Ready;
@@ -275,11 +333,14 @@ impl<P: Playback> Control<P> {
         self.emit(Event::StateChanged(PlayState::Ready));
     }
 
-    /// A load failed. A song still loaded keeps its state (`SPEC-PLAY-001` AC4).
+    /// A load failed. With a song loaded it keeps playing and this is a warning
+    /// (`SPEC-PLAY-001` AC4); with none, it is an error.
     fn load_failed(&mut self, e: EngineError) {
         self.snap.loading = false;
-        self.emit(Event::Error(e));
-        if !self.snap.state.has_song() {
+        if self.snap.state.has_song() {
+            self.emit(Event::Warning(EngineWarning::LoadFailed(e)));
+        } else {
+            self.emit(Event::Error(e));
             self.set_state(PlayState::Error);
         }
     }
@@ -287,6 +348,7 @@ impl<P: Playback> Control<P> {
     /// Periodic work: decode completion, audio-side events, the snapshot.
     fn tick(&mut self) {
         self.openers.retain(|h| !h.is_finished());
+        self.poll_pending();
         let done = self.song.as_mut().and_then(|s| {
             let finished = s.job.as_ref().is_some_and(DecodeJob::is_finished);
             finished.then(|| s.job.take()).flatten()
@@ -312,10 +374,13 @@ impl<P: Playback> Control<P> {
             }
             Err(e) if matches!(e.kind, ErrorKind::Cancelled) => {}
             Err(e) => {
-                // The song broke while decoding: drop it.
-                self.unload();
-                self.emit(Event::Error(e.into()));
-                self.set_state(PlayState::Error);
+                // The song broke partway: the decoded part stays playable.
+                let Some(song) = &self.song else { return };
+                let pcm = &song.pcm;
+                let at = Time::from_secs(pcm.frames_ready() as f64 / f64::from(pcm.sample_rate()));
+                self.snap.duration = Some(at);
+                let error = e.into();
+                self.emit(Event::Warning(EngineWarning::Truncated { at, error }));
             }
         }
     }
@@ -343,6 +408,7 @@ impl<P: Playback> Control<P> {
 
     fn shutdown(mut self) {
         self.load_gen += 1;
+        self.pending = None;
         self.unload();
         // `open` cannot be cancelled. Wait a bounded time for it, so a file that never
         // answers (a FIFO, a hung network mount) cannot hang shutdown; such a thread ends
@@ -366,4 +432,109 @@ fn song_length(pcm: &Pcm) -> Option<Time> {
     Some(Time::from_secs(
         frames as f64 / f64::from(pcm.sample_rate()),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+    use crate::NoAudio;
+    use slowdown_decode::ErrorKind;
+    use std::time::Instant;
+
+    /// A control state machine driven by hand, without its thread.
+    struct Rig {
+        c: Control<NoAudio>,
+        events: Receiver<Event>,
+        _internal: Receiver<Internal>,
+    }
+
+    fn rig() -> Rig {
+        let (tx, events) = crossbeam_channel::unbounded();
+        let (int_tx, internal) = crossbeam_channel::unbounded();
+        let cell = Arc::new(SnapshotCell::new(&PlayerSnapshot::default()));
+        let c = Control::new(
+            NoAudio::default(),
+            tx,
+            int_tx,
+            cell,
+            PlayerSnapshot::default(),
+        );
+        Rig {
+            c,
+            events,
+            _internal: internal,
+        }
+    }
+
+    impl Rig {
+        /// Load `path`, delivering the open result by hand, until the song is current.
+        fn load_now(&mut self, path: PathBuf) {
+            self.c.command(Command::Load { path: path.clone() });
+            let source = slowdown_decode::open(&path).unwrap();
+            let g = self.c.load_gen;
+            self.c.internal(Internal::Opened(g, Ok(Box::new(source))));
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while self.c.song.as_ref().is_none_or(|s| s.generation != g) {
+                assert!(Instant::now() < deadline, "song never became playable");
+                self.c.tick();
+            }
+            self.events.try_iter().for_each(drop);
+        }
+    }
+
+    fn progress(frames: u64) -> Progress {
+        Progress {
+            frames,
+            total: Some(100),
+        }
+    }
+
+    /// Review fix 2: a later `Load` that fails does not mute the current song's progress.
+    #[test]
+    fn progress_is_tagged_with_the_song_not_the_latest_load() {
+        let Some(path) = slowdown_testkit::fixture("wav16") else {
+            return;
+        };
+        let mut r = rig();
+        r.load_now(path);
+        let song_gen = r.c.load_gen;
+        r.c.command(Command::Load {
+            path: "/nonexistent/x.wav".into(),
+        });
+        r.events.try_iter().for_each(drop);
+        r.c.internal(Internal::Progress(song_gen, progress(50)));
+        r.c.internal(Internal::Progress(r.c.load_gen, progress(60)));
+        r.c.internal(Internal::Progress(song_gen - 1, progress(70)));
+        let got: Vec<_> = r.events.try_iter().collect();
+        assert!(
+            matches!(got[..], [Event::LoadProgress { frames: 50, .. }]),
+            "{got:?}"
+        );
+    }
+
+    /// Review fix 1: a decode that fails partway keeps the decoded part playing.
+    #[test]
+    fn decode_failure_partway_truncates_the_song() {
+        let Some(path) = slowdown_testkit::fixture("wav16") else {
+            return;
+        };
+        let mut r = rig();
+        r.load_now(path.clone());
+        r.c.command(Command::Play);
+        r.events.try_iter().for_each(drop);
+        let pcm = r.c.song.as_ref().unwrap().pcm.clone();
+        let kind = ErrorKind::Corrupt("test".into());
+        r.c.decoded(Err(DecodeError { path, kind }));
+        let got: Vec<_> = r.events.try_iter().collect();
+        let at = Time::from_secs(pcm.frames_ready() as f64 / f64::from(pcm.sample_rate()));
+        assert!(
+            matches!(&got[..], [Event::Warning(EngineWarning::Truncated { at: a, .. })] if *a == at),
+            "{got:?}"
+        );
+        assert_eq!(r.c.snap.state, PlayState::Playing);
+        assert_eq!(r.c.snap.duration, Some(at));
+        assert!(r.c.song.is_some());
+    }
 }
