@@ -1,207 +1,64 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! `dsp::Chain` (M1-06): block-size independence, ramps, bypass, volume, live-change rules
-//! and allocation-free `process`.
+//! `dsp::Chain` (M1-06): block-size independence, ramps, volume, bypass null, the
+//! live-change rules, the swap API, underruns and allocation-free `process`. Playhead
+//! alignment across switches is in `tests/switch.rs`.
 
-use slowdown_dsp::chain::{Chain, Rendered, Source, SourceRead};
+mod chain_util;
+
+use chain_util::{BLOCK, Fifo, SR, VecSource, cfg, render, run_to, tone, warmed};
+use slowdown_dsp::chain::{Chain, SwapError};
 use slowdown_dsp::limiter::CLIP_INDICATOR_DB;
-use slowdown_dsp::stretch::{
-    Latency, ProcessMode, RubberBand, RubberBandEngine, StretchConfig, StretchError, Stretcher,
-    warm_up,
-};
+use slowdown_dsp::stretch::{RubberBandEngine, StretchConfig, Stretcher};
 use slowdown_testkit::rt::{assert_no_alloc, permit_alloc};
-use slowdown_testkit::signal::{channel, interleave, sine, stereo_pattern};
+use slowdown_testkit::signal::{channel, stereo_pattern};
 use slowdown_testkit::{assert_no_clicks, null_test};
 use slowdown_types::{Pitch, Quality, Speed};
-use std::collections::VecDeque;
 
-const SR: u32 = 48_000;
-const BLOCK: usize = 512;
-
-fn cfg() -> StretchConfig {
-    StretchConfig {
-        sample_rate: SR,
-        channels: 2,
-        max_block: BLOCK,
-        mode: ProcessMode::RealTime,
-    }
+fn speed(pct: f64) -> Speed {
+    Speed::from_percent(pct).value
 }
 
-/// Interleaved stereo source over a buffer; reports `NotReady` for the reads listed in
-/// `stalls` (by read index).
-struct VecSource {
-    data: Vec<f32>,
-    pos: usize,
-    reads: usize,
-    stalls: Vec<usize>,
-}
-
-impl VecSource {
-    fn new(data: Vec<f32>) -> Self {
-        Self {
-            data,
-            pos: 0,
-            reads: 0,
-            stalls: Vec::new(),
-        }
-    }
-}
-
-impl Source for VecSource {
-    fn read(&mut self, out: &mut [f32]) -> SourceRead {
-        self.reads += 1;
-        if self.stalls.contains(&(self.reads - 1)) {
-            return SourceRead::NotReady;
-        }
-        let n = out.len().min(self.data.len() - self.pos);
-        if n == 0 {
-            return SourceRead::End;
-        }
-        out[..n].copy_from_slice(&self.data[self.pos..self.pos + n]);
-        self.pos += n;
-        SourceRead::Frames(n / 2)
-    }
-}
-
-/// A stretcher that passes audio through unchanged with a fixed latency, and records how
-/// often its speed was set. `live` sets `live_changes_rt_safe`.
-struct Fifo {
-    cfg: StretchConfig,
-    q: [VecDeque<f32>; 2],
-    live: bool,
-    speed: f64,
-    cents: f64,
-    speed_calls: usize,
-    done: bool,
-}
-
-impl Fifo {
-    fn new(live: bool) -> Self {
-        Self {
-            cfg: cfg(),
-            q: [
-                VecDeque::with_capacity(1 << 16),
-                VecDeque::with_capacity(1 << 16),
-            ],
-            live,
-            speed: 1.0,
-            cents: 0.0,
-            speed_calls: 0,
-            done: false,
-        }
-    }
-}
-
-impl Stretcher for Fifo {
-    fn config(&self) -> StretchConfig {
-        self.cfg
-    }
-    fn configure(&mut self, cfg: StretchConfig) -> Result<(), StretchError> {
-        self.cfg = cfg;
-        Ok(())
-    }
-    fn live_changes_rt_safe(&self) -> bool {
-        self.live
-    }
-    fn set_speed(&mut self, speed: f64) -> f64 {
-        self.speed_calls += 1;
-        self.speed = speed;
-        speed
-    }
-    fn set_pitch_cents(&mut self, cents: f64) -> f64 {
-        self.cents = cents;
-        cents
-    }
-    fn speed(&self) -> f64 {
-        self.speed
-    }
-    fn pitch_cents(&self) -> f64 {
-        self.cents
-    }
-    fn latency(&self) -> Latency {
-        Latency {
-            start_pad: 100,
-            start_delay: 100,
-        }
-    }
-    fn samples_required(&self) -> usize {
-        0
-    }
-    fn process(&mut self, input: &[&[f32]], last: bool) -> usize {
-        for (q, c) in self.q.iter_mut().zip(input) {
-            q.extend(c.iter());
-        }
-        self.done |= last;
-        input[0].len()
-    }
-    fn available(&self) -> Option<usize> {
-        let n = self.q[0].len();
-        if self.done && n == 0 { None } else { Some(n) }
-    }
-    fn retrieve(&mut self, output: &mut [&mut [f32]]) -> usize {
-        let n = output[0].len().min(self.q[0].len());
-        for (q, o) in self.q.iter_mut().zip(output.iter_mut()) {
-            for (d, s) in o[..n].iter_mut().zip(q.drain(..n)) {
-                *d = s;
-            }
-        }
-        n
-    }
-    fn reset(&mut self) {}
-}
-
-fn warmed(engine: RubberBandEngine) -> RubberBand {
-    let mut s = RubberBand::new(cfg(), engine).expect("instance");
-    warm_up(&mut s);
-    s
-}
-
-/// Run the chain to the end (or exactly `max` frames) in blocks of `block` frames, calling
-/// `each(chain, frames_so_far)` before each block.
-fn render<Src: Source, S: Stretcher>(
-    chain: &mut Chain<Src, S>,
-    block: usize,
-    max: usize,
-    mut each: impl FnMut(&mut Chain<Src, S>, usize),
-) -> Vec<f32> {
-    let mut out = Vec::new();
-    let mut buf = vec![0.0f32; block * 2];
-    while out.len() / 2 < max {
-        each(chain, out.len() / 2);
-        let n = block.min(max - out.len() / 2);
-        let r: Rendered = chain.process(&mut buf[..n * 2]);
-        out.extend_from_slice(&buf[..r.frames * 2]);
-        if r.ended {
-            break;
-        }
-    }
-    out
-}
-
-fn tone(secs: f64) -> Vec<f32> {
-    let x = sine(SR, secs, 440.0, 0.5);
-    interleave(&[&x, &x])
+fn pitch(cents: i32) -> Pitch {
+    Pitch::from_cents(cents).value
 }
 
 /// The output does not depend on the caller's block size (M1-06, SPEC-EXP-001: live and
-/// export run the same chain), through the real engine with speed, pitch and a volume ramp.
+/// export run the same chain): real engine, speed and pitch changes, a volume ramp, a
+/// bypass toggle, a quality swap and a source stall, all at the same output frames.
 #[test]
 fn output_is_independent_of_block_size() {
-    let input = stereo_pattern(SR, 2.0);
+    let input = stereo_pattern(SR, 3.0);
     let run = |block: usize| {
-        let mut chain = Chain::new(
-            VecSource::new(input.clone()),
-            warmed(RubberBandEngine::R3Finer),
-        );
-        chain.set_speed(Speed::from_percent(70.0).value);
-        chain.set_pitch(Pitch::from_cents(300).value);
-        // A volume ramp starting at the same frame for every block size.
-        let mut out = render(&mut chain, block, 20_000, |_, _| {});
-        chain.set_volume_db(-12.0);
-        out.extend(render(&mut chain, block, usize::MAX, |_, _| {}));
+        let mut src = VecSource::new(input.clone());
+        src.stalls = vec![40, 41];
+        let mut chain = Chain::new(src, warmed(RubberBandEngine::R3Finer));
+        let mut spare = Some(warmed(RubberBandEngine::R3Short));
+        chain.set_speed(speed(70.0));
+        chain.set_pitch(pitch(300));
+        let mut out = Vec::new();
+        for at in [20_000, 30_000, 45_000, 60_000, 100_000] {
+            if run_to(&mut chain, &mut out, block, at, |_, _| {}) {
+                break;
+            }
+            match at {
+                20_000 => chain.set_volume_db(-12.0),
+                30_000 => {
+                    chain.set_speed(speed(90.0));
+                    chain.set_pitch(pitch(-200));
+                }
+                45_000 => chain.set_bypass(true),
+                60_000 => chain.set_bypass(false),
+                _ => {
+                    let s = spare.take().expect("spare");
+                    assert!(chain.swap_stretcher(s).is_ok());
+                }
+            }
+        }
+        run_to(&mut chain, &mut out, block, usize::MAX, |_, _| {});
         out
     };
     let reference = run(BLOCK);
-    assert!(reference.len() > 2 * 120_000, "{} samples", reference.len());
+    assert!(reference.len() > 2 * 160_000, "{} samples", reference.len());
     for block in [64, 333, 1000, 4096] {
         let out = run(block);
         assert_eq!(out.len(), reference.len(), "block {block}: length differs");
@@ -251,9 +108,8 @@ fn speed_and_pitch_sweeps_do_not_click() {
     let mut chain = Chain::new(VecSource::new(tone(3.0)), warmed(RubberBandEngine::R3Short));
     let out = render(&mut chain, 256, usize::MAX, |c, at| {
         let t = at as f64 / f64::from(SR);
-        let pct = 100.0 - 50.0 * (t * 1.5).sin().abs();
-        c.set_speed(Speed::from_percent(pct).value);
-        c.set_pitch(Pitch::from_cents((200.0 * (t * 2.0).sin()) as i32).value);
+        c.set_speed(speed(100.0 - 50.0 * (t * 1.5).sin().abs()));
+        c.set_pitch(pitch((200.0 * (t * 2.0).sin()) as i32));
     });
     // Skip the start-up and the abrupt end of the input tone (at 3 s of input, ≥ 3 s out).
     assert_no_clicks(&channel(&out, 2, 0)[4096..3 * SR as usize], SR);
@@ -268,12 +124,9 @@ fn bypass_nulls_against_the_input() {
         VecSource::new(input.clone()),
         warmed(RubberBandEngine::R3Finer),
     );
-    let (speed, pitch) = (
-        Speed::from_percent(50.0).value,
-        Pitch::from_cents(-700).value,
-    );
-    chain.set_speed(speed);
-    chain.set_pitch(pitch);
+    let (sp, pc) = (speed(50.0), pitch(-700));
+    chain.set_speed(sp);
+    chain.set_pitch(pc);
     chain.set_bypass(true);
     let out = render(&mut chain, 512, usize::MAX, |_, _| {});
     let d = chain.latency_frames();
@@ -283,46 +136,98 @@ fn bypass_nulls_against_the_input() {
         assert_eq!(n.lag, d as isize, "only the limiter's look-ahead delays it");
         assert!(n.residual_dbfs < -90.0, "ch {ch}: {n:?}");
     }
-    assert_eq!((chain.speed(), chain.pitch()), (speed, pitch));
+    assert_eq!((chain.speed(), chain.pitch()), (sp, pc));
 }
 
-/// SPEC-PLAY-041 AC2: toggling bypass mid-stream does not click and changes no stored
-/// setting; the stream then continues through the stretcher.
+/// SPEC-PLAY-021 AC1: at 100% and 0 c (not bypassed) the output nulls against the input
+/// below −90 dBFS after latency alignment, also after leaving and re-entering neutral.
 #[test]
-fn bypass_toggles_do_not_click() {
-    let mut chain = Chain::new(VecSource::new(tone(3.0)), warmed(RubberBandEngine::R3Short));
-    let (speed, pitch) = (
-        Speed::from_percent(75.0).value,
-        Pitch::from_cents(150).value,
+fn neutral_settings_null_against_the_input() {
+    let input = stereo_pattern(SR, 3.0);
+    let mut chain = Chain::new(
+        VecSource::new(input.clone()),
+        warmed(RubberBandEngine::R3Finer),
     );
-    chain.set_speed(speed);
-    chain.set_pitch(pitch);
-    let out = render(&mut chain, 300, 150_000, |c, at| {
-        c.set_bypass((at / 14_000) % 2 == 1);
-    });
-    assert_no_clicks(&channel(&out, 2, 0)[4096..], SR);
-    assert_eq!((chain.speed(), chain.pitch()), (speed, pitch));
-    assert!(!chain.bypass());
+    let mut out = render(&mut chain, 512, 48_000, |_, _| {});
+    chain.set_speed(speed(80.0));
+    run_to(&mut chain, &mut out, 512, 72_000, |_, _| {});
+    chain.set_speed(speed(100.0));
+    run_to(&mut chain, &mut out, 512, usize::MAX, |_, _| {});
+    let d = chain.latency_frames();
+    // Compare the first second (never stretched) and the tail after returning to neutral.
+    let a = 48_000 - 2_000;
+    for ch in 0..2 {
+        let (i, o) = (channel(&input, 2, ch), channel(&out, 2, ch));
+        let n = null_test(&i[..a], &o[..a + d], 512).expect("null");
+        assert_eq!(n.lag, d as isize);
+        assert!(n.residual_dbfs < -90.0, "ch {ch} start: {n:?}");
+        let tail = &i[i.len() - 48_000..];
+        let n = null_test(tail, &o[o.len() - 48_000 - d..], 48_000).expect("null");
+        eprintln!(
+            "neutral tail ch {ch}: lag {} residual {:.1} dBFS",
+            n.lag, n.residual_dbfs
+        );
+        assert!(n.residual_dbfs < -90.0, "ch {ch} tail: {n:?}");
+    }
 }
 
-/// When the engine's live changes are not real-time safe, `process` never calls into it:
-/// the change is stored and reported, and a swapped-in instance carries it.
+/// When the engine's live changes are not real-time safe, `process` never calls into it
+/// (neither speed nor pitch): the change is stored and reported, and a swapped-in
+/// instance carries it.
 #[test]
 fn unsafe_live_changes_wait_for_a_swap() {
     let mut chain = Chain::new(VecSource::new(tone(1.0)), Fifo::new(false));
-    chain.set_speed(Speed::from_percent(50.0).value);
+    chain.set_speed(speed(50.0));
+    chain.set_pitch(pitch(250));
     let _ = render(&mut chain, 512, 4800, |_, _| {});
-    assert_eq!(chain.stretcher_mut().speed_calls, 0);
+    let s = chain.stretcher();
+    assert_eq!((s.speed_calls, s.pitch_calls), (0, 0));
     assert!(chain.stretch_change_pending());
     let mut next = Fifo::new(false);
     next.set_speed(chain.speed().ratio());
+    next.set_pitch_cents(f64::from(chain.pitch().total_cents()));
     assert!(chain.swap_stretcher(next).is_ok());
     let _ = render(&mut chain, 512, 4800, |_, _| {});
     assert!(!chain.stretch_change_pending());
     assert!(chain.take_retired().is_some());
 }
 
-/// A source underrun yields counted silence, then playback resumes; the end is reported.
+/// Review M1-06 #4: a rejected swap never leaves the chain owning nothing: a mismatched
+/// instance is retired, and when the retire queue is full the instance is handed back.
+#[test]
+fn rejected_swaps_retire_or_hand_back_the_instance() {
+    let mut chain = Chain::new(VecSource::new(tone(1.0)), Fifo::new(true));
+    let mut odd = Fifo::new(true);
+    odd.cfg = StretchConfig {
+        max_block: 256,
+        ..cfg()
+    };
+    assert!(matches!(
+        chain.swap_stretcher(odd),
+        Err(SwapError::Mismatch)
+    ));
+    assert!(
+        chain.take_retired().is_some(),
+        "the mismatched instance is retired"
+    );
+    // Four swaps, each replacing the last before it starts: three retired, one pending,
+    // leaving one free slot, too few for a fifth (it would retire two).
+    for _ in 0..4 {
+        assert!(chain.swap_stretcher(Fifo::new(true)).is_ok());
+    }
+    match chain.swap_stretcher(Fifo::new(true)) {
+        Err(SwapError::RetireFull(back)) => drop(back),
+        other => panic!("expected RetireFull, got {:?}", other.is_ok()),
+    }
+    let mut n = 0;
+    while chain.take_retired().is_some() {
+        n += 1;
+    }
+    assert_eq!(n, 3);
+}
+
+/// A source underrun yields counted silence (one block per stall), then playback
+/// resumes; the end is reported.
 #[test]
 fn source_underrun_and_end_are_reported() {
     let mut src = VecSource::new(tone(0.5));
@@ -338,8 +243,22 @@ fn source_underrun_and_end_are_reported() {
             break;
         }
     }
-    assert!(starved > 0, "the stalls were not reported");
+    assert_eq!(starved, 2 * BLOCK, "one block of silence per stalled read");
     assert_eq!(frames, 24_000 + starved + chain.latency_frames());
+}
+
+/// Review M1-06 #5: an engine that reports output but delivers none is an underrun:
+/// silence, never stale frames.
+#[test]
+fn engine_that_delivers_nothing_gives_silence() {
+    let mut fifo = Fifo::new(true);
+    fifo.stuck = true;
+    let mut chain = Chain::new(VecSource::new(tone(0.5)), fifo);
+    chain.set_speed(speed(50.0)); // not neutral, so the engine plays
+    let mut buf = vec![1.0f32; 2 * 2000];
+    let r = chain.process(&mut buf);
+    assert_eq!((r.frames, r.starved), (2000, 2000));
+    assert!(buf.iter().all(|&x| x == 0.0));
 }
 
 /// SPEC-DSP-030 AC1/AC4/AC5/AC6: the chain (live and export alike) ends in the limiter:
@@ -381,16 +300,15 @@ fn quality_maps_to_engines() {
 fn process_does_not_allocate() {
     for engine in [RubberBandEngine::R3Finer, RubberBandEngine::R3Short] {
         let mut chain = Chain::new(VecSource::new(tone(4.0)), warmed(engine));
-        let spare = warmed(engine);
+        let mut spare = Some(warmed(engine));
         let mut buf = vec![0.0f32; 2 * 700];
         let extremes = [(20.0, 1250), (200.0, -1250), (20.0, -1250), (200.0, 1250)];
-        let mut spare = Some(spare);
         assert_no_alloc(|| {
             for i in 0..200 {
                 if i % 25 == 0 {
                     let (pct, cents) = extremes[(i / 25) % extremes.len()];
-                    chain.set_speed(Speed::from_percent(pct).value);
-                    chain.set_pitch(Pitch::from_cents(cents).value);
+                    chain.set_speed(speed(pct));
+                    chain.set_pitch(pitch(cents));
                     chain.set_volume_db(-3.0 * (i % 4) as f32);
                 }
                 if i % 40 == 20 {

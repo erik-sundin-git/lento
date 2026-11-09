@@ -55,16 +55,6 @@ impl Ramp {
         }
         v
     }
-
-    /// The target value.
-    pub(crate) fn target(&self) -> f32 {
-        self.to
-    }
-
-    /// Frames left until the ramp reaches its target.
-    pub(crate) fn remaining(&self) -> usize {
-        (self.len - self.pos) as usize
-    }
 }
 
 #[cfg(test)]
@@ -79,7 +69,6 @@ mod tests {
         assert_eq!(v[0], 1.0);
         assert!(v[1] < 1.0 && v[1] > v[2] && v[2] > v[3]);
         assert_eq!(v[4], 0.0);
-        assert_eq!(r.remaining(), 0);
         r.set(1.0, 4);
         assert_eq!(r.next(), 0.0, "a new ramp starts where the old one is");
     }
