@@ -4,6 +4,7 @@
 //! Tasks:
 //! - `check`: everything CI runs (fmt, clippy, tests, licence and naming checks).
 //! - `names`: only the forbidden-name check.
+//! - `fixtures`: encode the format fixture set into `target/fixtures/` (needs ffmpeg).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -13,8 +14,9 @@ fn main() -> ExitCode {
     let result = match task.as_str() {
         "check" => check(),
         "names" => names(),
+        "fixtures" => fixtures(),
         _ => {
-            eprintln!("usage: cargo xtask <check|names>");
+            eprintln!("usage: cargo xtask <check|names|fixtures>");
             return ExitCode::from(2);
         }
     };
@@ -71,6 +73,19 @@ fn check() -> Result<(), String> {
     ])?;
     names()?;
     eprintln!("xtask check: all green");
+    Ok(())
+}
+
+/// Generate every format fixture (see `slowdown_testkit::fixtures`).
+fn fixtures() -> Result<(), String> {
+    use slowdown_testkit::fixtures;
+    let dir = fixtures::fixtures_dir();
+    eprintln!("fixtures: generating into {}", dir.display());
+    let paths = fixtures::generate_all(&dir).map_err(|e| format!("fixtures: {e}"))?;
+    for p in &paths {
+        eprintln!("  {}", p.display());
+    }
+    eprintln!("fixtures: {} files ready", paths.len());
     Ok(())
 }
 

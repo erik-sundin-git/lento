@@ -12,10 +12,12 @@
 //! - [`onset`]: onset-based transient timing.
 //! - [`rt`]: [`assert_no_alloc`] for real-time code. It installs a global allocator,
 //!   so it sits behind the default `alloc-check` feature.
+//! - [`fixtures`]: [`fixture`] returns the path of a generated format fixture.
 //!
 //! All analysis functions take mono `&[f32]` and a sample rate in Hz.
 
 pub mod clicks;
+pub mod fixtures;
 pub mod measure;
 pub mod onset;
 #[cfg(feature = "alloc-check")]
@@ -23,6 +25,7 @@ pub mod rt;
 pub mod signal;
 
 pub use clicks::{assert_no_clicks, find_clicks};
+pub use fixtures::fixture;
 pub use measure::{assert_duration, null_test, pitch_cents};
 pub use onset::{assert_onsets, onsets};
 #[cfg(feature = "alloc-check")]
