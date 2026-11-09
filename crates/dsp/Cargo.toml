@@ -20,6 +20,7 @@ pkg-config = "0.3"
 
 [dev-dependencies]
 rustfft = "6"
+slowdown-testkit = { path = "../testkit" }
 
 [lints]
 workspace = true

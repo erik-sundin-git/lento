@@ -419,6 +419,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "realfft"
+version = "3.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "538895ccf2006b473aafbe8d72770e21038961ab67aae34f3c577485fc703a7d"
+dependencies = [
+ "rustfft",
+]
+
+[[package]]
 name = "redox_users"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -570,6 +579,7 @@ dependencies = [
  "bindgen",
  "pkg-config",
  "rustfft",
+ "slowdown-testkit",
 ]
 
 [[package]]
@@ -591,6 +601,13 @@ version = "0.0.1"
 [[package]]
 name = "slowdown-session"
 version = "0.0.1"
+
+[[package]]
+name = "slowdown-testkit"
+version = "0.0.1"
+dependencies = [
+ "realfft",
+]
 
 [[package]]
 name = "slowdown-types"
@@ -770,6 +787,9 @@ checksum = "f17a85883d4e6d00e8a97c586de764dabcc06133f7f1d55dce5cdc070ad7fe59"
 [[package]]
 name = "xtask"
 version = "0.0.1"
+dependencies = [
+ "slowdown-testkit",
+]
 
 [[package]]
 name = "zerocopy"
