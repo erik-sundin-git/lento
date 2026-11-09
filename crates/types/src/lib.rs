@@ -10,9 +10,9 @@ mod speed;
 mod time;
 
 pub use pitch::Pitch;
-pub use quality::Quality;
+pub use quality::{Quality, StretchEngineKind};
 pub use speed::Speed;
-pub use time::{ResolveError, SamplePos, Time, TimeContext, TimeRef};
+pub use time::{ResolveError, SamplePos, Time, TimeContext, TimeDisplay, TimeRef, validate_name};
 
 use std::fmt;
 
@@ -81,10 +81,42 @@ impl ParseError {
 
 /// Parses a plain finite decimal number (no exponent, no `inf`/`nan`).
 fn parse_decimal(s: &str) -> Option<f64> {
-    let digits = s.strip_prefix(['+', '-']).unwrap_or(s);
-    let ok = !digits.is_empty()
-        && digits.chars().any(|c| c.is_ascii_digit())
-        && digits.chars().all(|c| c.is_ascii_digit() || c == '.')
-        && digits.matches('.').count() <= 1;
-    if ok { s.parse().ok() } else { None }
+    split_decimal(s).and(s.parse().ok())
+}
+
+/// Splits `[+-]digits[.digits]` into (negative, integer part, fraction part).
+fn split_decimal(s: &str) -> Option<(bool, &str, &str)> {
+    let (neg, body) = match s.strip_prefix('-') {
+        Some(b) => (true, b),
+        None => (false, s.strip_prefix('+').unwrap_or(s)),
+    };
+    let (int, frac) = body.split_once('.').unwrap_or((body, ""));
+    let digits = |p: &str| p.bytes().all(|b| b.is_ascii_digit());
+    let ok = !(int.is_empty() && frac.is_empty()) && digits(int) && digits(frac);
+    ok.then_some((neg, int, frac))
+}
+
+/// How [`parse_scaled`] rounds a value exactly halfway between two steps.
+#[derive(Clone, Copy, PartialEq)]
+enum Ties {
+    AwayFromZero,
+    TowardZero,
+}
+
+/// Parses a plain decimal into an integer count of `10^-scale` steps, using
+/// only integer math so equal decimals always give equal results. Saturates.
+fn parse_scaled(s: &str, scale: usize, ties: Ties) -> Option<i64> {
+    let (neg, int, frac) = split_decimal(s)?;
+    let kept = frac.bytes().chain(std::iter::repeat(b'0')).take(scale);
+    let mut n = int.bytes().chain(kept).fold(0i64, |n, b| {
+        n.saturating_mul(10).saturating_add(i64::from(b - b'0'))
+    });
+    let rest = frac.as_bytes().get(scale..).unwrap_or_default();
+    let up = match rest.split_first() {
+        Some((&b'5', tail)) => ties == Ties::AwayFromZero || tail.iter().any(|&b| b != b'0'),
+        Some((&d, _)) => d > b'5',
+        None => false,
+    };
+    n = n.saturating_add(i64::from(up));
+    Some(if neg { -n } else { n })
 }

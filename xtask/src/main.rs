@@ -60,6 +60,8 @@ fn check() -> Result<(), String> {
         "warnings",
     ])?;
     run(&["cargo", "test", "--workspace"])?;
+    // cargo-deny --offline needs every target's crates in the local cache.
+    run(&["cargo", "fetch", "--quiet"])?;
     run(&[
         "cargo",
         "deny",

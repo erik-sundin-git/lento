@@ -22,26 +22,62 @@ impl Time {
         self.0
     }
 
-    /// The nearest frame at `rate` Hz; negative times give frame 0.
+    /// The nearest frame at `rate` Hz, ties rounding up; negative or NaN
+    /// times give frame 0. Whole milliseconds use integer math, so ties such
+    /// as 5 ms at 44.1 kHz (220.5 frames) are exact.
     pub fn to_sample_pos(self, rate: u32) -> SamplePos {
+        let ms = (self.0 * 1000.0).round();
+        if (self.0 * 1000.0 - ms).abs() < 1e-6 && ms > 0.0 && ms < 1e15 {
+            let frames = (ms as u128 * u128::from(rate) + 500) / 1000;
+            return SamplePos(frames as u64);
+        }
         SamplePos((self.0 * f64::from(rate)).round().max(0.0) as u64)
+    }
+
+    /// Shows this time as `h:mm:ss.fff` when `duration` is an hour or more,
+    /// so every position in a long song has the same layout.
+    pub fn display_with_duration(self, duration: Time) -> TimeDisplay {
+        TimeDisplay {
+            time: self,
+            hours: duration.0 >= 3600.0,
+        }
+    }
+}
+
+/// A [`Time`] formatted for a song of a given length; see [`Time::display_with_duration`].
+#[derive(Debug, Clone, Copy)]
+pub struct TimeDisplay {
+    time: Time,
+    hours: bool,
+}
+
+impl fmt::Display for TimeDisplay {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write_time(f, self.time.0, self.hours)
     }
 }
 
 impl fmt::Display for Time {
-    /// Shows `m:ss.fff`, or `h:mm:ss.fff` from one hour on.
+    /// Shows `m:ss.fff`, or `h:mm:ss.fff` from one hour on; NaN shows `--:--`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let ms = (self.0 * 1000.0).round();
-        if ms < 0.0 {
-            write!(f, "-")?;
-        }
-        let ms = ms.abs() as u64;
-        let (h, m, s, frac) = (ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000);
-        if h > 0 {
-            write!(f, "{h}:{m:02}:{s:02}.{frac:03}")
-        } else {
-            write!(f, "{m}:{s:02}.{frac:03}")
-        }
+        write_time(f, self.0, false)
+    }
+}
+
+fn write_time(f: &mut fmt::Formatter<'_>, secs: f64, force_hours: bool) -> fmt::Result {
+    if !secs.is_finite() {
+        return f.write_str("--:--");
+    }
+    let ms = (secs * 1000.0).round();
+    if ms < 0.0 {
+        write!(f, "-")?;
+    }
+    let ms = ms.abs() as u64;
+    let (h, m, s, frac) = (ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000);
+    if h > 0 || force_hours {
+        write!(f, "{h}:{m:02}:{s:02}.{frac:03}")
+    } else {
+        write!(f, "{m}:{s:02}.{frac:03}")
     }
 }
 
@@ -65,8 +101,9 @@ pub enum TimeRef {
     Start(f64),
     /// `end`, plus an offset in seconds.
     End(f64),
-    /// `@name`, a marker or loop name, plus an offset in seconds.
-    Name(String, f64),
+    /// `@name` or `@name+2.0`: the text after `@`, trimmed. Resolving tries
+    /// the whole text as a name first, then splits off a trailing offset.
+    Name(String),
     /// `@3`, a 1-based marker number in time order, plus an offset in seconds.
     Marker(usize, f64),
 }
@@ -92,11 +129,46 @@ pub enum ResolveError {
     NoMarker(usize),
 }
 
-/// Splits a trailing `+2.0` / `-0.5` offset off `s`, if there is one.
-fn split_offset(s: &str) -> (&str, f64) {
-    let split = s.rfind(['+', '-']).filter(|&i| i > 0);
-    let parsed = split.and_then(|i| Some((i, parse_decimal(&s[i..])?)));
-    parsed.map_or((s, 0.0), |(i, off)| (&s[..i], off))
+/// Splits `s` at its last `+`/`-` when what follows is a plain decimal,
+/// giving the trimmed prefix and the signed offset (`verse +2` → `verse`, 2).
+fn split_offset(s: &str) -> Option<(&str, f64)> {
+    let i = s.rfind(['+', '-'])?;
+    let suffix = s[i + 1..].trim();
+    if suffix.starts_with(['+', '-']) {
+        return None;
+    }
+    let off = parse_decimal(suffix)?;
+    Some((
+        s[..i].trim(),
+        if s[i..].starts_with('-') { -off } else { off },
+    ))
+}
+
+/// A marker number, if `s` is all digits.
+fn marker_number(s: &str) -> Option<Result<usize, &'static str>> {
+    let digits = !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    digits.then(|| match s.parse::<usize>() {
+        Ok(0) => Err("marker numbers start at 1"),
+        Ok(n) => Ok(n),
+        Err(_) => Err("marker number too large"),
+    })
+}
+
+/// Checks a new marker or loop name so `@name` always finds it: not empty,
+/// no surrounding spaces, not all digits (`@3` is marker 3), and not ending
+/// in an offset such as `-2` or `+0.5`.
+pub fn validate_name(name: &str) -> Result<(), ParseError> {
+    let err = |reason| Err(ParseError::new("name", name, reason));
+    if name.trim().is_empty() || name.trim() != name {
+        return err("must not be empty or start or end with a space");
+    }
+    if marker_number(name).is_some() {
+        return err("must not be a number (`@3` means marker 3)");
+    }
+    if split_offset(name).is_some() {
+        return err("must not end in an offset such as `-2` or `+0.5`");
+    }
+    Ok(())
 }
 
 /// Parses `83.5`, `1:23.450` or `1:02:03.250` into seconds.
@@ -128,24 +200,22 @@ fn parse_clock(s: &str) -> Option<f64> {
 
 impl TimeRef {
     /// Parses the shared time syntax (`docs/spec/README.md`, "Time syntax").
+    /// Spaces around names and offsets are allowed: `@verse +2`, `start - 2`.
     pub fn parse(input: &str) -> Result<TimeRef, ParseError> {
         let err = |reason| ParseError::new("time", input, reason);
         let s = input.trim();
         if let Some(body) = s.strip_prefix('@') {
-            let (name, off) = split_offset(body);
-            if name.is_empty() || name.starts_with(['+', '-']) {
-                return Err(err("expected a name after `@`"));
+            let body = body.trim();
+            let (head, off) = split_offset(body).unwrap_or((body, 0.0));
+            if head.is_empty() {
+                return Err(err("expected a name or marker number after `@`"));
             }
-            if !name.bytes().all(|b| b.is_ascii_digit()) {
-                return Ok(TimeRef::Name(name.to_owned(), off));
-            }
-            return match name.parse::<usize>() {
-                Ok(0) => Err(err("marker numbers start at 1")),
-                Ok(n) => Ok(TimeRef::Marker(n, off)),
-                Err(_) => Err(err("marker number too large")),
+            return match marker_number(head) {
+                Some(n) => n.map(|n| TimeRef::Marker(n, off)).map_err(err),
+                None => Ok(TimeRef::Name(body.to_owned())),
             };
         }
-        let (word, off) = split_offset(s);
+        let (word, off) = split_offset(s).unwrap_or((s, 0.0));
         match word.to_ascii_lowercase().as_str() {
             "start" => return Ok(TimeRef::Start(off)),
             "end" => return Ok(TimeRef::End(off)),
@@ -162,12 +232,14 @@ impl TimeRef {
             TimeRef::Seconds(s) => *s,
             TimeRef::Start(off) => *off,
             TimeRef::End(off) => ctx.duration().0 + off,
-            TimeRef::Name(name, off) => {
-                let base = ctx.named(name);
-                base.ok_or_else(|| ResolveError::UnknownName(name.clone()))?
-                    .0
-                    + off
-            }
+            TimeRef::Name(body) => match ctx.named(body) {
+                Some(t) => t.0,
+                None => {
+                    let unknown = || ResolveError::UnknownName(body.clone());
+                    let (name, off) = split_offset(body).ok_or_else(unknown)?;
+                    ctx.named(name).ok_or_else(unknown)?.0 + off
+                }
+            },
             TimeRef::Marker(n, off) => ctx.marker(*n).ok_or(ResolveError::NoMarker(*n))?.0 + off,
         };
         let used = t.clamp(0.0, ctx.duration().0.max(0.0));

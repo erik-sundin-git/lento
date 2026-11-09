@@ -58,11 +58,11 @@ fn speed_display() {
 /// SPEC-PLAY-040: quality mode names.
 #[test]
 fn spec_play_040_quality_names() {
-    assert_eq!(Quality::default(), Quality::Finer);
+    assert_eq!(Quality::default(), Quality::Best);
     for (s, q) in [
-        ("best", Quality::Finer),
-        ("balanced", Quality::R2Mixed),
-        ("fast", Quality::Short),
+        ("best", Quality::Best),
+        ("balanced", Quality::Balanced),
+        ("fast", Quality::Fast),
     ] {
         assert_eq!(s.parse::<Quality>().unwrap(), q);
         assert_eq!(q.to_string(), s);

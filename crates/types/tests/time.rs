@@ -47,8 +47,9 @@ fn spec_readme_time_syntax_examples() {
     assert_eq!(resolve("@verse-0.5"), 9.5);
     assert_eq!(resolve("@3"), 30.0);
     assert_eq!(resolve("@1+1"), 6.0);
-    // A trailing signed number is always an offset: `@verse-2` is "verse" minus 2 s.
-    assert_eq!(resolve("@verse-2"), 8.0);
+    // An exact name wins over an offset; otherwise the last offset is split off.
+    assert_eq!(resolve("@verse-2"), 99.0);
+    assert_eq!(resolve("@verse-3"), 7.0);
     for bad in [
         "", "@", "@+2", "1:60", "1:5:00", "1:00:60", "a:00", "1::2", "@0", "x",
     ] {
