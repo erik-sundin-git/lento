@@ -1,0 +1,14 @@
+[package]
+name = "slowdown-testkit"
+description = "Dev-only test helpers: signal generators and audio assertions"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+realfft = "3.5"
+
+[lints]
+workspace = true
