@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Throwaway M0 spike: Rubber Band FFI + measurements. Not part of the workspace.
+[package]
+name = "spike-rubberband"
+version = "0.0.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[workspace]
+
+[features]
+# Link librubberband.a (plus fftw/samplerate/libstdc++) instead of the .so.
+static = []
+
+[dependencies]
+libc = "0.2"
+rustfft = "6"
+
+[build-dependencies]
+bindgen = "0.72"
+pkg-config = "0.3"
+
+[profile.release]
+debug = "line-tables-only"
