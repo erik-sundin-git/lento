@@ -3,6 +3,12 @@
 //! first use from [`reference_signal`] with ffmpeg (and `fdkaac` for HE-AAC) from the
 //! flake, into [`fixtures_dir`]. `cargo xtask fixtures` generates the whole set.
 //!
+//! File names carry a hash of the recipe chain and [`GENERATOR_VERSION`]
+//! (`mp3_cbr-1a2b3c4d.mp3`), so changing a recipe produces a new file instead of
+//! reusing a stale one. Bump [`GENERATOR_VERSION`] when [`reference_signal`] or the
+//! generation code changes. ffmpeg writes with `bitexact` flags and no metadata, so
+//! the files don't embed tool versions.
+//!
 //! ```no_run
 //! let Some(path) = slowdown_testkit::fixture("mp3_cbr") else {
 //!     return; // ffmpeg is unavailable; a message was printed
@@ -21,6 +27,9 @@ pub const CHANNELS: usize = 2;
 /// Length of every fixture after correct decoding: 10.000 s.
 pub const FRAMES: usize = 480_000;
 
+/// Bump when [`reference_signal`] or the way fixtures are generated changes.
+pub const GENERATOR_VERSION: u32 = 1;
+
 /// How one fixture is made: `program` with `args`, where `{in}` is the path of the
 /// fixture named `input` and `{out}` the output path.
 #[derive(Debug, Clone, Copy)]
@@ -31,7 +40,8 @@ pub struct Recipe {
     pub file: &'static str,
     /// `ffmpeg` or `fdkaac`.
     pub program: &'static str,
-    /// The fixture this one is encoded from.
+    /// The fixture this one is encoded from; empty for the reference, which reads
+    /// [`reference_signal`] from stdin.
     pub input: &'static str,
     /// Arguments, with `{in}` and `{out}` placeholders.
     pub args: &'static [&'static str],
@@ -44,7 +54,28 @@ macro_rules! ff {
     };
 }
 
-/// The 15-format set from ADR 0002. The reference itself is `"ref"` (`ref_f32.wav`).
+/// The reference: [`reference_signal`] as 32-bit float WAV, exactly.
+pub const REFERENCE: Recipe = Recipe {
+    name: "ref",
+    file: "ref_f32.wav",
+    program: "ffmpeg",
+    input: "",
+    args: &[
+        "-f",
+        "f32le",
+        "-ar",
+        "48000",
+        "-ac",
+        "2",
+        "-i",
+        "pipe:0",
+        "-c:a",
+        "pcm_f32le",
+        "{out}",
+    ],
+};
+
+/// The 15-format set from ADR 0002, all encoded from [`REFERENCE`] (`"ref"`).
 pub const RECIPES: &[Recipe] = &[
     ff!("wav16", "wav16.wav", "-c:a", "pcm_s16le"),
     ff!("wav24", "wav24.wav", "-c:a", "pcm_s24le"),
@@ -175,56 +206,99 @@ pub fn fixture(name: &str) -> Option<PathBuf> {
     }
 }
 
+fn lookup(name: &str) -> &'static Recipe {
+    if name == REFERENCE.name {
+        return &REFERENCE;
+    }
+    RECIPES
+        .iter()
+        .find(|r| r.name == name)
+        .unwrap_or_else(|| panic!("unknown fixture `{name}`; see testkit::fixtures::RECIPES"))
+}
+
+/// FNV-1a hash of the recipe, its inputs' recipes and [`GENERATOR_VERSION`].
+fn recipe_hash(r: &Recipe) -> u64 {
+    let fnv = |h: u64, bytes: &[u8]| {
+        bytes
+            .iter()
+            .fold(h, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3))
+    };
+    let mut h = fnv(0xcbf2_9ce4_8422_2325, &GENERATOR_VERSION.to_le_bytes());
+    for part in [r.name, r.program].iter().chain(r.args) {
+        h = fnv(fnv(h, part.as_bytes()), &[0]);
+    }
+    if r.input.is_empty() {
+        h
+    } else {
+        fnv(h, &recipe_hash(lookup(r.input)).to_le_bytes())
+    }
+}
+
+/// File name of a recipe's output: `<stem>-<hash>.<ext>`.
+fn file_name(r: &Recipe) -> String {
+    let (stem, ext) = r.file.rsplit_once('.').unwrap_or((r.file, "bin"));
+    format!("{stem}-{:08x}.{ext}", recipe_hash(r) as u32)
+}
+
 /// Generate fixture `name` in `dir` unless it already exists, and return its path.
 /// Safe to call from parallel threads and processes: each file is written under a
-/// temporary name and renamed into place.
+/// temporary name and renamed into place; a failed encode leaves no file behind.
 ///
 /// # Panics
 /// On an unknown name.
 pub fn generate(dir: &Path, name: &str) -> Result<PathBuf, FixtureError> {
+    build(dir, lookup(name))
+}
+
+fn build(dir: &Path, r: &Recipe) -> Result<PathBuf, FixtureError> {
     static LOCK: Mutex<()> = Mutex::new(());
-    let recipe = RECIPES.iter().find(|r| r.name == name);
-    let file = match recipe {
-        Some(r) => r.file,
-        None if name == "ref" => "ref_f32.wav",
-        None => panic!("unknown fixture `{name}`; see testkit::fixtures::RECIPES"),
-    };
-    let path = dir.join(file);
+    let file = file_name(r);
+    let path = dir.join(&file);
     if path.exists() {
         return Ok(path);
     }
-    let input = recipe.map(|r| generate(dir, r.input)).transpose()?;
+    let input = if r.input.is_empty() {
+        None
+    } else {
+        Some(generate(dir, r.input)?)
+    };
     let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     if path.exists() {
         return Ok(path);
     }
     std::fs::create_dir_all(dir).map_err(|e| fail(dir, e))?;
     let tmp = dir.join(format!(".tmp-{}-{file}", std::process::id()));
-    match (recipe, input) {
-        (Some(r), Some(input)) => {
-            let args = r.args.iter().map(|a| match *a {
-                "{in}" => input.as_os_str(),
-                "{out}" => tmp.as_os_str(),
-                a => std::ffi::OsStr::new(a),
-            });
-            run(
-                r.program,
-                Command::new(r.program).args(quiet(r.program)).args(args),
-                None,
-            )?;
-        }
-        _ => {
-            let bytes: Vec<u8> = reference_signal()
-                .iter()
-                .flat_map(|v| v.to_le_bytes())
-                .collect();
-            let mut cmd = Command::new("ffmpeg");
-            cmd.args(quiet("ffmpeg"))
-                .args(["-f", "f32le", "-ar", "48000", "-ac", "2", "-i", "pipe:0"])
-                .args(["-c:a", "pcm_f32le"])
-                .arg(&tmp);
-            run("ffmpeg", &mut cmd, Some(&bytes))?;
-        }
+    let ffmpeg = r.program == "ffmpeg";
+    let mut cmd = Command::new(r.program);
+    if ffmpeg {
+        cmd.args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y"]);
+    }
+    for arg in r.args {
+        match *arg {
+            "{in}" => cmd.arg(input.as_deref().unwrap_or(Path::new(""))),
+            "{out}" if ffmpeg => cmd
+                .args([
+                    "-map_metadata",
+                    "-1",
+                    "-fflags",
+                    "+bitexact",
+                    "-flags",
+                    "+bitexact",
+                ])
+                .arg(&tmp),
+            "{out}" => cmd.arg(&tmp),
+            a => cmd.arg(a),
+        };
+    }
+    let stdin: Option<Vec<u8>> = r.input.is_empty().then(|| {
+        reference_signal()
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect()
+    });
+    if let Err(e) = run(r.program, &mut cmd, stdin.as_deref()) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
     }
     std::fs::rename(&tmp, &path).map_err(|e| fail(&path, e))?;
     Ok(path)
@@ -236,14 +310,6 @@ pub fn generate_all(dir: &Path) -> Result<Vec<PathBuf>, FixtureError> {
         .chain(RECIPES.iter().map(|r| r.name))
         .map(|name| generate(dir, name))
         .collect()
-}
-
-fn quiet(program: &str) -> &'static [&'static str] {
-    if program == "ffmpeg" {
-        &["-hide_banner", "-loglevel", "error", "-nostdin", "-y"]
-    } else {
-        &[]
-    }
 }
 
 fn fail(path: &Path, e: std::io::Error) -> FixtureError {
@@ -260,14 +326,16 @@ fn run(program: &'static str, cmd: &mut Command, stdin: Option<&[u8]>) -> Result
         std::io::ErrorKind::NotFound => FixtureError::ToolMissing(program),
         _ => FixtureError::Failed(format!("{program}: {e}")),
     })?;
-    if let (Some(bytes), Some(mut pipe)) = (stdin, child.stdin.take()) {
-        pipe.write_all(bytes)
-            .map_err(|e| FixtureError::Failed(format!("{program} stdin: {e}")))?;
-    }
+    // Write stdin, then always wait, so the child has finished touching files on return.
+    let written = match (stdin, child.stdin.take()) {
+        (Some(bytes), Some(mut pipe)) => pipe.write_all(bytes),
+        _ => Ok(()),
+    };
     let status = child
         .wait()
         .map_err(|e| FixtureError::Failed(format!("{program}: {e}")))?;
     if status.success() {
+        written.map_err(|e| FixtureError::Failed(format!("{program} stdin: {e}")))?;
         Ok(())
     } else {
         Err(FixtureError::Failed(format!("{cmd:?} failed ({status})")))
@@ -325,6 +393,43 @@ mod tests {
             r,
             Err(FixtureError::ToolMissing("slowdown-no-such-tool"))
         ));
+    }
+
+    /// Review regression: a changed recipe gets a new file, never the stale one.
+    #[test]
+    fn file_names_follow_the_recipe() {
+        let r = *lookup("mp3_cbr");
+        let name = file_name(&r);
+        assert!(
+            name.starts_with("mp3_cbr-") && name.ends_with(".mp3"),
+            "{name}"
+        );
+        let changed = Recipe {
+            args: &["-i", "{in}", "-c:a", "libmp3lame", "-b:a", "320k", "{out}"],
+            ..r
+        };
+        assert_ne!(file_name(&changed), name);
+        let wav16 = file_name(lookup("wav16"));
+        assert_ne!(file_name(lookup("he_aac")), wav16);
+        assert_eq!(file_name(lookup("wav16")), wav16, "stable");
+    }
+
+    /// Review regression: a failed encode leaves no temporary file behind.
+    #[cfg(unix)]
+    #[test]
+    fn failed_encode_leaves_nothing() {
+        let dir = scratch("fail");
+        let broken = Recipe {
+            name: "broken",
+            file: "broken.wav",
+            program: "sh",
+            input: "",
+            args: &["-c", "touch \"$0\"; exit 1", "{out}"],
+        };
+        assert!(matches!(build(&dir, &broken), Err(FixtureError::Failed(_))));
+        let left: Vec<_> = std::fs::read_dir(&dir).expect("dir exists").collect();
+        assert!(left.is_empty(), "{left:?}");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
