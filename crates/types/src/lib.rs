@@ -4,9 +4,11 @@
 //! The parsers here are shared by the CLI, the GUI and IPC, so every
 //! front end accepts the same syntax (`docs/spec/README.md`).
 
+mod pitch;
 mod quality;
 mod speed;
 
+pub use pitch::Pitch;
 pub use quality::Quality;
 pub use speed::Speed;
 
