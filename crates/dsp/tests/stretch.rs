@@ -162,3 +162,22 @@ fn configure_keeps_speed_and_pitch() {
     let err = cents(peak_freq(&out[0], SR, 32_768), 440.0 * 2f64.powf(0.25));
     assert!(err.abs() <= 3.0, "still +3 st: {err:+.2} cents");
 }
+
+/// After the final chunk, further input is refused (0 consumed) without calling the engine,
+/// until `reset`. Review finding on M1-03: the engine would drop it and print to stderr.
+#[test]
+fn process_after_final_chunk_is_refused_until_reset() {
+    for engine in [
+        RubberBandEngine::R3Finer,
+        RubberBandEngine::R3Short,
+        RubberBandEngine::R2Mixed,
+    ] {
+        let mut s = make(engine, ProcessMode::RealTime);
+        let block = [0.0f32; 100];
+        assert_eq!(s.process(&[&block, &block], true), 100);
+        assert_eq!(s.process(&[&block, &block], false), 0, "{engine:?}");
+        assert_eq!(s.process(&[&block, &block], true), 0, "{engine:?}");
+        s.reset();
+        assert_eq!(s.process(&[&block, &block], false), 100, "{engine:?}");
+    }
+}

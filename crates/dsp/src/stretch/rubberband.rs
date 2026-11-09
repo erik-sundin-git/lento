@@ -28,6 +28,9 @@ pub struct RubberBand {
     /// Applied speed and pitch, kept so a rebuild can restore them.
     speed: f64,
     pitch_cents: f64,
+    /// Set once the final chunk was sent; further `process` calls are no-ops until `reset`
+    /// (the engine would drop the input and print to stderr, which is not real-time safe).
+    finished: bool,
 }
 
 // SAFETY: the state is an owned heap object with no thread affinity (we use
@@ -47,6 +50,7 @@ impl RubberBand {
             engine,
             speed: 1.0,
             pitch_cents: 0.0,
+            finished: false,
         })
     }
 
@@ -146,6 +150,7 @@ impl Stretcher for RubberBand {
         // SAFETY: `old` was owned by `self` and is no longer reachable from it.
         unsafe { ffi::rubberband_delete(old.as_ptr()) };
         self.cfg = cfg;
+        self.finished = false;
         Ok(())
     }
 
@@ -233,6 +238,9 @@ impl Stretcher for RubberBand {
     }
 
     fn process(&mut self, input: &[&[f32]], last: bool) -> usize {
+        if self.finished {
+            return 0;
+        }
         let Some((ptrs, n)) = in_ptrs(input, self.cfg.channels) else {
             return 0;
         };
@@ -246,6 +254,7 @@ impl Stretcher for RubberBand {
         // SAFETY: ptrs[..channels] point at >= len readable floats each, and `len` is at
         // most the max process size set at construction.
         unsafe { ffi::rubberband_process(self.raw(), ptrs.as_ptr(), len as u32, i32::from(last)) };
+        self.finished = last;
         len
     }
 
@@ -278,5 +287,6 @@ impl Stretcher for RubberBand {
     fn reset(&mut self) {
         // SAFETY: valid handle.
         unsafe { ffi::rubberband_reset(self.raw()) };
+        self.finished = false;
     }
 }
