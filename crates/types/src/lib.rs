@@ -7,10 +7,12 @@
 mod pitch;
 mod quality;
 mod speed;
+mod time;
 
 pub use pitch::Pitch;
 pub use quality::Quality;
 pub use speed::Speed;
+pub use time::{ResolveError, SamplePos, Time, TimeContext, TimeRef};
 
 use std::fmt;
 
