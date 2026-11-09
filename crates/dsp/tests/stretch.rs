@@ -110,7 +110,7 @@ fn spec_play_040_latency_per_engine() {
     }
 }
 
-/// Bad input never panics: wrong channel counts are ignored and odd parameters are clamped.
+/// Bad input never panics: wrong channel counts and configs are rejected.
 #[test]
 fn rejects_bad_input_without_panicking() {
     let cfg = StretchConfig {
@@ -121,11 +121,44 @@ fn rejects_bad_input_without_panicking() {
     };
     assert!(RubberBand::new(cfg, RubberBandEngine::R3Finer).is_err());
     let mut s = make(RubberBandEngine::R3Short, ProcessMode::RealTime);
-    s.set_speed(f64::NAN);
-    s.set_speed(0.0);
-    s.set_pitch_cents(f64::INFINITY);
     let mono = [0.0f32; 64];
-    s.process(&[&mono], false);
+    assert_eq!(s.process(&[&mono], false), 0);
     let mut out = [0.0f32; 64];
     assert_eq!(s.retrieve(&mut [&mut out]), 0);
+}
+
+/// SPEC-PLAY-020 AC1 / SPEC-PLAY-030 AC4: out-of-range values are clamped and the applied
+/// value is reported back; non-finite values leave the setting unchanged.
+#[test]
+fn spec_play_020_clamped_value_reported_back() {
+    let mut s = make(RubberBandEngine::R3Short, ProcessMode::RealTime);
+    assert_eq!(s.set_speed(0.75), 0.75);
+    for (asked, applied) in [(0.0, 0.2), (0.1, 0.2), (3.0, 2.0), (f64::NAN, 2.0)] {
+        assert_eq!(s.set_speed(asked), applied, "speed {asked}");
+    }
+    assert_eq!(s.set_speed(f64::INFINITY), 2.0);
+    assert_eq!(s.set_speed(f64::NEG_INFINITY), 2.0);
+    assert_eq!(s.speed(), 2.0);
+    assert_eq!(s.set_pitch_cents(2000.0), 1250.0);
+    assert_eq!(s.set_pitch_cents(-2000.0), -1250.0);
+    assert_eq!(s.set_pitch_cents(f64::INFINITY), -1250.0);
+    assert_eq!(s.set_pitch_cents(f64::NAN), -1250.0);
+    assert_eq!(s.pitch_cents(), -1250.0);
+}
+
+/// `configure` keeps speed and pitch: 0.5x and +3 st survive a switch to offline mode.
+#[test]
+fn configure_keeps_speed_and_pitch() {
+    let mut s = make(RubberBandEngine::R3Finer, ProcessMode::RealTime);
+    s.set_speed(0.5);
+    s.set_pitch_cents(300.0);
+    let mut cfg = s.config();
+    cfg.mode = ProcessMode::Offline;
+    s.configure(cfg).expect("configure");
+    assert_eq!((s.speed(), s.pitch_cents()), (0.5, 300.0));
+    let input = sine(SR, 1.0, 440.0, 2);
+    let out = run_offline(&mut s, &input);
+    assert_eq!(out[0].len(), input[0].len() * 2, "still 0.5x");
+    let err = cents(peak_freq(&out[0], SR, 32_768), 440.0 * 2f64.powf(0.25));
+    assert!(err.abs() <= 3.0, "still +3 st: {err:+.2} cents");
 }

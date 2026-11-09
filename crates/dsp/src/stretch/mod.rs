@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Time-stretch and pitch shift behind an engine-agnostic [`Stretcher`] trait
-//! (SPEC-PLAY-020/021/030/040, ADR 0001).
+//! (SPEC-PLAY-020/030/040, ADR 0001).
 //!
 //! Real-time rules (CLAUDE.md rule 3): build an instance with its constructor and call
 //! [`warm_up`] on a non-real-time thread, then move it to the DSP thread. Methods marked
@@ -37,7 +37,7 @@ pub struct StretchConfig {
     pub sample_rate: u32,
     /// Channel count, `1..=MAX_CHANNELS`.
     pub channels: usize,
-    /// Largest block passed to `process` at once; longer input is split internally.
+    /// Most frames one `process` call consumes; see [`Stretcher::process`].
     pub max_block: usize,
     /// Real-time or offline processing.
     pub mode: ProcessMode,
@@ -83,12 +83,27 @@ pub trait Stretcher: Send {
     /// [`warm_up`] again afterwards.
     fn configure(&mut self, cfg: StretchConfig) -> Result<(), StretchError>;
 
-    /// Set playback speed (1.0 = original, 0.5 = half speed), clamped to [`SPEED_RANGE`].
-    /// `rt-critical` for every engine unless its docs say otherwise.
-    fn set_speed(&mut self, speed: f64);
+    /// Whether [`set_speed`](Self::set_speed) and [`set_pitch_cents`](Self::set_pitch_cents)
+    /// are `rt-critical` (allocation-free) after [`warm_up`]. Callers must check this before
+    /// changing parameters on a real-time thread; when it is `false`, build and warm up a new
+    /// instance off-thread with the new values and swap it in instead.
+    fn live_changes_rt_safe(&self) -> bool;
 
-    /// Set the pitch shift in cents, clamped to ±[`MAX_PITCH_CENTS`]. `rt-critical`.
-    fn set_pitch_cents(&mut self, cents: f64);
+    /// Set playback speed (1.0 = original, 0.5 = half speed), clamped to [`SPEED_RANGE`].
+    /// Returns the applied value (SPEC-PLAY-020 AC1); a non-finite value is ignored and the
+    /// current speed returned. `rt-critical` when [`live_changes_rt_safe`](Self::live_changes_rt_safe).
+    fn set_speed(&mut self, speed: f64) -> f64;
+
+    /// Set the pitch shift in cents, clamped to ±[`MAX_PITCH_CENTS`]. Returns the applied
+    /// value; a non-finite value is ignored and the current shift returned. `rt-critical`
+    /// when [`live_changes_rt_safe`](Self::live_changes_rt_safe).
+    fn set_pitch_cents(&mut self, cents: f64) -> f64;
+
+    /// The applied speed. `rt-critical`.
+    fn speed(&self) -> f64;
+
+    /// The applied pitch shift in cents. `rt-critical`.
+    fn pitch_cents(&self) -> f64;
 
     /// Alignment values for real-time mode. `rt-critical`.
     fn latency(&self) -> Latency;
@@ -103,9 +118,12 @@ pub trait Stretcher: Send {
     /// Offline mode: the total input length, when known. Engines may ignore it.
     fn set_expected_input_duration(&mut self, _frames: usize) {}
 
-    /// Push input. `last` marks the end of the stream. Input with the wrong channel count
-    /// is ignored. `rt-critical` after [`warm_up`].
-    fn process(&mut self, input: &[&[f32]], last: bool);
+    /// Push input and return how many frames were consumed: at most
+    /// [`StretchConfig::max_block`]. Feed longer input over several calls and retrieve the
+    /// output in between; the rest of an over-long block is not consumed, and `last` then
+    /// does not take effect. `last` marks the end of the stream. Input with the wrong
+    /// channel count is ignored (returns 0). `rt-critical` after [`warm_up`].
+    fn process(&mut self, input: &[&[f32]], last: bool) -> usize;
 
     /// Output frames ready to retrieve, or `None` once everything has been retrieved after
     /// `last`. `rt-critical`.
@@ -124,26 +142,37 @@ pub trait Stretcher: Send {
 /// which Rubber Band R3 does its lazy allocation (ADR 0001 §4).
 const WARM_UP_FRAMES: usize = 16_384;
 
-/// Prime `s` off the real-time thread so that `process`/`retrieve` stop allocating: set
-/// speed and pitch first, then call this, then hand the instance to the DSP thread. Feeds
-/// silence, discards the output and resets, so the caller still applies [`Latency`].
-/// Allocates. Does nothing in [`ProcessMode::Offline`], which never runs in real time.
+/// Prime `s` off the real-time thread so that `process`/`retrieve` stop allocating, then
+/// hand the instance to the DSP thread. Feeds silence with full-size blocks at both
+/// extremes of speed and pitch (so buffers reach their largest size) and at the current
+/// settings, discards the output, restores the settings and resets, so the caller still
+/// applies [`Latency`]. Allocates. Does nothing in [`ProcessMode::Offline`], which never
+/// runs in real time.
 pub fn warm_up<S: Stretcher + ?Sized>(s: &mut S) {
     let cfg = s.config();
     if cfg.mode == ProcessMode::Offline {
         return;
     }
+    let (speed, cents) = (s.speed(), s.pitch_cents());
     let block = cfg.max_block.clamp(1, WARM_UP_FRAMES);
     let silence = vec![0.0f32; block];
     let mut sink = vec![vec![0.0f32; block]; cfg.channels];
     let input = vec![silence.as_slice(); cfg.channels];
-    let mut fed = 0;
-    while fed < WARM_UP_FRAMES {
-        s.process(&input, false);
-        fed += block;
-        while s.available().is_some_and(|a| a > 0) {
-            let mut out: Vec<&mut [f32]> = sink.iter_mut().map(Vec::as_mut_slice).collect();
-            s.retrieve(&mut out);
+    let settings = [
+        (SPEED_RANGE.0, MAX_PITCH_CENTS),
+        (SPEED_RANGE.1, -MAX_PITCH_CENTS),
+        (speed, cents),
+    ];
+    for (sp, pc) in settings {
+        s.set_speed(sp);
+        s.set_pitch_cents(pc);
+        let mut fed = 0;
+        while fed < WARM_UP_FRAMES {
+            fed += s.process(&input, false).max(1);
+            while s.available().is_some_and(|a| a > 0) {
+                let mut out: Vec<&mut [f32]> = sink.iter_mut().map(Vec::as_mut_slice).collect();
+                s.retrieve(&mut out);
+            }
         }
     }
     s.reset();

@@ -95,11 +95,15 @@ pub fn run_realtime(s: &mut dyn Stretcher, input: &[Vec<f32>], speed: f64) -> Ve
     let ch = input.len();
     let len = input[0].len();
     let lat = s.latency();
-    let zeros = vec![vec![0.0f32; lat.start_pad]; ch];
-    let z: Vec<&[f32]> = zeros.iter().map(|c| c.as_slice()).collect();
-    s.process(&z, false);
+    let zeros = vec![vec![0.0f32; BLOCK]; ch];
     let mut out = vec![Vec::new(); ch];
     let mut tmp = vec![vec![0.0; BLOCK]; ch];
+    let mut pad = lat.start_pad;
+    while pad > 0 {
+        let z: Vec<&[f32]> = zeros.iter().map(|c| &c[..pad.min(BLOCK)]).collect();
+        pad -= s.process(&z, false);
+        drain(s, &mut out, &mut tmp);
+    }
     for pos in (0..len).step_by(BLOCK) {
         let n = BLOCK.min(len - pos);
         let b: Vec<&[f32]> = input.iter().map(|c| &c[pos..pos + n]).collect();

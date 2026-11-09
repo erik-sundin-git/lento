@@ -15,7 +15,7 @@ pub enum RubberBandEngine {
     /// R3 with the short window: lower CPU and latency, for slider drags and weak machines.
     R3Short,
     /// R2 "faster" with transients `Mixed` (the default `Crisp` fails the pitch test).
-    /// Not `rt-critical` for speed changes: `set_speed` allocates on R2.
+    /// Speed changes allocate on R2, so [`Stretcher::live_changes_rt_safe`] is `false`.
     R2Mixed,
 }
 
@@ -25,6 +25,9 @@ pub struct RubberBand {
     state: NonNull<ffi::RubberBandState_>,
     cfg: StretchConfig,
     engine: RubberBandEngine,
+    /// Applied speed and pitch, kept so a rebuild can restore them.
+    speed: f64,
+    pitch_cents: f64,
 }
 
 // SAFETY: the state is an owned heap object with no thread affinity (we use
@@ -34,11 +37,17 @@ pub struct RubberBand {
 unsafe impl Send for RubberBand {}
 
 impl RubberBand {
-    /// Build an instance. Allocates heavily; never call on a real-time thread. Call
-    /// [`super::warm_up`] before using it in real time.
+    /// Build an instance at speed 1.0 and no pitch shift. Allocates heavily; never call on a
+    /// real-time thread. Call [`super::warm_up`] before using it in real time.
     pub fn new(cfg: StretchConfig, engine: RubberBandEngine) -> Result<Self, StretchError> {
-        let state = create(&cfg, engine)?;
-        Ok(Self { state, cfg, engine })
+        let state = create(&cfg, engine, 1.0, 0.0)?;
+        Ok(Self {
+            state,
+            cfg,
+            engine,
+            speed: 1.0,
+            pitch_cents: 0.0,
+        })
     }
 
     /// The engine this instance was built with.
@@ -46,24 +55,20 @@ impl RubberBand {
         self.engine
     }
 
-    /// Build a new instance with this one's engine and `cfg`, replacing the old one.
-    fn rebuild(&mut self, cfg: StretchConfig) -> Result<(), StretchError> {
-        let state = create(&cfg, self.engine)?;
-        let old = std::mem::replace(&mut self.state, state);
-        // SAFETY: `old` was owned by `self` and is no longer reachable from it.
-        unsafe { ffi::rubberband_delete(old.as_ptr()) };
-        self.cfg = cfg;
-        Ok(())
-    }
-
     fn raw(&self) -> ffi::RubberBandState {
         self.state.as_ptr()
     }
 }
 
+fn pitch_scale(cents: f64) -> f64 {
+    (cents / 1200.0).exp2()
+}
+
 fn create(
     cfg: &StretchConfig,
     engine: RubberBandEngine,
+    speed: f64,
+    pitch_cents: f64,
 ) -> Result<NonNull<ffi::RubberBandState_>, StretchError> {
     if !(1..=MAX_CHANNELS).contains(&cfg.channels) {
         return Err(StretchError::InvalidConfig("channels must be 1..=8"));
@@ -91,9 +96,17 @@ fn create(
             ffi::RubberBandOptionEngineFaster | ffi::RubberBandOptionTransientsMixed
         }
     };
-    // SAFETY: plain constructor taking values only; it returns an owned handle or null.
-    let raw =
-        unsafe { ffi::rubberband_new(cfg.sample_rate, cfg.channels as u32, opts as i32, 1.0, 1.0) };
+    // SAFETY: plain constructor taking values only (ratio and scale are finite and positive,
+    // since `speed` and `pitch_cents` were clamped); it returns an owned handle or null.
+    let raw = unsafe {
+        ffi::rubberband_new(
+            cfg.sample_rate,
+            cfg.channels as u32,
+            opts as i32,
+            1.0 / speed,
+            pitch_scale(pitch_cents),
+        )
+    };
     let state = NonNull::new(raw).ok_or(StretchError::EngineFailed)?;
     // SAFETY: `state` is a valid handle we own.
     unsafe { ffi::rubberband_set_max_process_size(state.as_ptr(), max_block) };
@@ -126,26 +139,46 @@ impl Stretcher for RubberBand {
     }
 
     fn configure(&mut self, cfg: StretchConfig) -> Result<(), StretchError> {
-        // Engine, window, channel count and rate are fixed at construction: rebuild.
-        self.rebuild(cfg)
+        // Engine, window, channel count and rate are fixed at construction: rebuild with the
+        // current speed and pitch.
+        let state = create(&cfg, self.engine, self.speed, self.pitch_cents)?;
+        let old = std::mem::replace(&mut self.state, state);
+        // SAFETY: `old` was owned by `self` and is no longer reachable from it.
+        unsafe { ffi::rubberband_delete(old.as_ptr()) };
+        self.cfg = cfg;
+        Ok(())
     }
 
-    fn set_speed(&mut self, speed: f64) {
+    fn live_changes_rt_safe(&self) -> bool {
+        self.engine != RubberBandEngine::R2Mixed
+    }
+
+    fn set_speed(&mut self, speed: f64) -> f64 {
         if !speed.is_finite() {
-            return;
+            return self.speed;
         }
-        let ratio = 1.0 / speed.clamp(SPEED_RANGE.0, SPEED_RANGE.1);
-        // SAFETY: valid handle; `ratio` is finite and positive.
-        unsafe { ffi::rubberband_set_time_ratio(self.raw(), ratio) };
+        self.speed = speed.clamp(SPEED_RANGE.0, SPEED_RANGE.1);
+        // SAFETY: valid handle; the ratio is finite and positive.
+        unsafe { ffi::rubberband_set_time_ratio(self.raw(), 1.0 / self.speed) };
+        self.speed
     }
 
-    fn set_pitch_cents(&mut self, cents: f64) {
+    fn set_pitch_cents(&mut self, cents: f64) -> f64 {
         if !cents.is_finite() {
-            return;
+            return self.pitch_cents;
         }
-        let scale = (cents.clamp(-MAX_PITCH_CENTS, MAX_PITCH_CENTS) / 1200.0).exp2();
-        // SAFETY: valid handle; `scale` is finite and positive.
-        unsafe { ffi::rubberband_set_pitch_scale(self.raw(), scale) };
+        self.pitch_cents = cents.clamp(-MAX_PITCH_CENTS, MAX_PITCH_CENTS);
+        // SAFETY: valid handle; the scale is finite and positive.
+        unsafe { ffi::rubberband_set_pitch_scale(self.raw(), pitch_scale(self.pitch_cents)) };
+        self.pitch_cents
+    }
+
+    fn speed(&self) -> f64 {
+        self.speed
+    }
+
+    fn pitch_cents(&self) -> f64 {
+        self.pitch_cents
     }
 
     fn latency(&self) -> Latency {
@@ -164,37 +197,18 @@ impl Stretcher for RubberBand {
     }
 
     fn study(&mut self, input: &[&[f32]], last: bool) {
-        let Some((ptrs, n)) = in_ptrs(input, self.cfg.channels) else {
-            return;
-        };
-        let n = u32::try_from(n).unwrap_or(u32::MAX);
-        // SAFETY: ptrs[..channels] point at >= n readable floats each; offline study takes
-        // any length.
-        unsafe { ffi::rubberband_study(self.raw(), ptrs.as_ptr(), n, i32::from(last)) };
-    }
-
-    fn set_expected_input_duration(&mut self, frames: usize) {
-        let frames = u32::try_from(frames).unwrap_or(u32::MAX);
-        // SAFETY: valid handle; plain setter.
-        unsafe { ffi::rubberband_set_expected_input_duration(self.raw(), frames) };
-    }
-
-    fn process(&mut self, input: &[&[f32]], last: bool) {
         let Some((mut ptrs, n)) = in_ptrs(input, self.cfg.channels) else {
             return;
         };
-        if n == 0 && !last {
-            return;
-        }
-        let step = self.cfg.max_block;
+        // The C API takes u32 lengths: split longer input instead of truncating it.
         let mut done = 0;
         loop {
-            let len = step.min(n - done);
+            let len = (n - done).min(u32::MAX as usize);
             let final_chunk = done + len >= n;
             // SAFETY: each ptrs[c] points `done` frames into a slice of >= n floats, so
-            // `len` floats are readable; `len <= max_block`, the size set at construction.
+            // `len` floats are readable; study accepts any length.
             unsafe {
-                ffi::rubberband_process(
+                ffi::rubberband_study(
                     self.raw(),
                     ptrs.as_ptr(),
                     len as u32,
@@ -203,13 +217,36 @@ impl Stretcher for RubberBand {
             }
             done += len;
             if final_chunk {
-                break;
+                return;
             }
             for p in &mut ptrs[..self.cfg.channels] {
                 // SAFETY: `done < n`, so the pointer stays inside its channel slice.
                 *p = unsafe { p.add(len) };
             }
         }
+    }
+
+    fn set_expected_input_duration(&mut self, frames: usize) {
+        let frames = u32::try_from(frames).unwrap_or(u32::MAX);
+        // SAFETY: valid handle; plain setter.
+        unsafe { ffi::rubberband_set_expected_input_duration(self.raw(), frames) };
+    }
+
+    fn process(&mut self, input: &[&[f32]], last: bool) -> usize {
+        let Some((ptrs, n)) = in_ptrs(input, self.cfg.channels) else {
+            return 0;
+        };
+        // One engine call per `process`, never more than max_block: feeding more without
+        // retrieving in between makes the engine grow its output buffer (allocation).
+        let len = n.min(self.cfg.max_block);
+        let last = last && len == n;
+        if len == 0 && !last {
+            return 0;
+        }
+        // SAFETY: ptrs[..channels] point at >= len readable floats each, and `len` is at
+        // most the max process size set at construction.
+        unsafe { ffi::rubberband_process(self.raw(), ptrs.as_ptr(), len as u32, i32::from(last)) };
+        len
     }
 
     fn available(&self) -> Option<usize> {
