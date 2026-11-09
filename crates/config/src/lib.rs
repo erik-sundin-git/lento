@@ -6,8 +6,10 @@
 //! between the file and the environment (spec README); the session crate
 //! applies it, and no MVP environment variable overlaps a session setting.
 
-use slowdown_types::{Pitch, Quality, RangeWarning, Speed};
-use std::{collections::BTreeMap, fmt, path::PathBuf};
+mod file;
+
+use slowdown_types::{ParseError, Pitch, Quality, RangeWarning, Speed};
+use std::{collections::BTreeMap, fmt, io, path::PathBuf};
 use toml::Table;
 
 /// Where the config file and the session store live by default.
@@ -114,6 +116,38 @@ impl fmt::Display for Warning {
 /// The configuration could not be loaded.
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
+    /// The file could not be read.
+    #[error("cannot read config {}: {source}", path.display())]
+    Io {
+        /// The file.
+        path: PathBuf,
+        /// The cause.
+        source: io::Error,
+    },
+    /// The file is not valid TOML.
+    #[error("config {} is not valid TOML: {source}", path.display())]
+    Toml {
+        /// The file.
+        path: PathBuf,
+        /// The cause.
+        source: Box<toml::de::Error>,
+    },
+    /// A known key has a value of the wrong type.
+    #[error("config `{key}` must be {expected}")]
+    Type {
+        /// The dotted key.
+        key: String,
+        /// What was expected, e.g. `"a string"`.
+        expected: &'static str,
+    },
+    /// A known key has a value that does not parse.
+    #[error("config `{key}`: {source}")]
+    Value {
+        /// The dotted key.
+        key: String,
+        /// The cause.
+        source: ParseError,
+    },
     /// No home directory, so there are no default paths.
     #[error("cannot find the home directory for the config paths")]
     NoHome,
@@ -141,7 +175,7 @@ pub fn load_with(
     env: impl Fn(&str) -> Option<String>,
 ) -> Result<Loaded, ConfigError> {
     let env = |k: &str| env(k).filter(|v| !v.is_empty());
-    let warnings = Vec::new();
+    let mut warnings = Vec::new();
     let mut config = Config {
         defaults: Defaults::default(),
         audio: Audio::default(),
@@ -152,6 +186,13 @@ pub fn load_with(
         log: None,
         source: None,
     };
+
+    // The file: `--config` > `SLOWDOWN_CONFIG` > the default path.
+    let explicit = flags.config.clone();
+    let explicit = explicit.or_else(|| env("SLOWDOWN_CONFIG").map(PathBuf::from));
+    let named = explicit.is_some();
+    let path = explicit.unwrap_or_else(|| paths.config_file.clone());
+    file::read(&mut config, path, named, &mut warnings)?;
 
     if let Some(v) = env("SLOWDOWN_DEVICE") {
         config.audio.device = Some(v);

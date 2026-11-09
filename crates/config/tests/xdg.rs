@@ -5,6 +5,7 @@
 #![allow(clippy::unwrap_used)] // Tests panic on purpose when loading fails.
 
 use slowdown_config::{Overrides, Paths, load};
+use slowdown_types::Quality;
 use std::{fs, path::PathBuf};
 
 #[test]
@@ -24,15 +25,19 @@ fn spec_cli_030_ac1_xdg_paths_with_temporary_home() {
     }
     let paths = Paths::system().unwrap();
     assert_eq!(paths.config_file, home.join(".config/slowdown/config.toml"));
-    let sessions = home.join(".local/share/slowdown/sessions");
-    assert_eq!(paths.session_dir, sessions);
     assert_eq!(
-        load(&Overrides::default()).unwrap().config.session_dir,
-        sessions
+        paths.session_dir,
+        home.join(".local/share/slowdown/sessions")
     );
 
     // SAFETY: as above.
     unsafe { std::env::set_var("XDG_CONFIG_HOME", &xdg) };
     let paths = Paths::system().unwrap();
     assert_eq!(paths.config_file, xdg.join("slowdown/config.toml"));
+
+    fs::create_dir_all(xdg.join("slowdown")).unwrap();
+    fs::write(&paths.config_file, "[defaults]\nquality = \"balanced\"\n").unwrap();
+    let loaded = load(&Overrides::default()).unwrap();
+    assert_eq!(loaded.config.defaults.quality, Quality::R2Mixed);
+    assert_eq!(loaded.config.source, Some(paths.config_file));
 }
