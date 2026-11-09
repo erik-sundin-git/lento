@@ -75,7 +75,6 @@ impl Default for Params {
 }
 
 /// Clamps a volume to `-inf..=0` dB; NaN gives 0 dB. Warns when the value changed.
-#[allow(dead_code)] // Used by the control thread (next commits).
 pub(crate) fn clamp_volume(db: f32) -> (f32, Option<RangeWarning>) {
     let used = if db.is_nan() { 0.0 } else { db.min(0.0) };
     let warning = (db.is_nan() || used != db).then(|| RangeWarning {

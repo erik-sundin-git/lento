@@ -44,7 +44,6 @@ impl Default for PlayerSnapshot {
 }
 
 /// The shared cells behind [`PlayerSnapshot`].
-#[allow(dead_code)] // Used by the control thread (next commit).
 #[derive(Debug, Default)]
 pub(crate) struct SnapshotCell {
     seq: AtomicU64,
@@ -60,7 +59,6 @@ pub(crate) struct SnapshotCell {
     song: AtomicU64,
 }
 
-#[allow(dead_code)] // Used by the control thread (next commit).
 impl SnapshotCell {
     /// A cell holding `s`.
     pub(crate) fn new(s: &PlayerSnapshot) -> Self {
