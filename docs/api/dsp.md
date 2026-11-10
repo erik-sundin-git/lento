@@ -71,6 +71,7 @@ fn take_gain_reduction_db(&mut self) -> f32;   // max since last call (>= 0), th
 - `process` consumes AT MOST `max_block` frames and returns the count. Loop: feed the rest in later calls and `retrieve` in between. If the block was over-long, `last` does NOT take effect.
 - `set_speed`/`set_pitch_cents` are rt-critical only if `live_changes_rt_safe()` (false for `R2Mixed`). When false, build+warm up a new instance off-thread and swap it in.
 - `set_speed`/`set_pitch_cents` clamp to `SPEED_RANGE` / +-`MAX_PITCH_CENTS`; non-finite is ignored (current value returned).
+- `RubberBand` skips the engine call when the value is unchanged. In `Offline` mode, speed and pitch are fixed once `study` begins (until `reset`/`configure`): later changes are ignored and the current value is returned, so set them before studying.
 - `reset` and `configure` allocate: never on the RT thread. Swap in a spare instance reset off-thread (ADR 0001 section 4).
 - Real-time alignment: feed `latency().start_pad` frames of silence first, then discard `start_delay` output frames. `Offline` needs no alignment. **`Chain` does this itself**, for every swapped-in instance too.
 - Wrong channel count: `process` returns 0, `retrieve` returns 0. `RubberBand` is `Send`, not `Sync`.
