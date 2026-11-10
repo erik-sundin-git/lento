@@ -363,6 +363,34 @@ fn render_writes_the_expected_length() {
 }
 
 #[test]
+fn render_offline_stretch_is_opt_in_with_exact_length() {
+    let dir = tempfile::tempdir().unwrap();
+    let i = dir.path().join("in.wav");
+    sine_wav(&i, 2);
+    let dry = |extra: &[&str]| {
+        let mut a = vec!["--json", "render", i.to_str().unwrap(), "--dry-run"];
+        a.extend_from_slice(extra);
+        let o = run(&a);
+        assert_eq!(code(&o), 0, "{}", err(&o));
+        serde_json::from_str::<serde_json::Value>(&out(&o)).unwrap()["offline_stretch"].clone()
+    };
+    assert_eq!(dry(&[]), false);
+    assert_eq!(dry(&["--offline-stretch"]), true);
+    let o = dir.path().join("off.wav");
+    let r = run(&[
+        "render",
+        i.to_str().unwrap(),
+        "-o",
+        o.to_str().unwrap(),
+        "-s",
+        "70%",
+        "--offline-stretch",
+    ]);
+    assert_eq!(code(&r), 0, "{}", err(&r));
+    assert_eq!(wav_frames(&o), 22857); // round(16000 / 0.7)
+}
+
+#[test]
 fn render_range_flac_and_directory_output() {
     let dir = tempfile::tempdir().unwrap();
     let i = dir.path().join("in.wav");

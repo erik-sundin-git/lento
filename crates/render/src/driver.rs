@@ -5,14 +5,18 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use slowdown_decode::{Pcm, WaitStatus};
-use slowdown_dsp::stretch::{ProcessMode, RubberBand, RubberBandEngine, StretchConfig, Stretcher};
+use slowdown_dsp::stretch::{
+    LIVE_BLOCK, ProcessMode, RubberBand, RubberBandEngine, StretchConfig, Stretcher, build_live,
+};
 use slowdown_dsp::{Chain, Source, SourceRead};
 
 use crate::{Progress, RANGE_FADE_MS, RenderError, Rendered, Settings};
 
-const MAX_BLOCK: usize = 1024;
-/// Output frames per progress/cancel check.
-const CHUNK: usize = 4096;
+/// Block size of the opt-in studied offline mode.
+const OFFLINE_BLOCK: usize = 1024;
+/// Output frames per progress/cancel check: whole live blocks, so the chain is driven on
+/// the same grid as playback.
+const CHUNK: usize = 8 * LIVE_BLOCK;
 const POLL: Duration = Duration::from_millis(100);
 
 /// Reads `[pos, end)` of a `Pcm`, blocking while the decode catches up. Never busy-spins.
@@ -79,14 +83,6 @@ pub fn render(
         (len as f64 / s.speed.ratio()).round() as usize
     };
 
-    let cfg = StretchConfig {
-        sample_rate: rate,
-        channels,
-        max_block: MAX_BLOCK,
-        mode: ProcessMode::Offline,
-    };
-    let st = RubberBand::new(cfg, RubberBandEngine::for_quality(s.quality))
-        .map_err(|_| RenderError::Engine("cannot create stretcher"))?;
     let mk = || RangeSource {
         pcm: pcm.clone(),
         pos: start,
@@ -95,18 +91,35 @@ pub fn render(
         cancel,
         stopped: false,
     };
-    // Settings go in before `study`: a studied offline engine rejects changes.
-    let mut chain = Chain::new(mk(), st);
+    let (mut chain, total) = if s.offline_stretch {
+        let cfg = StretchConfig {
+            sample_rate: rate,
+            channels,
+            max_block: OFFLINE_BLOCK,
+            mode: ProcessMode::Offline,
+        };
+        let st = RubberBand::new(cfg, RubberBandEngine::for_quality(s.quality))
+            .map_err(|_| RenderError::Engine("cannot create stretcher"))?;
+        (Chain::new(mk(), st), len + target as u64)
+    } else {
+        // The same warmed real-time stretcher and block grid as live playback (ADR 0001 §5).
+        let st = build_live(rate, channels, s.quality)
+            .map_err(|_| RenderError::Engine("cannot create stretcher"))?;
+        (Chain::new(mk(), st), target as u64)
+    };
+    // Fixed for the whole render; in offline mode they must go in before `study`.
     chain.set_speed(s.speed);
     chain.set_pitch(s.pitch);
     chain.set_bypass(s.bypass);
     chain.set_limiter(s.limiter);
-    let st = chain.stretcher_mut();
-    st.set_expected_input_duration(len as usize);
-    let total = len + target as u64;
-    study(st, mk(), channels, cancel, &mut |done| {
-        progress(Progress { done, total });
-    })?;
+    let base = total - target as u64;
+    if s.offline_stretch {
+        let st = chain.stretcher_mut();
+        st.set_expected_input_duration(len as usize);
+        study(st, mk(), channels, cancel, &mut |done| {
+            progress(Progress { done, total });
+        })?;
+    }
     if cancel.load(Ordering::Relaxed) {
         return Err(RenderError::Cancelled);
     }
@@ -122,7 +135,7 @@ pub fn render(
         let r = chain.process(&mut samples[got * channels..(got + n) * channels]);
         got += r.frames;
         progress(Progress {
-            done: len + got.saturating_sub(delay).min(target) as u64,
+            done: base + got.saturating_sub(delay).min(target) as u64,
             total,
         });
         if r.ended {
@@ -178,8 +191,8 @@ fn study(
     progress: &mut dyn FnMut(u64),
 ) -> Result<(), RenderError> {
     let mut done = 0u64;
-    let mut inter = vec![0.0f32; MAX_BLOCK * channels];
-    let mut planar = vec![vec![0.0f32; MAX_BLOCK]; channels];
+    let mut inter = vec![0.0f32; OFFLINE_BLOCK * channels];
+    let mut planar = vec![vec![0.0f32; OFFLINE_BLOCK]; channels];
     loop {
         if cancel.load(Ordering::Relaxed) {
             return Err(RenderError::Cancelled);

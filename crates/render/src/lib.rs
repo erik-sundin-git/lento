@@ -49,7 +49,7 @@ pub enum RenderError {
     Io(#[from] std::io::Error),
 }
 
-/// Settings fixed for the whole render (offline engines cannot swap mid-render).
+/// Settings fixed for the whole render.
 #[derive(Clone, Copy, Debug)]
 pub struct Settings {
     pub speed: Speed,
@@ -59,6 +59,9 @@ pub struct Settings {
     pub limiter: bool,
     /// Source-time range `[from, to]`; `to == None` runs to the song end. `None` = whole song.
     pub range: Option<(Time, Option<Time>)>,
+    /// Use Rubber Band's studied offline mode instead of the real-time mode live playback
+    /// uses. Opt-in: it sounds slightly different from playback (ADR 0001 §5).
+    pub offline_stretch: bool,
 }
 
 impl Settings {
@@ -86,6 +89,7 @@ impl Default for Settings {
             bypass: false,
             limiter: true,
             range: None,
+            offline_stretch: false,
         }
     }
 }

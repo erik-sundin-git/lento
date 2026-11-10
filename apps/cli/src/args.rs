@@ -167,6 +167,9 @@ pub struct RenderArgs {
     /// Print the effective settings and output name without rendering
     #[arg(long)]
     pub dry_run: bool,
+    /// Stretch in studied offline mode (sounds slightly different from playback)
+    #[arg(long)]
+    pub offline_stretch: bool,
     #[command(flatten)]
     pub processing: Processing,
 }

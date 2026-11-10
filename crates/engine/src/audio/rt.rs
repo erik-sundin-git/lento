@@ -27,7 +27,7 @@ use super::position::{History, Segment, StampCell};
 use crate::Params;
 
 /// Frames per DSP block: the chain's grid.
-pub(crate) const BLOCK: usize = 512;
+pub(crate) const BLOCK: usize = slowdown_dsp::stretch::LIVE_BLOCK;
 
 /// How long the DSP thread sleeps when the ring is full or it has nothing to play.
 const IDLE: Duration = Duration::from_millis(2);

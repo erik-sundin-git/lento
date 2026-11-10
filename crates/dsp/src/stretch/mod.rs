@@ -177,3 +177,26 @@ pub fn warm_up<S: Stretcher + ?Sized>(s: &mut S) {
     }
     s.reset();
 }
+
+/// Block size of live playback's DSP thread, and of the default real-time export: the
+/// chain's grid. Both paths use it so export matches playback (SPEC-EXP-001 AC1).
+pub const LIVE_BLOCK: usize = 512;
+
+/// The real-time stretcher live playback and the default export use: [`LIVE_BLOCK`],
+/// the engine for `quality`, built at 100 % / 0 c and warmed up. Allocates heavily: call
+/// it off the real-time threads.
+pub fn build_live(
+    sample_rate: u32,
+    channels: usize,
+    quality: slowdown_types::Quality,
+) -> Result<RubberBand, StretchError> {
+    let cfg = StretchConfig {
+        sample_rate,
+        channels,
+        max_block: LIVE_BLOCK,
+        mode: ProcessMode::RealTime,
+    };
+    let mut s = RubberBand::new(cfg, RubberBandEngine::for_quality(quality))?;
+    warm_up(&mut s);
+    Ok(s)
+}
