@@ -30,3 +30,101 @@ pub fn flag_layer(g: &Global, p: &Processing) -> Result<(Layer, Vec<String>), Cl
     }
     Ok((layer, warnings))
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use crate::args::QualityArg;
+    use slowdown_config::{Overrides, Paths, Source, load_with};
+    use slowdown_types::Quality;
+
+    fn global(q: Option<QualityArg>) -> Global {
+        Global {
+            verbose: 0,
+            quiet: 0,
+            json: false,
+            config: None,
+            no_session: false,
+            session: None,
+            quality: q,
+            progress: crate::args::Progress::Auto,
+            no_color: false,
+        }
+    }
+
+    /// Resolves `speed` with a config file value and flags; env only supplies the device.
+    #[test]
+    fn flag_beats_file_beats_default() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("config.toml");
+        std::fs::write(&file, "[defaults]\nspeed = \"80%\"\n").unwrap();
+        let paths = Paths {
+            config_file: file,
+            session_dir: dir.path().join("s"),
+        };
+        let resolve = |speed: Option<&str>| {
+            let p = Processing {
+                speed: speed.map(String::from),
+                ..Processing::default()
+            };
+            let (flags, _) = flag_layer(&global(None), &p).unwrap();
+            let l = load_with(
+                &Overrides {
+                    config: None,
+                    flags,
+                },
+                Some(&paths),
+                |_| None,
+            )
+            .unwrap();
+            l.config.resolve(None)
+        };
+        let s = resolve(Some("50%")).speed;
+        assert_eq!((s.value.percent(), s.source), (50.0, Source::Flag));
+        let s = resolve(None).speed;
+        assert_eq!((s.value.percent(), s.source), (80.0, Source::File));
+        let empty = Paths {
+            config_file: dir.path().join("none.toml"),
+            session_dir: paths.session_dir.clone(),
+        };
+        let l = load_with(&Overrides::default(), Some(&empty), |_| None).unwrap();
+        assert_eq!(l.config.resolve(None).speed.source, Source::Default);
+    }
+
+    #[test]
+    fn env_sits_between_flag_and_file_for_device_and_flag_sets_quality() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("config.toml");
+        std::fs::write(
+            &file,
+            "[audio]\ndevice = \"file-dev\"\n[defaults]\nquality = \"best\"\n",
+        )
+        .unwrap();
+        let paths = Paths {
+            config_file: file,
+            session_dir: dir.path().join("s"),
+        };
+        let env = |k: &str| (k == "SLOWDOWN_DEVICE").then(|| "env-dev".to_string());
+        let (flags, _) =
+            flag_layer(&global(Some(QualityArg::Fast)), &Processing::default()).unwrap();
+        let l = load_with(
+            &Overrides {
+                config: None,
+                flags,
+            },
+            Some(&paths),
+            env,
+        )
+        .unwrap();
+        let s = l.config.resolve(None);
+        assert_eq!(
+            (s.device.value.as_deref(), s.device.source),
+            (Some("env-dev"), Source::Env)
+        );
+        assert_eq!(
+            (s.quality.value, s.quality.source),
+            (Quality::Fast, Source::Flag)
+        );
+    }
+}

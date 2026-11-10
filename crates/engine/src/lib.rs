@@ -23,6 +23,7 @@
 mod api;
 mod control;
 mod playback;
+mod probe;
 mod snapshot;
 
 use std::sync::Arc;
@@ -32,6 +33,8 @@ use crossbeam_channel::{Receiver, Sender};
 
 pub use api::{Command, EngineError, EngineWarning, Event, Params, PlayState};
 pub use playback::{NoAudio, Playback, PlaybackEvent};
+pub use probe::probe;
+pub use slowdown_decode::{DecodeError, ErrorKind as DecodeErrorKind, SongInfo};
 pub use snapshot::PlayerSnapshot;
 
 use control::Control;

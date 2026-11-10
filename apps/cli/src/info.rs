@@ -4,7 +4,6 @@
 use std::path::Path;
 
 use serde::Serialize;
-use slowdown_decode::open;
 
 use crate::exit::CliError;
 
@@ -39,8 +38,7 @@ pub struct Session {
 }
 
 pub fn read(path: &Path) -> Result<Info, CliError> {
-    let src = open(path)?;
-    let i = src.info();
+    let i = slowdown_engine::probe(path)?;
     Ok(Info {
         schema: 1,
         file: path.display().to_string(),

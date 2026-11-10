@@ -159,7 +159,7 @@ fn flags_accepts_processing_aliases_and_hyphen_pitch() {
 }
 
 #[test]
-fn config_file_flag_and_precedence() {
+fn explicit_config_file_warns_on_unknown_keys_and_flags_are_validated() {
     let home = tempfile::tempdir().unwrap();
     let cfg = home.path().join("c.toml");
     std::fs::write(&cfg, "[defaults]\nspeed = \"80%\"\nbogus_key = 1\n").unwrap();
@@ -228,4 +228,71 @@ fn info_json_for_generated_fixture() {
         t.contains("Sample rate: 48000 Hz") && t.contains("Session:     none"),
         "{t}"
     );
+}
+
+/// A tiny valid mono 16-bit WAV (0.5 s of silence), so these tests need no fixtures.
+fn tiny_wav(path: &Path) {
+    let rate = 8000u32;
+    let data = vec![0u8; (rate / 2 * 2) as usize];
+    let mut w = Vec::new();
+    w.extend(b"RIFF");
+    w.extend((36 + data.len() as u32).to_le_bytes());
+    w.extend(b"WAVEfmt ");
+    w.extend(16u32.to_le_bytes());
+    w.extend([1, 0, 1, 0]);
+    w.extend(rate.to_le_bytes());
+    w.extend((rate * 2).to_le_bytes());
+    w.extend([2, 0, 16, 0]);
+    w.extend(b"data");
+    w.extend((data.len() as u32).to_le_bytes());
+    w.extend(data);
+    std::fs::write(path, w).unwrap();
+}
+
+#[test]
+fn info_json_all_failed_prints_no_json() {
+    let o = run(&["info", "--json", "/nonexistent/a.wav", "/nonexistent/b.wav"]);
+    assert_eq!(code(&o), 3);
+    assert_eq!(out(&o), "");
+}
+
+#[test]
+fn info_json_partial_failure_keeps_array_aligned() {
+    let dir = tempfile::tempdir().unwrap();
+    let good = dir.path().join("ok.wav");
+    tiny_wav(&good);
+    let (g, missing) = (good.to_str().unwrap(), "/nonexistent/a.wav");
+    let o = run(&["info", "--json", g, missing, g]);
+    assert_eq!(code(&o), 3, "{}", err(&o));
+    let v: serde_json::Value = serde_json::from_str(&out(&o)).unwrap();
+    let a = v.as_array().unwrap();
+    assert_eq!(a.len(), 3);
+    assert_eq!(a[0]["schema"], 1);
+    assert_eq!(a[1]["path"], missing);
+    assert!(a[1]["error"].is_string());
+    assert_eq!(a[2]["sample_rate"], 8000);
+}
+
+#[test]
+fn broken_default_config_exits_1_but_explicit_exits_2() {
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path().join("config/slowdown");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("config.toml"), "this is = = not toml").unwrap();
+    let o = run_in(home.path(), &["info", "x.wav"]);
+    assert_eq!(code(&o), 1);
+    assert!(err(&o).contains("not valid TOML"), "{}", err(&o));
+    let bad = dir.join("config.toml");
+    let o = run_in(
+        home.path(),
+        &["--config", bad.to_str().unwrap(), "info", "x.wav"],
+    );
+    assert_eq!(code(&o), 2);
+}
+
+#[test]
+fn no_color_after_double_dash_is_not_a_flag() {
+    // `--no-color` after `--` is a positional file name, so it is an ordinary missing file.
+    let o = run(&["info", "--", "--no-color"]);
+    assert_eq!(code(&o), 3);
 }

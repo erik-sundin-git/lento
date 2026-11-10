@@ -3,7 +3,7 @@
 
 use std::process::ExitCode;
 
-use slowdown_decode::{DecodeError, ErrorKind};
+use slowdown_engine::{DecodeError, DecodeErrorKind as ErrorKind};
 
 /// The documented process exit codes. Codes 5-8 are used by commands that arrive
 /// later (render output, player, IPC, batch).
@@ -44,6 +44,8 @@ pub enum CliError {
     #[error("{0}")]
     Config(#[from] slowdown_config::ConfigError),
     #[error("{0}")]
+    Other(String),
+    #[error("{0}")]
     NotImplemented(&'static str),
 }
 
@@ -56,9 +58,8 @@ impl CliError {
                 ErrorKind::Cancelled => Exit::Interrupted,
                 _ => Exit::Decode,
             },
-            // A named config file that is missing or broken is a bad value.
-            CliError::Config(_) => Exit::Usage,
-            CliError::NotImplemented(_) => Exit::Failure,
+            // Only an explicit `--config` is a usage error; see `main::run`.
+            CliError::Config(_) | CliError::Other(_) | CliError::NotImplemented(_) => Exit::Failure,
         }
     }
 }

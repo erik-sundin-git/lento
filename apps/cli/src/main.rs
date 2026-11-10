@@ -15,7 +15,10 @@ use exit::{CliError, Exit};
 
 fn main() -> ExitCode {
     let no_color = std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty())
-        || std::env::args_os().any(|a| a == "--no-color");
+        || std::env::args_os()
+            .skip(1)
+            .take_while(|a| a != "--")
+            .any(|a| a == "--no-color");
     let mut cmd = Cli::command();
     if no_color {
         cmd = cmd.color(ColorChoice::Never);
@@ -47,6 +50,10 @@ fn run(cli: &Cli, no_color: bool) -> Result<Exit, CliError> {
     let loaded = slowdown_config::load(&slowdown_config::Overrides {
         config: cli.global.config.clone(),
         flags: layer,
+    })
+    .map_err(|e| match &cli.global.config {
+        Some(_) => CliError::Usage(e.to_string()),
+        None => CliError::Config(e),
     })?;
     init_logging(&cli.global, loaded.config.log.as_deref(), no_color);
     if cli.global.quiet == 0 {
@@ -63,30 +70,61 @@ fn run(cli: &Cli, no_color: bool) -> Result<Exit, CliError> {
 }
 
 fn run_info(g: &args::Global, a: &args::InfoArgs) -> Result<Exit, CliError> {
-    let mut docs = Vec::new();
+    let mut entries = Vec::new(); // one per input, in order
     let mut first_err: Option<CliError> = None;
     for f in &a.files {
         match info::read(f) {
-            Ok(i) => docs.push(i),
+            Ok(i) => entries.push(Ok(i)),
             Err(e) => {
                 eprintln!("slowdown: {e}");
-                first_err.get_or_insert(e);
+                entries.push(Err((f, e.to_string())));
+                if first_err.is_none() {
+                    first_err = Some(e);
+                }
             }
         }
     }
-    if g.json {
-        // One document for one file, an array for several (SPEC-CLI-011 AC2).
-        let out = if a.files.len() == 1 && docs.len() == 1 {
-            serde_json::to_string_pretty(&docs[0])
+    let ok_count = entries.iter().filter(|e| e.is_ok()).count();
+    if ok_count > 0 {
+        let text = if g.json {
+            // One document for one file, an array (aligned with the inputs, failures
+            // as `{path, error}` objects) for several (SPEC-CLI-011 AC2).
+            let values: Vec<serde_json::Value> = entries
+                .iter()
+                .map(|e| match e {
+                    Ok(i) => serde_json::to_value(i).unwrap_or_default(),
+                    Err((p, msg)) => {
+                        serde_json::json!({"path": p.display().to_string(), "error": msg})
+                    }
+                })
+                .collect();
+            let doc = if values.len() == 1 {
+                serde_json::to_string_pretty(&values[0])
+            } else {
+                serde_json::to_string_pretty(&values)
+            };
+            doc.map_err(|e| CliError::Other(e.to_string()))? + "\n"
         } else {
-            serde_json::to_string_pretty(&docs)
+            let parts: Vec<String> = entries
+                .iter()
+                .filter_map(|e| e.as_ref().ok())
+                .map(info::render_text)
+                .collect();
+            parts.join("\n")
         };
-        println!("{}", out.map_err(|e| CliError::Usage(e.to_string()))?);
-    } else {
-        let text: Vec<String> = docs.iter().map(info::render_text).collect();
-        print!("{}", text.join("\n"));
+        write_stdout(&text)?;
     }
     Ok(first_err.map_or(Exit::Success, |e| e.exit()))
+}
+
+/// Writes to stdout; a closed pipe ends the command quietly.
+fn write_stdout(text: &str) -> Result<(), CliError> {
+    use std::io::Write;
+    let mut out = std::io::stdout().lock();
+    match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
+        Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => Err(CliError::Other(e.to_string())),
+        _ => Ok(()),
+    }
 }
 
 fn init_logging(g: &args::Global, env_filter: Option<&str>, no_color: bool) {
