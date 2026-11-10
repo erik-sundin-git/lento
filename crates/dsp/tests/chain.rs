@@ -233,6 +233,8 @@ fn source_underrun_and_end_are_reported() {
     let mut src = VecSource::new(tone(0.5));
     src.stalls = vec![3, 4];
     let mut chain = Chain::new(src, Fifo::new(true));
+    // Not neutral, so the engine lane plays and is the only reader of the source.
+    chain.set_speed(speed(50.0));
     let mut buf = vec![0.0f32; 1024];
     let (mut frames, mut starved) = (0, 0);
     loop {

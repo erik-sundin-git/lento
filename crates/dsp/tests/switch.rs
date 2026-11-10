@@ -14,6 +14,7 @@ mod chain_util;
 use chain_util::{SR, VecSource, tone, warmed};
 use slowdown_dsp::chain::{Chain, Source};
 use slowdown_dsp::stretch::{RubberBandEngine, Stretcher};
+use slowdown_testkit::measure::rms_dbfs;
 use slowdown_testkit::signal::{channel, click_positions, click_track, interleave};
 use slowdown_testkit::{assert_no_clicks, onsets};
 use slowdown_types::{Pitch, Speed};
@@ -150,4 +151,130 @@ fn bypass_toggles_keep_the_playhead() {
     check("bypass", &playhead(&out, &pos, d));
     let (out, _, _) = toggling(tone(SECS));
     assert_no_clicks(&channel(&out, 2, 0)[4096..], SR);
+}
+
+/// Peak and RMS of every 10 ms window of `x` from `from`, in dB relative to a 0.5 sine.
+fn level_range(x: &[f32], from: usize) -> (f64, f64, f64, f64) {
+    let (peak_ref, rms_ref) = (20.0 * 0.5f64.log10(), rms_dbfs(&[0.5, -0.5]) - 3.0103);
+    let (mut p, mut r) = ((f64::MAX, f64::MIN), (f64::MAX, f64::MIN));
+    for w in x[from..].chunks_exact(480) {
+        let pk = 20.0 * f64::from(w.iter().fold(0.0f32, |m, v| m.max(v.abs()))).log10() - peak_ref;
+        let rm = rms_dbfs(w) - rms_ref;
+        p = (p.0.min(pk), p.1.max(pk));
+        r = (r.0.min(rm), r.1.max(rm));
+    }
+    (p.0, p.1, r.0, r.1)
+}
+
+/// Review round 2 #2: the crossfade is equal-gain on aligned (coherent) lanes, so peak
+/// and RMS stay within ±0.5 dB of steady state through every kind of switch: into and
+/// out of neutral, bypass on and off, and a quality swap.
+#[test]
+fn switches_keep_the_level() {
+    type Step = fn(&mut Chain<VecSource, slowdown_dsp::stretch::RubberBand>, usize);
+    let cases: [(&str, f64, Step); 3] = [
+        ("neutral", 80.0, |c, f| {
+            let pct = if (24_000..96_000).contains(&f) {
+                100.0
+            } else {
+                80.0
+            };
+            c.set_speed(Speed::from_percent(pct).value);
+        }),
+        ("bypass", 75.0, |c, f| {
+            c.set_bypass((24_000..72_000).contains(&f))
+        }),
+        ("swap", 75.0, |c, f| {
+            if f == 24_000 {
+                assert!(c.swap_stretcher(warmed(RubberBandEngine::R3Short)).is_ok());
+            }
+        }),
+    ];
+    for (what, pct, step) in cases {
+        let mut chain = Chain::new(
+            VecSource::new(tone(SECS)),
+            warmed(RubberBandEngine::R3Finer),
+        );
+        chain.set_speed(Speed::from_percent(pct).value);
+        // Frames where a switch (dry lane in or out, or the swap's engine) takes over.
+        let (mut marks, mut dry) = (Vec::new(), false);
+        let (out, _) = run(&mut chain, 120_000, |c, f| {
+            step(c, f);
+            if c.plays_dry() != dry || (what == "swap" && f == 24_000) {
+                dry = c.plays_dry();
+                marks.push(f);
+            }
+        });
+        assert!(!marks.is_empty(), "{what}: no switch happened");
+        let left = channel(&out, 2, 0);
+        // From each switch through 100 ms after its crossfade (the swap: from its request
+        // through its scheduled start), leaving out the engine's own level wobble on
+        // speed steps, which is there with or without a switch.
+        let mut range = (f64::MAX, f64::MIN);
+        for &m in &marks {
+            let len = if what == "swap" { 24_000 } else { 5_760 };
+            let (p0, p1, r0, r1) = level_range(&left[..(m + len).min(left.len())], m);
+            range = (range.0.min(p0.min(r0)), range.1.max(p1.max(r1)));
+        }
+        eprintln!(
+            "{what}: level {:+.2}..{:+.2} dB around {} switch(es)",
+            range.0,
+            range.1,
+            marks.len()
+        );
+        assert!(
+            range.0 >= -0.5 && range.1 <= 0.5,
+            "{what}: level off: {range:?}"
+        );
+        assert_no_clicks(&left[4096..], SR);
+    }
+}
+
+/// Review round 2 #3: speed swept 98% → 102% → 98% passes 100.0% without the dry lane
+/// flapping in (the neutral hold); dwelling at 100% switches once in and once out, with
+/// steady level and no clicks.
+#[test]
+fn neutral_does_not_flap() {
+    let mut chain = Chain::new(
+        VecSource::new(tone(SECS)),
+        warmed(RubberBandEngine::R3Short),
+    );
+    chain.set_speed(Speed::from_percent(98.0).value);
+    let (mut marks, mut dry) = (Vec::new(), false);
+    let sweep = |f: usize| {
+        // 0.1 % per 512 frames, a triangle 98 → 102 → 98 (40 steps each way).
+        let step = (f / 512) % 80;
+        let tenths = if step < 40 {
+            980 + step
+        } else {
+            1020 - (step - 40)
+        };
+        tenths as f64 / 10.0
+    };
+    let (out, _) = run(&mut chain, 150_000, |c, f| {
+        // Three sweeps, then dwell at 100% for 0.5 s, then 98%.
+        let pct = match f {
+            0..96_000 => sweep(f),
+            96_000..120_000 => 100.0,
+            _ => 98.0,
+        };
+        c.set_speed(Speed::from_percent(pct).value);
+        if c.plays_dry() != dry {
+            dry = !dry;
+            marks.push(f);
+        }
+    });
+    eprintln!("neutral sweep: switches at {marks:?}");
+    assert_eq!(marks.len(), 2, "one switch into the dwell, one out");
+    let left = channel(&out, 2, 0);
+    let (mut p0, mut p1, mut r0, mut r1) = (f64::MAX, f64::MIN, f64::MAX, f64::MIN);
+    for &m in &marks {
+        let w = level_range(&left[..m + 5_760], m);
+        (p0, p1, r0, r1) = (p0.min(w.0), p1.max(w.1), r0.min(w.2), r1.max(w.3));
+    }
+    eprintln!("neutral switches: peak {p0:+.2}..{p1:+.2} dB, rms {r0:+.2}..{r1:+.2} dB");
+    for v in [p0, p1, r0, r1] {
+        assert!(v.abs() <= 0.5, "level off by {v:.2} dB");
+    }
+    assert_no_clicks(&left[4096..], SR);
 }

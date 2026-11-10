@@ -7,63 +7,94 @@
 //!
 //! One [`Chain`] serves live playback and offline render (`SPEC-EXP-001`). It pulls
 //! interleaved audio from a [`Source`] into a preallocated **history** ring
-//! ([`HISTORY_FRAMES`]) and fills interleaved output blocks of any size.
+//! ([`HISTORY_SECONDS`], at least [`HISTORY_FRAMES`]) and fills interleaved output blocks of any size.
 //!
 //! **Lanes.** Audio is produced by *lanes* that read the history: the stretch lane (the
-//! current engine), a second engine lane used during a swap, and a dry lane (bypass,
-//! 1:1). Each lane stamps every output frame with the source frame it plays, so the chain
-//! knows [`Chain::source_position`]. A lane is *primed* at a source position `X` from the
-//! history: it is fed the engine's start pad plus as much again of real audio before `X`,
-//! drops the engine's start delay, then discards output until its clock reaches `X`. Its
-//! first audible frame therefore plays source frame `X`.
+//! current engine), a second engine lane used during a swap, and a dry lane (1:1). Each
+//! lane stamps every output frame with the source frame it plays, so the chain knows
+//! [`Chain::source_position`]. An engine lane is *primed* at a source position `X`: a
+//! fresh engine gets the start pad from the history just before `X` and drops the start
+//! delay (ADR 0001 §5); a used one plays out its in-flight input, then gets 3 × pad of
+//! history before `X`. Either way its output is then discarded until its clock reaches
+//! `X`, so its first audible frame plays source frame `X`.
 //!
-//! **Neutral settings** (100%, 0 c) play through the dry lane too, so they are
-//! transparent (SPEC-PLAY-021 AC1); moving to or from them is a switch like bypass.
+//! **Real-time budget.** Priming is background work: it runs on a grid of one
+//! `max_block` of output, with a bounded credit of engine frames (input fed plus output
+//! retrieved) per cell, about half the steady-state work, while the outgoing lane keeps
+//! playing. A swap is scheduled for the grid cell where the estimated priming is done,
+//! and the incoming lane is primed toward the playhead predicted for that moment. The
+//! crossfade starts only once it is primed and aligned with the outgoing lane.
 //!
-//! **Switches** (quality swap, bypass or neutral on or off) prime the incoming lane at the outgoing
-//! lane's position and run both for an equal-power crossfade of [`CROSSFADE_MS`]; the
-//! playhead does not jump (SPEC-PLAY-040 AC1, SPEC-PLAY-041). Leaving bypass re-primes the
-//! engine at the dry lane's position, so nothing bypass played is replayed. Requested
+//! **Dry lane.** Bypass and neutral settings play the dry lane: engines are not
+//! transparent at 100% and 0 c, so neutral settings (held for [`NEUTRAL_HOLD_MS`]) switch
+//! to dry to meet SPEC-PLAY-021 AC1. While dry is audible, an engine with real-time-safe
+//! live changes keeps *following* it at 1.0× (within a budget), so leaving dry needs no
+//! priming: the switch back is immediate (SPEC-PLAY-020 AC3). Other engines are re-primed
+//! in the background first.
+//!
+//! **Switches** (quality swap, dry on or off) run a raised-cosine crossfade of
+//! [`CROSSFADE_MS`] between aligned lanes: the playhead does not jump (SPEC-PLAY-040
+//! AC1, SPEC-PLAY-041) and nothing is replayed. Its gains are equal-gain for coherent
+//! lanes and compensated for the lanes' measured correlation otherwise (an engine's
+//! phase drifts against the dry signal after speed changes), so the level neither
+//! swells nor dips. Requested
 //! before the first output frame, a switch applies at once (a render can start bypassed).
 //!
-//! **Block-size independence.** Lanes feed their engine whole
-//! [`StretchConfig::max_block`](crate::stretch::StretchConfig::max_block) blocks only when it
-//! runs dry, the source is read in block-aligned requests, ramps and crossfades count
-//! frames, switches start at the frame they were requested, and a source underrun inserts
+//! **Block-size independence.** Engines get whole
+//! [`StretchConfig::max_block`](crate::stretch::StretchConfig::max_block) blocks, the
+//! source is read in block-aligned requests, background work and switch decisions happen
+//! on the output grid, ramps and crossfades count frames, and a source underrun inserts
 //! exactly one block of silence. With the same calls at the same output frames, the
-//! output is identical for every block size.
+//! output is identical for every block size. A request takes effect at the next grid
+//! point (≤ one block later).
 //!
 //! **Live speed and pitch.** When [`Stretcher::live_changes_rt_safe`] is true, the chain
 //! passes changes to the engine at once. When it is false (Rubber Band R2), the chain only
-//! stores the new values and never calls into the engine from `process`;
+//! stores them and never calls into the engine from `process`;
 //! [`Chain::stretch_change_pending`] reports it, and the owner builds and warms a new
 //! instance with [`Chain::speed`]/[`Chain::pitch`] off-thread and swaps it in.
 //!
 //! **Position accuracy.** A lane's clock advances by its speed per output frame. A speed
-//! change is assumed to reach the output at the source frame half a start pad behind the
+//! change is assumed to reach the output at the source frame one start pad behind the
 //! engine's input; during speed changes the reported position can be off by up to about
 //! one engine latency × the speed change, and it does not accumulate.
 //!
-//! Offline (studied) engines: priming feeds no pad, so swaps and leaving bypass mid-render
-//! are not supported in [`ProcessMode::Offline`].
+//! **History.** Everything a lane may still read (the outgoing lane's input, a priming
+//! lane's context and its predicted target) must fit in the ring; a `debug_assert!`
+//! checks every read. Priming targets lie furthest ahead when a non-real-time-safe engine
+//! is re-primed at low speed while dry plays (about 0.8 s at 20%); 192 kHz is covered by
+//! a test.
+//!
+//! Offline (studied) engines: priming feeds no pad, so swaps and leaving the dry lane
+//! mid-render are not supported in [`ProcessMode::Offline`].
 
 use crate::limiter::Limiter;
 use crate::ramp::Ramp;
 use crate::stretch::{MAX_CHANNELS, ProcessMode, Stretcher};
 use slowdown_types::{Pitch, Speed};
-use std::f64::consts::{FRAC_PI_2, PI};
+use std::f64::consts::PI;
 
 /// Volume changes glide over this many ms (SPEC-PLAY-050 AC2, SPEC-DSP-002).
 pub const VOLUME_RAMP_MS: f64 = 20.0;
-/// Length of the equal-power crossfade for quality swaps and bypass, in ms.
+/// Length of the equal-gain crossfade for quality swaps and dry switches, in ms.
 pub const CROSSFADE_MS: f64 = 15.0;
-/// Source frames kept in the history ring: far more than an engine's start pad, its
-/// priming context, a block and the in-flight input at the lowest speed together.
+/// Speed and pitch must stay exactly neutral this long before the dry lane takes over.
+/// Any non-neutral value leaves it at once.
+pub const NEUTRAL_HOLD_MS: f64 = 250.0;
+/// Seconds of source the history ring keeps, at the chain's sample rate.
+pub const HISTORY_SECONDS: f64 = 2.0;
+/// The history ring holds at least this many source frames.
 pub const HISTORY_FRAMES: usize = 1 << 16;
 /// Retired stretchers the chain can hold until [`Chain::take_retired`].
 pub const RETIRE_SLOTS: usize = 4;
 /// Pending speed changes a lane's clock tracks.
 const MAX_EVENTS: usize = 32;
+/// Background priming credit per grid cell, as a fraction of the steady-state engine
+/// work `(1 + speed) × block`.
+const PRIME_RATE: f64 = 0.5;
+/// Background follow credit per grid cell, in blocks: 1.0× playback (input plus output)
+/// plus room to catch up.
+const FOLLOW_RATE: f64 = 2.5;
 
 /// Result of one [`Source::read`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -120,6 +151,21 @@ struct Xfade {
     from: Which,
     to: Which,
     at: usize,
+    /// Correlation of the two lanes, measured when the crossfade starts.
+    rho: Option<f64>,
+}
+
+/// The switch state machine.
+#[derive(Clone, Copy, Debug)]
+enum Phase {
+    Steady,
+    /// An engine lane is primed in the background; at output frame `at` it is finished,
+    /// aligned and crossfaded in.
+    Prep {
+        lane: Which,
+        at: u64,
+    },
+    Xfade(Xfade),
 }
 
 /// What a lane could produce.
@@ -128,6 +174,17 @@ enum Fill {
     Ready,
     Starved,
     Ended,
+}
+
+/// Progress of background work on a lane.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Work {
+    /// Aligned with the goal (or the engine has ended).
+    Done,
+    /// Out of credit.
+    Pending,
+    /// The source is not ready.
+    Starved,
 }
 
 /// `rt-critical`. Per-channel sub-slices `range` of a planar buffer with `block` frames per
@@ -156,10 +213,11 @@ fn ms_to_frames(ms: f64, sample_rate: u32) -> usize {
     (ms * f64::from(sample_rate) / 1000.0).round() as usize
 }
 
-/// The last [`HISTORY_FRAMES`] source frames, planar, indexed by absolute source frame.
+/// The last `cap` source frames, planar, indexed by absolute source frame.
 #[derive(Debug)]
 struct History {
     buf: Vec<f32>,
+    cap: usize,
     read_buf: Vec<f32>,
     channels: usize,
     block: usize,
@@ -179,10 +237,9 @@ impl History {
                 SourceRead::Frames(k) if k > 0 => {
                     let k = k.min(want);
                     for (i, frame) in self.read_buf[..k * ch].chunks_exact(ch).enumerate() {
-                        let slot = (self.end as usize + i) % HISTORY_FRAMES;
+                        let slot = (self.end as usize + i) % self.cap;
                         for (c, &x) in frame.iter().enumerate() {
-                            self.buf[c * HISTORY_FRAMES + slot] =
-                                if x.is_finite() { x } else { 0.0 };
+                            self.buf[c * self.cap + slot] = if x.is_finite() { x } else { 0.0 };
                         }
                     }
                     self.end += k as i64;
@@ -193,12 +250,22 @@ impl History {
         }
     }
 
-    /// Sample of channel `c` at source frame `f`; 0 outside what the ring holds.
+    /// Sample of channel `c` at source frame `f`; 0 before the song or past the end.
     fn get(&self, c: usize, f: i64) -> f32 {
-        if f < 0 || f >= self.end || f < self.end - HISTORY_FRAMES as i64 {
+        if f < 0 || f >= self.end {
             return 0.0;
         }
-        self.buf[c * HISTORY_FRAMES + f as usize % HISTORY_FRAMES]
+        let oldest = self.end - self.cap as i64;
+        debug_assert!(
+            f >= oldest,
+            "frame {f} left the history (end {}, {} frames): raise HISTORY_SECONDS",
+            self.end,
+            self.cap
+        );
+        if f < oldest {
+            return 0.0;
+        }
+        self.buf[c * self.cap + f as usize % self.cap]
     }
 }
 
@@ -272,6 +339,7 @@ struct Lane<S> {
     in_pos: i64,
     pad: usize,
     drop_left: usize,
+    /// Output before this source frame is discarded.
     target: f64,
     clock: Clock,
     input_done: bool,
@@ -307,11 +375,16 @@ impl<S: Stretcher> Lane<S> {
     fn install(&mut self, s: S) -> Option<S> {
         self.fresh = true;
         self.junction = None;
+        self.drop_left = 0;
         self.s.replace(s)
     }
 
     fn warming(&self) -> bool {
         self.drop_left > 0 || self.junction.is_some() || self.clock.pos < self.target
+    }
+
+    fn rt_safe(&self) -> bool {
+        self.s.as_ref().is_some_and(Stretcher::live_changes_rt_safe)
     }
 
     /// Source frame of the next frame this lane outputs.
@@ -325,52 +398,56 @@ impl<S: Stretcher> Lane<S> {
         }
     }
 
-    /// `rt-critical`. Start playing at source frame `x` (see the module docs).
-    fn prime(&mut self, x: f64, spare: &mut [f32]) {
-        let (ch, b) = (self.channels, self.block);
-        let x = x.round();
-        self.len = 0;
-        let Some(s) = self.s.as_mut() else {
-            self.clock.reset(x, 1.0);
-            return;
-        };
-        // Stale output still in the engine: drop it, keeping the clock in step.
-        while let Some(a) = s.available().filter(|&a| a > 0) {
-            let mut out = planes_mut(spare, b, 0..a.min(b));
-            let got = s.retrieve(&mut out[..ch]);
-            if got == 0 {
-                break;
-            }
-            if !self.fresh && self.drop_left == 0 {
-                for _ in 0..got {
-                    self.clock.step();
-                }
-            }
-        }
-        let (pad, delay) = match s.config().mode {
-            ProcessMode::RealTime => {
+    fn latency(&self) -> (usize, usize) {
+        match self.s.as_ref() {
+            Some(s) if s.config().mode == ProcessMode::RealTime => {
                 let lat = s.latency();
                 (lat.start_pad, lat.start_delay)
             }
-            ProcessMode::Offline => (0, 0),
-        };
-        // Real audio before `X` flushes whatever an earlier stretch left in the engine (no
-        // `reset` on the RT thread); 2 × pad removed every artifact in the switch tests.
-        let warm = 2 * pad;
-        let start = x as i64 - (pad + warm) as i64;
+            _ => (0, 0),
+        }
+    }
+
+    /// Estimated engine frames (input + output) to prime this lane at speed `speed`.
+    fn prime_cost(&self, speed: f64) -> f64 {
+        let (pad, delay) = self.latency();
+        if self.fresh || self.drop_left > 0 {
+            // The engine wants more than the pad before the delay comes out.
+            return 2.0 * (pad + delay) as f64;
+        }
+        let stale = (self.in_pos as f64 - self.clock.pos).max(0.0);
+        let speed = speed.max(0.1);
+        stale / self.clock.speed.max(0.1) + 3.0 * pad as f64 * (1.0 + 1.0 / speed)
+    }
+
+    /// `rt-critical`, no engine work. Aim the lane at source frame `x` (see the module
+    /// docs); the engine work happens in [`Lane::work`] or [`Lane::fill`].
+    fn prime(&mut self, x: f64) {
+        let x = x.round();
+        self.len = 0;
+        if self.s.is_none() {
+            self.clock.reset(x, 1.0);
+            return;
+        }
+        let (pad, delay) = self.latency();
         self.pad = pad;
         self.target = x;
+        self.input_done = false;
         if self.fresh || self.drop_left > 0 {
-            // A fresh engine: the start pad's output is the start delay (ADR 0001 §5).
+            // A fresh engine: real audio as the start pad; its output is the start delay.
+            let start = x as i64 - pad as i64;
             self.drop_left = delay;
             self.junction = None;
-            self.clock.reset((start + pad as i64) as f64, s.speed());
+            let speed = self.s.as_ref().map_or(1.0, Stretcher::speed);
+            self.clock.reset(x, speed);
+            self.in_pos = start;
         } else {
-            // A used engine in steady state: its in-flight input plays out first.
+            // A used engine: its in-flight input plays out, then 3 × pad of context before
+            // `X` flushes what the old stretch left (2 × pad removed every artifact).
+            let start = x as i64 - 3 * pad as i64;
             self.junction = Some((self.in_pos as f64, start as f64));
+            self.in_pos = start;
         }
-        self.in_pos = start;
-        self.input_done = false;
     }
 
     /// `rt-critical`. Drop the first `k` buffered frames.
@@ -387,6 +464,104 @@ impl<S: Stretcher> Lane<S> {
         self.len -= k;
     }
 
+    /// `rt-critical`. Feed the engine the next block from the history. Returns the frames
+    /// fed, or `None` if the source is not ready.
+    fn feed<Src: Source>(
+        &mut self,
+        hist: &mut History,
+        src: &mut Src,
+        feed: &mut [f32],
+    ) -> Option<usize> {
+        let (ch, b) = (self.channels, self.block);
+        let s = self.s.as_mut()?;
+        let need = self.in_pos + b as i64;
+        hist.ensure(src, need);
+        let end = need.min(hist.end);
+        if end < need && !hist.source_ended {
+            return None;
+        }
+        let k = (end - self.in_pos).max(0) as usize;
+        for (c, plane) in feed.chunks_mut(b).take(ch).enumerate() {
+            for (i, x) in plane[..k].iter_mut().enumerate() {
+                *x = hist.get(c, self.in_pos + i as i64);
+            }
+        }
+        let last = hist.source_ended && end >= hist.end;
+        let input = planes(feed, b, 0..k);
+        s.process(&input[..ch], last);
+        self.fresh = false;
+        self.in_pos += k as i64;
+        self.input_done = last;
+        Some(k.max(1))
+    }
+
+    /// `rt-critical`. Engine work without audible output: drop the start delay, play out
+    /// stale output, and discard until the clock reaches `goal`, spending at most `credit`
+    /// engine frames (one feed may overshoot it; the debt carries over).
+    fn work<Src: Source>(
+        &mut self,
+        goal: f64,
+        credit: &mut f64,
+        hist: &mut History,
+        src: &mut Src,
+        feed: &mut [f32],
+        spare: &mut [f32],
+    ) -> Work {
+        let (ch, b) = (self.channels, self.block);
+        self.target = self.target.max(goal);
+        loop {
+            if self.drop_left == 0 && self.junction.is_none() && self.clock.pos >= self.target {
+                return Work::Done;
+            }
+            if *credit <= 0.0 {
+                return Work::Pending;
+            }
+            let Some(s) = self.s.as_mut() else {
+                return Work::Done;
+            };
+            let Some(a) = s.available() else {
+                return Work::Done;
+            };
+            if a == 0 {
+                if self.input_done {
+                    return Work::Done;
+                }
+                match self.feed(hist, src, feed) {
+                    Some(k) => *credit -= k as f64,
+                    None => return Work::Starved,
+                }
+                continue;
+            }
+            let mut k = a.min(b).min(credit.ceil().max(1.0) as usize);
+            if self.drop_left > 0 {
+                k = k.min(self.drop_left);
+            } else {
+                let to = self.junction.map_or(self.target, |(end, _)| end);
+                let frames = (to - self.clock.pos) / self.clock.speed;
+                k = k.min(frames.ceil().max(1.0) as usize);
+            }
+            let mut out = planes_mut(spare, b, 0..k);
+            let got = s.retrieve(&mut out[..ch]);
+            if got == 0 {
+                return Work::Starved;
+            }
+            *credit -= got as f64;
+            if self.drop_left > 0 {
+                self.drop_left -= got.min(self.drop_left);
+                continue;
+            }
+            for _ in 0..got {
+                self.clock.step();
+                if let Some((end, start)) = self.junction {
+                    if self.clock.pos >= end {
+                        self.clock.pos = start + (self.clock.pos - end);
+                        self.junction = None;
+                    }
+                }
+            }
+        }
+    }
+
     /// `rt-critical`. Produce until `n` (≤ block) frames are buffered.
     fn fill<Src: Source>(
         &mut self,
@@ -397,78 +572,49 @@ impl<S: Stretcher> Lane<S> {
         spare: &mut [f32],
     ) -> Fill {
         let (ch, b) = (self.channels, self.block);
-        let Some(s) = self.s.as_mut() else {
+        if self.s.is_none() {
             return self.fill_dry(n, hist, src);
-        };
+        }
         while self.len < n {
+            if self.warming() {
+                // Only a lane started without background priming gets here (the first).
+                let (goal, mut unlimited) = (self.target, f64::INFINITY);
+                match self.work(goal, &mut unlimited, hist, src, feed, spare) {
+                    Work::Starved => return Fill::Starved,
+                    Work::Done | Work::Pending => {}
+                }
+                if self.warming() {
+                    return Fill::Ended;
+                }
+                continue;
+            }
+            let Some(s) = self.s.as_mut() else {
+                return Fill::Ended;
+            };
             let Some(a) = s.available() else {
                 return Fill::Ended;
             };
             if a > 0 {
-                let warming =
-                    self.drop_left > 0 || self.junction.is_some() || self.clock.pos < self.target;
-                let k = if !warming {
-                    a.min(b - self.len)
-                } else if self.drop_left > 0 {
-                    a.min(b).min(self.drop_left)
-                } else {
-                    let to = self.junction.map_or(self.target, |(end, _)| end);
-                    let frames = (to - self.clock.pos) / self.clock.speed;
-                    a.min(b).min(frames.ceil().max(1.0) as usize)
-                };
-                let got = if warming {
-                    let mut out = planes_mut(spare, b, 0..k);
-                    s.retrieve(&mut out[..ch])
-                } else {
-                    let mut out = planes_mut(&mut self.buf, b, self.len..self.len + k);
-                    s.retrieve(&mut out[..ch])
-                };
+                let k = a.min(b - self.len);
+                let mut out = planes_mut(&mut self.buf, b, self.len..self.len + k);
+                let got = s.retrieve(&mut out[..ch]);
                 // An engine that reports output but delivers none: an underrun, never a
                 // stale frame (review M1-06 #5).
                 if got == 0 {
                     return Fill::Starved;
                 }
-                if self.drop_left > 0 {
-                    self.drop_left -= got.min(self.drop_left);
-                } else if warming {
-                    for _ in 0..got {
-                        self.clock.step();
-                        if let Some((end, start)) = self.junction {
-                            if self.clock.pos >= end {
-                                self.clock.pos = start + (self.clock.pos - end);
-                                self.junction = None;
-                            }
-                        }
-                    }
-                } else {
-                    for i in 0..got {
-                        self.pos_buf[self.len + i] = self.clock.step();
-                    }
-                    self.len += got;
+                for i in 0..got {
+                    self.pos_buf[self.len + i] = self.clock.step();
                 }
+                self.len += got;
                 continue;
             }
             if self.input_done {
                 return Fill::Ended;
             }
-            let need = self.in_pos + b as i64;
-            hist.ensure(src, need);
-            let end = need.min(hist.end);
-            if end < need && !hist.source_ended {
+            if self.feed(hist, src, feed).is_none() {
                 return Fill::Starved;
             }
-            let k = (end - self.in_pos).max(0) as usize;
-            for (c, plane) in feed.chunks_mut(b).take(ch).enumerate() {
-                for (i, x) in plane[..k].iter_mut().enumerate() {
-                    *x = hist.get(c, self.in_pos + i as i64);
-                }
-            }
-            let last = hist.source_ended && end >= hist.end;
-            let input = planes(feed, b, 0..k);
-            s.process(&input[..ch], last);
-            self.fresh = false;
-            self.in_pos += k as i64;
-            self.input_done = last;
         }
         Fill::Ready
     }
@@ -517,12 +663,21 @@ pub struct Chain<Src, S> {
     stretch: Lane<S>,
     other: Lane<S>,
     dry: Lane<S>,
-    /// The dry lane is the audible one (bypass applied).
+    /// The dry lane is the audible one.
     dry_active: bool,
-    xfade: Option<Xfade>,
+    /// While dry is audible, the stretch lane follows it at 1.0×.
+    follow: bool,
+    phase: Phase,
+    /// Background engine credit (frames); negative after an overshooting feed.
+    credit: f64,
     xfade_len: usize,
+    /// Output frames so far (the grid counts in blocks of these).
+    frames_out: u64,
     /// Requested bypass.
     bypass: bool,
+    /// Output frame since which speed and pitch are exactly neutral.
+    neutral_since: Option<u64>,
+    neutral_hold: u64,
     pending: Option<S>,
     retired: [Option<S>; RETIRE_SLOTS],
     speed: Speed,
@@ -550,10 +705,12 @@ impl<Src: Source, S: Stretcher> Chain<Src, S> {
         let cfg = stretcher.config();
         let (ch, b) = (cfg.channels, cfg.max_block);
         let limiter = Limiter::new(cfg.sample_rate, ch);
+        let cap = ((HISTORY_SECONDS * f64::from(cfg.sample_rate)) as usize).max(HISTORY_FRAMES);
         let mut chain = Self {
             source,
             hist: History {
-                buf: vec![0.0; ch * HISTORY_FRAMES],
+                buf: vec![0.0; ch * cap],
+                cap,
                 read_buf: vec![0.0; ch * b],
                 channels: ch,
                 block: b,
@@ -569,9 +726,14 @@ impl<Src: Source, S: Stretcher> Chain<Src, S> {
             other: Lane::new(None, ch, b),
             dry: Lane::new(None, ch, b),
             dry_active: false,
-            xfade: None,
+            follow: false,
+            phase: Phase::Steady,
+            credit: 0.0,
             xfade_len: ms_to_frames(CROSSFADE_MS, cfg.sample_rate).max(1),
+            frames_out: 0,
             bypass: false,
+            neutral_since: Some(0),
+            neutral_hold: ms_to_frames(NEUTRAL_HOLD_MS, cfg.sample_rate) as u64,
             pending: None,
             retired: [const { None }; RETIRE_SLOTS],
             speed: Speed::NORMAL,
@@ -588,8 +750,8 @@ impl<Src: Source, S: Stretcher> Chain<Src, S> {
             gain_reduction_db: 0.0,
         };
         chain.apply_stretch_params();
-        chain.stretch.prime(0.0, &mut chain.spare);
-        chain.dry.prime(0.0, &mut chain.spare);
+        chain.stretch.prime(0.0);
+        chain.dry.prime(0.0);
         chain
     }
 
@@ -597,9 +759,11 @@ impl<Src: Source, S: Stretcher> Chain<Src, S> {
     /// and report what was written. Never allocates, locks or blocks.
     pub fn process(&mut self, out: &mut [f32]) -> Rendered {
         let total = out.len() / self.channels;
+        let b = self.block;
         let mut r = Rendered::default();
         while r.frames < total && !self.finished {
-            let mut n = (total - r.frames).min(self.block);
+            let cell_left = b - (self.frames_out % b as u64) as usize;
+            let mut n = (total - r.frames).min(cell_left);
             if self.gap_left > 0 || self.ended {
                 let left = if self.ended {
                     self.tail_left
@@ -607,7 +771,7 @@ impl<Src: Source, S: Stretcher> Chain<Src, S> {
                     self.gap_left
                 };
                 let k = n.min(left);
-                for plane in self.work.chunks_mut(self.block) {
+                for plane in self.work.chunks_mut(b) {
                     plane[..k].fill(0.0);
                 }
                 if self.ended {
@@ -619,17 +783,21 @@ impl<Src: Source, S: Stretcher> Chain<Src, S> {
                 }
                 self.post(out, r.frames, k);
                 r.frames += k;
+                self.frames_out += k as u64;
                 continue;
             }
-            if self.xfade.is_none() {
-                self.apply_switches();
+            if cell_left == b {
+                self.on_grid();
             }
-            if let Some(x) = self.xfade {
+            if let Phase::Xfade(x) = self.phase {
                 n = n.min(self.xfade_len - x.at);
+                if x.rho.is_none() {
+                    self.measure_rho(x.from, x.to);
+                }
             }
-            let (from, to) = match self.xfade {
-                Some(x) => (x.from, Some(x.to)),
-                None => (self.audible(), None),
+            let (from, to) = match self.phase {
+                Phase::Xfade(x) => (x.from, Some(x.to)),
+                _ => (self.audible(), None),
             };
             let mut k = n;
             let (mut starve, mut end) = (false, false);
@@ -655,7 +823,7 @@ impl<Src: Source, S: Stretcher> Chain<Src, S> {
             if let Some(w) = to {
                 self.lane_mut(w).consume(k);
             }
-            if let Some(x) = self.xfade.as_mut() {
+            if let Phase::Xfade(x) = &mut self.phase {
                 x.at += k;
                 if x.at >= self.xfade_len {
                     self.finish_xfade();
@@ -663,12 +831,13 @@ impl<Src: Source, S: Stretcher> Chain<Src, S> {
             }
             self.post(out, r.frames, k);
             r.frames += k;
+            self.frames_out += k as u64;
             self.started |= k > 0;
             if k < n {
                 if end {
                     self.ended = true;
                 } else if starve {
-                    self.gap_left = self.block;
+                    self.gap_left = b;
                 }
             }
         }
@@ -681,8 +850,20 @@ impl<Src: Source, S: Stretcher> Chain<Src, S> {
     /// before the limiter's [`Chain::latency_frames`] of output delay: the playhead for
     /// position reporting (SPEC-PLAY-012). Holds still during underruns.
     pub fn source_position(&self) -> f64 {
-        let w = self.xfade.map_or(self.audible(), |x| x.to);
+        let w = match self.phase {
+            Phase::Xfade(x) => x.to,
+            _ => self.audible(),
+        };
         self.lane(w).next_pos()
+    }
+
+    /// Whether the dry lane is audible (bypass, or neutral settings held for
+    /// [`NEUTRAL_HOLD_MS`]), counting a crossfade toward it.
+    pub fn plays_dry(&self) -> bool {
+        match self.phase {
+            Phase::Xfade(x) => x.to == Which::Dry,
+            _ => self.dry_active,
+        }
     }
 
     /// Set the playback speed. Passed to the engine at once when its live changes are
@@ -690,12 +871,14 @@ impl<Src: Source, S: Stretcher> Chain<Src, S> {
     /// `rt-critical`.
     pub fn set_speed(&mut self, speed: Speed) {
         self.speed = speed;
+        self.update_neutral();
         self.apply_stretch_params();
     }
 
     /// Set the pitch shift; same rules as [`Chain::set_speed`]. `rt-critical`.
     pub fn set_pitch(&mut self, pitch: Pitch) {
         self.pitch = pitch;
+        self.update_neutral();
         self.apply_stretch_params();
     }
 
@@ -725,11 +908,11 @@ impl<Src: Source, S: Stretcher> Chain<Src, S> {
     }
 
     /// Hand over a warmed-up stretcher (new quality, or new speed/pitch for an engine
-    /// without real-time-safe live changes). It is primed from the history at the
-    /// playhead and crossfaded in without moving it (SPEC-PLAY-040 AC1); if the chain is
-    /// bypassed it simply replaces the idle engine. It gets the chain's speed and pitch if
-    /// its live changes are real-time safe. A newer swap replaces one not started yet.
-    /// Every instance the chain lets go waits in [`Chain::take_retired`]. `rt-critical`.
+    /// without real-time-safe live changes). It is primed in the background toward the
+    /// playhead and crossfaded in without moving it (SPEC-PLAY-040 AC1); while the dry
+    /// lane plays it replaces the idle engine. It gets the chain's speed and pitch if its
+    /// live changes are real-time safe. A newer swap replaces one not started yet. Every
+    /// instance the chain lets go waits in [`Chain::take_retired`]. `rt-critical`.
     ///
     /// # Errors
     /// [`SwapError::Mismatch`] (instance retired) if its rate, channels or block size
@@ -746,7 +929,11 @@ impl<Src: Source, S: Stretcher> Chain<Src, S> {
             self.retire(new);
             return Err(SwapError::Mismatch);
         }
-        let swapping = self.xfade.is_some_and(|x| x.to == Which::Other);
+        let swapping = match self.phase {
+            Phase::Prep { lane, .. } => lane == Which::Other,
+            Phase::Xfade(x) => x.to == Which::Other,
+            Phase::Steady => false,
+        };
         let needed = 1 + usize::from(self.pending.is_some()) + usize::from(swapping);
         if free < needed {
             return Err(SwapError::RetireFull(new));
@@ -831,10 +1018,22 @@ impl<Src: Source, S: Stretcher> Chain<Src, S> {
         &mut self.source
     }
 
-    /// Bypass, or neutral settings: engines are not transparent at 100% and 0 c (R3 nulls
-    /// at about −37 dBFS), so the dry lane plays them (SPEC-PLAY-021 AC1).
+    fn update_neutral(&mut self) {
+        let neutral = self.speed == Speed::NORMAL && self.pitch == Pitch::ZERO;
+        if !neutral {
+            self.neutral_since = None;
+        } else if self.neutral_since.is_none() {
+            self.neutral_since = Some(self.frames_out);
+        }
+    }
+
+    /// Bypass, or neutral settings held long enough (at once before the first frame).
     fn wants_dry(&self) -> bool {
-        self.bypass || (self.speed == Speed::NORMAL && self.pitch == Pitch::ZERO)
+        let hold = if self.started { self.neutral_hold } else { 0 };
+        self.bypass
+            || self
+                .neutral_since
+                .is_some_and(|t| self.frames_out >= t + hold)
     }
 
     fn audible(&self) -> Which {
@@ -876,6 +1075,29 @@ impl<Src: Source, S: Stretcher> Chain<Src, S> {
         )
     }
 
+    /// Background work on lane `w` toward `goal`, with `credit` (or the chain's credit).
+    fn work_lane(&mut self, w: Which, goal: f64, unlimited: bool) -> Work {
+        let lane = match w {
+            Which::Stretch => &mut self.stretch,
+            Which::Other => &mut self.other,
+            Which::Dry => return Work::Done,
+        };
+        let mut inf = f64::INFINITY;
+        let credit = if unlimited {
+            &mut inf
+        } else {
+            &mut self.credit
+        };
+        lane.work(
+            goal,
+            credit,
+            &mut self.hist,
+            &mut self.source,
+            &mut self.feed,
+            &mut self.spare,
+        )
+    }
+
     /// Put an instance in the first free retire slot. Callers reserve the room first; if
     /// there were none, dropping here is the lesser evil.
     fn retire(&mut self, s: S) {
@@ -885,65 +1107,193 @@ impl<Src: Source, S: Stretcher> Chain<Src, S> {
     }
 
     fn apply_stretch_params(&mut self) {
-        let (speed, cents) = (self.speed.ratio(), f64::from(self.pitch.total_cents()));
-        for lane in [&mut self.stretch, &mut self.other] {
+        let user = (self.speed.ratio(), f64::from(self.pitch.total_cents()));
+        let follow = self.follow;
+        for (lane, (speed, cents)) in [
+            (&mut self.stretch, if follow { (1.0, 0.0) } else { user }),
+            (&mut self.other, user),
+        ] {
             if let Some(s) = lane.s.as_mut().filter(|s| s.live_changes_rt_safe()) {
                 s.set_speed(speed);
                 s.set_pitch_cents(cents);
-                let at = lane.in_pos as f64 - lane.pad as f64 / 2.0;
+                // Measured (tests/switch.rs): a change reaches the output about one start
+                // pad behind the engine's input.
+                let at = lane.in_pos as f64 - lane.pad as f64;
                 lane.clock.push(at, s.speed());
             }
         }
     }
 
-    /// Start a pending switch, if any; called at a chunk start with no crossfade running.
+    /// `rt-critical`. Once per grid cell: phase changes, then background work. A cell
+    /// that starts a crossfade does no background work, so the two engines of the
+    /// crossfade are the only work in it.
+    fn on_grid(&mut self) {
+        match self.phase {
+            Phase::Steady => self.apply_switches(),
+            Phase::Prep { lane, at } if self.frames_out >= at => self.finish_prep(lane, at),
+            _ => {}
+        }
+        let b = self.block as f64;
+        let steady = (1.0 + self.speed.ratio()) * b;
+        match self.phase {
+            Phase::Prep { lane, .. } => {
+                self.credit += PRIME_RATE * steady;
+                let goal = self.lane(lane).target;
+                if self.work_lane(lane, goal, false) == Work::Done {
+                    self.credit = self.credit.min(0.0);
+                }
+            }
+            Phase::Steady if self.follow => {
+                self.credit += FOLLOW_RATE * b;
+                // Aim at where dry will be at the next grid point (it moves one block per
+                // cell), so the exit check there finds the engine aligned.
+                let goal = self.dry.next_pos() + b;
+                if self.work_lane(Which::Stretch, goal, false) == Work::Done {
+                    self.credit = self.credit.min(0.0);
+                }
+            }
+            _ => self.credit = self.credit.min(0.0),
+        }
+    }
+
+    /// Start a pending switch, if any (grid point, no switch running).
     fn apply_switches(&mut self) {
         let first = !self.started;
         if let Some(new) = self.pending.take() {
-            if first || self.dry_active {
+            if first {
                 if let Some(old) = self.stretch.install(new) {
                     self.retire(old);
                 }
                 self.apply_stretch_params();
-                if !self.dry_active {
-                    self.stretch.prime(0.0, &mut self.spare);
+                self.stretch.prime(0.0);
+            } else if self.dry_active {
+                if let Some(old) = self.stretch.install(new) {
+                    self.retire(old);
                 }
+                self.follow = false;
+                self.apply_stretch_params();
+                self.start_prep(Which::Stretch);
             } else {
-                let x = self.stretch.next_pos();
                 self.other.install(new);
                 self.apply_stretch_params();
-                self.other.prime(x, &mut self.spare);
-                self.start_xfade(Which::Stretch, Which::Other);
+                self.start_prep(Which::Other);
             }
             return;
         }
-        let want_dry = self.wants_dry();
-        if want_dry == self.dry_active {
+        let want = self.wants_dry();
+        if want == self.dry_active {
             return;
         }
         if first {
-            self.dry_active = want_dry;
+            self.dry_active = want;
+            self.follow = want && self.stretch.rt_safe();
+            self.apply_stretch_params();
             return;
         }
-        if want_dry {
+        if want {
             let x = self.stretch.next_pos();
-            self.dry.prime(x, &mut self.spare);
-            self.start_xfade(Which::Stretch, Which::Dry);
+            self.dry.prime(x);
+            self.phase = Phase::Xfade(Xfade {
+                from: Which::Stretch,
+                to: Which::Dry,
+                at: 0,
+                rho: None,
+            });
+        } else if self.follow {
+            let (pos, dry) = (self.stretch.clock.pos, self.dry.next_pos());
+            let ready = !self.stretch.warming() && pos >= dry && pos < dry + 1.0 + 1e-9;
+            if ready {
+                // Crossfade while the engine still runs at 1.0× (coherent with dry); it
+                // gets the user's speed and pitch when the crossfade ends.
+                self.phase = Phase::Xfade(Xfade {
+                    from: Which::Dry,
+                    to: Which::Stretch,
+                    at: 0,
+                    rho: None,
+                });
+            }
         } else {
-            let x = self.dry.next_pos();
-            self.stretch.prime(x, &mut self.spare);
-            self.start_xfade(Which::Dry, Which::Stretch);
+            self.start_prep(Which::Stretch);
         }
     }
 
-    fn start_xfade(&mut self, from: Which, to: Which) {
-        self.xfade = Some(Xfade { from, to, at: 0 });
+    /// Schedule priming lane `w` (Other: toward the stretch lane; Stretch: toward dry)
+    /// for the cell where its estimated work is done at the budgeted rate.
+    fn start_prep(&mut self, w: Which) {
+        let (out_pos, out_speed) = if w == Which::Other {
+            (self.stretch.next_pos(), self.stretch.clock.speed)
+        } else {
+            (self.dry.next_pos(), 1.0)
+        };
+        let speed = self.speed.ratio();
+        let rate = PRIME_RATE * (1.0 + speed) * self.block as f64;
+        let cells = (1.25 * self.lane(w).prime_cost(speed) / rate)
+            .ceil()
+            .max(1.0) as u64;
+        let ahead = (cells * self.block as u64) as f64;
+        self.lane_mut(w).prime(out_pos + ahead * out_speed);
+        self.credit = 0.0;
+        self.phase = Phase::Prep {
+            lane: w,
+            at: self.frames_out + cells * self.block as u64,
+        };
+    }
+
+    /// The scheduled cell of a priming lane: finish, align, and crossfade (or follow).
+    fn finish_prep(&mut self, w: Which, at: u64) {
+        let b = self.block as u64;
+        let goal = self.lane(w).target;
+        let retry = Phase::Prep {
+            lane: w,
+            at: at + b,
+        };
+        if self.work_lane(w, goal, true) == Work::Starved {
+            self.phase = retry;
+            return;
+        }
+        let (out_pos, out_speed) = if w == Which::Other {
+            (self.stretch.next_pos(), self.stretch.clock.speed)
+        } else {
+            (self.dry.next_pos(), 1.0)
+        };
+        let pos = self.lane(w).clock.pos;
+        if pos < out_pos - 0.5 {
+            // The outgoing lane ran faster than predicted: catch up (a little work).
+            if self.work_lane(w, out_pos, true) == Work::Starved {
+                self.phase = retry;
+                return;
+            }
+        } else if pos > out_pos + out_speed {
+            // It ran slower: wait for it.
+            self.phase = retry;
+            return;
+        }
+        if w == Which::Other {
+            self.phase = Phase::Xfade(Xfade {
+                from: Which::Stretch,
+                to: Which::Other,
+                at: 0,
+                rho: None,
+            });
+        } else if self.wants_dry() {
+            self.follow = self.stretch.rt_safe();
+            self.apply_stretch_params();
+            self.phase = Phase::Steady;
+        } else {
+            self.phase = Phase::Xfade(Xfade {
+                from: Which::Dry,
+                to: Which::Stretch,
+                at: 0,
+                rho: None,
+            });
+        }
     }
 
     fn finish_xfade(&mut self) {
-        let Some(x) = self.xfade.take() else {
+        let Phase::Xfade(x) = self.phase else {
             return;
         };
+        self.phase = Phase::Steady;
         match x.to {
             Which::Other => {
                 std::mem::swap(&mut self.stretch, &mut self.other);
@@ -952,17 +1302,64 @@ impl<Src: Source, S: Stretcher> Chain<Src, S> {
                     self.retire(old);
                 }
             }
-            Which::Dry => self.dry_active = true,
-            Which::Stretch => self.dry_active = false,
+            Which::Dry => {
+                self.dry_active = true;
+                self.stretch.len = 0;
+                self.follow = self.stretch.rt_safe();
+                self.apply_stretch_params();
+            }
+            Which::Stretch => {
+                self.dry_active = false;
+                if self.follow {
+                    self.follow = false;
+                    self.apply_stretch_params();
+                }
+            }
         }
     }
 
-    /// `rt-critical`. Mix `k` frames of the audible lane(s) into `work`: during a
-    /// crossfade, equal-power (cos/sin) from `from` to `to`. Frames past a lane's buffer
-    /// (an ended lane) count as silence.
+    /// `rt-critical`. Measure the correlation of the two crossfading lanes over their
+    /// first `min(block, crossfade)` frames (a fixed window, so block-size independent).
+    fn measure_rho(&mut self, from: Which, to: Which) {
+        let m = self.block.min(self.xfade_len);
+        self.fill_lane(from, m);
+        self.fill_lane(to, m);
+        let (a, b) = (self.lane(from), self.lane(to));
+        let m = m.min(a.len).min(b.len);
+        let (mut ab, mut aa, mut bb) = (0.0f64, 0.0f64, 0.0f64);
+        for c in 0..self.channels {
+            for i in 0..m {
+                let (x, y) = (
+                    f64::from(a.buf[c * self.block + i]),
+                    f64::from(b.buf[c * self.block + i]),
+                );
+                (ab, aa, bb) = (ab + x * y, aa + x * x, bb + y * y);
+            }
+        }
+        let rho = if aa * bb > 1e-12 {
+            ab / (aa * bb).sqrt()
+        } else {
+            1.0
+        };
+        if let Phase::Xfade(x) = &mut self.phase {
+            // A pure tone can be near antiphase (ρ ≈ −0.9 measured); below −0.9 the boost
+            // needed mid-fade (> 13 dB) would amplify estimation error instead.
+            x.rho = Some(rho.clamp(-0.9, 1.0));
+        }
+    }
+
+    /// `rt-critical`. Mix `k` frames of the audible lane(s) into `work`. During a
+    /// crossfade the gains follow a raised cosine `w` from `from` to `to`, scaled by
+    /// `1 / sqrt((1-w)² + w² + 2ρw(1-w))` so the expected power stays constant for the
+    /// lanes' measured correlation ρ: equal gain (sum 1) for coherent, aligned lanes,
+    /// near equal power for unrelated ones; no swell and no dip. Frames past a lane's
+    /// buffer (an ended lane) count as silence.
     fn mix(&mut self, from: Which, to: Option<Which>, k: usize) {
         let b = self.block;
-        let at = self.xfade.map_or(0, |x| x.at);
+        let (at, rho) = match self.phase {
+            Phase::Xfade(x) => (x.at, x.rho.unwrap_or(1.0)),
+            _ => (0, 1.0),
+        };
         let len = self.xfade_len as f64;
         let (stretch, other, dry) = (&self.stretch, &self.other, &self.dry);
         let get = |w: Which| match w {
@@ -985,11 +1382,11 @@ impl<Src: Source, S: Stretcher> Chain<Src, S> {
                     None => xa,
                     Some(w) => {
                         let xb = sample(get(w), c, i);
-                        // Equal power (cos² + sin² = 1) along a raised-cosine curve, so
-                        // neither gain starts or ends with a kink.
                         let t = (at + i) as f64 / len;
-                        let theta = FRAC_PI_2 * (0.5 - 0.5 * (PI * t).cos());
-                        (f64::from(xa) * theta.cos() + f64::from(xb) * theta.sin()) as f32
+                        let w = 0.5 - 0.5 * (PI * t).cos();
+                        let k =
+                            1.0 / ((1.0 - w).powi(2) + w * w + 2.0 * rho * w * (1.0 - w)).sqrt();
+                        (f64::from(xa) * (1.0 - w) * k + f64::from(xb) * w * k) as f32
                     }
                 };
             }

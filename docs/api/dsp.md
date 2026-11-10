@@ -33,7 +33,8 @@ Audio is non-interleaved: one slice per channel, all equal length.
 
 ## Public API (`slowdown_dsp::chain`, re-exported at the crate root)
 ```rust
-pub const VOLUME_RAMP_MS: f64 = 20.0;  pub const CROSSFADE_MS: f64 = 15.0;  pub const HISTORY_FRAMES: usize = 65_536;  pub const RETIRE_SLOTS: usize = 4;
+pub const VOLUME_RAMP_MS: f64 = 20.0;  pub const CROSSFADE_MS: f64 = 15.0;  pub const NEUTRAL_HOLD_MS: f64 = 250.0;
+pub const HISTORY_SECONDS: f64 = 2.0;  pub const HISTORY_FRAMES: usize = 65_536 /* minimum */;  pub const RETIRE_SLOTS: usize = 4;
 pub enum SourceRead { Frames(usize), NotReady, End }
 pub trait Source: Send { fn read(&mut self, out: &mut [f32]) -> SourceRead; }   // interleaved whole frames; rt-critical
 pub struct Rendered { pub frames: usize, pub starved: usize, pub ended: bool }
@@ -50,6 +51,7 @@ fn speed(&self) -> Speed;  fn pitch(&self) -> Pitch;  fn volume_db(&self) -> f32
 fn gain_reduction_db(&self) -> f32;                       // max during the last process()
 fn latency_frames(&self) -> usize;                        // limiter look-ahead, output delay after source_position()
 fn source_position(&self) -> f64;                         // source frame the next output frame plays (playhead)
+fn plays_dry(&self) -> bool;                              // dry lane audible (bypass, or neutral held 250 ms)
 fn stretcher(&self) -> &S;  fn stretcher_mut(&mut self) -> &mut S;  fn source_mut(&mut self) -> &mut Src;
 ```
 
@@ -74,17 +76,18 @@ fn take_gain_reduction_db(&mut self) -> f32;   // max since last call (>= 0), th
 - Wrong channel count: `process` returns 0, `retrieve` returns 0. `RubberBand` is `Send`, not `Sync`.
 - After `process(.., last=true)` further `process` calls are no-ops until `reset`.
 - **Chain order:** Source → [v1 channel matrix] → stretcher → [v1 EQ] → [count-in] → volume → limiter. One `Chain` serves live and render (SPEC-EXP-001).
-- **Chain is block-size independent:** engines get whole `max_block` blocks only when they run dry, the source is read in block-aligned requests into a history ring, ramps and crossfades count frames, switches start at the frame they were requested, and an underrun inserts exactly one block of silence. Same calls at the same output frames → identical output (tested with speed/pitch changes, bypass, a swap and a stall).
+- **Chain is block-size independent:** engines get whole `max_block` blocks only when they run dry, the source is read in block-aligned requests into a history ring, background work and switch decisions run on an output grid of one `max_block`, ramps and crossfades count frames, and an underrun inserts exactly one block of silence. Same calls at the same output frames → identical output (tested with speed/pitch changes, bypass, a swap and a stall). Requests take effect at the next grid point (≤ one block).
 - **Chain `process` never allocates** (tested at speed/pitch extremes, with bypass toggles and a swap). `Rendered.frames < requested` only when `ended`; `starved` counts underrun silence (one block per stall; the playhead holds). An engine that reports output but delivers none is an underrun. Non-finite input samples become 0.
 - **Live speed/pitch:** passed to the engine at once if `live_changes_rt_safe()`; otherwise only stored, never sent from `process`, and `stretch_change_pending()` turns true. Then build + warm a new instance with `chain.speed()`/`chain.pitch()` off-thread and `swap_stretcher` it.
-- **Lanes and switches:** a stretch lane, a second engine lane (swap) and a dry lane read the history; each stamps its frames with source positions. A switch primes the incoming lane at the outgoing lane's position (a fresh engine: real audio as start pad plus 2 × pad context, drop the start delay, discard to the position; a used engine: play out its in-flight input, then the same) and crossfades 15 ms, equal power on a raised-cosine curve. Measured playhead spread: swap R3 finer↔short 8 ms, bypass toggles 12 ms (R3 transient pre-smear; dry segments exact); no repeats, no clicks. Priming does the engine work for ~3 × pad input frames in one call (a CPU spike of a few ms, more at low speed).
-- **Bypass and neutral settings** (100 %, 0 c) both play the dry lane: R3 is not transparent at neutral (≈ −37 dBFS null), so the chain switches to dry to meet SPEC-PLAY-021 AC1. Bypass keeps volume and limiter and never changes stored speed/pitch. Requested before the first output frame, a switch applies at once (a render can start bypassed).
+- **Lanes and switches:** a stretch lane, a second engine lane (swap) and a dry lane read the history and stamp frames with source positions. A swap primes the fresh engine in the background (a bounded credit per grid cell, ≈ half the steady work) toward the playhead predicted for its scheduled cell, then crossfades once it is aligned. Crossfade: 15 ms raised cosine, gains compensated for the lanes' measured correlation (equal gain for coherent lanes, no swell or dip; ±0.4 dB measured on every switch). Measured playhead spread: swap 10 ms, bypass toggles 13 ms; no repeats, no clicks. Worst engine work per `process` call through switches ≤ 1.75 × steady (0.2×/1.0×/2.0× tested by frame counting).
+- **Bypass and neutral settings** (100 %, 0 c held for `NEUTRAL_HOLD_MS`; any other value leaves at once) play the dry lane: R3 is not transparent at neutral (≈ −37 dBFS null), so the chain switches to dry to meet SPEC-PLAY-021 AC1. While dry plays, an RT-safe engine *follows* it at 1.0×/0 c (≈ steady work), so leaving dry is an immediate crossfade; the engine gets the user's speed/pitch when the crossfade ends and glides there. Non-RT-safe engines are re-primed in the background first. Bypass keeps volume and limiter and never changes stored speed/pitch. Requested before the first output frame, a switch applies at once.
 - **Limiter:** on by default; linked channels; below −1 dBFS the signal passes bit-exact (only delayed). Off: gain 1 and a hard clamp to ±1.0 (SPEC-DSP-031). End of stream flushes its delay with silence before `ended`.
 
 ## Gotchas
 - `R2Mixed` is for internal comparison only (not user-selectable); R2 speed changes allocate. Quality → engine: the policy is the one line in `slowdown_types::Quality::engine()`; use `RubberBandEngine::for_quality(q)`.
 - `channels` must be `1..=8`; `sample_rate` and `max_block` must be > 0 (`InvalidConfig`).
-- `swap_stretcher` is `#[must_use]`: a newer swap replaces one not started yet (the replaced one is retired); `Mismatch` retires the instance; only `RetireFull(s)` hands it back (send it off-thread, never drop on the RT thread). Bypassed, a swap just replaces the idle engine. Drain `take_retired()` regularly and drop OFF the RT thread.
+- `swap_stretcher` is `#[must_use]`: a newer swap replaces one not started yet (the replaced one is retired); `Mismatch` retires the instance; only `RetireFull(s)` hands it back (send it off-thread, never drop on the RT thread). While dry plays, a swap replaces the idle engine and primes it to follow. A swap takes effect after its background priming (≈ 0.1–0.2 s at 48 kHz). Drain `take_retired()` regularly and drop OFF the RT thread.
+- History: `HISTORY_SECONDS` of source at the chain rate (at least `HISTORY_FRAMES`); a `debug_assert!` checks every read (192 kHz at 20% tested). The furthest look-ahead is re-priming a non-RT-safe engine at low speed (~0.8 s).
 - Offline (studied) engines: swaps and leaving bypass mid-render are not supported (no pad to prime with).
 - Position reporting: `source_position()` plus `latency_frames()` (4 ms) of chain delay plus output latency (SPEC-PLAY-012). During speed changes it can be off by about one engine latency × the change (not cumulative).
 - Real-time-mode stretchers emit thousands of extra frames after the end: a render must cut the output to `latency_frames() + round(len / speed)`. Offline mode: `study` via `stretcher_mut()` first.
