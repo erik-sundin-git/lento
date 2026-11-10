@@ -18,6 +18,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 slowdown-config = { path = "../../crates/config" }
 slowdown-engine = { path = "../../crates/engine" }
+slowdown-render = { path = "../../crates/render" }
 slowdown-types = { path = "../../crates/types" }
 thiserror = "2"
 tracing = "0.1"

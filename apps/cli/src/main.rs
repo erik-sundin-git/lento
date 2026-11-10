@@ -4,7 +4,9 @@
 mod args;
 mod exit;
 mod info;
+mod render;
 mod settings;
+mod signal;
 
 use std::process::ExitCode;
 
@@ -64,8 +66,7 @@ fn run(cli: &Cli, no_color: bool) -> Result<Exit, CliError> {
     }
     match &cli.command {
         Command::Info(a) => run_info(&cli.global, a),
-        // M1-11b: render/export, JSON-lines progress, stdout `-`.
-        Command::Render(_) => Err(CliError::NotImplemented("render is not implemented yet")),
+        Command::Render(r) => render::run(&cli.global, r, &loaded.config),
     }
 }
 
