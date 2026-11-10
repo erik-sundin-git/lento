@@ -70,6 +70,7 @@ fn render(
         pitch: eff.pitch.value,
         quality: eff.quality.value,
         bypass: p.bypass,
+        offline_stretch: r.offline_stretch,
         ..Settings::default()
     };
     settings.range = resolve_range(range_flags, duration, g.quiet == 0)?;
@@ -304,19 +305,25 @@ fn dry_run(
     let doc = json!({
         "schema": 1, "input": r.input, "output": output,
         "speed_percent": s.effective_speed().percent(), "pitch_cents": s.effective_pitch().total_cents(),
-        "quality": s.quality.name(), "bypass": s.bypass, "format": format!("{format:?}"),
+        "quality": s.quality.name(), "bypass": s.bypass, "offline_stretch": s.offline_stretch,
+        "format": format!("{format:?}"),
         "range": range.map(|(a, b)| json!({"from": a, "to": b})),
     });
     let text = if g.json {
         doc.to_string() + "\n"
     } else {
         format!(
-            "input:   {}\noutput:  {}\nspeed:   {:.1}%\npitch:   {} cents\nquality: {}\nformat:  {format:?}\nrange:   {}\n",
+            "input:   {}\noutput:  {}\nspeed:   {:.1}%\npitch:   {} cents\nquality: {}\nstretch: {}\nformat:  {format:?}\nrange:   {}\n",
             r.input.display(),
             output.display(),
             s.effective_speed().percent(),
             s.effective_pitch().total_cents(),
             s.quality.name(),
+            if s.offline_stretch {
+                "offline"
+            } else {
+                "real-time"
+            },
             range.map_or("whole song".into(), |(a, b)| format!(
                 "{a:.3} s to {}",
                 b.map_or("end".into(), |b| format!("{b:.3} s"))

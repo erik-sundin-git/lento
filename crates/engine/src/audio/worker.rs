@@ -6,12 +6,8 @@
 use std::thread::JoinHandle;
 
 use crossbeam_channel::{Receiver, Sender};
-use slowdown_dsp::stretch::{
-    ProcessMode, RubberBand, RubberBandEngine, StretchConfig, StretchError, warm_up,
-};
+use slowdown_dsp::stretch::{RubberBand, StretchError, build_live};
 use slowdown_types::Quality;
-
-use super::rt::BLOCK;
 
 /// What a stretcher is built for. A spare fits a chain only if its key matches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,15 +19,7 @@ pub(crate) struct Key {
 
 /// Build a stretcher for `key` and warm it up. Allocates heavily.
 pub(crate) fn build(key: Key) -> Result<RubberBand, StretchError> {
-    let cfg = StretchConfig {
-        sample_rate: key.rate,
-        channels: key.channels,
-        max_block: BLOCK,
-        mode: ProcessMode::RealTime,
-    };
-    let mut s = RubberBand::new(cfg, RubberBandEngine::for_quality(key.quality))?;
-    warm_up(&mut s);
-    Ok(s)
+    build_live(key.rate, key.channels, key.quality)
 }
 
 /// A finished build.

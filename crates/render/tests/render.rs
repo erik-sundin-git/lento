@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use slowdown_decode::{Pcm, open};
 use slowdown_render::*;
 use slowdown_testkit::{measure, signal};
-use slowdown_types::{Pitch, Speed, Time};
+use slowdown_types::{Pitch, Quality, Speed, Time};
 
 const SR: u32 = 48_000;
 
@@ -84,6 +84,34 @@ fn spec_exp_001_length_exact_at_several_speeds() {
             "{pct}%"
         );
         assert_eq!((r.channels, r.sample_rate), (2, SR));
+    }
+}
+
+#[test]
+fn spec_exp_001_offline_stretch_is_opt_in_and_exact() {
+    let d = dir("offline");
+    let (_, pcm) = song(&d, 2.0);
+    let n = pcm.length().unwrap() as usize;
+    for (pct, quality) in [
+        (25.0, Quality::Best),
+        (70.0, Quality::Fast),
+        (200.0, Quality::Best),
+    ] {
+        let rt = Settings {
+            speed: speed(pct),
+            quality,
+            ..Settings::default()
+        };
+        assert!(!rt.offline_stretch, "real-time mode is the default");
+        let off = Settings {
+            offline_stretch: true,
+            ..rt
+        };
+        let (a, b) = (do_render(&pcm, &rt), do_render(&pcm, &off));
+        let want = (n as f64 * 100.0 / pct).round() as usize;
+        assert_eq!((a.frames(), b.frames()), (want, want), "{pct}%");
+        // Same length and loudness, but the two modes are not the same render.
+        assert_ne!(a.samples, b.samples, "{pct}%");
     }
 }
 
@@ -429,7 +457,11 @@ fn cancel_during_study_returns_promptly() {
     let (_, pcm) = song(&d, 3.0);
     let cancel = AtomicBool::new(false);
     let mut calls = 0;
-    let r = render(&pcm, &Settings::default(), &cancel, &mut |p| {
+    let s = Settings {
+        offline_stretch: true,
+        ..Settings::default()
+    };
+    let r = render(&pcm, &s, &cancel, &mut |p| {
         calls += 1;
         // Study reports first; at that point no output frame exists yet.
         cancel.store(true, Ordering::Relaxed);

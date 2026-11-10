@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! `SPEC-EXP-001` AC1: an offline render and a capture of live playback (`AudioPlayback`
-//! on the null backend) with identical settings match after latency alignment.
+//! `SPEC-EXP-001` AC1: a render (default real-time stretch mode) and a capture of live
+//! playback (`AudioPlayback` on the null backend) with identical settings match after
+//! latency alignment.
 //!
 //! The capture wraps `NullOutput` and copies what the audio callback produced (everything
 //! the DAC would have heard, including the leading silence of the output latency).
 //! Signals are generated; no audio is committed.
 //!
-//! Tolerances are per case in `CASES`, each with its measured residual and a reason.
+//! Every case must meet the spec's -60 dBFS; `CASES` lists the measured residuals.
 #![allow(clippy::unwrap_used)]
 
 use std::sync::atomic::AtomicBool;
@@ -145,21 +146,16 @@ struct Case {
     envelope_db: f64,
 }
 
-// Measured on a debug build (worst channel; stable over repeated runs):
+// Measured on a debug build (worst channel; stable over repeated runs). The render runs
+// Rubber Band in real-time mode with the same warmed stretcher, block grid and chain setup
+// as playback (M1-07c), so the paths compute the same samples; what differs is the first
+// ~5 ms, where the live callback fades in.
 //
-// - 100 % and bypass: no stretching happens, the paths run the same chain, and the
-//   samples are identical except the first ~5 ms (the live callback fades in). Measured
-//   -67 dBFS, so the spec's -60 dBFS holds with 7 dB to spare.
-// - 70 % -2 st best and 70 % fast: measured -16 and -5 dBFS. SPEC-EXP-001 AC1's -60 dBFS
-//   is NOT met by waveform null. Live runs Rubber Band in real-time mode and the render
-//   in offline (studied) mode; a phase vocoder's output phase depends on the history of
-//   its analysis frames, and the two modes handle the start-up and look-ahead
-//   differently, so the output has the same spectrum and envelope but different phase
-//   and a few tens of frames of local time shift (local lag -54..+15 frames across the
-//   song). For a tonal signal that decorrelates the waveforms. The waveform limit for
-//   those two cases is therefore only a regression guard (measured + 4 dB), and the
-//   envelope check below states what does match: the loudness over time, within 1.6 dB
-//   (best) and 0.25 dB (fast).
+// - 100 % and bypass: -67 dBFS (the fade-in on unstretched audio).
+// - 70 % -2 st best: -91 dBFS; 70 % fast: -72 dBFS.
+//
+// (With studied offline mode, `Settings::offline_stretch`, the stretched cases measured
+// -16 and -5 dBFS: same spectrum and envelope, different phase. That mode is opt-in.)
 const CASES: &[Case] = &[
     Case {
         name: "100%",
@@ -176,8 +172,8 @@ const CASES: &[Case] = &[
         semitones: -2,
         quality: Quality::Best,
         bypass: false,
-        residual_dbfs: -12.0,
-        envelope_db: 2.5,
+        residual_dbfs: -60.0,
+        envelope_db: 0.1,
     },
     Case {
         name: "70% fast",
@@ -185,8 +181,8 @@ const CASES: &[Case] = &[
         semitones: 0,
         quality: Quality::Fast,
         bypass: false,
-        residual_dbfs: -1.0,
-        envelope_db: 0.5,
+        residual_dbfs: -60.0,
+        envelope_db: 0.1,
     },
     Case {
         name: "bypass",

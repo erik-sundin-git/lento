@@ -29,6 +29,7 @@ Options:
       --no-color             Turn off colour (also: NO_COLOR)
       --save                 Write the effective settings to the session
       --dry-run              Print the effective settings and output name without rendering
+      --offline-stretch      Stretch in studied offline mode (sounds slightly different from playback)
   -s, --speed <SPEED>        Playback speed, e.g. 70% or 0.7
   -p, --pitch <PITCH>        Pitch shift, e.g. -2, +3st, -2st+15c, -35c
       --range <A-B>          Section to process, A-B (use .. between @names)

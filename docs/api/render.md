@@ -1,12 +1,13 @@
 # slowdown-render
-Offline export: runs `dsp::Chain` faster than real time over a decoded `Pcm` and writes WAV or FLAC. Package `slowdown-render` (hound, flacenc). Uses `slowdown-dsp`, `-decode`, `-types`. SPEC-EXP-001/002/003/010/012/020/031/040.
+Export: runs `dsp::Chain` faster than real time over a decoded `Pcm` and writes WAV or FLAC. Package `slowdown-render` (hound, flacenc). Uses `slowdown-dsp`, `-decode`, `-types`. SPEC-EXP-001/002/003/010/012/020/031/040.
 
 ## Public API (crate root)
 ```rust
 pub fn render(pcm: &Pcm, s: &Settings, cancel: &AtomicBool, progress: &mut dyn FnMut(Progress)) -> Result<Rendered, RenderError>
 pub fn export(job: &ExportJob, cancel: &AtomicBool, progress: &mut dyn FnMut(Progress)) -> Result<Exported, RenderError>
 pub struct Settings { speed: Speed, pitch: Pitch, quality: Quality, bypass: bool, limiter: bool,
-                      range: Option<(Time, Option<Time>)> }   // Copy, Default (100 %, 0 c, Best, limiter on)
+                      range: Option<(Time, Option<Time>)>, offline_stretch: bool }
+                      // Copy, Default (100 %, 0 c, Best, limiter on, real-time stretch)
 pub struct Rendered { samples: Vec<f32> /*interleaved*/, sample_rate: u32, channels: u16 }  Rendered::frames()
 pub struct Progress { done: u64, total: u64 } /*output frames*/  Progress::fraction()
 pub enum Format { Wav16, Wav24, Wav32f, Flac16, Flac24 }   Format::{from_path(&Path)->Result, extension(), int_bits()}
@@ -21,8 +22,10 @@ pub enum RenderError { Cancelled, EmptyRange, SourceStopped, Engine, UnknownForm
 ```
 
 ## Invariants and contracts
-- Output length is exactly `round(len / speed)` frames (`len` = range or song length); with `bypass` it is `len`. Start latency is never in the output (offline engine plus the limiter delay `latency_frames()` is dropped; the tail is flushed).
-- Settings are fixed for the whole render (studied offline engines cannot swap or leave bypass). Speed/pitch are set on the chain BEFORE `study`.
+- **Real-time stretch by default, like playback** (ADR 0001 §5 as amended; SPEC-EXP-001 AC1): the stretcher is `dsp::stretch::build_live` (the same warmed instance, `LIVE_BLOCK` = 512 grid and chain setup as the engine's DSP thread), and the chain is driven in whole-block chunks. Render vs null-backend live capture: -67 dBFS (100 %, bypass; the live 5 ms fade-in), -91 dBFS (70 % -2 st best), -72 dBFS (70 % fast).
+- `offline_stretch: true` opts into Rubber Band's studied offline mode (block 1024, `study` over the whole range first). Same length and loudness, but a different phase from playback (-16/-5 dBFS residual).
+- Output length is exactly `round(len / speed)` frames (`len` = range or song length); with `bypass` it is `len`. Start latency is never in the output: the chain aligns the stretcher (start pad, start delay), the limiter delay `latency_frames()` is dropped, and the frames real-time mode emits after `final` (+3,000 to +10,000 for R3) are truncated.
+- Settings are fixed for the whole render. Speed/pitch go on the chain before `study` (offline mode).
 - Blocks while the decode is still running (`Pcm::wait_ready`, no busy-spin); cancel is polled every 100 ms there and every 4096 output frames otherwise. Progress is called at the same rate.
 - Deterministic: single-threaded FLAC encode, fixed-seed xorshift TPDF dither (+-1 LSB, 16 and 24 bit; none for 32f). Repeated exports are byte-identical.
 - Range: 5 ms raised-cosine fade at both ends of the OUTPUT (range only; whole-song export has no fades).
@@ -33,7 +36,7 @@ pub enum RenderError { Cancelled, EmptyRange, SourceStopped, Engine, UnknownForm
 ## Gotchas
 - The whole render is held in memory as f32 (5 min stereo at 70 % is about 165 MB).
 - flacenc has no compression level: default settings, block 4096 (SPEC-EXP-010 AC2 "level 5" is not met exactly). flacenc writes the last short block as STREAMINFO min block size, which Symphonia rejects; `flac.rs` patches min = max.
-- RubberBand prints "Cannot set time ratio while studying" on stderr during an offline render (the chain re-sends speed/pitch to the engine); harmless. Follow-up in dsp.
+- With `offline_stretch`, RubberBand prints "Cannot set time ratio while studying" on stderr (the chain re-sends speed/pitch to the engine); harmless. Follow-up in dsp.
 - No resampling (SPEC-EXP-010 AC4), no fade-in/out, no loop export yet.
 - `{ext}` in name templates is the OUTPUT extension. `{speed}` is `75` or `72.5`.
 

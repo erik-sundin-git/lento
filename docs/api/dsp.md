@@ -28,6 +28,8 @@ pub trait Stretcher: Send {
     fn reset(&mut self);
 }
 pub fn warm_up<S: Stretcher + ?Sized>(s: &mut S)
+pub const LIVE_BLOCK: usize = 512;   // block grid of live playback and the default export
+pub fn build_live(sample_rate: u32, channels: usize, q: Quality) -> Result<RubberBand, StretchError>  // RealTime, LIVE_BLOCK, warmed; allocates
 ```
 Audio is non-interleaved: one slice per channel, all equal length.
 
@@ -66,6 +68,7 @@ fn take_gain_reduction_db(&mut self) -> f32;   // max since last call (>= 0), th
 ```
 
 ## Invariants and contracts
+- `build_live` is THE stretcher of live playback (engine worker) and of the default export (render): keep both on it so export matches playback (SPEC-EXP-001 AC1).
 - Build (`RubberBand::new`) and `warm_up` OFF the real-time thread (R3 allocates heavily in its first ~10 blocks), then move to the DSP thread. `warm_up` is a no-op in `Offline` mode.
 - After `warm_up`, `process`, `retrieve`, `available`, `latency`, `samples_required`, `speed`, `pitch_cents` are `rt-critical` (no alloc/locks/panics). Tested with `testkit::rt::count_allocs` in `crates/dsp/tests/no_alloc.rs`.
 - `process` consumes AT MOST `max_block` frames and returns the count. Loop: feed the rest in later calls and `retrieve` in between. If the block was over-long, `last` does NOT take effect.
