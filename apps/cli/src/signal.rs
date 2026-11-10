@@ -14,6 +14,7 @@ mod imp {
     use super::INTERRUPTED;
 
     const SIGINT: i32 = 2;
+    const SIG_DFL: usize = 0;
 
     unsafe extern "C" {
         fn signal(signum: i32, handler: usize) -> usize;
@@ -21,6 +22,11 @@ mod imp {
 
     extern "C" fn on_sigint(_: i32) {
         INTERRUPTED.store(true, Ordering::Relaxed);
+        // A second Ctrl-C kills the process.
+        // SAFETY: `signal` is async-signal-safe.
+        unsafe {
+            signal(SIGINT, SIG_DFL);
+        }
     }
 
     pub fn install() {

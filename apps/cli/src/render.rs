@@ -58,15 +58,12 @@ fn render(
 
     crate::signal::install();
     let (info, job) = slowdown_engine::start_decode(&r.input)?;
-    while !job.is_finished() {
-        if INTERRUPTED.load(Ordering::Relaxed) {
-            job.cancel();
-            return Err(CliError::Render(slowdown_render::RenderError::Cancelled));
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    let pcm = job.join()?;
-    let duration = Time::from_secs(pcm.duration_secs());
+    let has_range = range_flags.0.is_some() || range_flags.1.is_some();
+    let duration = if has_range || r.dry_run {
+        Time::from_secs(known_duration(&info, &job)?)
+    } else {
+        Time::ZERO
+    };
 
     let mut settings = Settings {
         speed: eff.speed.value,
@@ -76,6 +73,7 @@ fn render(
         ..Settings::default()
     };
     settings.range = resolve_range(range_flags, duration, g.quiet == 0)?;
+    let pcm = job.pcm().clone();
 
     let output = match &r.output {
         Some(o) if !out_is_dir && !to_stdout => o.clone(),
@@ -93,7 +91,8 @@ fn render(
         }
     };
     if r.dry_run {
-        return dry_run(g, r, &settings, format, &output);
+        let shown = if to_stdout { Path::new("-") } else { &output };
+        return dry_run(g, r, &settings, format, shown);
     }
     if r.save && g.quiet == 0 {
         eprintln!("slowdown: warning: sessions are not available yet; --save ignored");
@@ -135,6 +134,13 @@ fn render(
     })?;
     if human {
         eprintln!();
+    }
+    if INTERRUPTED.load(Ordering::Relaxed) {
+        // Interrupted right at the end: leave no output behind.
+        if !to_stdout {
+            let _ = std::fs::remove_file(&done.path);
+        }
+        return Err(CliError::Render(slowdown_render::RenderError::Cancelled));
     }
     events.progress(&file, 100.0);
     let secs = done.frames as f64 / pcm.sample_rate() as f64;
@@ -370,26 +376,64 @@ impl Drop for ScratchDir {
     }
 }
 
-/// Writes a finished WAV to stdout with the size fields set to 0xFFFFFFFF (a stream).
-fn stream_wav(path: &Path) -> Result<(), CliError> {
-    let mut b = std::fs::read(path).map_err(slowdown_render::RenderError::Io)?;
-    if b.len() >= 12 {
-        b[4..8].fill(0xFF);
-        let mut at = 12;
-        while at + 8 <= b.len() {
-            let size = u32::from_le_bytes([b[at + 4], b[at + 5], b[at + 6], b[at + 7]]) as usize;
-            if &b[at..at + 4] == b"data" {
-                b[at + 4..at + 8].fill(0xFF);
-                break;
-            }
-            at += 8 + size + (size & 1);
-        }
+/// The song length: the container's figure, else wait for the decode to end.
+fn known_duration(
+    info: &slowdown_engine::SongInfo,
+    job: &slowdown_engine::DecodeJob,
+) -> Result<f64, CliError> {
+    if let Some(d) = info.duration_secs() {
+        return Ok(d);
     }
-    let mut out = std::io::stdout().lock();
-    match out.write_all(&b).and_then(|()| out.flush()) {
-        Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => {
-            Err(slowdown_render::RenderError::Io(e).into())
+    while !job.is_finished() {
+        if INTERRUPTED.load(Ordering::Relaxed) {
+            job.cancel();
+            return Err(CliError::Render(slowdown_render::RenderError::Cancelled));
         }
-        _ => Ok(()),
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    Ok(job.pcm().duration_secs())
+}
+
+/// Copies a finished WAV to stdout in 64 KiB chunks with the size fields set to
+/// 0xFFFFFFFF (a stream). Ctrl-C between chunks stops with 130; a closed pipe is an
+/// output error (5).
+fn stream_wav(path: &Path) -> Result<(), CliError> {
+    use std::io::Read;
+    let io = |e| CliError::Render(slowdown_render::RenderError::Io(e));
+    let mut f = std::fs::File::open(path).map_err(io)?;
+    let mut out = std::io::stdout().lock();
+    let mut buf = vec![0u8; 64 * 1024];
+    let mut first = true;
+    loop {
+        if INTERRUPTED.load(Ordering::Relaxed) {
+            return Err(CliError::Render(slowdown_render::RenderError::Cancelled));
+        }
+        let n = f.read(&mut buf).map_err(io)?;
+        if n == 0 {
+            break;
+        }
+        if first {
+            // The RIFF, fmt and data headers sit inside the first chunk.
+            patch_header(&mut buf[..n]);
+            first = false;
+        }
+        out.write_all(&buf[..n]).map_err(io)?;
+    }
+    out.flush().map_err(io)
+}
+
+fn patch_header(b: &mut [u8]) {
+    if b.len() < 12 {
+        return;
+    }
+    b[4..8].fill(0xFF);
+    let mut at = 12;
+    while at + 8 <= b.len() {
+        let size = u32::from_le_bytes([b[at + 4], b[at + 5], b[at + 6], b[at + 7]]) as usize;
+        if &b[at..at + 4] == b"data" {
+            b[at + 4..at + 8].fill(0xFF);
+            return;
+        }
+        at += 8 + size + (size & 1);
     }
 }

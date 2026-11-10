@@ -100,16 +100,19 @@ fn undecodable_input_exits_4() {
 
 #[test]
 fn out_of_range_values_are_clamped_with_a_warning() {
-    let o = run(&[
-        "render", "in.wav", "-o", "o.wav", "--speed", "300%", "--pitch", "+30st",
-    ]);
-    let e = err(&o);
-    assert_eq!(code(&o), 3, "clamping is not a usage error: {e}");
+    let dir = tempfile::tempdir().unwrap();
+    let (i, out_file) = (dir.path().join("in.wav"), dir.path().join("o.wav"));
+    sine_wav(&i, 1);
+    let (i, o) = (i.to_str().unwrap(), out_file.to_str().unwrap());
+    let r = run(&["render", i, "-o", o, "--speed", "300%", "--pitch", "+30st"]);
+    let e = err(&r);
+    assert_eq!(code(&r), 0, "clamping is not a usage error: {e}");
     assert_eq!(e.matches("warning").count(), 2, "{e}");
     assert!(e.contains("speed") && e.contains("pitch"), "{e}");
     // -q silences them.
-    let o = run(&["-q", "render", "in.wav", "-o", "o.wav", "--speed", "300%"]);
-    assert!(!err(&o).contains("warning"));
+    let r = run(&["-q", "render", i, "-o", o, "-y", "--speed", "300%"]);
+    assert_eq!(code(&r), 0);
+    assert!(!err(&r).contains("warning"));
 }
 
 #[test]
@@ -379,11 +382,11 @@ fn render_range_flac_and_directory_output() {
         "flac",
     ]);
     assert_eq!(code(&r), 0, "{}", err(&r));
-    assert!(
-        out_dir.join("in-50.flac").exists(),
-        "{:?}",
-        std::fs::read_dir(&out_dir).unwrap().count()
-    );
+    let flac = std::fs::read(out_dir.join("in-50.flac")).unwrap();
+    // STREAMINFO total samples: 36 bits at byte 21 (low nibble) .. 25.
+    let total = (u64::from(flac[21] & 0xF) << 32)
+        | u64::from(u32::from_be_bytes([flac[22], flac[23], flac[24], flac[25]]));
+    assert_eq!(total, 32000); // 2 s range at 8 kHz, half speed
     let r = run(&[
         "render",
         i.to_str().unwrap(),
@@ -483,4 +486,38 @@ fn render_json_progress_events() {
     ]);
     assert_eq!(code(&r), 3);
     assert!(out(&r).contains("\"event\":\"error\"") && out(&r).contains("\"code\":3"));
+}
+
+#[cfg(unix)]
+#[test]
+fn sigint_cancels_with_130_and_leaves_no_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let (i, o) = (dir.path().join("in.wav"), dir.path().join("out.wav"));
+    sine_wav(&i, 1500);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_slowdown"))
+        .args([
+            "render",
+            i.to_str().unwrap(),
+            "-o",
+            o.to_str().unwrap(),
+            "-s",
+            "25%",
+        ])
+        .env_clear()
+        .env("HOME", dir.path())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    Command::new("kill")
+        .args(["-INT", &child.id().to_string()])
+        .status()
+        .unwrap();
+    let status = child.wait().unwrap();
+    assert_eq!(status.code(), Some(130));
+    let names: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(names, ["in.wav"], "{names:?}");
 }
