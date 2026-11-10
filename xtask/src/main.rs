@@ -4,6 +4,9 @@
 //! Tasks:
 //! - `check`: everything CI runs (fmt, clippy, tests, licence and naming checks).
 //! - `names`: only the forbidden-name check.
+//! - `golden-update`: regenerate `crates/render/tests/golden/references.txt` (PR needs the
+//!   `golden-update` label).
+//! - `bench-check`: release-mode performance budgets (live CPU, render speed).
 //! - `fixtures`: encode the format fixture set into `target/fixtures/` (needs ffmpeg).
 
 use std::path::{Path, PathBuf};
@@ -15,8 +18,10 @@ fn main() -> ExitCode {
         "check" => check(),
         "names" => names(),
         "fixtures" => fixtures(),
+        "golden-update" => golden_update(),
+        "bench-check" => bench_check(),
         _ => {
-            eprintln!("usage: cargo xtask <check|names|fixtures>");
+            eprintln!("usage: cargo xtask <check|names|fixtures|golden-update|bench-check>");
             return ExitCode::from(2);
         }
     };
@@ -133,6 +138,52 @@ fn check() -> Result<(), String> {
     names()?;
     eprintln!("xtask check: all green");
     Ok(())
+}
+
+/// Rewrite the golden render references from the current build.
+fn golden_update() -> Result<(), String> {
+    // Single-threaded here; the child inherits it.
+    unsafe { std::env::set_var("SLOWDOWN_GOLDEN_UPDATE", "1") };
+    run(&[
+        "cargo",
+        "test",
+        "-q",
+        "-p",
+        "slowdown-render",
+        "--test",
+        "golden",
+        "renders_match_references",
+    ])?;
+    eprintln!(
+        "golden-update: references rewritten; review the diff and label the PR `golden-update`"
+    );
+    Ok(())
+}
+
+/// Timing budgets: ignored tests, run in release, output shown (the figures matter).
+fn bench_check() -> Result<(), String> {
+    let status = Command::new("cargo")
+        .args([
+            "test",
+            "--release",
+            "-q",
+            "-p",
+            "slowdown-render",
+            "--test",
+            "budget",
+            "--",
+            "--ignored",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .current_dir(root())
+        .status()
+        .map_err(|e| format!("failed to start cargo: {e}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err("bench-check: a budget was missed".into())
+    }
 }
 
 /// Generate every format fixture (see `slowdown_testkit::fixtures`).
