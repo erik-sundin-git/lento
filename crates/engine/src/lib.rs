@@ -23,6 +23,7 @@
 mod api;
 mod control;
 mod playback;
+mod reaper;
 mod snapshot;
 
 use std::sync::Arc;
