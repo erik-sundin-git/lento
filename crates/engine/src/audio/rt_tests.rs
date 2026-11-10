@@ -1,0 +1,229 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The DSP step and the output callback, driven on the test thread: no allocation,
+//! and the playhead stamp through a seek.
+#![allow(clippy::unwrap_used)]
+use std::sync::Arc;
+
+use slowdown_audio_out::Timing;
+use slowdown_decode::Pcm;
+use slowdown_types::{Quality, Speed};
+
+use super::rt::{self, Shared, ToDsp, Trash};
+use super::worker::{self, Key};
+use super::{DEFAULT_BUFFER_FRAMES, Ordering, Params, position};
+
+pub(super) const RATE: u32 = 48_000;
+pub(super) const MS: u64 = 1_000_000;
+/// The null backend's latency and the period it runs at for our 1024-frame buffers.
+pub(super) const LATENCY_MS: f64 = 20.0;
+pub(super) const PERIOD_NS: u64 = DEFAULT_BUFFER_FRAMES as u64 * 1_000_000_000 / RATE as u64;
+/// The chain's limiter look-ahead (4 ms).
+pub(super) const LOOKAHEAD_MS: f64 = 4.0;
+
+/// The 10 s, 48 kHz stereo reference song, fully decoded.
+pub(super) fn song() -> Option<Pcm> {
+    let path = slowdown_testkit::fixture("ref")?;
+    Some(
+        slowdown_decode::open(&path)
+            .unwrap()
+            .decode(|_| {})
+            .unwrap(),
+    )
+}
+
+pub(super) fn key(quality: Quality) -> Key {
+    Key {
+        rate: RATE,
+        channels: 2,
+        quality,
+    }
+}
+
+pub(super) fn params(percent: f64) -> Params {
+    Params {
+        speed: Speed::from_percent(percent).value,
+        ..Params::default()
+    }
+}
+
+// ---- The real-time parts, driven on the test thread ----
+
+/// The DSP step and the callback, without their threads.
+struct Pipes {
+    p: rt::Pipes,
+    shared: Arc<Shared>,
+    buf: Vec<f32>,
+    now: u64,
+}
+
+impl Pipes {
+    fn new(p: &Params) -> Self {
+        let shared = Arc::new(Shared::new(p));
+        let pipes = rt::pipes(&shared, 2, 2, RATE, 2400);
+        Self {
+            p: pipes,
+            shared,
+            buf: vec![0.0; 2 * DEFAULT_BUFFER_FRAMES as usize],
+            now: 0,
+        }
+    }
+
+    /// Send a new chain at `at` seconds (a seek), as the control thread does.
+    fn seek(&mut self, live: Box<rt::Live>) {
+        let g = live.generation;
+        assert!(self.p.to_dsp.push(ToDsp::Chain(live)).is_ok());
+        self.shared.flush.store(g, Ordering::Release);
+    }
+
+    /// Fill the ring, then run one callback. `rt-critical` parts only.
+    fn callback(&mut self) {
+        while self.p.dsp.step() {}
+        let t = Timing {
+            frames_before: 0,
+            callback_ns: self.now,
+            playback_ns: self.now + (LATENCY_MS * 1e6) as u64,
+        };
+        self.p.render.render(&mut self.buf, &t);
+        self.now += PERIOD_NS;
+    }
+
+    fn stamp(&self) -> position::Stamp {
+        self.shared.stamp.load(16).unwrap()
+    }
+}
+
+/// Neither the DSP step nor the callback allocates or frees, through play, a seek, a
+/// quality swap, speed and pitch changes, pause and resume, and the song's end. Also
+/// measures how long a swap takes to prime and crossfade (dsp follow-up).
+#[test]
+fn dsp_step_and_callback_do_not_allocate() {
+    let Some(pcm) = song() else { return };
+    let p = params(70.0);
+    let mut t = Pipes::new(&p);
+    let first = rt::live(&pcm, 0.0, worker::build(key(Quality::Best)).unwrap(), &p, 1);
+    let seek = rt::live(&pcm, 5.0, worker::build(key(Quality::Best)).unwrap(), &p, 2);
+    let fast = worker::build(key(Quality::Fast)).unwrap();
+    let end = rt::live(&pcm, 9.8, worker::build(key(Quality::Best)).unwrap(), &p, 3);
+    t.shared.playing.store(true, Ordering::Release);
+    t.seek(first);
+    // Settle the first blocks outside the count (nothing should allocate here either).
+    for _ in 0..4 {
+        t.callback();
+    }
+    let (mut seek, mut fast, mut end) = (Some(seek), Some(fast), Some(end));
+    let mut swap_at = None;
+    let mut primed = None;
+    let (_, allocs) = slowdown_testkit::rt::count_allocs(|| {
+        for i in 0..400 {
+            match i {
+                20 => t.seek(seek.take().unwrap()),
+                60 => {
+                    let _ = t.p.to_dsp.push(ToDsp::Swap(fast.take().unwrap()));
+                    swap_at = Some(t.p.trash.slots());
+                }
+                150 => t.shared.set_params(&Params {
+                    pitch: slowdown_types::Pitch::from_cents(-215).value,
+                    ..params(120.0)
+                }),
+                180 => t.shared.set_params(&Params {
+                    volume_db: -6.0,
+                    bypass: true,
+                    ..params(120.0)
+                }),
+                200 => t.shared.playing.store(false, Ordering::Release),
+                230 => t.shared.playing.store(true, Ordering::Release),
+                300 => t.seek(end.take().unwrap()),
+                _ => {}
+            }
+            t.callback();
+            // The swapped-out stretcher is retired once the crossfade has ended.
+            if let (Some(n), None) = (swap_at, primed) {
+                if t.p.trash.slots() > n {
+                    primed = Some(i - 60);
+                }
+            }
+        }
+    });
+    assert_eq!(allocs, 0);
+    assert!(t.stamp().ended, "the end was heard");
+    let callbacks = primed.expect("the swap completed");
+    let ms = callbacks as f64 * PERIOD_NS as f64 / 1e6;
+    eprintln!("quality swap: old stretcher retired {ms:.0} ms (± one callback) after the swap");
+    assert!(ms < 500.0, "{ms} ms");
+    // Everything replaced came back to be dropped off the real-time threads.
+    let mut back = (0, 0);
+    while let Ok(x) = t.p.trash.pop() {
+        match x {
+            Trash::Chain(_) => back.0 += 1,
+            Trash::Stretcher(_) => back.1 += 1,
+        }
+    }
+    assert_eq!(back, (2, 1));
+}
+
+/// The stamp is the source frame at the DAC: one output latency and the limiter's
+/// look-ahead behind what the callback writes. After a seek it switches to the new
+/// generation once the new audio is heard.
+#[test]
+fn stamp_follows_the_heard_frame_through_a_seek() {
+    let Some(pcm) = song() else { return };
+    let p = params(100.0);
+    let mut t = Pipes::new(&p);
+    t.shared.playing.store(true, Ordering::Release);
+    t.seek(rt::live(
+        &pcm,
+        0.0,
+        worker::build(key(Quality::Best)).unwrap(),
+        &p,
+        1,
+    ));
+    let lag = (LATENCY_MS + LOOKAHEAD_MS) * 48.0;
+    for k in 0..20u64 {
+        t.callback();
+        let heard = (k * u64::from(DEFAULT_BUFFER_FRAMES)) as f64 - lag;
+        let s = t.stamp();
+        if heard > 0.0 {
+            assert!(
+                (s.source_frame - heard).abs() < 1.0,
+                "{k}: {s:?} vs {heard}"
+            );
+            assert_eq!((s.step, s.generation), (1.0, 1));
+        }
+    }
+    t.seek(rt::live(
+        &pcm,
+        5.0,
+        worker::build(key(Quality::Best)).unwrap(),
+        &p,
+        2,
+    ));
+    // The callback that sees the seek fades the old audio out (5 ms = 240 frames), drops
+    // the rest, and goes on with the new chain the DSP step has rendered meanwhile.
+    t.callback();
+    let new_from = 20 * u64::from(DEFAULT_BUFFER_FRAMES) + 240;
+    let latency = LATENCY_MS * 48.0;
+    let lookahead = LOOKAHEAD_MS * 48.0;
+    for k in 21..30u64 {
+        t.callback();
+        // The output frame at the DAC, and the source frame in it.
+        let at_dac = (k * u64::from(DEFAULT_BUFFER_FRAMES)) as f64 - latency;
+        let s = t.stamp();
+        if at_dac >= new_from as f64 {
+            let want = 240_000.0 + (at_dac - new_from as f64 - lookahead).max(0.0);
+            assert!((s.source_frame - want).abs() < 1.0, "{k}: {s:?} vs {want}");
+            assert_eq!(s.generation, 2);
+        } else {
+            assert_eq!(s.generation, 1, "{k}: old audio still heard");
+        }
+    }
+}
+
+/// Marks carry the song's channel layout to the output's: mono plays on both channels.
+#[test]
+fn mono_is_mapped_to_both_output_channels() {
+    let (mut tx, mut rx) = rtrb::RingBuffer::<f32>::new(64);
+    let block: Vec<f32> = (0..rt::BLOCK).map(|i| i as f32).collect();
+    rt::write_ring(&mut tx, &block, 2, 3);
+    let got: Vec<f32> = std::iter::from_fn(|| rx.pop().ok()).collect();
+    assert_eq!(got, [0.0, 0.0, 1.0, 1.0, 2.0, 2.0]);
+}

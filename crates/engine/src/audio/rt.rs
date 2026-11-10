@@ -1,0 +1,566 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The real-time half of live playback: the DSP render step and the output callback.
+//!
+//! ```text
+//! control ──ToDsp (rtrb)──▶ DSP thread ──samples + Marks (rtrb, ~50 ms)──▶ output callback
+//!    ▲  ◀──Trash (rtrb)────┘   ▲ params (atomics)                  │ Stamp (seqlock)
+//!    └─────────────────────────┴──────────────────────────────────┘
+//! ```
+//!
+//! [`Dsp::step`] and [`Render::render`] are `rt-critical`: no allocation, locks,
+//! syscalls, logging or panics. Everything that allocates (stretchers, chains) is built
+//! on other threads and moved in through `rtrb` queues; what is replaced goes back the
+//! same way to be dropped elsewhere.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
+use std::time::Duration;
+
+use rtrb::{Consumer, Producer, PushError};
+use slowdown_audio_out::Timing;
+use slowdown_decode::{Cursor, Pcm, ReadStatus};
+use slowdown_dsp::stretch::RubberBand;
+use slowdown_dsp::{Chain, Source, SourceRead, SwapError};
+use slowdown_types::{Pitch, Speed};
+
+use super::position::{History, Segment, StampCell};
+use crate::Params;
+
+/// Frames per DSP block: the chain's grid.
+pub(crate) const BLOCK: usize = 512;
+
+/// How long the DSP thread sleeps when the ring is full or it has nothing to play.
+const IDLE: Duration = Duration::from_millis(2);
+
+/// Play, pause and seek fade over this long (`SPEC-PLAY-010` AC5: ≤ 10 ms).
+const FADE_SECS: f64 = 0.005;
+
+/// Reads the song for the chain. `rt-critical`.
+#[derive(Debug)]
+pub(crate) struct CursorSource(pub Cursor);
+
+impl Source for CursorSource {
+    fn read(&mut self, out: &mut [f32]) -> SourceRead {
+        match self.0.read(out) {
+            ReadStatus::Frames(n) => SourceRead::Frames(n),
+            // Not decoded yet: the chain plays silence and holds the playhead; it retries
+            // on its next block (M1-09a review: never clamp a seek to what is decoded).
+            ReadStatus::NotReady => SourceRead::NotReady,
+            ReadStatus::End => SourceRead::End,
+        }
+    }
+}
+
+pub(crate) type LiveChain = Chain<CursorSource, RubberBand>;
+
+/// A chain playing from a seek target, built off the real-time threads.
+pub(crate) struct Live {
+    pub chain: LiveChain,
+    /// Its generation: every seek (and pause) starts a new one.
+    pub generation: u32,
+    /// Source frame where its source starts.
+    pub start: f64,
+    pub pcm: Pcm,
+    pub ended: bool,
+}
+
+impl std::fmt::Debug for Live {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Live")
+            .field("generation", &self.generation)
+            .field("start", &self.start)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Control thread → DSP thread.
+#[derive(Debug)]
+pub(crate) enum ToDsp {
+    /// Play this chain from now on (a seek).
+    Chain(Box<Live>),
+    /// Swap this pre-warmed stretcher into the current chain (a quality change).
+    Swap(RubberBand),
+}
+
+/// DSP thread → control thread, to be dropped off the real-time threads.
+#[derive(Debug)]
+#[allow(dead_code)] // The payloads are only held, to be dropped on another thread.
+pub(crate) enum Trash {
+    Chain(Box<Live>),
+    Stretcher(RubberBand),
+}
+
+/// A block of rendered frames in the ring and where in the song they came from.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Mark {
+    pub generation: u32,
+    pub frames: u32,
+    /// Source frame of the first frame, and source frames per output frame.
+    pub src: f64,
+    pub step: f64,
+    /// The song's last block.
+    pub end: bool,
+}
+
+/// State shared by the control thread, the DSP thread and the callback: atomics only.
+#[derive(Debug, Default)]
+pub(crate) struct Shared {
+    pub stop: AtomicBool,
+    pub playing: AtomicBool,
+    /// Blocks of older generations are stale: faded out and dropped by the callback.
+    pub flush: AtomicU32,
+    speed: AtomicI32,
+    pitch: AtomicI32,
+    volume: AtomicU32,
+    bypass: AtomicBool,
+    /// Counts the DSP thread's idle waits (for tests: "it caught up").
+    pub idle: AtomicU64,
+    pub stamp: StampCell,
+}
+
+impl Shared {
+    pub(crate) fn new(p: &Params) -> Self {
+        let s = Self::default();
+        s.set_params(p);
+        s
+    }
+
+    /// Hand new settings to the DSP thread.
+    pub(crate) fn set_params(&self, p: &Params) {
+        let r = Ordering::Release;
+        self.speed.store(p.speed.tenths(), r);
+        self.pitch.store(p.pitch.total_cents(), r);
+        self.volume.store(p.volume_db.to_bits(), r);
+        self.bypass.store(p.bypass, r);
+    }
+
+    fn params(&self) -> (i32, i32, u32, bool) {
+        let a = Ordering::Acquire;
+        let (s, p) = (self.speed.load(a), self.pitch.load(a));
+        (s, p, self.volume.load(a), self.bypass.load(a))
+    }
+}
+
+/// Moves `t` to the control thread. If the queue is full (it is sized so it never is),
+/// leak it rather than free memory on a real-time thread.
+fn discard(trash: &mut Producer<Trash>, t: Trash) {
+    if let Err(PushError::Full(t)) = trash.push(t) {
+        std::mem::forget(t);
+    }
+}
+
+/// The DSP thread: renders ahead into the ring.
+#[derive(Debug)]
+pub(crate) struct Dsp {
+    shared: Arc<Shared>,
+    inbox: Consumer<ToDsp>,
+    trash: Producer<Trash>,
+    samples: Producer<f32>,
+    marks: Producer<Mark>,
+    live: Option<Box<Live>>,
+    /// One block at the song's channel count.
+    scratch: Vec<f32>,
+    out_channels: usize,
+    applied: Option<(i32, i32, u32, bool)>,
+}
+
+impl Dsp {
+    /// Allocates; call off the real-time thread.
+    pub(crate) fn new(
+        shared: Arc<Shared>,
+        inbox: Consumer<ToDsp>,
+        trash: Producer<Trash>,
+        samples: Producer<f32>,
+        marks: Producer<Mark>,
+        in_channels: usize,
+        out_channels: usize,
+    ) -> Self {
+        Self {
+            shared,
+            inbox,
+            trash,
+            samples,
+            marks,
+            live: None,
+            scratch: vec![0.0; BLOCK * in_channels],
+            out_channels,
+            applied: None,
+        }
+    }
+
+    /// The thread body: render whenever there is room, sleep briefly otherwise. The sleep
+    /// is the only syscall, and it is outside the render step.
+    pub(crate) fn run(mut self) {
+        while !self.shared.stop.load(Ordering::Acquire) {
+            if !self.step() {
+                self.shared.idle.fetch_add(1, Ordering::AcqRel);
+                std::thread::park_timeout(IDLE);
+            }
+        }
+        // Not real-time any more: what is left is dropped here.
+    }
+
+    /// Take messages, apply settings, render one block if there is room. Returns whether
+    /// it did anything. `rt-critical`.
+    pub(crate) fn step(&mut self) -> bool {
+        let mut worked = self.receive();
+        let params = self.shared.params();
+        let Some(live) = self.live.as_deref_mut() else {
+            return worked;
+        };
+        if self.applied != Some(params) {
+            let (speed, pitch, volume, bypass) = params;
+            live.chain.set_speed(Speed::from_tenths(speed).value);
+            live.chain.set_pitch(Pitch::from_cents(pitch).value);
+            live.chain.set_volume_db(f32::from_bits(volume));
+            live.chain.set_bypass(bypass);
+            self.applied = Some(params);
+        }
+        while let Some(s) = live.chain.take_retired() {
+            worked = true;
+            discard(&mut self.trash, Trash::Stretcher(s));
+        }
+        let och = self.out_channels;
+        if live.ended || self.samples.slots() < BLOCK * och || self.marks.slots() < 2 {
+            return worked;
+        }
+        let p0 = live.chain.source_position();
+        let r = live.chain.process(&mut self.scratch);
+        let p1 = live.chain.source_position();
+        let delay = live.chain.latency_frames() as f64;
+        let mut frames = r.frames.min(BLOCK);
+        let step = if frames > 0 {
+            (p1 - p0) / frames as f64
+        } else {
+            0.0
+        };
+        // Output frame k of this block plays source frame p0 + (k - delay) * step.
+        let src0 = p0 - delay * step;
+        let mut end = r.ended;
+        // A real-time stretcher keeps going past the end: cut it there.
+        if let (true, Some(len)) = (live.pcm.is_complete(), live.pcm.length()) {
+            let left = len as f64 - live.start - src0;
+            if step > 0.0 && left < frames as f64 * step {
+                frames = (left / step).ceil().clamp(0.0, frames as f64) as usize;
+                end = true;
+            }
+        }
+        // Before the chain's first frame (its look-ahead delay) the playhead holds.
+        let hold = if src0 < 0.0 && step > 0.0 {
+            ((-src0 / step).ceil() as usize).min(frames)
+        } else {
+            0
+        };
+        write_ring(&mut self.samples, &self.scratch, och, frames);
+        let generation = live.generation;
+        let mut push = |frames: usize, src: f64, step: f64, end: bool| {
+            let m = Mark {
+                generation,
+                frames: frames as u32,
+                src: live.start + src.max(0.0),
+                step,
+                end,
+            };
+            let _ = self.marks.push(m);
+        };
+        if hold > 0 {
+            push(hold, 0.0, 0.0, false);
+        }
+        if frames > hold || end {
+            push(frames - hold, src0 + hold as f64 * step, step, end);
+        }
+        live.ended = end;
+        true
+    }
+
+    fn receive(&mut self) -> bool {
+        let mut got = false;
+        while let Ok(m) = self.inbox.pop() {
+            got = true;
+            match m {
+                ToDsp::Chain(new) => {
+                    self.applied = None;
+                    if let Some(old) = self.live.replace(new) {
+                        discard(&mut self.trash, Trash::Chain(old));
+                    }
+                }
+                ToDsp::Swap(s) => match self.live.as_deref_mut() {
+                    Some(live) => match live.chain.swap_stretcher(s) {
+                        Ok(()) | Err(SwapError::Mismatch) => {}
+                        Err(SwapError::RetireFull(s)) => {
+                            discard(&mut self.trash, Trash::Stretcher(s));
+                        }
+                    },
+                    None => discard(&mut self.trash, Trash::Stretcher(s)),
+                },
+            }
+        }
+        got
+    }
+}
+
+/// Copy `frames` frames of `block` into the ring, mapping the song's channels to the
+/// output's (mono to every channel; extra channels dropped). `rt-critical`.
+pub(crate) fn write_ring(ring: &mut Producer<f32>, block: &[f32], och: usize, frames: usize) {
+    let ich = (block.len() / BLOCK).max(1);
+    let Ok(mut chunk) = ring.write_chunk(frames * och) else {
+        return;
+    };
+    let (a, b) = chunk.as_mut_slices();
+    let mut dst = a.iter_mut().chain(b.iter_mut());
+    for frame in block.chunks_exact(ich).take(frames) {
+        for c in 0..och {
+            let v = if ich == 1 {
+                frame.first()
+            } else {
+                frame.get(c)
+            };
+            if let Some(d) = dst.next() {
+                *d = v.copied().unwrap_or(0.0);
+            }
+        }
+    }
+    chunk.commit_all();
+}
+
+/// The output callback: copies from the ring, fades, and publishes the playhead.
+#[derive(Debug)]
+pub(crate) struct Render {
+    shared: Arc<Shared>,
+    samples: Consumer<f32>,
+    marks: Consumer<Mark>,
+    /// The block being played and how many of its frames are used.
+    cur: Option<(Mark, u32)>,
+    gain: f32,
+    fade_step: f32,
+    channels: usize,
+    rate: f64,
+    /// Output frames rendered so far.
+    counter: u64,
+    history: History,
+    /// The last source frame played and its generation: where silence holds.
+    last: (u32, f64),
+    /// The generation whose end was played (0: none).
+    ended: u32,
+}
+
+impl Render {
+    pub(crate) fn new(
+        shared: Arc<Shared>,
+        samples: Consumer<f32>,
+        marks: Consumer<Mark>,
+        channels: usize,
+        rate: u32,
+    ) -> Self {
+        Self {
+            shared,
+            samples,
+            marks,
+            cur: None,
+            gain: 0.0,
+            fade_step: (1.0 / (FADE_SECS * f64::from(rate)).max(1.0)) as f32,
+            channels: channels.max(1),
+            rate: f64::from(rate),
+            counter: 0,
+            history: History::default(),
+            last: (0, 0.0),
+            ended: 0,
+        }
+    }
+
+    /// Fill `out` (interleaved). `rt-critical`.
+    pub(crate) fn render(&mut self, out: &mut [f32], t: &Timing) {
+        let ch = self.channels;
+        let frames = out.len() / ch;
+        let playing = self.shared.playing.load(Ordering::Acquire);
+        let flush = self.shared.flush.load(Ordering::Acquire);
+        let mut i = 0;
+        while i < frames {
+            if self.cur.is_none() {
+                self.cur = self.marks.pop().ok().map(|m| (m, 0));
+            }
+            let Some((m, used)) = self.cur else {
+                self.silence(out, i);
+                break;
+            };
+            let left = m.frames - used;
+            if left == 0 {
+                self.finish(&m);
+                continue;
+            }
+            let stale = m.generation < flush;
+            if self.gain <= 0.0 && stale {
+                if let Ok(c) = self.samples.read_chunk(left as usize * ch) {
+                    c.commit_all();
+                }
+                self.cur = None;
+                continue;
+            }
+            if self.gain <= 0.0 && !playing {
+                self.silence(out, i);
+                break;
+            }
+            let fade_out = stale || !playing;
+            let mut n = (left as usize).min(frames - i);
+            if fade_out {
+                n = n.min((self.gain / self.fade_step).ceil().max(1.0) as usize);
+            }
+            if !self.copy(out, i, n, if fade_out { 0.0 } else { 1.0 }) {
+                // Cannot happen (samples are pushed before their mark); never desync.
+                self.cur = None;
+                self.silence(out, i);
+                break;
+            }
+            let src = m.src + f64::from(used) * m.step;
+            self.history.push(Segment {
+                out: self.counter + i as u64,
+                len: n as u64,
+                src,
+                step: m.step,
+                generation: m.generation,
+                ended: false,
+            });
+            self.last = (m.generation, src + n as f64 * m.step);
+            i += n;
+            let used = used + n as u32;
+            self.cur = Some((m, used));
+            if used == m.frames {
+                self.finish(&m);
+            }
+        }
+        let start = self.counter;
+        self.counter += frames as u64;
+        self.publish(start, t);
+    }
+
+    fn finish(&mut self, m: &Mark) {
+        if m.end {
+            self.ended = m.generation;
+        }
+        self.cur = None;
+    }
+
+    /// Copy `n` frames into `out` at frame `at`, ramping the gain toward `target`.
+    /// False if the ring holds fewer than `n` frames.
+    fn copy(&mut self, out: &mut [f32], at: usize, n: usize, target: f32) -> bool {
+        let ch = self.channels;
+        let Ok(chunk) = self.samples.read_chunk(n * ch) else {
+            return false;
+        };
+        let (a, b) = chunk.as_slices();
+        let mut src = a.iter().chain(b.iter());
+        let dst = out.get_mut(at * ch..(at + n) * ch).unwrap_or_default();
+        for frame in dst.chunks_exact_mut(ch) {
+            let delta = (target - self.gain).clamp(-self.fade_step, self.fade_step);
+            self.gain = (self.gain + delta).clamp(0.0, 1.0);
+            if self.gain < self.fade_step * 0.5 {
+                self.gain = 0.0;
+            }
+            for d in frame {
+                *d = src.next().copied().unwrap_or(0.0) * self.gain;
+            }
+        }
+        chunk.commit_all();
+        true
+    }
+
+    /// Silence from frame `at` to the end of `out`; the playhead holds.
+    fn silence(&mut self, out: &mut [f32], at: usize) {
+        let ch = self.channels;
+        out.get_mut(at * ch..).unwrap_or_default().fill(0.0);
+        self.gain = 0.0;
+        let (generation, src) = self.last;
+        self.history.push(Segment {
+            out: self.counter + at as u64,
+            len: (out.len() / ch).saturating_sub(at) as u64,
+            src,
+            step: 0.0,
+            generation,
+            ended: generation != 0 && self.ended == generation,
+        });
+    }
+
+    /// Publish what is heard at the callback instant: the frame rendered one output
+    /// latency ago (ADR 0003: latency from the callback timestamps, every callback).
+    fn publish(&mut self, start: u64, t: &Timing) {
+        let latency = t.playback_ns.saturating_sub(t.callback_ns) as f64 * self.rate / 1e9;
+        let heard = start as f64 - latency;
+        let mut s = self.history.stamp_at(heard).unwrap_or_default();
+        s.callback_ns = t.callback_ns;
+        s.playback_ns = t.playback_ns;
+        self.shared.stamp.store(&s);
+    }
+}
+
+/// The ring and queues between the threads, with both real-time ends.
+#[derive(Debug)]
+pub(crate) struct Pipes {
+    pub dsp: Dsp,
+    pub render: Render,
+    pub to_dsp: Producer<ToDsp>,
+    pub trash: Consumer<Trash>,
+}
+
+/// Messages to the DSP thread in flight at most; the trash queue holds more than they
+/// can produce, so it never fills while the control thread drains it.
+const INBOX: usize = 16;
+const TRASH: usize = 64;
+
+/// Build the pipes for a song with `in_channels` played on `out_channels` at `rate`,
+/// with a render-ahead ring of at least `ring_frames`. Allocates.
+pub(crate) fn pipes(
+    shared: &Arc<Shared>,
+    in_channels: usize,
+    out_channels: usize,
+    rate: u32,
+    ring_frames: usize,
+) -> Pipes {
+    let blocks = ring_frames.div_ceil(BLOCK).max(2);
+    let (samples_tx, samples_rx) = rtrb::RingBuffer::new(blocks * BLOCK * out_channels);
+    // Up to two marks per block (a hold and the rest).
+    let (marks_tx, marks_rx) = rtrb::RingBuffer::new(2 * blocks + 4);
+    let (to_dsp, inbox) = rtrb::RingBuffer::new(INBOX);
+    let (trash_tx, trash) = rtrb::RingBuffer::new(TRASH);
+    let dsp = Dsp::new(
+        shared.clone(),
+        inbox,
+        trash_tx,
+        samples_tx,
+        marks_tx,
+        in_channels,
+        out_channels,
+    );
+    let render = Render::new(shared.clone(), samples_rx, marks_rx, out_channels, rate);
+    Pipes {
+        dsp,
+        render,
+        to_dsp,
+        trash,
+    }
+}
+
+/// A chain for `pcm` starting at `at_secs`, with `params` applied. Allocates; the
+/// stretcher must be warmed up already.
+pub(crate) fn live(
+    pcm: &Pcm,
+    at_secs: f64,
+    stretcher: RubberBand,
+    params: &Params,
+    generation: u32,
+) -> Box<Live> {
+    let mut cursor = Cursor::new(pcm.clone());
+    cursor.seek(at_secs);
+    let start = cursor.position() as f64;
+    let mut chain = Chain::new(CursorSource(cursor), stretcher);
+    chain.set_speed(params.speed);
+    chain.set_pitch(params.pitch);
+    chain.set_volume_db(params.volume_db);
+    chain.set_bypass(params.bypass);
+    Box::new(Live {
+        chain,
+        generation,
+        start,
+        pcm: pcm.clone(),
+        ended: false,
+    })
+}
