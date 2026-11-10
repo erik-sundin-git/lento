@@ -1789,10 +1789,12 @@ name = "slowdown-engine"
 version = "0.0.1"
 dependencies = [
  "crossbeam-channel",
+ "hound",
  "rtrb",
  "slowdown-audio-out",
  "slowdown-decode",
  "slowdown-dsp",
+ "slowdown-render",
  "slowdown-testkit",
  "slowdown-types",
  "thiserror 2.0.21",

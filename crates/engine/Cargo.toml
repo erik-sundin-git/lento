@@ -17,6 +17,8 @@ slowdown-types = { path = "../types" }
 thiserror = "2"
 
 [dev-dependencies]
+hound = "3.5.1"
+slowdown-render = { path = "../render" }
 slowdown-testkit = { path = "../testkit" }
 
 [lints]
