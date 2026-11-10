@@ -1,0 +1,395 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! `slowdown render` / `export` (SPEC-CLI-010): flags to `slowdown_render::export`,
+//! progress (SPEC-CLI-001 AC3, SPEC-CLI-010 AC4) and Ctrl-C.
+
+use std::io::{IsTerminal, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
+use serde_json::json;
+use slowdown_render::{
+    DEFAULT_TEMPLATE, Dither, ExportJob, Format, NameFields, Progress as RenderProgress, Settings,
+    Tags,
+};
+use slowdown_types::{Time, TimeContext, TimeRef};
+
+use crate::args::{Global, OutType, Progress, RenderArgs, Tags as TagsArg};
+use crate::exit::{CliError, Exit};
+use crate::signal::INTERRUPTED;
+
+pub fn run(g: &Global, r: &RenderArgs, cfg: &slowdown_config::Config) -> Result<Exit, CliError> {
+    let file = r.input.display().to_string();
+    let to_stdout = r.output.as_deref() == Some(Path::new("-"));
+    let events = Events {
+        json: g.json,
+        stderr: to_stdout,
+        progress: !matches!(g.progress, Progress::Never),
+    };
+    let res = render(g, r, cfg, &events, to_stdout);
+    if let (true, Err(e)) = (g.json, &res) {
+        events.emit(&json!({"event": "error", "file": file, "code": e.exit().code(), "message": e.to_string()}));
+    }
+    res
+}
+
+fn render(
+    g: &Global,
+    r: &RenderArgs,
+    cfg: &slowdown_config::Config,
+    events: &Events,
+    to_stdout: bool,
+) -> Result<Exit, CliError> {
+    reject_unsupported(r)?;
+    let p = &r.processing;
+    let eff = cfg.resolve(None);
+    let range_flags = range_refs(p)?;
+    let (dither, bits) = (
+        parse_dither(r.dither.as_deref().or(cfg.render.dither.as_deref()))?,
+        r.bits.as_deref().or(cfg.render.bits.as_deref()),
+    );
+    let out_is_dir = r.output.as_deref().is_some_and(Path::is_dir);
+    let format = pick_format(r.kind, bits, r.output.as_deref(), to_stdout, out_is_dir)?;
+    if to_stdout && std::io::stdout().is_terminal() {
+        return Err(CliError::Usage(
+            "refusing to write audio to a terminal; redirect stdout or use -o FILE".into(),
+        ));
+    }
+
+    crate::signal::install();
+    let (info, job) = slowdown_engine::start_decode(&r.input)?;
+    while !job.is_finished() {
+        if INTERRUPTED.load(Ordering::Relaxed) {
+            job.cancel();
+            return Err(CliError::Render(slowdown_render::RenderError::Cancelled));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let pcm = job.join()?;
+    let duration = Time::from_secs(pcm.duration_secs());
+
+    let mut settings = Settings {
+        speed: eff.speed.value,
+        pitch: eff.pitch.value,
+        quality: eff.quality.value,
+        bypass: p.bypass,
+        ..Settings::default()
+    };
+    settings.range = resolve_range(range_flags, duration, g.quiet == 0)?;
+
+    let output = match &r.output {
+        Some(o) if !out_is_dir && !to_stdout => o.clone(),
+        other => {
+            let dir = other
+                .as_deref()
+                .filter(|_| out_is_dir)
+                .unwrap_or(Path::new("."));
+            let stem = r
+                .input
+                .file_stem()
+                .map_or_else(String::new, |s| s.to_string_lossy().into_owned());
+            let fields = NameFields::for_settings(&stem, format.extension(), &settings, 1);
+            dir.join(slowdown_render::expand_name(DEFAULT_TEMPLATE, &fields)?)
+        }
+    };
+    if r.dry_run {
+        return dry_run(g, r, &settings, format, &output);
+    }
+    if r.save && g.quiet == 0 {
+        eprintln!("slowdown: warning: sessions are not available yet; --save ignored");
+    }
+
+    let tags =
+        (!matches!(r.tags, Some(TagsArg::None)) && !to_stdout).then(|| Tags::from_song(&info));
+    let scratch = to_stdout.then(ScratchDir::new).transpose()?;
+    let target = scratch
+        .as_ref()
+        .map_or(output.clone(), |s| s.0.join("out.wav"));
+    let export = ExportJob {
+        pcm: &pcm,
+        input_path: Some(&r.input),
+        output: &target,
+        settings,
+        format,
+        dither,
+        tags,
+        overwrite: r.overwrite || to_stdout,
+    };
+    let human = !g.json
+        && match g.progress {
+            Progress::Always => true,
+            Progress::Auto => std::io::stderr().is_terminal(),
+            Progress::Never => false,
+        };
+    let file = r.input.display().to_string();
+    let mut last = -1i64;
+    let done = slowdown_render::export(&export, &INTERRUPTED, &mut |pr: RenderProgress| {
+        let pct = (pr.fraction() * 1000.0).floor() / 10.0;
+        if (pct as i64) != last {
+            last = pct as i64;
+            events.progress(&file, pct);
+            if human {
+                eprint!("\rrendering {pct:5.1}%");
+            }
+        }
+    })?;
+    if human {
+        eprintln!();
+    }
+    events.progress(&file, 100.0);
+    let secs = done.frames as f64 / pcm.sample_rate() as f64;
+    if let Some(s) = &scratch {
+        stream_wav(&s.0.join("out.wav"))?;
+    }
+    let shown = if to_stdout {
+        "-".to_string()
+    } else {
+        done.path.display().to_string()
+    };
+    events.emit(&json!({"event": "done", "file": file, "output": shown, "duration_s": secs}));
+    Ok(Exit::Success)
+}
+
+/// Flags that are parsed but cannot do anything yet are refused, never ignored.
+fn reject_unsupported(r: &RenderArgs) -> Result<(), CliError> {
+    let p = &r.processing;
+    let no = |what: &str| CliError::Usage(format!("{what} is not supported yet"));
+    if p.loop_.is_some() || p.pre_roll.is_some() || p.gap.is_some() {
+        return Err(no("--loop, --pre-roll and --gap (loop export)"));
+    }
+    if p.count_in.is_some() || p.beats_per_loop.is_some() {
+        return Err(no("--count-in and --beats-per-loop"));
+    }
+    if r.rate.is_some() {
+        return Err(no("--rate (resampling)"));
+    }
+    if r.input_type.is_some() || r.input == Path::new("-") {
+        return Err(no("reading the input from stdin or --input-type"));
+    }
+    Ok(())
+}
+
+/// `--range A-B` / `A..B` / `--from` / `--to`, parsed but not yet resolved.
+fn range_refs(p: &crate::args::Processing) -> Result<(Option<TimeRef>, Option<TimeRef>), CliError> {
+    let parse = |s: &str| TimeRef::parse(s).map_err(|e| CliError::Usage(e.to_string()));
+    let (from, to) = match &p.range {
+        Some(r) => {
+            let (a, b) = split_range(r)?;
+            (Some(a.to_string()), Some(b.to_string()))
+        }
+        None => (p.from.clone(), p.to.clone()),
+    };
+    Ok((
+        from.as_deref().map(parse).transpose()?,
+        to.as_deref().map(parse).transpose()?,
+    ))
+}
+
+/// `A..B` splits anywhere; `A-B` only between plain times (so `end-2` stays one time).
+fn split_range(s: &str) -> Result<(&str, &str), CliError> {
+    let plain = |t: &str| matches!(TimeRef::parse(t), Ok(TimeRef::Seconds(_)));
+    if let Some((a, b)) = s.split_once("..") {
+        return Ok((a.trim(), b.trim()));
+    }
+    s.match_indices('-')
+        .map(|(i, _)| (s[..i].trim(), s[i + 1..].trim()))
+        .find(|(a, b)| plain(a) && plain(b))
+        .ok_or_else(|| {
+            CliError::Usage(format!(
+                "bad range {s:?}: use A-B with plain times, or A..B"
+            ))
+        })
+}
+
+struct Ctx(Time);
+
+impl TimeContext for Ctx {
+    fn duration(&self) -> Time {
+        self.0
+    }
+    // Names and markers need a session (not available yet).
+    fn named(&self, _: &str) -> Option<Time> {
+        None
+    }
+    fn marker(&self, _: usize) -> Option<Time> {
+        None
+    }
+}
+
+fn resolve_range(
+    (from, to): (Option<TimeRef>, Option<TimeRef>),
+    duration: Time,
+    warn: bool,
+) -> Result<Option<(Time, Option<Time>)>, CliError> {
+    let resolve = |t: &TimeRef| {
+        let c = t
+            .resolve(&Ctx(duration))
+            .map_err(|e| CliError::Usage(e.to_string()))?;
+        if let (true, Some(w)) = (warn, &c.warning) {
+            eprintln!("slowdown: warning: {w}");
+        }
+        Ok::<_, CliError>(c.value)
+    };
+    let (from, to) = (
+        from.as_ref().map(resolve).transpose()?,
+        to.as_ref().map(resolve).transpose()?,
+    );
+    if from.is_none() && to.is_none() {
+        return Ok(None);
+    }
+    let start = from.unwrap_or(Time::ZERO);
+    if to.unwrap_or(duration).secs() <= start.secs() {
+        return Err(CliError::Usage(format!(
+            "the range is empty (start {start}, end {}, song length {duration})",
+            to.unwrap_or(duration)
+        )));
+    }
+    Ok(Some((start, to)))
+}
+
+fn parse_dither(s: Option<&str>) -> Result<Dither, CliError> {
+    match s {
+        None | Some("tpdf") => Ok(Dither::Tpdf),
+        Some("none") => Ok(Dither::None),
+        Some(o) => Err(CliError::Usage(format!(
+            "unknown dither {o:?}: use tpdf or none"
+        ))),
+    }
+}
+
+fn pick_format(
+    kind: Option<OutType>,
+    bits: Option<&str>,
+    out: Option<&Path>,
+    to_stdout: bool,
+    out_is_dir: bool,
+) -> Result<Format, CliError> {
+    let flac = match (kind, out) {
+        (Some(k), _) => matches!(k, OutType::Flac),
+        (None, Some(o)) if !to_stdout && !out_is_dir => {
+            let f = Format::from_path(o)?;
+            matches!(f, Format::Flac16 | Format::Flac24)
+        }
+        _ => false,
+    };
+    match (flac, bits.unwrap_or("16")) {
+        (false, "16") => Ok(Format::Wav16),
+        (false, "24") => Ok(Format::Wav24),
+        (false, "32f") => Ok(Format::Wav32f),
+        (true, "16") => Ok(Format::Flac16),
+        (true, "24") => Ok(Format::Flac24),
+        (true, "32f") => Err(CliError::Usage(
+            "FLAC cannot hold 32-bit float; use --bits 16 or 24".into(),
+        )),
+        (_, b) => Err(CliError::Usage(format!(
+            "unknown sample format {b:?}: use 16, 24 or 32f"
+        ))),
+    }
+}
+
+fn dry_run(
+    g: &Global,
+    r: &RenderArgs,
+    s: &Settings,
+    format: Format,
+    output: &Path,
+) -> Result<Exit, CliError> {
+    let range = s.range.map(|(a, b)| (a.secs(), b.map(Time::secs)));
+    let doc = json!({
+        "schema": 1, "input": r.input, "output": output,
+        "speed_percent": s.effective_speed().percent(), "pitch_cents": s.effective_pitch().total_cents(),
+        "quality": s.quality.name(), "bypass": s.bypass, "format": format!("{format:?}"),
+        "range": range.map(|(a, b)| json!({"from": a, "to": b})),
+    });
+    let text = if g.json {
+        doc.to_string() + "\n"
+    } else {
+        format!(
+            "input:   {}\noutput:  {}\nspeed:   {:.1}%\npitch:   {} cents\nquality: {}\nformat:  {format:?}\nrange:   {}\n",
+            r.input.display(),
+            output.display(),
+            s.effective_speed().percent(),
+            s.effective_pitch().total_cents(),
+            s.quality.name(),
+            range.map_or("whole song".into(), |(a, b)| format!(
+                "{a:.3} s to {}",
+                b.map_or("end".into(), |b| format!("{b:.3} s"))
+            )),
+        )
+    };
+    crate::write_stdout(&text)?;
+    Ok(Exit::Success)
+}
+
+/// NDJSON events (schema 1) on stdout, or on stderr when audio uses stdout.
+struct Events {
+    json: bool,
+    stderr: bool,
+    progress: bool,
+}
+
+impl Events {
+    fn emit(&self, v: &serde_json::Value) {
+        if !self.json {
+            return;
+        }
+        let mut v = v.clone();
+        v["schema"] = 1.into();
+        let line = format!("{v}\n");
+        let _ = if self.stderr {
+            std::io::stderr().write_all(line.as_bytes())
+        } else {
+            std::io::stdout().write_all(line.as_bytes())
+        };
+    }
+
+    fn progress(&self, file: &str, pct: f64) {
+        if self.progress {
+            self.emit(&json!({"event": "progress", "file": file, "pct": pct}));
+        }
+    }
+}
+
+/// A private temp directory for the WAV that is streamed to stdout; removed on drop.
+struct ScratchDir(PathBuf);
+
+impl ScratchDir {
+    fn new() -> Result<Self, CliError> {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.subsec_nanos());
+        let dir = std::env::temp_dir().join(format!("slowdown-{}-{nanos}", std::process::id()));
+        std::fs::create_dir(&dir).map_err(slowdown_render::RenderError::Io)?;
+        Ok(ScratchDir(dir))
+    }
+}
+
+impl Drop for ScratchDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Writes a finished WAV to stdout with the size fields set to 0xFFFFFFFF (a stream).
+fn stream_wav(path: &Path) -> Result<(), CliError> {
+    let mut b = std::fs::read(path).map_err(slowdown_render::RenderError::Io)?;
+    if b.len() >= 12 {
+        b[4..8].fill(0xFF);
+        let mut at = 12;
+        while at + 8 <= b.len() {
+            let size = u32::from_le_bytes([b[at + 4], b[at + 5], b[at + 6], b[at + 7]]) as usize;
+            if &b[at..at + 4] == b"data" {
+                b[at + 4..at + 8].fill(0xFF);
+                break;
+            }
+            at += 8 + size + (size & 1);
+        }
+    }
+    let mut out = std::io::stdout().lock();
+    match out.write_all(&b).and_then(|()| out.flush()) {
+        Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => {
+            Err(slowdown_render::RenderError::Io(e).into())
+        }
+        _ => Ok(()),
+    }
+}

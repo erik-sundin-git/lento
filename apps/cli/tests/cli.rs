@@ -99,20 +99,12 @@ fn undecodable_input_exits_4() {
 }
 
 #[test]
-fn render_is_not_implemented_yet() {
-    // M1-11b replaces this with real render tests.
-    let o = run(&["render", "in.wav", "-o", "out.wav", "--speed", "70%"]);
-    assert_eq!(code(&o), 1);
-    assert!(err(&o).contains("not implemented"));
-}
-
-#[test]
 fn out_of_range_values_are_clamped_with_a_warning() {
     let o = run(&[
         "render", "in.wav", "-o", "o.wav", "--speed", "300%", "--pitch", "+30st",
     ]);
     let e = err(&o);
-    assert_eq!(code(&o), 1, "clamping is not a usage error: {e}");
+    assert_eq!(code(&o), 3, "clamping is not a usage error: {e}");
     assert_eq!(e.matches("warning").count(), 2, "{e}");
     assert!(e.contains("speed") && e.contains("pitch"), "{e}");
     // -q silences them.
@@ -154,7 +146,13 @@ fn flags_accepts_processing_aliases_and_hyphen_pitch() {
         "-vv",
         "--json",
     ]);
-    assert_eq!(code(&o), 1, "parsed fine, then render stub: {}", err(&o));
+    assert_eq!(
+        code(&o),
+        2,
+        "parsed fine, then loop flags refused: {}",
+        err(&o)
+    );
+    assert!(err(&o).contains("not supported yet"));
     assert!(!err(&o).contains("warning"));
 }
 
@@ -295,4 +293,194 @@ fn no_color_after_double_dash_is_not_a_flag() {
     // `--no-color` after `--` is a positional file name, so it is an ordinary missing file.
     let o = run(&["info", "--", "--no-color"]);
     assert_eq!(code(&o), 3);
+}
+
+/// A mono 16-bit WAV of `secs` seconds of 440 Hz at 8 kHz.
+fn sine_wav(path: &Path, secs: u32) {
+    let rate = 8000u32;
+    let data: Vec<u8> = (0..rate * secs)
+        .flat_map(|i| {
+            let x = (i as f32 * 440.0 * std::f32::consts::TAU / rate as f32).sin();
+            ((x * 8000.0) as i16).to_le_bytes()
+        })
+        .collect();
+    let mut w = Vec::new();
+    w.extend(b"RIFF");
+    w.extend((36 + data.len() as u32).to_le_bytes());
+    w.extend(b"WAVEfmt ");
+    w.extend(16u32.to_le_bytes());
+    w.extend([1, 0, 1, 0]);
+    w.extend(rate.to_le_bytes());
+    w.extend((rate * 2).to_le_bytes());
+    w.extend([2, 0, 16, 0]);
+    w.extend(b"data");
+    w.extend((data.len() as u32).to_le_bytes());
+    w.extend(data);
+    std::fs::write(path, w).unwrap();
+}
+
+/// Frames in a WAV file by size (mono 16-bit: data bytes / 2).
+fn wav_frames(path: &Path) -> usize {
+    (std::fs::read(path).unwrap().len() - 44) / 2
+}
+
+#[test]
+fn render_writes_the_expected_length() {
+    let dir = tempfile::tempdir().unwrap();
+    let (i, o) = (dir.path().join("in.wav"), dir.path().join("out.wav"));
+    sine_wav(&i, 2);
+    let r = run(&[
+        "render",
+        i.to_str().unwrap(),
+        "-o",
+        o.to_str().unwrap(),
+        "-s",
+        "50%",
+        "--tags",
+        "none",
+    ]);
+    assert_eq!(code(&r), 0, "{}", err(&r));
+    assert_eq!(wav_frames(&o), 32000); // round(16000 / 0.5)
+    // Refuses to overwrite (5), then -y replaces it.
+    let args = [
+        "render",
+        i.to_str().unwrap(),
+        "-o",
+        o.to_str().unwrap(),
+        "--tags",
+        "none",
+    ];
+    assert_eq!(code(&run(&args)), 5);
+    let mut y = args.to_vec();
+    y.push("-y");
+    assert_eq!(code(&run(&y)), 0);
+    assert_eq!(wav_frames(&o), 16000);
+    // No partial files are left behind.
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+}
+
+#[test]
+fn render_range_flac_and_directory_output() {
+    let dir = tempfile::tempdir().unwrap();
+    let i = dir.path().join("in.wav");
+    sine_wav(&i, 4);
+    let out_dir = dir.path().join("o");
+    std::fs::create_dir(&out_dir).unwrap();
+    let r = run(&[
+        "render",
+        i.to_str().unwrap(),
+        "-o",
+        out_dir.to_str().unwrap(),
+        "--range",
+        "1-3",
+        "-s",
+        "50%",
+        "-t",
+        "flac",
+    ]);
+    assert_eq!(code(&r), 0, "{}", err(&r));
+    assert!(
+        out_dir.join("in-50.flac").exists(),
+        "{:?}",
+        std::fs::read_dir(&out_dir).unwrap().count()
+    );
+    let r = run(&[
+        "render",
+        i.to_str().unwrap(),
+        "-o",
+        out_dir.join("b.wav").to_str().unwrap(),
+        "--from",
+        "1",
+        "--to",
+        "start+3",
+        "--tags",
+        "none",
+    ]);
+    assert_eq!(code(&r), 0, "{}", err(&r));
+    assert_eq!(wav_frames(&out_dir.join("b.wav")), 16000); // 2 s at 8 kHz
+}
+
+#[test]
+fn render_to_stdout_is_a_wav_stream() {
+    let dir = tempfile::tempdir().unwrap();
+    let i = dir.path().join("in.wav");
+    sine_wav(&i, 1);
+    let r = run(&["render", i.to_str().unwrap(), "-o", "-"]);
+    assert_eq!(code(&r), 0, "{}", err(&r));
+    let b = r.stdout;
+    assert_eq!(&b[..4], b"RIFF");
+    assert_eq!(&b[8..12], b"WAVE");
+    assert_eq!(&b[4..8], &[0xFF; 4]);
+    assert_eq!(&b[36..40], b"data");
+    assert_eq!(&b[40..44], &[0xFF; 4]);
+    assert_eq!(b.len(), 44 + 8000 * 2);
+}
+
+#[test]
+fn render_bad_arguments_exit_2() {
+    let dir = tempfile::tempdir().unwrap();
+    let i = dir.path().join("in.wav");
+    sine_wav(&i, 1);
+    let (i, o) = (i.to_str().unwrap(), dir.path().join("o.wav"));
+    let o = o.to_str().unwrap();
+    for extra in [
+        &["--range", "garbage"][..],
+        &["--range", "0.8-0.2"],
+        &["--from", "5"],
+        &["--from", "@nope"],
+        &["--loop", "1-2"],
+        &["--pre-roll", "1"],
+        &["--gap", "1"],
+        &["--bits", "32f", "-t", "flac"],
+    ] {
+        let mut a = vec!["render", i, "-o", o];
+        a.extend(extra);
+        let r = run(&a);
+        assert_eq!(code(&r), 2, "{extra:?}: {}", err(&r));
+    }
+    assert!(!Path::new(o).exists());
+}
+
+#[test]
+fn render_json_progress_events() {
+    let dir = tempfile::tempdir().unwrap();
+    let (i, o) = (dir.path().join("in.wav"), dir.path().join("o.wav"));
+    sine_wav(&i, 2);
+    let r = run(&[
+        "--json",
+        "render",
+        i.to_str().unwrap(),
+        "-o",
+        o.to_str().unwrap(),
+    ]);
+    assert_eq!(code(&r), 0, "{}", err(&r));
+    let lines: Vec<serde_json::Value> = out(&r)
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    let progress = lines.iter().find(|v| v["event"] == "progress").unwrap();
+    let mut p = progress.clone();
+    p["file"] = "<file>".into();
+    p["pct"] = "<pct>".into();
+    insta::assert_json_snapshot!("render_progress_line", p);
+    let done = lines.last().unwrap();
+    assert_eq!(
+        (&done["event"], &done["schema"]),
+        (&"done".into(), &1.into())
+    );
+    assert!((done["duration_s"].as_f64().unwrap() - 2.0).abs() < 0.01);
+    // With audio on stdout the events go to stderr.
+    let r = run(&["--json", "render", i.to_str().unwrap(), "-o", "-"]);
+    assert!(err(&r).contains("\"event\":\"done\""), "{}", err(&r));
+    // Failures produce an error event.
+    let r = run(&[
+        "--json",
+        "render",
+        "/nonexistent.wav",
+        "-o",
+        o.to_str().unwrap(),
+        "-y",
+    ]);
+    assert_eq!(code(&r), 3);
+    assert!(out(&r).contains("\"event\":\"error\"") && out(&r).contains("\"code\":3"));
 }

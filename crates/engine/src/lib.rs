@@ -33,8 +33,8 @@ use crossbeam_channel::{Receiver, Sender};
 
 pub use api::{Command, EngineError, EngineWarning, Event, Params, PlayState};
 pub use playback::{NoAudio, Playback, PlaybackEvent};
-pub use probe::probe;
-pub use slowdown_decode::{DecodeError, ErrorKind as DecodeErrorKind, SongInfo};
+pub use probe::{probe, start_decode};
+pub use slowdown_decode::{DecodeError, DecodeJob, ErrorKind as DecodeErrorKind, SongInfo};
 pub use snapshot::PlayerSnapshot;
 
 use control::Control;

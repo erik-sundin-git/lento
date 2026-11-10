@@ -4,9 +4,10 @@
 use std::process::ExitCode;
 
 use slowdown_engine::{DecodeError, DecodeErrorKind as ErrorKind};
+use slowdown_render::RenderError;
 
-/// The documented process exit codes. Codes 5-8 are used by commands that arrive
-/// later (render output, player, IPC, batch).
+/// The documented process exit codes. Codes 6-8 are used by commands that arrive
+/// later (player, IPC, batch).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[allow(dead_code)]
 pub enum Exit {
@@ -44,9 +45,9 @@ pub enum CliError {
     #[error("{0}")]
     Config(#[from] slowdown_config::ConfigError),
     #[error("{0}")]
-    Other(String),
+    Render(#[from] slowdown_render::RenderError),
     #[error("{0}")]
-    NotImplemented(&'static str),
+    Other(String),
 }
 
 impl CliError {
@@ -58,9 +59,27 @@ impl CliError {
                 ErrorKind::Cancelled => Exit::Interrupted,
                 _ => Exit::Decode,
             },
+            CliError::Render(e) => render_exit(e),
             // Only an explicit `--config` is a usage error; see `main::run`.
-            CliError::Config(_) | CliError::Other(_) | CliError::NotImplemented(_) => Exit::Failure,
+            CliError::Config(_) | CliError::Other(_) => Exit::Failure,
         }
+    }
+}
+
+/// SPEC-CLI-003: unwritable or existing outputs are 5, bad values 2, a source that
+/// stopped early is a decode problem (4).
+fn render_exit(e: &RenderError) -> Exit {
+    match e {
+        RenderError::Cancelled => Exit::Interrupted,
+        RenderError::EmptyRange | RenderError::UnknownFormat(_) | RenderError::Template(_) => {
+            Exit::Usage
+        }
+        RenderError::SourceStopped => Exit::Decode,
+        RenderError::Exists(_)
+        | RenderError::SameAsInput(_)
+        | RenderError::Encode(_)
+        | RenderError::Io(_) => Exit::Output,
+        _ => Exit::Failure,
     }
 }
 
@@ -106,6 +125,17 @@ mod tests {
         assert_eq!(decode_err(ErrorKind::UnknownFormat).exit(), Exit::Decode);
         assert_eq!(decode_err(ErrorKind::Cancelled).exit(), Exit::Interrupted);
         assert_eq!(CliError::Usage("x".into()).exit(), Exit::Usage);
-        assert_eq!(CliError::NotImplemented("x").exit(), Exit::Failure);
+        let render = |e: RenderError| CliError::Render(e).exit();
+        let p = || std::path::PathBuf::from("x");
+        assert_eq!(render(RenderError::Cancelled), Exit::Interrupted);
+        assert_eq!(render(RenderError::EmptyRange), Exit::Usage);
+        assert_eq!(render(RenderError::UnknownFormat(p())), Exit::Usage);
+        assert_eq!(render(RenderError::SourceStopped), Exit::Decode);
+        assert_eq!(render(RenderError::Engine("x")), Exit::Failure);
+        assert_eq!(render(RenderError::Exists(p())), Exit::Output);
+        assert_eq!(render(RenderError::SameAsInput(p())), Exit::Output);
+        assert_eq!(render(RenderError::Encode("x".into())), Exit::Output);
+        let io = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        assert_eq!(render(RenderError::Io(io)), Exit::Output);
     }
 }

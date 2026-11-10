@@ -1,0 +1,10 @@
+---
+source: apps/cli/tests/cli.rs
+expression: p
+---
+{
+  "event": "progress",
+  "file": "<file>",
+  "pct": "<pct>",
+  "schema": 1
+}
