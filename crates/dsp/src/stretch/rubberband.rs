@@ -52,6 +52,12 @@ pub struct RubberBand {
     /// Set once the final chunk was sent; further `process` calls are no-ops until `reset`
     /// (the engine would drop the input and print to stderr, which is not real-time safe).
     finished: bool,
+    /// Offline only: `study` has begun, so speed and pitch are fixed until `reset` (the
+    /// engine refuses changes and prints to stderr).
+    studied: bool,
+    /// Speed/pitch FFI setter calls, for tests.
+    #[cfg(test)]
+    param_calls: usize,
 }
 
 // SAFETY: the state is an owned heap object with no thread affinity (we use
@@ -72,6 +78,9 @@ impl RubberBand {
             speed: 1.0,
             pitch_cents: 0.0,
             finished: false,
+            studied: false,
+            #[cfg(test)]
+            param_calls: 0,
         })
     }
 
@@ -172,6 +181,7 @@ impl Stretcher for RubberBand {
         unsafe { ffi::rubberband_delete(old.as_ptr()) };
         self.cfg = cfg;
         self.finished = false;
+        self.studied = false;
         Ok(())
     }
 
@@ -180,10 +190,19 @@ impl Stretcher for RubberBand {
     }
 
     fn set_speed(&mut self, speed: f64) -> f64 {
+        // Skip unchanged values (the chain re-sends them) and any change once studied.
         if !speed.is_finite() {
             return self.speed;
         }
-        self.speed = speed.clamp(SPEED_RANGE.0, SPEED_RANGE.1);
+        let speed = speed.clamp(SPEED_RANGE.0, SPEED_RANGE.1);
+        if speed == self.speed || self.studied {
+            return self.speed;
+        }
+        self.speed = speed;
+        #[cfg(test)]
+        {
+            self.param_calls += 1;
+        }
         // SAFETY: valid handle; the ratio is finite and positive.
         unsafe { ffi::rubberband_set_time_ratio(self.raw(), 1.0 / self.speed) };
         self.speed
@@ -193,7 +212,15 @@ impl Stretcher for RubberBand {
         if !cents.is_finite() {
             return self.pitch_cents;
         }
-        self.pitch_cents = cents.clamp(-MAX_PITCH_CENTS, MAX_PITCH_CENTS);
+        let cents = cents.clamp(-MAX_PITCH_CENTS, MAX_PITCH_CENTS);
+        if cents == self.pitch_cents || self.studied {
+            return self.pitch_cents;
+        }
+        self.pitch_cents = cents;
+        #[cfg(test)]
+        {
+            self.param_calls += 1;
+        }
         // SAFETY: valid handle; the scale is finite and positive.
         unsafe { ffi::rubberband_set_pitch_scale(self.raw(), pitch_scale(self.pitch_cents)) };
         self.pitch_cents
@@ -226,6 +253,8 @@ impl Stretcher for RubberBand {
         let Some((mut ptrs, n)) = in_ptrs(input, self.cfg.channels) else {
             return;
         };
+        // Real-time mode ignores study; offline mode fixes the ratios from here on.
+        self.studied = self.cfg.mode == ProcessMode::Offline;
         // The C API takes u32 lengths: split longer input instead of truncating it.
         let mut done = 0;
         loop {
@@ -309,5 +338,78 @@ impl Stretcher for RubberBand {
         // SAFETY: valid handle.
         unsafe { ffi::rubberband_reset(self.raw()) };
         self.finished = false;
+        self.studied = false;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chain::{Chain, Source, SourceRead};
+    use slowdown_types::{Pitch, Speed};
+
+    const LEN: usize = 48_000;
+
+    struct Sine(usize);
+    impl Source for Sine {
+        fn read(&mut self, out: &mut [f32]) -> SourceRead {
+            let n = (out.len() / 2).min(LEN - self.0);
+            if n == 0 {
+                return SourceRead::End;
+            }
+            for (i, f) in out.chunks_exact_mut(2).take(n).enumerate() {
+                let v = (0.06 * (self.0 + i) as f32).sin() * 0.5;
+                f.fill(v);
+            }
+            self.0 += n;
+            SourceRead::Frames(n)
+        }
+    }
+
+    #[test]
+    fn studied_offline_render_sends_no_ratio_calls_after_study() {
+        let cfg = StretchConfig {
+            sample_rate: 48_000,
+            channels: 2,
+            max_block: 512,
+            mode: ProcessMode::Offline,
+        };
+        let rb = RubberBand::new(cfg, RubberBandEngine::R3Finer).expect("build Rubber Band");
+        let mut chain = Chain::new(Sine(0), rb);
+        assert_eq!(chain.stretcher().param_calls, 0, "defaults are not re-sent");
+        chain.set_speed(Speed::from_percent(70.0).value);
+        chain.set_pitch(Pitch::from_cents(200).value);
+        chain.set_speed(Speed::from_percent(70.0).value);
+        assert_eq!(
+            chain.stretcher().param_calls,
+            2,
+            "unchanged values are skipped"
+        );
+
+        let input: Vec<f32> = (0..LEN).map(|i| (0.06 * i as f32).sin() * 0.5).collect();
+        let s = chain.stretcher_mut();
+        s.set_expected_input_duration(LEN);
+        s.study(&[&input, &input], true);
+        chain.set_speed(Speed::from_percent(50.0).value);
+        let mut out = vec![0.0; 2 * 512];
+        let mut frames = 0;
+        for _ in 0..1000 {
+            let r = chain.process(&mut out);
+            frames += r.frames;
+            if r.ended {
+                break;
+            }
+        }
+        assert!(frames > LEN, "render ran: {frames} frames");
+        assert_eq!(
+            chain.stretcher().param_calls,
+            2,
+            "no ratio calls after study"
+        );
+        assert_eq!(
+            chain.stretcher().speed(),
+            0.7,
+            "speed stays fixed once studied"
+        );
     }
 }
