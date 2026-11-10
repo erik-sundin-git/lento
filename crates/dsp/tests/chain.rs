@@ -171,6 +171,33 @@ fn neutral_settings_null_against_the_input() {
     }
 }
 
+/// SPEC-PLAY-021 AC2: leaving and re-entering the neutral state (speed 100 %, pitch 0)
+/// during playback does not click. A tone shows any discontinuity.
+#[test]
+fn spec_play_021_ac2_toggling_neutral_does_not_click() {
+    let mut chain = Chain::new(VecSource::new(tone(5.0)), warmed(RubberBandEngine::R3Finer));
+    // Every 0.5 s: out of neutral by speed, back, out by pitch, back, out by both, back.
+    let steps: [(f64, i32); 6] = [
+        (80.0, 0),
+        (100.0, 0),
+        (100.0, 150),
+        (100.0, 0),
+        (125.0, -100),
+        (100.0, 0),
+    ];
+    let out = render(&mut chain, 512, 4 * SR as usize, |c, at| {
+        let i = at / (SR as usize / 2);
+        if at % (SR as usize / 2) < 512 && (1..=steps.len()).contains(&i) {
+            let (s, p) = steps[i - 1];
+            c.set_speed(speed(s));
+            c.set_pitch(pitch(p));
+        }
+    });
+    assert_eq!(out.len() / 2, 4 * SR as usize);
+    assert_no_clicks(&channel(&out, 2, 0)[4096..], SR);
+    assert_no_clicks(&channel(&out, 2, 1)[4096..], SR);
+}
+
 /// When the engine's live changes are not real-time safe, `process` never calls into it
 /// (neither speed nor pitch): the change is stored and reported, and a swapped-in
 /// instance carries it.
