@@ -98,7 +98,9 @@ song must stay attached and unchanged), `detach()`, `play()`,
   takes ≈ 0.04 ms.
 - Seek: a new chain from a spare warmed stretcher (2 kept), built on the control thread
   (`Chain::new` allocates ≈ 1 MB, no warm-up), new generation; the callback fades out older
-  generations and drops them. Seeks wait (coalesced) while no spare fits. Pause = stop the
+  generations and drops them; pause and seek mark the ring stale at once, so while a seek
+  waits (coalesced) for a spare the output is silent and the position is the target. An
+  underrun fades the last frame out over 5 ms. Pause = stop the
   callback consuming + seek to the heard position, so play resumes exactly there.
 - Position: the callback stamps `{source_frame, step, run, callback_ns, playback_ns,
   generation, ended}` for the frame one output latency back (seqlock); the control thread

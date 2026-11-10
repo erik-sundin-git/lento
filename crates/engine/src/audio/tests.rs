@@ -173,6 +173,11 @@ fn quality_swap_does_not_block_or_move_the_playhead() {
     assert!(r.session().swap_pending);
     r.run_to(1300.0);
     assert!(!r.session().swap_pending);
+    assert_eq!(
+        r.session().retired,
+        1,
+        "the old stretcher was retired: the swap completed"
+    );
     assert_near(r.pos_ms(), expected_ms(1300.0, 10.0, 0.0, 0.7), 20.0);
 }
 
@@ -228,4 +233,50 @@ fn end_of_song_is_reported_when_heard() {
     assert_near(r.pos_ms(), 10_000.0, 1.0);
     r.pb.pause();
     assert_near(r.pos_ms(), 10_000.0, 1.0);
+}
+
+/// Review: seeks at 30 Hz, faster than spares are built, then play. The old audio in the
+/// ring is never resumed: until the newest chain is heard, the output is silent and the
+/// position is the last target; then it runs from there.
+#[test]
+fn rapid_seeks_then_play_never_resume_old_audio() {
+    let Some(pcm) = song() else { return };
+    let mut r = Rig::new(pcm, &params(100.0));
+    r.run_to(10.0);
+    r.pb.play().unwrap();
+    r.run_to(300.0);
+    let old = r.session().generation;
+    r.pb.pause();
+    let step = Duration::from_millis(33);
+    for i in 0..10 {
+        r.pb.seek(Time::from_secs(1.0 + 0.5 * f64::from(i)));
+        r.clock.advance_and_settle(step, step);
+    }
+    // Wall time for the DSP thread to render the chains already sent (a debug build of
+    // R3 is slow); the spares for the later seeks take longer than this to build.
+    std::thread::sleep(Duration::from_millis(60));
+    r.pb.play().unwrap();
+    let pending = r.session().seek_pending;
+    let tick = Duration::from_millis(10);
+    for _ in 0..10 {
+        r.clock.advance_and_settle(tick, tick);
+        let s = r.session().shared.stamp.load(16).unwrap();
+        // Heard: silence (holding), or the newest chain; never the old audio running.
+        let newest = s.generation == r.session().generation;
+        assert!(s.step == 0.0 || newest, "{s:?}, old generation {old}");
+        if r.session().seek_pending {
+            // Waiting for the chain at the last target: that is what is reported, and
+            // nothing (no chain sent for an earlier seek either) is heard.
+            assert_eq!(r.pos_ms(), 5500.0);
+            assert_eq!(s.step, 0.0, "{s:?}");
+        }
+    }
+    eprintln!("seek still waiting for a spare at play: {pending}");
+    r.settle();
+    let now = r.clock.now_ns() as f64 / 1e6;
+    r.run_to(now + 200.0);
+    let p1 = r.pos_ms();
+    assert!((5500.0..=5700.0).contains(&p1), "{p1}");
+    r.run_to(now + 400.0);
+    assert_near(r.pos_ms() - p1, 200.0, 1.0);
 }

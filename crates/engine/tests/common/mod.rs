@@ -66,6 +66,9 @@ impl Playback for Scripted {
     }
     fn attach(&mut self, _pcm: Pcm) -> Result<(), EngineError> {
         if self.fail_attach.load(Ordering::Relaxed) {
+            // Like a device open that times out: the decoder has meanwhile read all it was
+            // given (a test can leave it blocked on I/O).
+            std::thread::sleep(std::time::Duration::from_millis(100));
             // The contract: on failure the old song stays attached, playhead and all.
             return Err(EngineError::Output("test: attach fails".into()));
         }

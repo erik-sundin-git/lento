@@ -97,6 +97,9 @@ struct Session<S: OutputStream> {
     swap_pending: bool,
     playing: bool,
     end_sent: bool,
+    /// Stretchers retired by the chain (swaps completed), for tests.
+    #[cfg_attr(not(test), allow(dead_code))]
+    retired: usize,
 }
 
 impl<S: OutputStream> Drop for Session<S> {
@@ -198,6 +201,7 @@ where
             swap_pending: false,
             playing: false,
             end_sent: false,
+            retired: 0,
         };
         // The stream runs (silent) for as long as the song is attached, so the callback
         // drops stale audio and the ring is full when play starts.
@@ -231,6 +235,7 @@ where
             return;
         };
         while let Ok(t) = s.trash.pop() {
+            s.retired += usize::from(matches!(t, Trash::Stretcher(_)));
             self.worker.bury(t);
         }
         if s.seek_pending {
@@ -308,6 +313,15 @@ fn take_spare(spares: &mut Vec<(Key, RubberBand)>, key: Key) -> Option<RubberBan
     Some(spares.swap_remove(i).1)
 }
 
+/// A seek is pending: from now on everything in the ring is stale, so the callback fades
+/// it out and plays silence until the new chain (with exactly this generation) arrives,
+/// and the position (the target meanwhile) agrees with what is heard.
+fn flush_now<S: OutputStream>(s: &mut Session<S>) {
+    s.seek_pending = true;
+    let next = s.generation.wrapping_add(1).max(1);
+    s.shared.flush.store(next, Ordering::Release);
+}
+
 fn unpark<S: OutputStream>(s: &Session<S>) {
     if let Some(h) = &s.dsp {
         h.thread().unpark();
@@ -360,14 +374,14 @@ where
         // still in the ring and the device buffer lies ahead of that, so start afresh.
         // Sent at the next tick, so a `Stop` (pause, then seek) builds one chain.
         s.target = heard;
-        s.seek_pending = true;
+        flush_now(s);
     }
 
     fn seek(&mut self, pos: Time) {
         if let Some(s) = self.session.as_mut() {
             s.target = pos.secs().max(0.0);
-            s.seek_pending = true;
             s.end_sent = false;
+            flush_now(s);
         }
         self.service();
     }

@@ -345,7 +345,9 @@ impl<P: Playback> Control<P> {
     fn switch(&mut self, info: SongInfo, song: Song) {
         self.snap.loading = false;
         if let Err(e) = self.playback.attach(song.pcm.clone()) {
-            // `Playback::attach` keeps the old song on failure.
+            // `Playback::attach` keeps the old song on failure. The new one may still be
+            // decoding (stuck on I/O, even): drop it off this thread.
+            self.reaper.bury(song);
             return self.load_failed(e);
         }
         if let Some(old) = self.song.take() {

@@ -162,6 +162,11 @@ pub(crate) struct Dsp {
     scratch: Vec<f32>,
     out_channels: usize,
     applied: Option<(i32, i32, u32, bool)>,
+    /// Every speed (by tenths from `Speed::MIN`) and pitch (by cents from `-MAX_CENTS`),
+    /// built off the real-time thread, so the step never goes through the clamping
+    /// constructors (their warning path formats strings).
+    speeds: Vec<Speed>,
+    pitches: Vec<Pitch>,
 }
 
 impl Dsp {
@@ -185,6 +190,12 @@ impl Dsp {
             scratch: vec![0.0; BLOCK * in_channels],
             out_channels,
             applied: None,
+            speeds: (Speed::MIN.tenths()..=Speed::MAX.tenths())
+                .map(|t| Speed::from_tenths(t).value)
+                .collect(),
+            pitches: (-Pitch::MAX_CENTS..=Pitch::MAX_CENTS)
+                .map(|c| Pitch::from_cents(c).value)
+                .collect(),
         }
     }
 
@@ -210,8 +221,15 @@ impl Dsp {
         };
         if self.applied != Some(params) {
             let (speed, pitch, volume, bypass) = params;
-            live.chain.set_speed(Speed::from_tenths(speed).value);
-            live.chain.set_pitch(Pitch::from_cents(pitch).value);
+            let s = (speed - Speed::MIN.tenths()).max(0) as usize;
+            let p = (pitch + Pitch::MAX_CENTS).max(0) as usize;
+            let last = |n: usize| n.saturating_sub(1);
+            let s = self.speeds.get(s.min(last(self.speeds.len())));
+            let p = self.pitches.get(p.min(last(self.pitches.len())));
+            if let (Some(&s), Some(&p)) = (s, p) {
+                live.chain.set_speed(s);
+                live.chain.set_pitch(p);
+            }
             live.chain.set_volume_db(f32::from_bits(volume));
             live.chain.set_bypass(bypass);
             self.applied = Some(params);
@@ -342,7 +360,12 @@ pub(crate) struct Render {
     last: (u32, f64),
     /// The generation whose end was played (0: none).
     ended: u32,
+    /// The last frame written, for fading out when the ring runs dry mid-callback.
+    tail: [f32; TAIL],
 }
+
+/// Output channels remembered in [`Render::tail`].
+const TAIL: usize = 8;
 
 impl Render {
     pub(crate) fn new(
@@ -365,6 +388,7 @@ impl Render {
             history: History::default(),
             last: (0, 0.0),
             ended: 0,
+            tail: [0.0; TAIL],
         }
     }
 
@@ -456,8 +480,9 @@ impl Render {
             if self.gain < self.fade_step * 0.5 {
                 self.gain = 0.0;
             }
-            for d in frame {
+            for (d, t) in frame.iter_mut().zip(self.tail.iter_mut()) {
                 *d = src.next().copied().unwrap_or(0.0) * self.gain;
+                *t = *d;
             }
         }
         chunk.commit_all();
@@ -465,9 +490,22 @@ impl Render {
     }
 
     /// Silence from frame `at` to the end of `out`; the playhead holds.
+    /// If audio was playing (an underrun), its last frame fades to zero over the fade
+    /// time instead of stopping dead.
     fn silence(&mut self, out: &mut [f32], at: usize) {
         let ch = self.channels;
-        out.get_mut(at * ch..).unwrap_or_default().fill(0.0);
+        let rest = out.get_mut(at * ch..).unwrap_or_default();
+        rest.fill(0.0);
+        if self.gain > 0.0 {
+            let n = (self.gain / self.fade_step).ceil().max(1.0);
+            for (k, frame) in rest.chunks_exact_mut(ch).take(n as usize).enumerate() {
+                let g = 1.0 - (k as f32 + 1.0) / n;
+                for (d, t) in frame.iter_mut().zip(self.tail.iter()) {
+                    *d = t * g;
+                }
+            }
+        }
+        self.tail = [0.0; TAIL];
         self.gain = 0.0;
         let (generation, src) = self.last;
         self.history.push(Segment {

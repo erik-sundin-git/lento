@@ -227,3 +227,75 @@ fn mono_is_mapped_to_both_output_channels() {
     let got: Vec<f32> = std::iter::from_fn(|| rx.pop().ok()).collect();
     assert_eq!(got, [0.0, 0.0, 1.0, 1.0, 2.0, 2.0]);
 }
+
+/// No allocation either while the source is not decoded yet (`CursorSource` returns
+/// `NotReady`; the playhead holds), or for a swap that arrives with no chain playing.
+#[cfg(unix)]
+#[test]
+fn no_alloc_while_waiting_for_the_decoder_or_without_a_chain() {
+    use std::io::Write;
+    use std::time::{Duration, Instant};
+    let Some(path) = slowdown_testkit::fixture("wav16") else {
+        return;
+    };
+    let bytes = std::fs::read(&path).unwrap();
+    let name = format!("slowdown-engine-rt-{}.fifo", std::process::id());
+    let fifo = std::env::temp_dir().join(name);
+    let _ = std::fs::remove_file(&fifo);
+    let made = std::process::Command::new("mkfifo").arg(&fifo).status();
+    assert!(made.unwrap().success(), "mkfifo");
+    let (go_tx, go_rx) = crossbeam_channel::bounded::<()>(0);
+    let writer = {
+        let fifo = fifo.clone();
+        std::thread::spawn(move || {
+            let mut w = std::fs::OpenOptions::new().write(true).open(&fifo).unwrap();
+            // About 1.5 s of audio, then the decoder waits.
+            let _ = w.write_all(&bytes[..300 * 1024]);
+            let _ = go_rx.recv();
+        })
+    };
+    let job = slowdown_decode::open(&fifo).unwrap().spawn(|_| {});
+    let pcm = job.pcm().clone();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut seen = 0;
+    while pcm.frames_ready() < 65_536 || seen != pcm.frames_ready() {
+        seen = pcm.frames_ready();
+        assert!(Instant::now() < deadline, "decode never got going");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let ready = pcm.frames_ready() as f64;
+    let p = params(100.0);
+    let mut t = Pipes::new(&p);
+    t.shared.playing.store(true, Ordering::Release);
+    t.seek(rt::live(
+        &pcm,
+        0.0,
+        worker::build(key(Quality::Best)).unwrap(),
+        &p,
+        1,
+    ));
+    for _ in 0..4 {
+        t.callback();
+    }
+    let mut idle = Pipes::new(&p);
+    let mut spare = Some(worker::build(key(Quality::Fast)).unwrap());
+    let (_, allocs) = slowdown_testkit::rt::count_allocs(|| {
+        for i in 0..150 {
+            if i == 10 {
+                let _ = idle.p.to_dsp.push(ToDsp::Swap(spare.take().unwrap()));
+            }
+            t.callback();
+            idle.callback();
+        }
+    });
+    assert_eq!(allocs, 0);
+    // 3 s played of 1.5 s decoded: the playhead holds where the decoded audio ends.
+    let s = t.stamp();
+    assert_eq!(s.step, 0.0, "{s:?}");
+    assert!(s.source_frame <= ready + 1.0, "{s:?} vs {ready}");
+    assert!(matches!(idle.p.trash.pop(), Ok(Trash::Stretcher(_))));
+    drop(go_tx);
+    writer.join().unwrap();
+    drop(job);
+    let _ = std::fs::remove_file(&fifo);
+}
