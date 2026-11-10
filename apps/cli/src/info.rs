@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! `slowdown info` (SPEC-CLI-011).
+
+use std::path::Path;
+
+use serde::Serialize;
+use slowdown_decode::open;
+
+use crate::exit::CliError;
+
+#[derive(Debug, Serialize)]
+pub struct Info {
+    pub schema: u32,
+    pub file: String,
+    pub duration_s: Option<f64>,
+    pub container: String,
+    pub codec: String,
+    pub sample_rate: u32,
+    pub channels: u16,
+    /// Not reported by the decoder yet.
+    pub bit_depth: Option<u32>,
+    pub tags: Tags,
+    pub session: Session,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Tags {
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Session {
+    /// "none" or "stored"
+    pub status: &'static str,
+    pub loops: u32,
+    pub markers: u32,
+}
+
+pub fn read(path: &Path) -> Result<Info, CliError> {
+    let src = open(path)?;
+    let i = src.info();
+    Ok(Info {
+        schema: 1,
+        file: path.display().to_string(),
+        duration_s: i.duration_secs(),
+        container: i.container.clone(),
+        codec: i.codec.clone(),
+        sample_rate: i.sample_rate,
+        channels: i.channels,
+        bit_depth: None,
+        tags: Tags {
+            title: i.title.clone(),
+            artist: i.artist.clone(),
+            album: i.album.clone(),
+        },
+        // Follow-up: look the session up once the session store exists.
+        session: Session {
+            status: "none",
+            loops: 0,
+            markers: 0,
+        },
+    })
+}
+
+pub fn render_text(i: &Info) -> String {
+    let dur = i
+        .duration_s
+        .map_or("unknown".into(), |d| format!("{d:.3} s"));
+    let tag = |t: &Option<String>| t.clone().unwrap_or_else(|| "-".into());
+    let session = if i.session.status == "none" {
+        "none".to_string()
+    } else {
+        format!(
+            "stored ({} loops, {} markers)",
+            i.session.loops, i.session.markers
+        )
+    };
+    format!(
+        "File:        {}\nDuration:    {dur}\nFormat:      {} / {}\nSample rate: {} Hz\nChannels:    {}\nBit depth:   {}\nTitle:       {}\nArtist:      {}\nAlbum:       {}\nSession:     {session}\n",
+        i.file,
+        i.container,
+        i.codec,
+        i.sample_rate,
+        i.channels,
+        i.bit_depth.map_or("unknown".into(), |b| b.to_string()),
+        tag(&i.tags.title),
+        tag(&i.tags.artist),
+        tag(&i.tags.album),
+    )
+}

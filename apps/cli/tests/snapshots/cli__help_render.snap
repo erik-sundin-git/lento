@@ -1,0 +1,43 @@
+---
+source: apps/cli/tests/cli.rs
+expression: out(&o)
+---
+Render a file with speed, pitch and loop settings applied
+
+Usage: slowdown render [OPTIONS] <INPUT>
+
+Arguments:
+  <INPUT>  Input file, or - for stdin
+
+Options:
+  -o, --output <PATH>        Output file, or - for stdout
+  -v, --verbose...           More output (repeatable)
+  -q, --quiet...             Less output (repeatable)
+  -t, --type <KIND>          Output format (default: from the output extension) [possible values: wav, flac]
+      --input-type <TYPE>    Format of the input when it cannot be detected
+      --json                 Machine-readable output on stdout
+      --bits <BITS>          Sample format [possible values: 16, 24, 32f]
+      --config <PATH>        Config file to use instead of the default
+      --no-session           Ignore and do not write the session
+      --rate <HZ>            Output sample rate in Hz
+      --dither <DITHER>      Dither for 16-bit output [possible values: tpdf, none]
+      --session <PATH>       Use this session file
+      --quality <QUALITY>    Stretch quality [possible values: best, fast]
+  -y, --overwrite            Overwrite an existing output
+      --progress <PROGRESS>  When to show progress bars [default: auto] [possible values: never, auto, always]
+      --tags <TAGS>          Copy tags from the input or write none [possible values: copy, none]
+      --no-color             Turn off colour (also: NO_COLOR)
+      --save                 Write the effective settings to the session
+      --dry-run              Print the effective settings and output name without rendering
+  -s, --speed <SPEED>        Playback speed, e.g. 70% or 0.7
+  -p, --pitch <PITCH>        Pitch shift, e.g. -2, +3st, -2st+15c, -35c
+      --range <A-B>          Section to process, A-B (use .. between @names)
+      --from <T>             Start time of the section [alias: --ss]
+      --to <T>               End time of the section
+      --loop <A-B|@NAME>     Loop A-B or @name
+      --pre-roll <SECONDS>   Seconds played before the loop start
+      --gap <SECONDS>        Seconds of silence between loop repeats
+      --count-in <BEATS>     Count-in beats before the loop
+      --beats-per-loop <N>   Beats per loop, for the count-in
+      --bypass               Bypass all processing
+  -h, --help                 Print help

@@ -1,0 +1,25 @@
+---
+source: apps/cli/tests/cli.rs
+expression: out(&o)
+---
+Practice audio: slow down, transpose and loop music
+
+Usage: slowdown [OPTIONS] <COMMAND>
+
+Commands:
+  info    Show duration, format, tags and session status of files
+  render  Render a file with speed, pitch and loop settings applied [alias: export]
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+  -v, --verbose...           More output (repeatable)
+  -q, --quiet...             Less output (repeatable)
+      --json                 Machine-readable output on stdout
+      --config <PATH>        Config file to use instead of the default
+      --no-session           Ignore and do not write the session
+      --session <PATH>       Use this session file
+      --quality <QUALITY>    Stretch quality [possible values: best, fast]
+      --progress <PROGRESS>  When to show progress bars [default: auto] [possible values: never, auto, always]
+      --no-color             Turn off colour (also: NO_COLOR)
+  -h, --help                 Print help
+  -V, --version              Print version

@@ -1,0 +1,184 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! clap definitions: structure, global flags (SPEC-CLI-001/002) and the shared
+//! processing flags (SPEC-CLI-004).
+
+use std::path::PathBuf;
+
+use clap::{Args, Parser, Subcommand, ValueEnum};
+use slowdown_types::Quality;
+
+#[derive(Debug, Parser)]
+#[command(
+    name = "slowdown",
+    version,
+    about = "Practice audio: slow down, transpose and loop music"
+)]
+pub struct Cli {
+    #[command(flatten)]
+    pub global: Global,
+    #[command(subcommand)]
+    pub command: Command,
+}
+
+#[derive(Debug, Args)]
+pub struct Global {
+    /// More output (repeatable)
+    #[arg(short, long, action = clap::ArgAction::Count, global = true)]
+    pub verbose: u8,
+    /// Less output (repeatable)
+    #[arg(short, long, action = clap::ArgAction::Count, global = true)]
+    pub quiet: u8,
+    /// Machine-readable output on stdout
+    #[arg(long, global = true)]
+    pub json: bool,
+    /// Config file to use instead of the default
+    #[arg(long, value_name = "PATH", global = true)]
+    pub config: Option<PathBuf>,
+    /// Ignore and do not write the session
+    #[arg(long, global = true)]
+    pub no_session: bool,
+    /// Use this session file
+    #[arg(
+        long,
+        value_name = "PATH",
+        global = true,
+        conflicts_with = "no_session"
+    )]
+    pub session: Option<PathBuf>,
+    /// Stretch quality
+    #[arg(long, value_enum, global = true)]
+    pub quality: Option<QualityArg>,
+    /// When to show progress bars
+    #[arg(long, value_enum, default_value_t = Progress::Auto, global = true)]
+    pub progress: Progress,
+    /// Turn off colour (also: NO_COLOR)
+    #[arg(long, global = true)]
+    pub no_color: bool,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum QualityArg {
+    Best,
+    Fast,
+}
+
+impl From<QualityArg> for Quality {
+    fn from(q: QualityArg) -> Self {
+        match q {
+            QualityArg::Best => Quality::Best,
+            QualityArg::Fast => Quality::Fast,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum Progress {
+    Never,
+    Auto,
+    Always,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum Command {
+    /// Show duration, format, tags and session status of files
+    Info(InfoArgs),
+    /// Render a file with speed, pitch and loop settings applied
+    #[command(visible_alias = "export")]
+    Render(Box<RenderArgs>),
+}
+
+#[derive(Debug, Args)]
+pub struct InfoArgs {
+    /// Audio files to describe
+    #[arg(required = true, value_name = "FILE")]
+    pub files: Vec<PathBuf>,
+}
+
+/// Flags shared by `render` (and later `play`), SPEC-CLI-004.
+#[derive(Debug, Args, Default)]
+pub struct Processing {
+    /// Playback speed, e.g. 70% or 0.7
+    #[arg(short, long, value_name = "SPEED")]
+    pub speed: Option<String>,
+    /// Pitch shift, e.g. -2, +3st, -2st+15c, -35c
+    #[arg(short, long, value_name = "PITCH", allow_hyphen_values = true)]
+    pub pitch: Option<String>,
+    /// Section to process, A-B (use .. between @names)
+    #[arg(long, value_name = "A-B", conflicts_with_all = ["from", "to"])]
+    pub range: Option<String>,
+    /// Start time of the section
+    #[arg(long, visible_alias = "ss", value_name = "T")]
+    pub from: Option<String>,
+    /// End time of the section
+    #[arg(long, value_name = "T")]
+    pub to: Option<String>,
+    /// Loop A-B or @name
+    #[arg(long = "loop", value_name = "A-B|@NAME")]
+    pub loop_: Option<String>,
+    /// Seconds played before the loop start
+    #[arg(long, value_name = "SECONDS")]
+    pub pre_roll: Option<f64>,
+    /// Seconds of silence between loop repeats
+    #[arg(long, value_name = "SECONDS")]
+    pub gap: Option<f64>,
+    /// Count-in beats before the loop
+    #[arg(long, value_name = "BEATS")]
+    pub count_in: Option<u32>,
+    /// Beats per loop, for the count-in
+    #[arg(long, value_name = "N")]
+    pub beats_per_loop: Option<u32>,
+    /// Bypass all processing
+    #[arg(long)]
+    pub bypass: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct RenderArgs {
+    /// Input file, or - for stdin
+    #[arg(value_name = "INPUT")]
+    pub input: PathBuf,
+    /// Output file, or - for stdout
+    #[arg(short, long, value_name = "PATH", required_unless_present = "dry_run")]
+    pub output: Option<PathBuf>,
+    /// Output format (default: from the output extension)
+    #[arg(short = 't', long = "type", value_enum)]
+    pub kind: Option<OutType>,
+    /// Format of the input when it cannot be detected
+    #[arg(long, value_name = "TYPE")]
+    pub input_type: Option<String>,
+    /// Sample format
+    #[arg(long, value_parser = ["16", "24", "32f"])]
+    pub bits: Option<String>,
+    /// Output sample rate in Hz
+    #[arg(long, value_name = "HZ")]
+    pub rate: Option<u32>,
+    /// Dither for 16-bit output
+    #[arg(long, value_parser = ["tpdf", "none"])]
+    pub dither: Option<String>,
+    /// Overwrite an existing output
+    #[arg(short = 'y', long)]
+    pub overwrite: bool,
+    /// Copy tags from the input or write none
+    #[arg(long, value_enum)]
+    pub tags: Option<Tags>,
+    /// Write the effective settings to the session
+    #[arg(long)]
+    pub save: bool,
+    /// Print the effective settings and output name without rendering
+    #[arg(long)]
+    pub dry_run: bool,
+    #[command(flatten)]
+    pub processing: Processing,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum OutType {
+    Wav,
+    Flac,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum Tags {
+    Copy,
+    None,
+}
