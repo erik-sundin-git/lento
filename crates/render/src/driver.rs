@@ -107,7 +107,7 @@ pub fn render(
             .map_err(|_| RenderError::Engine("cannot create stretcher"))?;
         (Chain::new(mk(), st), target as u64)
     };
-    // Settings go in before `study`: a studied offline engine rejects changes.
+    // Fixed for the whole render; in offline mode they must go in before `study`.
     chain.set_speed(s.speed);
     chain.set_pitch(s.pitch);
     chain.set_bypass(s.bypass);
