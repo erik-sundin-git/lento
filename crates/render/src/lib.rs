@@ -61,6 +61,22 @@ pub struct Settings {
     pub range: Option<(Time, Option<Time>)>,
 }
 
+impl Settings {
+    /// Speed actually applied: bypass plays the original at 100 %.
+    pub fn effective_speed(&self) -> Speed {
+        if self.bypass {
+            Speed::NORMAL
+        } else {
+            self.speed
+        }
+    }
+
+    /// Pitch actually applied (0 under bypass).
+    pub fn effective_pitch(&self) -> Pitch {
+        if self.bypass { Pitch::ZERO } else { self.pitch }
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -189,10 +205,12 @@ pub fn export(
 ) -> Result<Exported, RenderError> {
     check_paths(job)?;
     let r = render(job.pcm, &job.settings, cancel, progress)?;
-    let tags = job
-        .tags
-        .as_ref()
-        .map(|t| t.with_suffix(job.settings.speed, job.settings.pitch));
+    let tags = job.tags.as_ref().map(|t| {
+        t.with_suffix(
+            job.settings.effective_speed(),
+            job.settings.effective_pitch(),
+        )
+    });
     let tmp = temp_path(job.output);
     let written = match job.format {
         Format::Flac16 | Format::Flac24 => {
@@ -200,12 +218,7 @@ pub fn export(
         }
         _ => wav::write(&tmp, &r, job.format, job.dither, tags.as_ref()),
     };
-    let result = written.and_then(|()| {
-        if !job.overwrite && job.output.exists() {
-            return Err(RenderError::Exists(job.output.to_path_buf()));
-        }
-        std::fs::rename(&tmp, job.output).map_err(Into::into)
-    });
+    let result = written.and_then(|()| publish(&tmp, job.output, job.overwrite));
     if let Err(e) = result {
         let _ = std::fs::remove_file(&tmp);
         return Err(e);
@@ -214,6 +227,24 @@ pub fn export(
         frames: r.frames() as u64,
         path: job.output.to_path_buf(),
     })
+}
+
+/// Move the finished temp file into place. Without `overwrite`, `hard_link` fails if the
+/// destination exists, so a file created since the early check is never clobbered.
+fn publish(tmp: &Path, dest: &Path, overwrite: bool) -> Result<(), RenderError> {
+    if overwrite {
+        return std::fs::rename(tmp, dest).map_err(Into::into);
+    }
+    match std::fs::hard_link(tmp, dest) {
+        Ok(()) => {
+            std::fs::remove_file(tmp)?;
+            Ok(())
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            Err(RenderError::Exists(dest.to_path_buf()))
+        }
+        Err(e) => Err(e.into()),
+    }
 }
 
 fn check_paths(job: &ExportJob) -> Result<(), RenderError> {

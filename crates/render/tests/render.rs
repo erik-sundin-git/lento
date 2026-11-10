@@ -422,3 +422,53 @@ fn spec_exp_003_bypass_and_limiter() {
         .fold(0.0f32, |m, x| m.max(x.abs()));
     assert!(peak <= 0.5 + 1e-6);
 }
+
+#[test]
+fn cancel_during_study_returns_promptly() {
+    let d = dir("study_cancel");
+    let (_, pcm) = song(&d, 3.0);
+    let cancel = AtomicBool::new(false);
+    let mut calls = 0;
+    let r = render(&pcm, &Settings::default(), &cancel, &mut |p| {
+        calls += 1;
+        // Study reports first; at that point no output frame exists yet.
+        cancel.store(true, Ordering::Relaxed);
+        assert!(p.done < p.total / 2 + 2048, "still in the study phase");
+    });
+    assert!(matches!(r, Err(RenderError::Cancelled)));
+    assert_eq!(calls, 1);
+}
+
+#[test]
+fn bypass_hides_speed_and_pitch_in_title_and_name() {
+    let d = dir("bypass_names");
+    let (_, pcm) = song(&d, 1.0);
+    let out = d.join("b.wav");
+    let mut j = job(&pcm, &out, Format::Wav16);
+    j.settings = Settings {
+        speed: speed(75.0),
+        pitch: Pitch::from_cents(-200).value,
+        bypass: true,
+        ..Settings::default()
+    };
+    j.tags = Some(Tags {
+        title: Some("Solo".into()),
+        ..Tags::default()
+    });
+    run(&j).unwrap();
+    let bytes = std::fs::read(&out).unwrap();
+    assert!(contains(&bytes, "\0Solo\0"));
+    let f = NameFields::for_settings("a", "wav", &j.settings, 1);
+    assert_eq!(expand_name("{stem}-{speed}{pitch}", &f).unwrap(), "a-100");
+}
+
+#[test]
+fn empty_names_are_clear_errors() {
+    let f = NameFields::for_settings("", "wav", &Settings::default(), 1);
+    for t in ["{stem}", "", ".", ".."] {
+        assert!(
+            matches!(expand_name(t, &f), Err(RenderError::Template(_))),
+            "{t:?}"
+        );
+    }
+}

@@ -103,7 +103,10 @@ pub fn render(
     chain.set_limiter(s.limiter);
     let st = chain.stretcher_mut();
     st.set_expected_input_duration(len as usize);
-    study(st, mk(), channels)?;
+    let total = len + target as u64;
+    study(st, mk(), channels, cancel, &mut |done| {
+        progress(Progress { done, total });
+    })?;
     if cancel.load(Ordering::Relaxed) {
         return Err(RenderError::Cancelled);
     }
@@ -119,8 +122,8 @@ pub fn render(
         let r = chain.process(&mut samples[got * channels..(got + n) * channels]);
         got += r.frames;
         progress(Progress {
-            done: got.saturating_sub(delay).min(target) as u64,
-            total: target as u64,
+            done: len + got.saturating_sub(delay).min(target) as u64,
+            total,
         });
         if r.ended {
             break;
@@ -134,6 +137,12 @@ pub fn render(
     }
     samples.truncate(got * channels);
     samples.drain(..(delay * channels).min(samples.len()));
+    debug_assert!(
+        samples.len() >= target * channels,
+        "chain ended {} frames short",
+        target - samples.len() / channels
+    );
+    samples.resize(target * channels, 0.0);
     if s.range.is_some() {
         fade_ends(&mut samples, channels, rate);
     }
@@ -161,10 +170,20 @@ fn wait_length(pcm: &Pcm, cancel: &AtomicBool) -> Result<u64, RenderError> {
 }
 
 /// Feed the whole range to the offline engine (it needs to see the input before processing).
-fn study(st: &mut RubberBand, mut src: RangeSource, channels: usize) -> Result<(), RenderError> {
+fn study(
+    st: &mut RubberBand,
+    mut src: RangeSource,
+    channels: usize,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(u64),
+) -> Result<(), RenderError> {
+    let mut done = 0u64;
     let mut inter = vec![0.0f32; MAX_BLOCK * channels];
     let mut planar = vec![vec![0.0f32; MAX_BLOCK]; channels];
     loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(RenderError::Cancelled);
+        }
         let (n, last) = match src.read(&mut inter) {
             SourceRead::Frames(n) => (n, src.pos >= src.end),
             _ => (0, true),
@@ -176,6 +195,8 @@ fn study(st: &mut RubberBand, mut src: RangeSource, channels: usize) -> Result<(
         }
         let refs: Vec<&[f32]> = planar.iter().map(|p| &p[..n]).collect();
         st.study(&refs, last);
+        done += n as u64;
+        progress(done);
         if last {
             return Ok(());
         }

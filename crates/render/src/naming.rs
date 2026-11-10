@@ -19,6 +19,21 @@ pub struct NameFields {
     pub n: usize,
 }
 
+impl NameFields {
+    /// Fields for a render: `{speed}`/`{pitch}` show 100 % / 0 under bypass.
+    pub fn for_settings(stem: &str, ext: &str, s: &crate::Settings, n: usize) -> Self {
+        NameFields {
+            stem: stem.into(),
+            ext: ext.into(),
+            speed: s.effective_speed(),
+            pitch: s.effective_pitch(),
+            marker: None,
+            loop_name: None,
+            n,
+        }
+    }
+}
+
 /// Expand `{stem} {ext} {speed} {pitch} {marker} {loop} {n}`. `{speed}` is the percent
 /// (`75`, `72.5`); `{pitch}` is like `-2st+15c` and empty at 0. Path separators in field values
 /// become `_`, so the result is a single file name.
@@ -47,6 +62,11 @@ pub fn expand_name(template: &str, f: &NameFields) -> Result<String, RenderError
         rest = &rest[i + end + 1..];
     }
     out.push_str(rest);
+    if matches!(out.as_str(), "" | "." | "..") {
+        return Err(RenderError::Template(format!(
+            "expands to an unusable name {out:?}"
+        )));
+    }
     Ok(out)
 }
 
