@@ -50,11 +50,7 @@ fn render(
     );
     let out_is_dir = r.output.as_deref().is_some_and(Path::is_dir);
     let format = pick_format(r.kind, bits, r.output.as_deref(), to_stdout, out_is_dir)?;
-    if to_stdout && std::io::stdout().is_terminal() {
-        return Err(CliError::Usage(
-            "refusing to write audio to a terminal; redirect stdout or use -o FILE".into(),
-        ));
-    }
+    refuse_terminal(to_stdout, std::io::stdout().is_terminal())?;
 
     crate::signal::install();
     let (info, job) = slowdown_engine::start_decode(&r.input)?;
@@ -93,7 +89,7 @@ fn render(
     };
     if r.dry_run {
         let shown = if to_stdout { Path::new("-") } else { &output };
-        return dry_run(g, r, &settings, format, shown);
+        return dry_run(g, r, &settings, format, dither, shown);
     }
     if r.save && g.quiet == 0 {
         eprintln!("slowdown: warning: sessions are not available yet; --save ignored");
@@ -294,11 +290,22 @@ fn pick_format(
     }
 }
 
+/// SPEC-CLI-010 AC3: audio on `-o -` never goes to a terminal.
+fn refuse_terminal(to_stdout: bool, stdout_is_terminal: bool) -> Result<(), CliError> {
+    if to_stdout && stdout_is_terminal {
+        return Err(CliError::Usage(
+            "refusing to write audio to a terminal; redirect stdout or use -o FILE".into(),
+        ));
+    }
+    Ok(())
+}
+
 fn dry_run(
     g: &Global,
     r: &RenderArgs,
     s: &Settings,
     format: Format,
+    dither: Dither,
     output: &Path,
 ) -> Result<Exit, CliError> {
     let range = s.range.map(|(a, b)| (a.secs(), b.map(Time::secs)));
@@ -306,14 +313,14 @@ fn dry_run(
         "schema": 1, "input": r.input, "output": output,
         "speed_percent": s.effective_speed().percent(), "pitch_cents": s.effective_pitch().total_cents(),
         "quality": s.quality.name(), "bypass": s.bypass, "offline_stretch": s.offline_stretch,
-        "format": format!("{format:?}"),
+        "format": format!("{format:?}"), "dither": format!("{dither:?}"),
         "range": range.map(|(a, b)| json!({"from": a, "to": b})),
     });
     let text = if g.json {
         doc.to_string() + "\n"
     } else {
         format!(
-            "input:   {}\noutput:  {}\nspeed:   {:.1}%\npitch:   {} cents\nquality: {}\nstretch: {}\nformat:  {format:?}\nrange:   {}\n",
+            "input:   {}\noutput:  {}\nspeed:   {:.1}%\npitch:   {} cents\nquality: {}\nstretch: {}\nformat:  {format:?}\ndither:  {dither:?}\nrange:   {}\n",
             r.input.display(),
             output.display(),
             s.effective_speed().percent(),
@@ -442,5 +449,21 @@ fn patch_header(b: &mut [u8]) {
             return;
         }
         at += 8 + size + (size & 1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A test cannot give the binary a real terminal, so the decision is tested directly;
+    /// the pipe case is covered by `render_to_stdout_is_a_wav_stream` in `tests/cli.rs`.
+    #[test]
+    fn spec_cli_010_ac3_audio_is_refused_on_a_terminal_with_exit_2() {
+        let e = refuse_terminal(true, true).expect_err("refused");
+        assert_eq!(e.exit(), Exit::Usage);
+        assert!(e.to_string().contains("terminal"), "{e}");
+        assert!(refuse_terminal(true, false).is_ok(), "a pipe is fine");
+        assert!(refuse_terminal(false, true).is_ok(), "no -o - is fine");
     }
 }
