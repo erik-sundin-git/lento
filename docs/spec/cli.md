@@ -45,7 +45,7 @@ AC1: an explicit flag overrides the session value for this run only; `--save` wr
 
 ### SPEC-CLI-010 [MVP] `render` (alias `export`)
 `slowdown render INPUT -o OUTPUT [flags]`
-- Flags: `-o, --output PATH` (`-` = stdout), `-t, --type wav|flac` ([v1] `ogg|opus|mp3|raw`), `--bits 16|24|32f`, `--rate HZ`, `--dither tpdf|none`, `-y, --overwrite`, `--tags copy|none`, `--save`.
+- Flags: `-o, --output PATH` (`-` = stdout), `-t, --type wav|flac` ([v1] `ogg|opus|mp3|raw`), `--bits 16|24|32f`, `--rate HZ`, `--dither tpdf|none`, `-y, --overwrite`, `--tags copy|none`, `--save`, `--offline-stretch` (stretch in studied offline mode; sounds slightly different from playback).
 - [v1] `--repeat N` (loop export), `--trainer`, `--split-markers`, `--name-template TEMPLATE`, `--bitrate RATE`, `--speed` with a comma-separated list.
 - AC1: `slowdown render in.mp3 -o out.wav --speed 70% --pitch -2st+15c` writes a 16-bit WAV whose length is `1/0.7` of the input ±1 ms.
 - AC2: `INPUT` may be `-` (stdin); the input is read fully into memory. If the format can't be detected, `-t` on the input side (`--input-type`) names it.
