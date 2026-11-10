@@ -55,6 +55,11 @@ Spike 1 (`spikes/rubberband/`) did the following:
    real-time mode, RB emits extra frames after `final`: +3 000 to +10 000 frames for R3, and about pad × (ratio − 1) for
    R2. Studied offline mode was exact (0 frames) for every engine and speed, so export uses
    offline mode as `t2-a2` §4 suggests. Keep it behind a flag, since it sounds slightly different from playback.
+   **Amended by the owner, 2026-11-10:** export defaults to **real-time mode**, the same as live playback,
+   so that SPEC-EXP-001 AC1 (render matches playback within −60 dBFS) holds. Exact length comes from this
+   recipe's truncation to `round(len / speed)`. Studied offline mode becomes an opt-in export flag. Reason:
+   M1-09c measured a live-vs-render residual of −16 dBFS (best, 70% −2 st) and −5 dBFS (fast) with offline
+   export: loudness and spectrum matched, phase did not.
 6. **Linking (amended by the owner, 2026-11-09):** link the **system** librubberband through pkg-config by
    default (Nix and distro builds), with an opt-in `static` feature for bundles (Flatpak, AppImage) that
    want `librubberband.a`. With the Nix build, FFTW and libsamplerate stay
