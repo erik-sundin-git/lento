@@ -243,7 +243,10 @@ fn publish(tmp: &Path, dest: &Path, overwrite: bool) -> Result<(), RenderError> 
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
             Err(RenderError::Exists(dest.to_path_buf()))
         }
-        Err(e) => Err(e.into()),
+        // Filesystems without hard links (FAT/exFAT, some network mounts): fall back to
+        // check-then-rename, which only has the small race the hard link avoided.
+        Err(_) if dest.exists() => Err(RenderError::Exists(dest.to_path_buf())),
+        Err(_) => std::fs::rename(tmp, dest).map_err(Into::into),
     }
 }
 
