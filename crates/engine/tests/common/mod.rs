@@ -57,11 +57,18 @@ pub struct Scripted {
     pos: Time,
     script: Script,
     fail_attach: Arc<AtomicBool>,
+    wants_poll: Arc<AtomicBool>,
 }
 
 impl Playback for Scripted {
+    fn wants_poll(&self) -> bool {
+        self.wants_poll.load(Ordering::Relaxed)
+    }
     fn attach(&mut self, _pcm: Pcm) -> Result<(), EngineError> {
         if self.fail_attach.load(Ordering::Relaxed) {
+            // Like a device open that times out: the decoder has meanwhile read all it was
+            // given (a test can leave it blocked on I/O).
+            std::thread::sleep(std::time::Duration::from_millis(100));
             // The contract: on failure the old song stays attached, playhead and all.
             return Err(EngineError::Output("test: attach fails".into()));
         }
@@ -92,6 +99,8 @@ pub struct Harness {
     pub script: Script,
     /// Makes the next `attach` calls fail while set.
     pub fail_attach: Arc<AtomicBool>,
+    /// What [`Playback::wants_poll`] answers (an output stream open with no song).
+    pub wants_poll: Arc<AtomicBool>,
     fifos: Vec<PathBuf>,
 }
 
@@ -100,12 +109,14 @@ impl Harness {
         let p = Scripted::default();
         let script = p.script.clone();
         let fail_attach = p.fail_attach.clone();
+        let wants_poll = p.wants_poll.clone();
         let (engine, events) = Engine::with_playback(EngineConfig::default(), p).unwrap();
         Self {
             engine,
             events,
             script,
             fail_attach,
+            wants_poll,
             fifos: Vec::new(),
         }
     }

@@ -48,8 +48,15 @@ pub trait Playback: Send + 'static {
     fn set_params(&mut self, params: &Params);
     /// The playhead: what the listener hears now (`SPEC-PLAY-012`).
     fn position(&self) -> Time;
-    /// The next pending event, if any. Called about every 10 ms while a song is loaded.
+    /// The next pending event, if any. Called about every 10 ms while a song is loaded,
+    /// or while [`Playback::wants_poll`] is true.
     fn poll_event(&mut self) -> Option<PlaybackEvent>;
+    /// True while the audio side needs [`Playback::poll_event`] even with no song loaded,
+    /// for example while an output stream is open or background work is in flight, so
+    /// that device events are not reported late. The default is `false`.
+    fn wants_poll(&self) -> bool {
+        false
+    }
 }
 
 /// A [`Playback`] with no audio: it only remembers the playhead. Used until M1-09b and for

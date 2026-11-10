@@ -4,13 +4,14 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender, select};
 use slowdown_decode::{DecodeError, DecodeJob, ErrorKind, Pcm, Progress, SongInfo, Source};
 use slowdown_types::{Pitch, RangeWarning, Speed, Time};
 
 use crate::api::clamp_volume;
+use crate::reaper::Reaper;
 use crate::snapshot::{PlayerSnapshot, SnapshotCell};
 use crate::{Command, EngineError, EngineWarning, Event, PlayState, Playback, PlaybackEvent};
 
@@ -18,8 +19,11 @@ use crate::{Command, EngineError, EngineWarning, Event, PlayState, Playback, Pla
 /// loaded or loading.
 const TICK: Duration = Duration::from_millis(10);
 
-/// How long shutdown waits for `open` threads still running.
+/// How long shutdown waits for `open` threads and stuck decoders.
 const OPENER_WAIT: Duration = Duration::from_secs(1);
+
+/// How often `Event::Position` is sent while playing (`SPEC-PLAY-012`: at least 30 Hz).
+const POSITION_EVERY: Duration = Duration::from_millis(30);
 
 /// Messages from the engine's own helper threads.
 pub(crate) enum Internal {
@@ -62,6 +66,10 @@ pub(crate) struct Control<P> {
     device_lost: bool,
     /// `open` threads, joined on shutdown.
     openers: Vec<JoinHandle<()>>,
+    /// Drops songs (and joins their decode threads) off this thread.
+    reaper: Reaper,
+    /// The last position sent and when, for the playing position stream.
+    sent: (Time, Instant),
 }
 
 impl<P: Playback> Control<P> {
@@ -84,6 +92,8 @@ impl<P: Playback> Control<P> {
             last_start: Time::ZERO,
             device_lost: false,
             openers: Vec::new(),
+            reaper: Reaper::new("engine-reaper"),
+            sent: (Time::ZERO, Instant::now()),
         }
     }
 
@@ -91,7 +101,10 @@ impl<P: Playback> Control<P> {
     pub(crate) fn run(mut self, commands: Receiver<Command>, internal: Receiver<Internal>) {
         self.playback.set_params(&self.snap.params);
         loop {
-            let busy = self.snap.loading || self.song.is_some() || self.pending.is_some();
+            let busy = self.snap.loading
+                || self.song.is_some()
+                || self.pending.is_some()
+                || self.playback.wants_poll();
             let timeout = if busy {
                 TICK
             } else {
@@ -117,6 +130,20 @@ impl<P: Playback> Control<P> {
         let _ = self.events.send(e);
     }
 
+    fn emit_position(&mut self) {
+        self.sent = (self.snap.position, Instant::now());
+        self.emit(Event::Position {
+            pos: self.snap.position,
+        });
+    }
+
+    /// Drop the pending song off this thread: its decode may be stuck on I/O.
+    fn drop_pending(&mut self) {
+        if let Some(p) = self.pending.take() {
+            self.reaper.bury(p);
+        }
+    }
+
     fn set_state(&mut self, s: PlayState) {
         if self.snap.state != s {
             self.snap.state = s;
@@ -139,7 +166,7 @@ impl<P: Playback> Control<P> {
             (Command::Unload, PlayState::Empty) => self.reject(&c),
             (Command::Unload, _) => {
                 self.load_gen += 1;
-                self.pending = None;
+                self.drop_pending();
                 self.snap.loading = false;
                 self.unload();
                 self.set_state(PlayState::Empty);
@@ -197,10 +224,11 @@ impl<P: Playback> Control<P> {
         }
     }
 
-    /// Seek to `pos` clamped to the song (`SPEC-PLAY-011` AC4).
+    /// Seek to `pos` clamped to the song (`SPEC-PLAY-011` AC4). While the length is
+    /// unknown only the start clamps: a target not decoded yet waits for the decoder
+    /// (M1-09a review), it is never clamped to what is decoded so far.
     fn seek(&mut self, pos: Time) {
-        let ready = self.song.as_ref().map_or(0.0, |s| s.pcm.duration_secs());
-        let end = self.snap.duration.map_or(ready, Time::secs);
+        let end = self.snap.duration.map_or(f64::INFINITY, Time::secs);
         let secs = pos.secs();
         let secs = if secs.is_nan() {
             0.0
@@ -210,12 +238,13 @@ impl<P: Playback> Control<P> {
         let pos = Time::from_secs(secs);
         self.playback.seek(pos);
         self.snap.position = pos;
-        self.emit(Event::Position { pos });
+        self.emit_position();
     }
 
     fn unload(&mut self) {
-        if self.song.take().is_some() {
+        if let Some(song) = self.song.take() {
             self.playback.detach();
+            self.reaper.bury(song);
         }
         self.snap.duration = None;
         self.snap.position = Time::ZERO;
@@ -227,7 +256,7 @@ impl<P: Playback> Control<P> {
     fn load(&mut self, path: PathBuf) {
         self.load_gen += 1;
         // A song still decoding its first chunk is superseded too (`SPEC-PLAY-001` AC7).
-        self.pending = None;
+        self.drop_pending();
         let generation = self.load_gen;
         self.snap.loading = true;
         self.emit(Event::LoadStarted { path: path.clone() });
@@ -316,10 +345,14 @@ impl<P: Playback> Control<P> {
     fn switch(&mut self, info: SongInfo, song: Song) {
         self.snap.loading = false;
         if let Err(e) = self.playback.attach(song.pcm.clone()) {
-            // `Playback::attach` keeps the old song on failure.
+            // `Playback::attach` keeps the old song on failure. The new one may still be
+            // decoding (stuck on I/O, even): drop it off this thread.
+            self.reaper.bury(song);
             return self.load_failed(e);
         }
-        self.song = None;
+        if let Some(old) = self.song.take() {
+            self.reaper.bury(old);
+        }
         self.snap.duration = song_length(&song.pcm);
         self.snap.position = Time::ZERO;
         self.last_start = Time::ZERO;
@@ -329,7 +362,7 @@ impl<P: Playback> Control<P> {
         // `StateChanged(Ready)` is sent even when the old one was `Ready` too.
         self.snap.state = PlayState::Ready;
         self.emit(Event::Loaded { info });
-        self.emit(Event::Position { pos: Time::ZERO });
+        self.emit_position();
         self.emit(Event::StateChanged(PlayState::Ready));
     }
 
@@ -362,7 +395,13 @@ impl<P: Playback> Control<P> {
         if self.song.is_some() {
             self.snap.position = self.playback.position();
         }
-        self.cell.store(&self.snap);
+        let (sent, at) = self.sent;
+        let playing = self.snap.state == PlayState::Playing;
+        if playing && self.snap.position != sent && at.elapsed() >= POSITION_EVERY {
+            self.emit_position();
+        } else {
+            self.cell.store(&self.snap);
+        }
     }
 
     fn decoded(&mut self, r: Result<Pcm, DecodeError>) {
@@ -408,14 +447,14 @@ impl<P: Playback> Control<P> {
 
     fn shutdown(mut self) {
         self.load_gen += 1;
-        self.pending = None;
+        self.drop_pending();
         self.unload();
-        // `open` cannot be cancelled. Wait a bounded time for it, so a file that never
-        // answers (a FIFO, a hung network mount) cannot hang shutdown; such a thread ends
-        // on its own and its result goes nowhere.
-        let deadline = std::time::Instant::now() + OPENER_WAIT;
-        while self.openers.iter().any(|h| !h.is_finished()) && std::time::Instant::now() < deadline
-        {
+        // `open` cannot be cancelled, and a decoder may be stuck in a read. Wait a bounded
+        // time for them, so a file that never answers (a FIFO, a hung network mount)
+        // cannot hang shutdown; such a thread ends on its own and its result goes nowhere.
+        let deadline = Instant::now() + OPENER_WAIT;
+        self.reaper.finish(deadline);
+        while self.openers.iter().any(|h| !h.is_finished()) && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(1));
         }
         for h in self.openers.drain(..).filter(JoinHandle::is_finished) {
@@ -441,7 +480,6 @@ mod tests {
     use super::*;
     use crate::NoAudio;
     use slowdown_decode::ErrorKind;
-    use std::time::Instant;
 
     /// A control state machine driven by hand, without its thread.
     struct Rig {
@@ -536,5 +574,25 @@ mod tests {
         assert_eq!(r.c.snap.state, PlayState::Playing);
         assert_eq!(r.c.snap.duration, Some(at));
         assert!(r.c.song.is_some());
+    }
+
+    /// M1-09a review: with the length unknown, a seek beyond what is decoded keeps its
+    /// target (the cursor waits for the decoder); it is never clamped to `frames_ready`.
+    #[test]
+    fn seek_with_unknown_length_is_not_clamped_to_decoded_frames() {
+        let Some(path) = slowdown_testkit::fixture("wav16") else {
+            return;
+        };
+        let mut r = rig();
+        r.load_now(path);
+        r.c.snap.duration = None;
+        r.c.command(Command::Seek {
+            pos: Time::from_secs(600.0),
+        });
+        assert_eq!(r.c.playback.position(), Time::from_secs(600.0));
+        r.c.command(Command::Seek {
+            pos: Time::from_secs(-1.0),
+        });
+        assert_eq!(r.c.playback.position(), Time::ZERO);
     }
 }

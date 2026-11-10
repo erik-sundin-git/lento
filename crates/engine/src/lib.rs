@@ -17,13 +17,15 @@
 //! - Seek works in `Ready`, `Playing` and `Paused`. A command that does not apply is
 //!   ignored with [`EngineWarning::Rejected`].
 //!
-//! The audio side sits behind the [`Playback`] trait. Until M1-09b adds the DSP thread and
-//! the output stream, [`Engine::new`] uses [`NoAudio`].
+//! The audio side sits behind the [`Playback`] trait: [`AudioPlayback`] plays through an
+//! output stream with a render-ahead DSP thread; [`Engine::new`] uses [`NoAudio`] (silent).
 
 mod api;
+mod audio;
 mod control;
 mod playback;
 mod probe;
+mod reaper;
 mod snapshot;
 
 use std::sync::Arc;
@@ -32,6 +34,7 @@ use std::thread::JoinHandle;
 use crossbeam_channel::{Receiver, Sender};
 
 pub use api::{Command, EngineError, EngineWarning, Event, Params, PlayState};
+pub use audio::AudioPlayback;
 pub use playback::{NoAudio, Playback, PlaybackEvent};
 pub use probe::{probe, start_decode};
 pub use slowdown_decode::{DecodeError, DecodeJob, ErrorKind as DecodeErrorKind, SongInfo};

@@ -294,3 +294,95 @@ fn playback_events_pass_through() {
     let got = [h.next(), h.next(), h.next()];
     assert_eq!(got, ["Xrun { count: 2 }", "DeviceChanged", "Paused"]);
 }
+
+/// M1-09a review: with an output stream open and no song, audio-side events still arrive
+/// within a few ticks instead of waiting for the next command.
+#[test]
+fn device_events_arrive_with_no_song_while_a_stream_is_open() {
+    let h = Harness::new();
+    h.wants_poll
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    // Wake the control thread once so it re-reads `wants_poll`.
+    assert_eq!(h.run(Command::SetBypass(false), 1), ["Params"]);
+    h.script
+        .lock()
+        .unwrap()
+        .extend([PlaybackEvent::DeviceChanged]);
+    let e = h.events.recv_timeout(Duration::from_millis(500)).unwrap();
+    assert!(matches!(e, Event::DeviceChanged), "{e:?}");
+}
+
+/// M1-09a review: a decoder stuck on slow I/O does not block the control thread. The
+/// FIFO delivers a WAV header and then nothing; `Unload` still answers at once.
+#[cfg(unix)]
+#[test]
+fn a_stuck_decoder_does_not_block_commands() {
+    use std::io::Write;
+    let Some(path) = song() else { return };
+    let bytes = std::fs::read(&path).unwrap();
+    let mut h = Harness::new();
+    let fifo = h.fifo();
+    let (go_tx, go_rx) = crossbeam_channel::bounded::<()>(0);
+    let writer = {
+        let fifo = fifo.clone();
+        std::thread::spawn(move || {
+            let mut w = std::fs::OpenOptions::new().write(true).open(&fifo).unwrap();
+            w.write_all(&bytes[..64 * 1024]).unwrap();
+            let _ = go_rx.recv();
+        })
+    };
+    assert_eq!(
+        h.run(Command::Load { path: fifo }, 2),
+        ["LoadStarted", "Loading"]
+    );
+    // Let the open finish and the decode block on the FIFO.
+    std::thread::sleep(Duration::from_millis(200));
+    let t = std::time::Instant::now();
+    h.engine.send(Command::Unload);
+    assert_eq!(h.next(), "Empty");
+    assert_eq!(h.run(Command::SetBypass(true), 1), ["Params"]);
+    assert!(
+        t.elapsed() < Duration::from_millis(500),
+        "{:?}",
+        t.elapsed()
+    );
+    drop(go_tx);
+    writer.join().unwrap();
+}
+
+/// Review: an `attach` that fails (for example a device at another rate) while the new
+/// song's decoder is stuck on I/O drops that song off the control thread too.
+#[cfg(unix)]
+#[test]
+fn a_failed_attach_with_a_stuck_decoder_does_not_block_commands() {
+    use std::io::Write;
+    let Some(path) = song() else { return };
+    let bytes = std::fs::read(&path).unwrap();
+    let mut h = Harness::new();
+    h.fail_attach
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    let fifo = h.fifo();
+    let (go_tx, go_rx) = crossbeam_channel::bounded::<()>(0);
+    let writer = {
+        let fifo = fifo.clone();
+        std::thread::spawn(move || {
+            let mut w = std::fs::OpenOptions::new().write(true).open(&fifo).unwrap();
+            // More than one chunk (65,536 frames = 256 KiB): `attach` is tried, then the
+            // decoder blocks on the FIFO.
+            let _ = w.write_all(&bytes[..270 * 1024]);
+            let _ = go_rx.recv();
+        })
+    };
+    h.engine.send(Command::Load { path: fifo });
+    assert_eq!([h.next(), h.next()], ["LoadStarted", "Loading"]);
+    assert_eq!([h.next(), h.next()], ["Failed", "Error"]);
+    let t = std::time::Instant::now();
+    assert_eq!(h.run(Command::SetBypass(true), 1), ["Params"]);
+    assert!(
+        t.elapsed() < Duration::from_millis(500),
+        "{:?}",
+        t.elapsed()
+    );
+    drop(go_tx);
+    writer.join().unwrap();
+}

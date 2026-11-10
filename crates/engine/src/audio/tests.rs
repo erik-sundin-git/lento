@@ -1,0 +1,282 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! `AudioPlayback` with its threads on the null backend and a manual clock: positions
+//! (`SPEC-PLAY-010/011/012`), quality swaps (`SPEC-PLAY-040`) and device loss.
+#![allow(clippy::unwrap_used)]
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use slowdown_audio_out::{Clock, ManualClock, NullOutput};
+use slowdown_decode::Pcm;
+use slowdown_types::Quality;
+
+use super::rt_tests::{LATENCY_MS, LOOKAHEAD_MS, MS, PERIOD_NS, key, params, song};
+use super::worker;
+use super::*;
+struct Rig {
+    pb: AudioPlayback<NullOutput<ManualClock>>,
+    clock: Arc<ManualClock>,
+    events: Vec<PlaybackEvent>,
+}
+
+impl Rig {
+    fn new(pcm: Pcm, p: &Params) -> Self {
+        let clock = Arc::new(ManualClock::default());
+        let mut pb = AudioPlayback::new(NullOutput::new(clock.clone())).unwrap();
+        pb.set_params(p);
+        pb.attach(pcm).unwrap();
+        let mut r = Self {
+            pb,
+            clock,
+            events: Vec::new(),
+        };
+        r.settle();
+        r
+    }
+
+    fn session(&self) -> &Session<slowdown_audio_out::NullStream<ManualClock>> {
+        self.pb.session.as_ref().unwrap()
+    }
+
+    /// Wait (wall time) until every seek and swap is sent, spares are built, and the DSP
+    /// thread has filled the ring.
+    fn settle(&mut self) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            while let Some(e) = self.pb.poll_event() {
+                self.events.push(e);
+            }
+            let s = self.session();
+            if !s.seek_pending && !s.swap_pending && self.pb.in_flight == 0 {
+                break;
+            }
+            assert!(Instant::now() < deadline, "never settled");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let idle = &self.session().shared.idle;
+        let start = idle.load(Ordering::Acquire);
+        while idle.load(Ordering::Acquire) < start + 2 {
+            assert!(Instant::now() < deadline, "the DSP thread never caught up");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// Advance the stream clock to `ms`, in callback-sized steps with the ring full.
+    fn run_to(&mut self, ms: f64) {
+        let until = (ms * 1e6) as u64;
+        while self.clock.now_ns() < until {
+            self.settle();
+            let step = (until - self.clock.now_ns()).min(10 * MS);
+            self.clock
+                .advance_and_settle(Duration::from_nanos(step), Duration::from_nanos(step));
+        }
+        self.settle();
+    }
+
+    fn pos_ms(&self) -> f64 {
+        self.pb.position().secs() * 1e3
+    }
+}
+
+/// The first callback after `t_ms` (callbacks run every period from time 0).
+fn next_callback_ms(t_ms: f64) -> f64 {
+    let t = (t_ms * 1e6) as u64;
+    ((t / PERIOD_NS + 1) * PERIOD_NS) as f64 / 1e6
+}
+
+/// Where the listener is at `now_ms` after `play` at `play_ms` from `from_ms` of the
+/// song: the first new frame is written at the next callback and reaches the DAC one
+/// latency and the limiter's look-ahead later.
+fn expected_ms(now_ms: f64, play_ms: f64, from_ms: f64, speed: f64) -> f64 {
+    let heard_from = next_callback_ms(play_ms) + LATENCY_MS + LOOKAHEAD_MS;
+    from_ms + (now_ms - heard_from).max(0.0) * speed
+}
+
+fn assert_near(got: f64, want: f64, tol: f64) {
+    assert!(
+        (got - want).abs() <= tol,
+        "got {got:.3} ms, want {want:.3} ms"
+    );
+}
+
+/// `SPEC-PLAY-010` AC1, `SPEC-PLAY-012`: play, pause and resume positions within 1 ms.
+#[test]
+fn play_pause_resume_positions_within_1_ms() {
+    let Some(pcm) = song() else { return };
+    for speed in [1.0, 0.7] {
+        let mut r = Rig::new(pcm.clone(), &params(speed * 100.0));
+        r.run_to(10.0);
+        r.pb.play().unwrap();
+        assert_eq!(r.pos_ms(), 0.0);
+        r.run_to(500.0);
+        let want = expected_ms(500.0, 10.0, 0.0, speed);
+        assert_near(r.pos_ms(), want, 1.0);
+        r.pb.pause();
+        let paused = r.pos_ms();
+        assert_near(paused, want, 1.0);
+        r.run_to(700.0);
+        assert_eq!(r.pos_ms(), paused, "the playhead holds while paused");
+        r.pb.play().unwrap();
+        assert_near(r.pos_ms(), paused, 0.05);
+        r.run_to(1200.0);
+        assert_near(r.pos_ms(), expected_ms(1200.0, 700.0, paused, speed), 1.0);
+    }
+}
+
+/// `SPEC-PLAY-011`: a seek while playing continues from the target; while paused, play
+/// starts there. Within 1 ms.
+#[test]
+fn seek_positions_within_1_ms() {
+    let Some(pcm) = song() else { return };
+    let speed = 0.7;
+    let mut r = Rig::new(pcm, &params(70.0));
+    r.pb.seek(Time::from_secs(2.0));
+    r.run_to(50.0);
+    assert_eq!(r.pos_ms(), 2000.0);
+    r.pb.play().unwrap();
+    r.run_to(400.0);
+    assert_near(r.pos_ms(), expected_ms(400.0, 50.0, 2000.0, speed), 1.0);
+    r.pb.seek(Time::from_secs(5.0));
+    assert_eq!(r.pos_ms(), 5000.0, "the target until new audio is heard");
+    r.settle();
+    r.run_to(800.0);
+    // The callback after the seek fades out the old audio; the next one plays the new.
+    let resumed = next_callback_ms(400.0);
+    assert_near(r.pos_ms(), expected_ms(800.0, resumed, 5000.0, speed), 1.0);
+}
+
+/// `SPEC-PLAY-040`: a quality change does not block the control thread (it only asks
+/// for a stretcher), and swapping it in moves the playhead by less than 20 ms (AC1).
+#[test]
+fn quality_swap_does_not_block_or_move_the_playhead() {
+    let Some(pcm) = song() else { return };
+    let t = Instant::now();
+    let built = worker::build(key(Quality::Fast)).unwrap();
+    let build_ms = t.elapsed().as_secs_f64() * 1e3;
+    drop(built);
+    let mut r = Rig::new(pcm, &params(70.0));
+    r.run_to(10.0);
+    r.pb.play().unwrap();
+    r.run_to(300.0);
+    let t = Instant::now();
+    let p = Params {
+        quality: Quality::Fast,
+        ..params(70.0)
+    };
+    r.pb.set_params(&p);
+    let call_ms = t.elapsed().as_secs_f64() * 1e3;
+    eprintln!("set_params(quality) took {call_ms:.2} ms; a warmed build takes {build_ms:.1} ms");
+    assert!(
+        call_ms < build_ms / 2.0,
+        "{call_ms} ms vs a {build_ms} ms build"
+    );
+    assert!(r.session().swap_pending);
+    r.run_to(1300.0);
+    assert!(!r.session().swap_pending);
+    assert_eq!(
+        r.session().retired,
+        1,
+        "the old stretcher was retired: the swap completed"
+    );
+    assert_near(r.pos_ms(), expected_ms(1300.0, 10.0, 0.0, 0.7), 20.0);
+}
+
+/// The watchdog (and the host) may report one device loss more than once; that is
+/// harmless, and playing again after the device comes back works.
+#[test]
+fn repeated_device_lost_is_harmless() {
+    let Some(pcm) = song() else { return };
+    let mut r = Rig::new(pcm, &params(100.0));
+    r.run_to(10.0);
+    r.pb.play().unwrap();
+    r.run_to(200.0);
+    r.session().stream.set_hung(true);
+    r.run_to(800.0);
+    let lost = |r: &Rig| {
+        let n = r.events.iter();
+        n.filter(|e| **e == PlaybackEvent::DeviceLost).count()
+    };
+    assert_eq!(lost(&r), 1);
+    // The control thread pauses on the first loss and the user plays again, still lost.
+    r.pb.pause();
+    let held = r.pos_ms();
+    r.pb.play().unwrap();
+    r.run_to(1500.0);
+    assert!(lost(&r) >= 2, "{:?}", r.events);
+    r.pb.pause();
+    r.pb.pause();
+    assert_near(r.pos_ms(), held, 25.0);
+    r.session().stream.set_hung(false);
+    r.pb.play().unwrap();
+    let from = r.pos_ms();
+    r.run_to(2000.0);
+    assert!(r.pos_ms() > from + 400.0, "{} vs {from}", r.pos_ms());
+}
+
+/// `SPEC-PLAY-010` AC4: the end of the song is reported once it is heard, and the
+/// playhead stays at the end.
+#[test]
+fn end_of_song_is_reported_when_heard() {
+    let Some(pcm) = song() else { return };
+    let mut r = Rig::new(pcm, &params(100.0));
+    r.pb.seek(Time::from_secs(9.9));
+    r.run_to(10.0);
+    r.pb.play().unwrap();
+    r.run_to(100.0);
+    assert!(!r.events.contains(&PlaybackEvent::EndOfSong));
+    r.run_to(200.0);
+    assert!(
+        r.events.contains(&PlaybackEvent::EndOfSong),
+        "{:?}",
+        r.events
+    );
+    assert_near(r.pos_ms(), 10_000.0, 1.0);
+    r.pb.pause();
+    assert_near(r.pos_ms(), 10_000.0, 1.0);
+}
+
+/// Review: seeks at 30 Hz, faster than spares are built, then play. The old audio in the
+/// ring is never resumed: until the newest chain is heard, the output is silent and the
+/// position is the last target; then it runs from there.
+#[test]
+fn rapid_seeks_then_play_never_resume_old_audio() {
+    let Some(pcm) = song() else { return };
+    let mut r = Rig::new(pcm, &params(100.0));
+    r.run_to(10.0);
+    r.pb.play().unwrap();
+    r.run_to(300.0);
+    let old = r.session().generation;
+    r.pb.pause();
+    let step = Duration::from_millis(33);
+    for i in 0..10 {
+        r.pb.seek(Time::from_secs(1.0 + 0.5 * f64::from(i)));
+        r.clock.advance_and_settle(step, step);
+    }
+    // Wall time for the DSP thread to render the chains already sent (a debug build of
+    // R3 is slow); the spares for the later seeks take longer than this to build.
+    std::thread::sleep(Duration::from_millis(60));
+    r.pb.play().unwrap();
+    let pending = r.session().seek_pending;
+    let tick = Duration::from_millis(10);
+    for _ in 0..10 {
+        r.clock.advance_and_settle(tick, tick);
+        let s = r.session().shared.stamp.load(16).unwrap();
+        // Heard: silence (holding), or the newest chain; never the old audio running.
+        let newest = s.generation == r.session().generation;
+        assert!(s.step == 0.0 || newest, "{s:?}, old generation {old}");
+        if r.session().seek_pending {
+            // Waiting for the chain at the last target: that is what is reported, and
+            // nothing (no chain sent for an earlier seek either) is heard.
+            assert_eq!(r.pos_ms(), 5500.0);
+            assert_eq!(s.step, 0.0, "{s:?}");
+        }
+    }
+    eprintln!("seek still waiting for a spare at play: {pending}");
+    r.settle();
+    let now = r.clock.now_ns() as f64 / 1e6;
+    r.run_to(now + 200.0);
+    let p1 = r.pos_ms();
+    assert!((5500.0..=5700.0).contains(&p1), "{p1}");
+    r.run_to(now + 400.0);
+    assert_near(r.pos_ms() - p1, 200.0, 1.0);
+}

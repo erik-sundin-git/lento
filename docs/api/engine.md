@@ -1,13 +1,15 @@
 # `slowdown-engine` context pack
 
 The player engine. Front ends send `Command`s and read `Event`s; a control thread owns the
-state machine. M1-09a: control only, no audio. M1-09b plugs audio in behind `Playback`.
+state machine. Live audio is `AudioPlayback` (M1-09b) behind the `Playback` seam.
 
 ## Public API
 
 ```rust
-Engine::new(EngineConfig) -> Result<(Engine, Receiver<Event>), EngineError>   // NoAudio for now
+Engine::new(EngineConfig) -> Result<(Engine, Receiver<Event>), EngineError>   // NoAudio (no sound)
 Engine::with_playback(EngineConfig, impl Playback) -> Result<(Engine, Receiver<Event>), EngineError>
+AudioPlayback::<O: slowdown_audio_out::AudioOutput>::new(output: O) -> Result<Self, EngineError>  // impl Playback
+// e.g. Engine::with_playback(cfg, AudioPlayback::new(NullOutput::new(clock))?)
 engine.send(Command)            // never blocks; ignored after shutdown
 engine.snapshot() -> PlayerSnapshot   // lock-free (seqlock): state, loading, params, position, duration, song
                                       // retries without bound while a write is in progress: not for RT threads
@@ -36,7 +38,9 @@ Truncated{at: Time, error}})`,
 **Playback** (the seam, called only on the control thread): `attach(Pcm)` (on error the old
 song must stay attached and unchanged), `detach()`, `play()`,
 `pause()`, `seek(Time)`, `set_params(&Params)`, `position() -> Time`,
-`poll_event() -> Option<PlaybackEvent::{Xrun, DeviceChanged, DeviceLost, EndOfSong}>`.
+`poll_event() -> Option<PlaybackEvent::{Xrun, DeviceChanged, DeviceLost, EndOfSong}>`,
+`wants_poll() -> bool` (provided, default `false`: while true the control thread polls every
+10 ms even with no song, so device events are not late).
 
 ## State machine
 
@@ -68,17 +72,54 @@ song must stay attached and unchanged), `detach()`, `play()`,
   that fails after the switch sends `Warning(Truncated{at})`; the decoded part stays playable
   and `duration` becomes `at`. (Symphonia rarely fails mid-file: cut or damaged files usually
   just decode shorter.)
-- Seek clamps to `[0, duration]` (`SPEC-PLAY-011` AC4). `Stop` returns to where the last
+- Seek clamps to `[0, duration]` (`SPEC-PLAY-011` AC4); with the length unknown only the start
+  clamps, never to what is decoded (the cursor waits for the decoder). `Stop` returns to where the last
   `Play` began (`SPEC-PLAY-010` AC2). `EndOfSong` while playing → `Paused`.
 - `DeviceLost` while playing → `Paused` + one `DeviceLost`; repeats are ignored until the next
   successful `Play`.
 - The snapshot is published before each event is sent, so after an event the snapshot is at
-  least that new. Position is refreshed every 10 ms while a song is loaded.
-- Shutdown (`Command::Shutdown` or dropping the last `Engine`) joins the control and decode
-  threads; the event stream then disconnects. A hung `open()` is waited for at most 1 s.
+  least that new. Position is refreshed every 10 ms while a song is loaded; `Event::Position`
+  is also sent every 30 ms while playing and the playhead moves (`SPEC-PLAY-012`).
+- Replaced songs are dropped (decode cancelled and joined) on a reaper thread, never on the
+  control thread. Shutdown (`Command::Shutdown` or dropping the last `Engine`) joins the
+  control thread and waits at most 1 s for `open()` threads and stuck decoders; the event
+  stream then disconnects.
+
+## `AudioPlayback` (live audio)
+
+- Threads: control (calls `Playback`), `engine-dsp` (renders the `dsp::Chain` ~50 ms ahead
+  into an `rtrb` ring, 512-frame blocks plus a `Mark{generation, src, step, end}` per block),
+  the output callback (only copies, fades ≤ 5 ms, publishes the playhead), and
+  `engine-audio-worker` (builds + warms stretchers, drops everything replaced).
+- `rt-critical`: `Dsp::step`, `Render::render`, `write_ring`, `CursorSource::read`,
+  `StampCell::store`, `History::{push, stamp_at}` (in `src/audio/`). No-alloc test:
+  `audio::rt_tests::dsp_step_and_callback_do_not_allocate` (play, seek, swap, speed/pitch/
+  volume/bypass, pause, song end). The DSP thread's only syscall is its idle `park_timeout`
+  (2 ms), outside the step; the callback never wakes it.
+- Settings: atomics, read by the DSP thread every step. Quality: a spare for the new key is
+  built on the worker and sent as `ToDsp::Swap` (the chain primes it and crossfades; old
+  stretcher retired ≈ 170 ms of output later at 48 kHz, frame-counted). `set_params` itself
+  takes ≈ 0.04 ms.
+- Seek: a new chain from a spare warmed stretcher (2 kept), built on the control thread
+  (`Chain::new` allocates ≈ 1 MB, no warm-up), new generation; the callback fades out older
+  generations and drops them; pause and seek mark the ring stale at once, so while a seek
+  waits (coalesced) for a spare the output is silent and the position is the target. An
+  underrun fades the last frame out over 5 ms. Pause = stop the
+  callback consuming + seek to the heard position, so play resumes exactly there.
+- Position: the callback stamps `{source_frame, step, run, callback_ns, playback_ns,
+  generation, ended}` for the frame one output latency back (seqlock); the control thread
+  extrapolates to `stream.now_ns()`, at most `run` frames. Until the newest generation is
+  heard it reports the seek target. Tested within 1 ms on `NullOutput` + `ManualClock`.
+- The stream opens on `attach` at the song's rate, 2 channels (mono duplicated, > 2 channels:
+  first two), and runs silent while not playing. A device at another rate fails `attach`
+  (no resampling yet). `DeviceLost` is passed on every time; `play` restarts the stream.
 
 ## Gotchas
 
-- `Event::Position` is sent on seek/nudge/stop/load only; the ~30 Hz playing stream is M1-09b.
+- With `NoAudio`, the playhead only moves on seek, so no playing position stream is sent.
+- `AudioPlayback` needs a spare warmed stretcher before the first sound: a few tens of ms in
+  release, ≈ 0.4 s in debug builds. Play before that is silent and the playhead holds at 0.
+- No manual output offset (`SPEC-PLAY-012` AC2) and no drag-time `fast` mode (`SPEC-PLAY-040`
+  AC2) yet.
 - Events are not throttled: decode progress is about one event per 65,536 frames.
 - No sessions, loops, markers or EQ yet (`apply_session` from the t3-a2 sketch is left out).
