@@ -8,6 +8,16 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+slowdown-types = { path = "../types" }
+slowdown-dsp = { path = "../dsp" }
+slowdown-decode = { path = "../decode" }
+# Approved in M1.md (2026-11-10): WAV writer and pure-Rust FLAC encoder.
+hound = "3.5.1"
+flacenc = { version = "0.5.1", default-features = false }
+thiserror = "2"
+
+[dev-dependencies]
+slowdown-testkit = { path = "../testkit" }
 
 [lints]
 workspace = true

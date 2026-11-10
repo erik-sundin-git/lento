@@ -9,3 +9,4 @@ Signatures are copied from the code. If a pack and the source disagree, the sour
 - [audio-out.md](audio-out.md): `slowdown-audio-out`, `AudioOutput` with cpal and null backends.
 - [decode.md](decode.md): `slowdown-decode`, file to gapless `Pcm`, `Cursor`, background decode.
 - [testkit.md](testkit.md): `slowdown-testkit`, dev-only signals, measurements, fixtures, alloc checks.
+- [render.md](render.md): `slowdown-render`, offline `render`/`export` to WAV and FLAC (dither, tags, range, cancel, naming).
