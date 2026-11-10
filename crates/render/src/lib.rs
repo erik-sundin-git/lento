@@ -1,2 +1,252 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Offline render/export using the live DSP chain.
+//! Offline render/export using the live DSP chain (SPEC-EXP-001/002/003/010/012/020/031/040).
+//!
+//! [`render`] runs `dsp::Chain` faster than real time over a decoded song and returns exactly
+//! `round(len / speed)` interleaved frames. [`export`] adds the file side: format, dither,
+//! tags, temporary file + rename, overwrite rules, progress and cancel.
+
+mod driver;
+mod flac;
+mod naming;
+mod quant;
+mod tags;
+mod wav;
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+
+use slowdown_decode::Pcm;
+use slowdown_types::{Pitch, Quality, Speed, Time};
+
+pub use naming::{DEFAULT_TEMPLATE, NameFields, expand_name};
+pub use quant::{DITHER_SEED, Dither};
+pub use tags::Tags;
+
+/// Fade at both ends of a range export (SPEC-EXP-020 AC3).
+pub const RANGE_FADE_MS: f64 = 5.0;
+
+#[derive(Debug, thiserror::Error)]
+pub enum RenderError {
+    #[error("cancelled")]
+    Cancelled,
+    #[error("the range is empty")]
+    EmptyRange,
+    #[error("decoding stopped before the end of the range")]
+    SourceStopped,
+    #[error("processing failed: {0}")]
+    Engine(&'static str),
+    #[error("unknown output format for {0:?}; give the format explicitly")]
+    UnknownFormat(PathBuf),
+    #[error("{0:?} exists; pass overwrite to replace it")]
+    Exists(PathBuf),
+    #[error("the output path is the input path: {0:?}")]
+    SameAsInput(PathBuf),
+    #[error("bad name template: {0}")]
+    Template(String),
+    #[error("encoding failed: {0}")]
+    Encode(String),
+    #[error("{0}")]
+    Io(#[from] std::io::Error),
+}
+
+/// Settings fixed for the whole render (offline engines cannot swap mid-render).
+#[derive(Clone, Copy, Debug)]
+pub struct Settings {
+    pub speed: Speed,
+    pub pitch: Pitch,
+    pub quality: Quality,
+    pub bypass: bool,
+    pub limiter: bool,
+    /// Source-time range `[from, to]`; `to == None` runs to the song end. `None` = whole song.
+    pub range: Option<(Time, Option<Time>)>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            speed: Speed::NORMAL,
+            pitch: Pitch::ZERO,
+            quality: Quality::Best,
+            bypass: false,
+            limiter: true,
+            range: None,
+        }
+    }
+}
+
+/// Progress in output frames; reported every few thousand frames (well under 1 s apart).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Progress {
+    pub done: u64,
+    pub total: u64,
+}
+
+impl Progress {
+    pub fn fraction(&self) -> f64 {
+        if self.total == 0 {
+            1.0
+        } else {
+            (self.done as f64 / self.total as f64).min(1.0)
+        }
+    }
+}
+
+/// Rendered audio: interleaved f32 at the source rate and channel count.
+#[derive(Debug)]
+pub struct Rendered {
+    pub samples: Vec<f32>,
+    pub sample_rate: u32,
+    pub channels: u16,
+}
+
+impl Rendered {
+    pub fn frames(&self) -> usize {
+        self.samples.len() / self.channels.max(1) as usize
+    }
+}
+
+/// Render `pcm` through the chain. Blocks while the decode is still running. Checks `cancel`
+/// every few thousand frames.
+pub fn render(
+    pcm: &Pcm,
+    settings: &Settings,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(Progress),
+) -> Result<Rendered, RenderError> {
+    driver::render(pcm, settings, cancel, progress)
+}
+
+/// Output file format (SPEC-EXP-010). Default depth is 16-bit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Format {
+    Wav16,
+    Wav24,
+    Wav32f,
+    Flac16,
+    Flac24,
+}
+
+impl Format {
+    /// 16-bit WAV or FLAC by extension (`wav`, `flac`, any case); other extensions are an error.
+    pub fn from_path(path: &Path) -> Result<Format, RenderError> {
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase);
+        match ext.as_deref() {
+            Some("wav") => Ok(Format::Wav16),
+            Some("flac") => Ok(Format::Flac16),
+            _ => Err(RenderError::UnknownFormat(path.to_path_buf())),
+        }
+    }
+
+    pub fn extension(self) -> &'static str {
+        match self {
+            Format::Wav16 | Format::Wav24 | Format::Wav32f => "wav",
+            Format::Flac16 | Format::Flac24 => "flac",
+        }
+    }
+
+    /// Integer bit depth, or `None` for 32-bit float.
+    pub fn int_bits(self) -> Option<u32> {
+        match self {
+            Format::Wav16 | Format::Flac16 => Some(16),
+            Format::Wav24 | Format::Flac24 => Some(24),
+            Format::Wav32f => None,
+        }
+    }
+}
+
+/// One export.
+#[derive(Debug)]
+pub struct ExportJob<'a> {
+    pub pcm: &'a Pcm,
+    /// Source file path, used to refuse writing over it (SPEC-EXP-031 AC3).
+    pub input_path: Option<&'a Path>,
+    pub output: &'a Path,
+    pub settings: Settings,
+    pub format: Format,
+    pub dither: Dither,
+    /// Tags to write (the speed/pitch title suffix is added here); `None` = no tags.
+    pub tags: Option<Tags>,
+    /// Replace an existing output (`-y`). Otherwise [`RenderError::Exists`].
+    pub overwrite: bool,
+}
+
+/// Result of a finished export.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Exported {
+    pub frames: u64,
+    pub path: PathBuf,
+}
+
+/// Render and write `job.output`. The file is written to a temporary name next to it and
+/// renamed when complete; failure or cancel leaves nothing behind (SPEC-EXP-031 AC4).
+pub fn export(
+    job: &ExportJob,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(Progress),
+) -> Result<Exported, RenderError> {
+    check_paths(job)?;
+    let r = render(job.pcm, &job.settings, cancel, progress)?;
+    let tags = job
+        .tags
+        .as_ref()
+        .map(|t| t.with_suffix(job.settings.speed, job.settings.pitch));
+    let tmp = temp_path(job.output);
+    let written = match job.format {
+        Format::Flac16 | Format::Flac24 => {
+            flac::write(&tmp, &r, job.format, job.dither, tags.as_ref())
+        }
+        _ => wav::write(&tmp, &r, job.format, job.dither, tags.as_ref()),
+    };
+    let result = written.and_then(|()| {
+        if !job.overwrite && job.output.exists() {
+            return Err(RenderError::Exists(job.output.to_path_buf()));
+        }
+        std::fs::rename(&tmp, job.output).map_err(Into::into)
+    });
+    if let Err(e) = result {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    Ok(Exported {
+        frames: r.frames() as u64,
+        path: job.output.to_path_buf(),
+    })
+}
+
+fn check_paths(job: &ExportJob) -> Result<(), RenderError> {
+    if let Some(input) = job.input_path
+        && same_file(input, job.output)
+    {
+        return Err(RenderError::SameAsInput(job.output.to_path_buf()));
+    }
+    if !job.overwrite && job.output.exists() {
+        return Err(RenderError::Exists(job.output.to_path_buf()));
+    }
+    Ok(())
+}
+
+fn same_file(a: &Path, b: &Path) -> bool {
+    let canon = |p: &Path| {
+        let name = p.file_name()?;
+        let dir = p
+            .parent()
+            .filter(|d| !d.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        Some(dir.canonicalize().ok()?.join(name))
+    };
+    match (canon(a), canon(b)) {
+        (Some(a), Some(b)) => a == b,
+        _ => a == b,
+    }
+}
+
+fn temp_path(out: &Path) -> PathBuf {
+    let name = out
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    out.with_file_name(format!(".{name}.part"))
+}
