@@ -502,13 +502,23 @@ fn sigint_cancels_with_130_and_leaves_no_files() {
             o.to_str().unwrap(),
             "-s",
             "25%",
+            "--json",
+            "--progress",
+            "always",
         ])
+        .stdout(std::process::Stdio::piped())
         .env_clear()
         .env("HOME", dir.path())
         .stderr(std::process::Stdio::null())
         .spawn()
         .unwrap();
-    std::thread::sleep(std::time::Duration::from_millis(600));
+    // Wait for the first progress event: the handler is installed and the render is
+    // running, so the signal neither races the install nor a render that already ended.
+    let mut lines = std::io::BufRead::lines(std::io::BufReader::new(child.stdout.take().unwrap()));
+    assert!(
+        lines.any(|l| l.unwrap().contains("\"progress\"")),
+        "no progress event before exit"
+    );
     Command::new("kill")
         .args(["-INT", &child.id().to_string()])
         .status()
