@@ -1,6 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Live playback: the real-time parts (the next commit adds `AudioPlayback`).
-#![allow(dead_code)]
+//! Live playback: [`AudioPlayback`], the [`Playback`] that plays through an
+//! `audio-out` stream with a render-ahead DSP thread.
+//!
+//! - The DSP thread runs the `dsp::Chain` about 50 ms ahead into a lock-free ring; the
+//!   output callback only copies, fades (≤ 10 ms, `SPEC-PLAY-010` AC5) and publishes the
+//!   playhead (see `rt.rs`).
+//! - Settings reach the DSP thread through atomics. A seek (and a pause, which seeks to
+//!   the heard position so play resumes exactly there) builds a new chain on the control
+//!   thread from a spare, pre-warmed stretcher; a quality change swaps a new pre-warmed
+//!   stretcher into the playing chain (`SPEC-PLAY-040`). Stretchers are built and warmed
+//!   on a worker thread, so neither ever blocks the control loop.
+//! - The position is the source frame at the DAC now: the callback maps the frame one
+//!   output latency back to its source frame, the control thread extrapolates from that
+//!   stamp to the stream clock's now (`SPEC-PLAY-012`).
 
 mod position;
 mod rt;
@@ -8,10 +20,408 @@ mod worker;
 
 #[cfg(test)]
 mod rt_tests;
+#[cfg(test)]
+mod tests;
 
-#[cfg(test)]
-use crate::Params;
-#[cfg(test)]
-use slowdown_audio_out::DEFAULT_BUFFER_FRAMES;
-#[cfg(test)]
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::thread::JoinHandle;
+
+use rtrb::{Consumer, Producer, PushError};
+use slowdown_audio_out::{
+    AudioOutput, DEFAULT_BUFFER_FRAMES, Event as OutEvent, OutputRequest, OutputStream,
+};
+use slowdown_decode::Pcm;
+use slowdown_dsp::stretch::{MAX_CHANNELS, RubberBand};
+use slowdown_types::Time;
+
+use crate::{EngineError, Params, Playback, PlaybackEvent};
+use rt::{Shared, ToDsp, Trash};
+use worker::{Key, Worker};
+
+/// Pre-warmed spare stretchers kept ready, so a seek or pause rarely waits for one.
+const SPARES: usize = 2;
+
+/// The render-ahead ring, in seconds (at least two output buffers).
+const RING_SECS: f64 = 0.05;
+
+/// Output channels requested; the song's channels are mapped onto them.
+const OUT_CHANNELS: u16 = 2;
+
+/// Plays songs through an [`AudioOutput`] (the cpal backend, or `NullOutput` in tests).
+///
+/// One output stream is open while a song is attached, at the song's sample rate.
+/// Everything here runs on the control thread; the real-time work runs on the DSP thread
+/// and in the output callback.
+pub struct AudioPlayback<O: AudioOutput> {
+    output: O,
+    params: Params,
+    session: Option<Session<O::Stream>>,
+    /// Warmed stretchers not in use yet.
+    spares: Vec<(Key, RubberBand)>,
+    /// Builds asked for and not back yet.
+    in_flight: usize,
+    /// Set when a build failed; no more are asked for this key.
+    failed: Option<Key>,
+    /// Declared last: dropped after the session, once its queue is drained.
+    worker: Worker,
+}
+
+impl<O: AudioOutput> std::fmt::Debug for AudioPlayback<O> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AudioPlayback")
+            .field("params", &self.params)
+            .field("attached", &self.session.is_some())
+            .field("spares", &self.spares.len())
+            .finish_non_exhaustive()
+    }
+}
+
+/// The attached song and its stream.
+struct Session<S: OutputStream> {
+    stream: S,
+    pcm: Pcm,
+    shared: Arc<Shared>,
+    to_dsp: Producer<ToDsp>,
+    trash: Consumer<Trash>,
+    dsp: Option<JoinHandle<()>>,
+    key: Key,
+    rate: f64,
+    /// The newest chain's generation (0: none sent yet).
+    generation: u32,
+    /// The playhead while nothing newer is heard: the last seek or pause target.
+    target: f64,
+    /// A seek waits for a spare stretcher.
+    seek_pending: bool,
+    /// A quality change waits for a spare stretcher.
+    swap_pending: bool,
+    playing: bool,
+    end_sent: bool,
+}
+
+impl<S: OutputStream> Drop for Session<S> {
+    fn drop(&mut self) {
+        self.shared.stop.store(true, Ordering::Release);
+        if let Some(h) = self.dsp.take() {
+            h.thread().unpark();
+            let _ = h.join();
+        }
+    }
+}
+
+impl<O: AudioOutput> AudioPlayback<O> {
+    /// Play through `output`. Starts the worker thread.
+    pub fn new(output: O) -> Result<Self, EngineError> {
+        let worker = Worker::new().map_err(|_| EngineError::Thread("audio worker"))?;
+        Ok(Self {
+            output,
+            params: Params::default(),
+            session: None,
+            spares: Vec::new(),
+            in_flight: 0,
+            failed: None,
+            worker,
+        })
+    }
+}
+
+impl<O> AudioPlayback<O>
+where
+    O: AudioOutput + Send + 'static,
+    O::Stream: 'static,
+{
+    fn key(&self) -> Option<Key> {
+        self.session.as_ref().map(|s| Key {
+            quality: self.params.quality,
+            ..s.key
+        })
+    }
+
+    /// Open a stream and start a DSP thread for `pcm`.
+    fn open(&self, pcm: &Pcm) -> Result<Session<O::Stream>, EngineError> {
+        let channels = usize::from(pcm.channels());
+        let rate = pcm.sample_rate();
+        if !(1..=MAX_CHANNELS).contains(&channels) || rate == 0 {
+            let what = format!("{channels} channels at {rate} Hz");
+            return Err(EngineError::Output(format!("cannot play {what}")));
+        }
+        let out = usize::from(OUT_CHANNELS);
+        let ring = (RING_SECS * f64::from(rate)).ceil() as usize;
+        let ring = ring.max(2 * DEFAULT_BUFFER_FRAMES as usize);
+        let shared = Arc::new(Shared::new(&self.params));
+        let rt::Pipes {
+            dsp,
+            mut render,
+            to_dsp,
+            trash,
+        } = rt::pipes(&shared, channels, out, rate, ring);
+        let req = OutputRequest {
+            sample_rate: Some(rate),
+            channels: OUT_CHANNELS,
+            buffer_frames: DEFAULT_BUFFER_FRAMES,
+        };
+        let callback = Box::new(move |buf: &mut [f32], t: &slowdown_audio_out::Timing| {
+            render.render(buf, t);
+        });
+        let stream = self
+            .output
+            .open(req, callback)
+            .map_err(|e| EngineError::Output(e.to_string()))?;
+        let got = stream.config();
+        if got.sample_rate != rate || got.channels != OUT_CHANNELS {
+            // Resampling and other channel layouts are not supported yet.
+            return Err(EngineError::Output(format!(
+                "the output runs at {} Hz with {} channels; the song needs {rate} Hz",
+                got.sample_rate, got.channels
+            )));
+        }
+        let dsp = std::thread::Builder::new()
+            .name("engine-dsp".into())
+            .spawn(move || dsp.run())
+            .map_err(|_| EngineError::Thread("dsp"))?;
+        let session = Session {
+            stream,
+            pcm: pcm.clone(),
+            shared,
+            to_dsp,
+            trash,
+            dsp: Some(dsp),
+            key: Key {
+                rate,
+                channels,
+                quality: self.params.quality,
+            },
+            rate: f64::from(rate),
+            generation: 0,
+            target: 0.0,
+            seek_pending: true,
+            swap_pending: false,
+            playing: false,
+            end_sent: false,
+        };
+        // The stream runs (silent) for as long as the song is attached, so the callback
+        // drops stale audio and the ring is full when play starts.
+        session
+            .stream
+            .play()
+            .map_err(|e| EngineError::Output(e.to_string()))?;
+        Ok(session)
+    }
+
+    /// Housekeeping, on every call from the control thread: collect finished builds,
+    /// drop trash off-thread, send a waiting seek or swap, and keep spares coming.
+    fn service(&mut self) {
+        while let Ok(b) = self.worker.built.try_recv() {
+            self.in_flight = self.in_flight.saturating_sub(1);
+            match b.stretcher {
+                Ok(s) => self.spares.push((b.key, s)),
+                Err(_) => self.failed = Some(b.key),
+            }
+        }
+        let key = self.key();
+        let (keep, old): (Vec<_>, Vec<_>) = std::mem::take(&mut self.spares)
+            .into_iter()
+            .partition(|(k, _)| Some(*k) == key);
+        self.spares = keep;
+        if !old.is_empty() {
+            self.worker.bury(old);
+        }
+        let Some(key) = key else { return };
+        let Some(s) = self.session.as_mut() else {
+            return;
+        };
+        while let Ok(t) = s.trash.pop() {
+            self.worker.bury(t);
+        }
+        if s.seek_pending {
+            if let Some(st) = take_spare(&mut self.spares, key) {
+                self.send_chain(st);
+            }
+        } else if s.swap_pending {
+            if let Some(st) = take_spare(&mut self.spares, key) {
+                self.send(ToDsp::Swap(st), key);
+            }
+        }
+        while self.failed != Some(key) && self.spares.len() + self.in_flight < SPARES {
+            self.worker.build(key);
+            self.in_flight += 1;
+        }
+    }
+
+    /// Start a new chain at the seek target.
+    fn send_chain(&mut self, stretcher: RubberBand) {
+        let Some(s) = self.session.as_mut() else {
+            return;
+        };
+        let generation = s.generation.wrapping_add(1).max(1);
+        let live = rt::live(&s.pcm, s.target, stretcher, &self.params, generation);
+        match s.to_dsp.push(ToDsp::Chain(live)) {
+            Ok(()) => {
+                s.generation = generation;
+                s.shared.flush.store(generation, Ordering::Release);
+                s.seek_pending = false;
+                // The new chain has the new quality already.
+                s.swap_pending = false;
+                unpark(s);
+            }
+            Err(PushError::Full(m)) => self.worker.bury(m),
+        }
+    }
+
+    fn send(&mut self, m: ToDsp, key: Key) {
+        let Some(s) = self.session.as_mut() else {
+            return;
+        };
+        match s.to_dsp.push(m) {
+            Ok(()) => {
+                s.swap_pending = false;
+                unpark(s);
+            }
+            Err(PushError::Full(ToDsp::Swap(st))) => self.spares.push((key, st)),
+            Err(PushError::Full(m)) => self.worker.bury(m),
+        }
+    }
+
+    /// Where the listener is, in source frames, and whether the song's end was heard.
+    fn heard(&self) -> Option<(f64, bool)> {
+        let s = self.session.as_ref()?;
+        if !s.playing || s.seek_pending {
+            return Some((s.target * s.rate, false));
+        }
+        match s.shared.stamp.load(16) {
+            // The end was heard: the playhead stays at the end (`SPEC-PLAY-010` AC4).
+            Some(st) if st.generation == s.generation && st.ended => {
+                let end = s.pcm.frames_ready() as f64;
+                Some((end, true))
+            }
+            Some(st) if st.generation == s.generation => {
+                Some((st.frame_at(s.stream.now_ns(), s.rate), false))
+            }
+            // Nothing of the newest chain heard yet: it starts at the target.
+            _ => Some((s.target * s.rate, false)),
+        }
+    }
+}
+
+fn take_spare(spares: &mut Vec<(Key, RubberBand)>, key: Key) -> Option<RubberBand> {
+    let i = spares.iter().position(|(k, _)| *k == key)?;
+    Some(spares.swap_remove(i).1)
+}
+
+fn unpark<S: OutputStream>(s: &Session<S>) {
+    if let Some(h) = &s.dsp {
+        h.thread().unpark();
+    }
+}
+
+impl<O> Playback for AudioPlayback<O>
+where
+    O: AudioOutput + Send + 'static,
+    O::Stream: 'static,
+{
+    fn attach(&mut self, pcm: Pcm) -> Result<(), EngineError> {
+        let session = self.open(&pcm)?;
+        if let Some(old) = self.session.replace(session) {
+            self.worker.bury(old);
+        }
+        self.service();
+        Ok(())
+    }
+
+    fn detach(&mut self) {
+        if let Some(old) = self.session.take() {
+            self.worker.bury(old);
+        }
+    }
+
+    fn play(&mut self) -> Result<(), EngineError> {
+        self.service();
+        let Some(s) = self.session.as_mut() else {
+            return Ok(());
+        };
+        // Also restarts a stream the backend paused after a device loss.
+        s.stream
+            .play()
+            .map_err(|e| EngineError::Output(e.to_string()))?;
+        s.playing = true;
+        s.end_sent = false;
+        s.shared.playing.store(true, Ordering::Release);
+        Ok(())
+    }
+
+    fn pause(&mut self) {
+        let heard = self.position().secs();
+        let Some(s) = self.session.as_mut().filter(|s| s.playing) else {
+            return;
+        };
+        s.shared.playing.store(false, Ordering::Release);
+        s.playing = false;
+        // Play resumes exactly where the listener was (`SPEC-PLAY-010` AC1): what is
+        // still in the ring and the device buffer lies ahead of that, so start afresh.
+        // Sent at the next tick, so a `Stop` (pause, then seek) builds one chain.
+        s.target = heard;
+        s.seek_pending = true;
+    }
+
+    fn seek(&mut self, pos: Time) {
+        if let Some(s) = self.session.as_mut() {
+            s.target = pos.secs().max(0.0);
+            s.seek_pending = true;
+            s.end_sent = false;
+        }
+        self.service();
+    }
+
+    fn set_params(&mut self, params: &Params) {
+        let quality_changed = params.quality != self.params.quality;
+        self.params = *params;
+        if let Some(s) = self.session.as_mut() {
+            s.shared.set_params(params);
+            s.swap_pending |= quality_changed;
+            if quality_changed {
+                self.failed = None;
+            }
+            unpark(s);
+        }
+        self.service();
+    }
+
+    fn position(&self) -> Time {
+        let Some((frames, _)) = self.heard() else {
+            return Time::ZERO;
+        };
+        let rate = self.session.as_ref().map_or(1.0, |s| s.rate);
+        let mut secs = (frames / rate).max(0.0);
+        if let Some(s) = &self.session {
+            if s.pcm.is_complete() {
+                secs = secs.min(s.pcm.duration_secs());
+            }
+        }
+        Time::from_secs(secs)
+    }
+
+    fn poll_event(&mut self) -> Option<PlaybackEvent> {
+        self.service();
+        let ended = self.heard().is_some_and(|(_, e)| e);
+        let s = self.session.as_mut()?;
+        if s.playing && ended && !s.end_sent {
+            s.end_sent = true;
+            return Some(PlaybackEvent::EndOfSong);
+        }
+        while let Some(e) = s.stream.poll_event() {
+            match e {
+                OutEvent::Xrun { count, .. } => return Some(PlaybackEvent::Xrun { count }),
+                OutEvent::DeviceChanged => return Some(PlaybackEvent::DeviceChanged),
+                // The backend rebuilt the stream paused; `play` restarts it. Repeats
+                // are harmless: the control thread reports the first only.
+                OutEvent::DeviceLost => return Some(PlaybackEvent::DeviceLost),
+                _ => {}
+            }
+        }
+        None
+    }
+
+    fn wants_poll(&self) -> bool {
+        self.session.is_some() || self.in_flight > 0
+    }
+}

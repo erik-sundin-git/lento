@@ -33,6 +33,7 @@ use std::thread::JoinHandle;
 use crossbeam_channel::{Receiver, Sender};
 
 pub use api::{Command, EngineError, EngineWarning, Event, Params, PlayState};
+pub use audio::AudioPlayback;
 pub use playback::{NoAudio, Playback, PlaybackEvent};
 pub use snapshot::PlayerSnapshot;
 
