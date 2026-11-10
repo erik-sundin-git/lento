@@ -1,0 +1,24 @@
+---
+source: apps/cli/tests/cli.rs
+expression: v
+---
+{
+  "bit_depth": null,
+  "channels": 2,
+  "codec": "pcm_s16le",
+  "container": "wave",
+  "duration_s": 10.0,
+  "file": "<fixture>",
+  "sample_rate": 48000,
+  "schema": 1,
+  "session": {
+    "loops": 0,
+    "markers": 0,
+    "status": "none"
+  },
+  "tags": {
+    "album": null,
+    "artist": null,
+    "title": null
+  }
+}

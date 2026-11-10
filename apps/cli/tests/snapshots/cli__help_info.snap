@@ -1,0 +1,22 @@
+---
+source: apps/cli/tests/cli.rs
+expression: out(&o)
+---
+Show duration, format, tags and session status of files
+
+Usage: slowdown info [OPTIONS] <FILE>...
+
+Arguments:
+  <FILE>...  Audio files to describe
+
+Options:
+  -v, --verbose...           More output (repeatable)
+  -q, --quiet...             Less output (repeatable)
+      --json                 Machine-readable output on stdout
+      --config <PATH>        Config file to use instead of the default
+      --no-session           Ignore and do not write the session
+      --session <PATH>       Use this session file
+      --quality <QUALITY>    Stretch quality [possible values: best, fast]
+      --progress <PROGRESS>  When to show progress bars [default: auto] [possible values: never, auto, always]
+      --no-color             Turn off colour (also: NO_COLOR)
+  -h, --help                 Print help

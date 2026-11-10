@@ -16,6 +16,9 @@ EngineConfig { params: Params }       // #[non_exhaustive]; EngineConfig::with_p
 Params { speed: Speed, pitch: Pitch, volume_db: f32 /* -inf..=0 */, quality: Quality, bypass: bool }
 ```
 
+`probe(path: &Path) -> Result<SongInfo, DecodeError>`: opens the file, reads its properties,
+decodes nothing. Re-exported from decode: `SongInfo`, `DecodeError`, `DecodeErrorKind` (= `ErrorKind`).
+
 `Receiver` is `crossbeam_channel::Receiver` (unbounded).
 
 **Command:** `Load{path}`, `Unload`, `Play`, `Pause`, `Stop`, `TogglePlay`, `Seek{pos: Time}`,
