@@ -577,7 +577,10 @@ fn spec_cli_001_ac4_no_color_env_and_flag_turn_colour_off() {
     // CLICOLOR_FORCE makes clap colour even though the output is a pipe.
     let esc = |o: &Output| err(o).contains('\x1b') || out(o).contains('\x1b');
     let force = [("CLICOLOR_FORCE", "1")];
-    assert!(esc(&run_env(&force, &["bogus"])), "colour is on by default here");
+    assert!(
+        esc(&run_env(&force, &["bogus"])),
+        "colour is on by default here"
+    );
     assert!(esc(&run_env(&force, &["--help"])));
     // NO_COLOR (non-empty) wins over the force switch, for errors and help.
     let nc = [("CLICOLOR_FORCE", "1"), ("NO_COLOR", "1")];
@@ -599,8 +602,21 @@ fn spec_cli_010_ac5_dry_run_prints_settings_and_names_without_rendering() {
     std::fs::create_dir(&out_dir).unwrap();
     let (is, os) = (i.to_str().unwrap(), out_dir.to_str().unwrap());
     let args = [
-        "render", is, "-o", os, "-s", "70%", "-p", "-2st+15c", "--bits", "24", "--dither", "none",
-        "--range", "1-2", "--dry-run",
+        "render",
+        is,
+        "-o",
+        os,
+        "-s",
+        "70%",
+        "-p",
+        "-2st+15c",
+        "--bits",
+        "24",
+        "--dither",
+        "none",
+        "--range",
+        "1-2",
+        "--dry-run",
     ];
     let mut json_args = vec!["--json", "--quality", "fast"];
     json_args.extend(args);

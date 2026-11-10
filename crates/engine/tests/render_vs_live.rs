@@ -21,10 +21,14 @@ use slowdown_decode::{Pcm, open};
 use slowdown_engine::{AudioPlayback, Params, Playback, PlaybackEvent};
 use slowdown_render::{Settings, render};
 use slowdown_testkit::{measure::null_test, signal};
-use slowdown_types::{Pitch, Quality, Speed};
+use slowdown_types::{Pitch, Quality, Speed, Time};
 
 const SR: u32 = 48_000;
 const SECS: f64 = 4.0;
+
+/// The live captures are paced by wall time: run them one at a time so they do not starve
+/// each other's DSP threads (an xrun fails the test).
+static SERIAL: Mutex<()> = Mutex::new(());
 
 /// `NullOutput` that also records every callback buffer.
 struct Capture {
@@ -66,7 +70,7 @@ fn song(name: &str) -> Pcm {
 }
 
 /// Live playback of the whole song; returns the interleaved capture.
-fn live(pcm: &Pcm, p: &Params) -> Vec<f32> {
+fn live(pcm: &Pcm, p: &Params, start: Option<Time>) -> Vec<f32> {
     let clock = Arc::new(ManualClock::default());
     let buf = Arc::new(Mutex::new(Vec::new()));
     let out = Capture {
@@ -78,6 +82,9 @@ fn live(pcm: &Pcm, p: &Params) -> Vec<f32> {
     pb.attach(pcm.clone()).unwrap();
     // The first sound waits for a warmed stretcher (slow in debug builds).
     std::thread::sleep(Duration::from_millis(1500));
+    if let Some(t) = start {
+        pb.seek(t);
+    }
     pb.play().unwrap();
     let step = Duration::from_millis(10);
     let deadline = Instant::now() + Duration::from_secs(120);
@@ -197,6 +204,9 @@ const CASES: &[Case] = &[
 
 #[test]
 fn render_matches_live_playback() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut report = Vec::new();
     let mut failures = Vec::new();
     for (i, c) in CASES.iter().enumerate() {
@@ -227,6 +237,7 @@ fn render_matches_live_playback() {
                 bypass,
                 ..Params::default()
             },
+            None,
         );
         let mut worst = f64::MIN;
         let mut worst_env = 0.0f64;
@@ -257,4 +268,51 @@ fn render_matches_live_playback() {
     }
     eprintln!("{}", report.join("\n"));
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Range start vs seek: rendering from `range.start` matches live playback after a seek
+/// to the same time (SPEC-EXP-001 AC2: the first sample is the range start).
+#[test]
+fn render_range_matches_live_playback_after_seek() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let pcm = song("seek");
+    let from = Time::from_secs(1.5);
+    let speed = Speed::from_percent(70.0).value;
+    let pitch = Pitch::from_parts(-2, 0).value;
+    let settings = Settings {
+        speed,
+        pitch,
+        range: Some((from, None)),
+        ..Settings::default()
+    };
+    let rendered = render(&pcm, &settings, &AtomicBool::new(false), &mut |_| {}).unwrap();
+    let params = Params {
+        speed,
+        pitch,
+        ..Params::default()
+    };
+    let captured = live(&pcm, &params, Some(from));
+    // Leave out the render's 5 ms range-end fade (live ends on the natural song end).
+    let keep = rendered.frames() - SR as usize / 10;
+    for ch in 0..2 {
+        let r = signal::channel(&rendered.samples, 2, ch);
+        let a = signal::channel(&captured, 2, ch);
+        let t = null_test(&r[..keep], &a, SR as usize).unwrap();
+        eprintln!(
+            "seek ch{ch}: lag {} residual {:.1} dBFS",
+            t.lag, t.residual_dbfs
+        );
+        assert!(
+            t.residual_dbfs <= -60.0,
+            "ch{ch}: {:.1} dBFS",
+            t.residual_dbfs
+        );
+        let (env_db, at) = envelope_diff_db(&r[..keep], &a, t.lag);
+        assert!(
+            env_db <= 0.1,
+            "ch{ch}: envelope {env_db:.2} dB at window {at}"
+        );
+    }
 }

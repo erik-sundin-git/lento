@@ -515,7 +515,10 @@ fn spec_play_050_ac3_volume_is_not_applied_to_exports() {
     let r = do_render(&pcm, &Settings::default());
     let left = signal::channel(&r.samples, 2, 0);
     let rms = measure::rms_dbfs(&left[4800..43_200]);
-    assert!((rms - (-9.03)).abs() < 0.2, "rms {rms} dBFS (0.5 sine is -9.03)");
+    assert!(
+        (rms - (-9.03)).abs() < 0.2,
+        "rms {rms} dBFS (0.5 sine is -9.03)"
+    );
 }
 
 /// A stereo song: silence for the first second, then 440 Hz on both channels.
@@ -565,7 +568,10 @@ fn spec_exp_001_ac2_range_start_is_the_first_sample() {
     let start = SR as usize + 123;
     let s = Settings {
         bypass: true,
-        range: Some((Time::from_secs(start as f64 / f64::from(SR)), Some(Time::from_secs(3.0)))),
+        range: Some((
+            Time::from_secs(start as f64 / f64::from(SR)),
+            Some(Time::from_secs(3.0)),
+        )),
         ..Settings::default()
     };
     let l = signal::channel(&do_render(&pcm, &s).samples, 2, 0);
@@ -595,8 +601,14 @@ fn spec_exp_040_ac1_progress_is_reported_at_least_once_per_second() {
         .unwrap();
         // Rendering is faster than real time, so a report per second of OUTPUT audio
         // is at least one per second of wall time; check both.
-        assert!(max_frames <= u64::from(SR), "offline={offline_stretch}: {max_frames} frames between reports");
-        assert!(max_wall < 1.0, "offline={offline_stretch}: {max_wall} s between reports");
+        assert!(
+            max_frames <= u64::from(SR),
+            "offline={offline_stretch}: {max_frames} frames between reports"
+        );
+        assert!(
+            max_wall < 1.0,
+            "offline={offline_stretch}: {max_wall} s between reports"
+        );
     }
 }
 
@@ -622,12 +634,23 @@ fn spec_exp_040_ac2_cancel_stops_within_one_second() {
             }
         });
         let took = at.unwrap().elapsed();
-        assert!(matches!(r, Err(RenderError::Cancelled)), "offline={offline_stretch}");
-        assert!(took < Duration::from_secs(1), "offline={offline_stretch}: {took:?}");
+        assert!(
+            matches!(r, Err(RenderError::Cancelled)),
+            "offline={offline_stretch}"
+        );
+        assert!(
+            took < Duration::from_secs(1),
+            "offline={offline_stretch}: {took:?}"
+        );
     }
     // Cancelled before the start: the stretcher warm-up must not delay the return past 1 s.
     let t = Instant::now();
-    let r = render(&pcm, &Settings::default(), &AtomicBool::new(true), &mut |_| {});
+    let r = render(
+        &pcm,
+        &Settings::default(),
+        &AtomicBool::new(true),
+        &mut |_| {},
+    );
     assert!(matches!(r, Err(RenderError::Cancelled)));
     assert!(t.elapsed() < Duration::from_secs(1), "{:?}", t.elapsed());
     // Through `export`: also quick, and no files remain.

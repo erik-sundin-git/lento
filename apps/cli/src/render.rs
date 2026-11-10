@@ -460,7 +460,7 @@ mod tests {
     /// the pipe case is covered by `render_to_stdout_is_a_wav_stream` in `tests/cli.rs`.
     #[test]
     fn spec_cli_010_ac3_audio_is_refused_on_a_terminal_with_exit_2() {
-        let e = refuse_terminal(true, true).unwrap_err();
+        let e = refuse_terminal(true, true).expect_err("refused");
         assert_eq!(e.exit(), Exit::Usage);
         assert!(e.to_string().contains("terminal"), "{e}");
         assert!(refuse_terminal(true, false).is_ok(), "a pipe is fine");
