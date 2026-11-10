@@ -1,6 +1,6 @@
 [package]
 name = "slowdown-dsp"
-description = "Real-time DSP chain: time-stretch, pitch, EQ, karaoke, limiter (no I/O, no threads)"
+description = "Real-time DSP: time-stretch, pitch, processing chain, limiter (no I/O, no threads)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -13,6 +13,7 @@ links = "rubberband"
 static = []
 
 [dependencies]
+slowdown-types = { path = "../types" }
 
 [build-dependencies]
 bindgen = "0.72"

@@ -1,5 +1,5 @@
 # slowdown-dsp
-Real-time DSP. Currently only `stretch`: engine-agnostic time-stretch + pitch shift over Rubber Band. No I/O, starts no threads. Package `slowdown-dsp` (links librubberband via bindgen/pkg-config; feature `static`).
+Real-time DSP: `stretch` (engine-agnostic time-stretch + pitch shift over Rubber Band), `chain` (the MVP processing chain, SPEC-DSP-001) and `limiter` (SPEC-DSP-030/031). No I/O, starts no threads. Package `slowdown-dsp` (links librubberband via bindgen/pkg-config; feature `static`). Depends on `slowdown-types` (`Speed`, `Pitch`, `Quality`).
 
 ## Public API (`slowdown_dsp::stretch`)
 ```rust
@@ -9,6 +9,7 @@ pub struct StretchConfig { pub sample_rate: u32, pub channels: usize, pub max_bl
 pub struct Latency { pub start_pad: usize, pub start_delay: usize }   // feed start_pad silent frames, drop first start_delay output frames
 pub enum StretchError { InvalidConfig(&'static str), EngineFailed }
 pub enum RubberBandEngine { R3Finer, R3Short, R2Mixed }
+RubberBandEngine::for_quality(q: Quality) -> RubberBandEngine;  impl From<StretchEngineKind> for RubberBandEngine
 pub struct RubberBand;  RubberBand::new(cfg: StretchConfig, engine: RubberBandEngine) -> Result<Self, StretchError>;  engine(&self) -> RubberBandEngine
 
 pub trait Stretcher: Send {
@@ -30,6 +31,40 @@ pub fn warm_up<S: Stretcher + ?Sized>(s: &mut S)
 ```
 Audio is non-interleaved: one slice per channel, all equal length.
 
+## Public API (`slowdown_dsp::chain`, re-exported at the crate root)
+```rust
+pub const VOLUME_RAMP_MS: f64 = 20.0;  pub const CROSSFADE_MS: f64 = 15.0;  pub const NEUTRAL_HOLD_MS: f64 = 250.0;
+pub const HISTORY_SECONDS: f64 = 2.0;  pub const HISTORY_FRAMES: usize = 65_536 /* minimum */;  pub const RETIRE_SLOTS: usize = 4;
+pub enum SourceRead { Frames(usize), NotReady, End }
+pub trait Source: Send { fn read(&mut self, out: &mut [f32]) -> SourceRead; }   // interleaved whole frames; rt-critical
+pub struct Rendered { pub frames: usize, pub starved: usize, pub ended: bool }
+pub enum SwapError<S> { Mismatch /* instance retired */, RetireFull(S) /* handed back */ }
+pub struct Chain<Src: Source, S: Stretcher>;
+Chain::new(source: Src, stretcher: S) -> Self              // allocates; channels/rate/block from stretcher.config()
+fn process(&mut self, out: &mut [f32]) -> Rendered         // interleaved, any length; rt-critical
+fn set_speed(&mut self, Speed);  fn set_pitch(&mut self, Pitch);   // rt-critical
+fn set_volume_db(&mut self, f32);                         // NEG_INFINITY (mute) ..= 0 dB, clamped; NaN ignored
+fn set_bypass(&mut self, bool);  fn set_limiter(&mut self, bool);
+#[must_use] fn swap_stretcher(&mut self, new: S) -> Result<(), SwapError<S>>;  fn take_retired(&mut self) -> Option<S>;
+fn stretch_change_pending(&self) -> bool;
+fn speed(&self) -> Speed;  fn pitch(&self) -> Pitch;  fn volume_db(&self) -> f32;  fn bypass(&self) -> bool;  fn limiter(&self) -> bool;
+fn gain_reduction_db(&self) -> f32;                       // max during the last process()
+fn latency_frames(&self) -> usize;                        // limiter look-ahead, output delay after source_position()
+fn source_position(&self) -> f64;                         // source frame the next output frame plays (playhead)
+fn plays_dry(&self) -> bool;                              // dry lane audible (bypass, or neutral held 250 ms)
+fn stretcher(&self) -> &S;  fn stretcher_mut(&mut self) -> &mut S;  fn source_mut(&mut self) -> &mut Src;
+```
+
+## Public API (`slowdown_dsp::limiter`)
+```rust
+pub const CEILING_DBFS: f32 = -1.0;  pub const LOOKAHEAD_MS: f64 = 4.0;  pub const RELEASE_MS: f64 = 100.0;
+pub const CLIP_INDICATOR_DB: f32 = 6.0;  pub const HARD_CLAMP: f32 = 1.0;
+pub struct Limiter;  Limiter::new(sample_rate: u32, channels: usize) -> Self   // allocates
+fn process(&mut self, frame: &mut [f32]);   // one interleaved frame in place, delayed by latency(); rt-critical
+fn latency(&self) -> usize;  fn set_enabled(&mut self, bool);  fn enabled(&self) -> bool;
+fn take_gain_reduction_db(&mut self) -> f32;   // max since last call (>= 0), then resets
+```
+
 ## Invariants and contracts
 - Build (`RubberBand::new`) and `warm_up` OFF the real-time thread (R3 allocates heavily in its first ~10 blocks), then move to the DSP thread. `warm_up` is a no-op in `Offline` mode.
 - After `warm_up`, `process`, `retrieve`, `available`, `latency`, `samples_required`, `speed`, `pitch_cents` are `rt-critical` (no alloc/locks/panics). Tested with `testkit::rt::count_allocs` in `crates/dsp/tests/no_alloc.rs`.
@@ -37,21 +72,33 @@ Audio is non-interleaved: one slice per channel, all equal length.
 - `set_speed`/`set_pitch_cents` are rt-critical only if `live_changes_rt_safe()` (false for `R2Mixed`). When false, build+warm up a new instance off-thread and swap it in.
 - `set_speed`/`set_pitch_cents` clamp to `SPEED_RANGE` / +-`MAX_PITCH_CENTS`; non-finite is ignored (current value returned).
 - `reset` and `configure` allocate: never on the RT thread. Swap in a spare instance reset off-thread (ADR 0001 section 4).
-- Real-time alignment: feed `latency().start_pad` frames of silence first, then discard `start_delay` output frames. `Offline` needs no alignment.
+- Real-time alignment: feed `latency().start_pad` frames of silence first, then discard `start_delay` output frames. `Offline` needs no alignment. **`Chain` does this itself**, for every swapped-in instance too.
 - Wrong channel count: `process` returns 0, `retrieve` returns 0. `RubberBand` is `Send`, not `Sync`.
 - After `process(.., last=true)` further `process` calls are no-ops until `reset`.
+- **Chain order:** Source → [v1 channel matrix] → stretcher → [v1 EQ] → [count-in] → volume → limiter. One `Chain` serves live and render (SPEC-EXP-001).
+- **Chain is block-size independent:** engines get whole `max_block` blocks only when they run dry, the source is read in block-aligned requests into a history ring, background work and switch decisions run on an output grid of one `max_block`, ramps and crossfades count frames, and an underrun inserts exactly one block of silence. Same calls at the same output frames → identical output (tested with speed/pitch changes, bypass, a swap and a stall). Requests take effect at the next grid point (≤ one block).
+- **Chain `process` never allocates** (tested at speed/pitch extremes, with bypass toggles and a swap). `Rendered.frames < requested` only when `ended`; `starved` counts underrun silence (one block per stall; the playhead holds). An engine that reports output but delivers none is an underrun. Non-finite input samples become 0.
+- **Live speed/pitch:** passed to the engine at once if `live_changes_rt_safe()`; otherwise only stored, never sent from `process`, and `stretch_change_pending()` turns true. Then build + warm a new instance with `chain.speed()`/`chain.pitch()` off-thread and `swap_stretcher` it.
+- **Lanes and switches:** a stretch lane, a second engine lane (swap) and a dry lane read the history and stamp frames with source positions. A swap primes the fresh engine in the background (a bounded credit per grid cell, ≈ half the steady work) toward the playhead predicted for its scheduled cell, then crossfades once it is aligned. Crossfade: 15 ms raised cosine, gains compensated for the lanes' measured correlation (equal gain for coherent lanes, no swell or dip; ±0.4 dB measured on every switch). Measured playhead spread: swap 10 ms, bypass toggles 13 ms; no repeats, no clicks. Worst engine work per `process` call through switches ≤ 1.75 × steady (0.2×/1.0×/2.0× tested by frame counting).
+- **Bypass and neutral settings** (100 %, 0 c held for `NEUTRAL_HOLD_MS`; any other value leaves at once) play the dry lane: R3 is not transparent at neutral (≈ −37 dBFS null), so the chain switches to dry to meet SPEC-PLAY-021 AC1. While dry plays, an RT-safe engine *follows* it at 1.0×/0 c (≈ steady work), so leaving dry is an immediate crossfade; the engine gets the user's speed/pitch when the crossfade ends and glides there. Non-RT-safe engines are re-primed in the background first. Bypass keeps volume and limiter and never changes stored speed/pitch. Requested before the first output frame, a switch applies at once.
+- **Limiter:** on by default; linked channels; below −1 dBFS the signal passes bit-exact (only delayed). Off: gain 1 and a hard clamp to ±1.0 (SPEC-DSP-031). End of stream flushes its delay with silence before `ended`.
 
 ## Gotchas
-- `R2Mixed` is for internal comparison only (not user-selectable); R2 speed changes allocate. Map from `slowdown_types::Quality::engine()` -> `StretchEngineKind` 1:1 with `RubberBandEngine`.
-- `lib.rs` doc mentions EQ/karaoke/limiter; those modules do not exist yet.
+- `R2Mixed` is for internal comparison only (not user-selectable); R2 speed changes allocate. Quality → engine: the policy is the one line in `slowdown_types::Quality::engine()`; use `RubberBandEngine::for_quality(q)`.
 - `channels` must be `1..=8`; `sample_rate` and `max_block` must be > 0 (`InvalidConfig`).
+- `swap_stretcher` is `#[must_use]`: a newer swap replaces one not started yet (the replaced one is retired); `Mismatch` retires the instance; only `RetireFull(s)` hands it back (send it off-thread, never drop on the RT thread). While dry plays, a swap replaces the idle engine and primes it to follow. A swap takes effect after its background priming (≈ 0.1–0.2 s at 48 kHz). Drain `take_retired()` regularly and drop OFF the RT thread.
+- History: `HISTORY_SECONDS` of source at the chain rate (at least `HISTORY_FRAMES`); a `debug_assert!` checks every read (192 kHz at 20% tested). The furthest look-ahead is re-priming a non-RT-safe engine at low speed (~0.8 s).
+- Offline (studied) engines: swaps and leaving bypass mid-render are not supported (no pad to prime with).
+- Position reporting: `source_position()` plus `latency_frames()` (4 ms) of chain delay plus output latency (SPEC-PLAY-012). During speed changes it can be off by about one engine latency × the change (not cumulative).
+- Real-time-mode stretchers emit thousands of extra frames after the end: a render must cut the output to `latency_frames() + round(len / speed)`. Offline mode: `study` via `stretcher_mut()` first.
+- Seeking: seek the source with `source_mut()` and swap in a reset spare stretcher; there is no in-chain seek yet (M1-09b).
 
-## Typical use (from `tests/stretch.rs`; offline)
+## Typical use
 ```rust
-let cfg = StretchConfig { sample_rate: 48_000, channels: 2, max_block: 512, mode: ProcessMode::Offline };
-let mut s = RubberBand::new(cfg, RubberBandEngine::R3Finer)?;
-s.set_speed(0.75);
-s.set_pitch_cents(300.0);
-// study(&input, true); then loop process(blocks, last)/retrieve until available() == None
+let cfg = StretchConfig { sample_rate: 48_000, channels: 2, max_block: 512, mode: ProcessMode::RealTime };
+let mut s = RubberBand::new(cfg, RubberBandEngine::for_quality(Quality::Best))?;
+warm_up(&mut s);                                   // off the RT thread
+let mut chain = Chain::new(my_source, s);          // then move to the DSP thread
+chain.set_speed(Speed::from_percent(70.0).value);
+let r = chain.process(&mut out_interleaved);       // rt-critical, any block size
 ```
-Real-time: `let mut s = RubberBand::new(cfg_rt, e)?; warm_up(&mut s);` then move to the DSP thread.
