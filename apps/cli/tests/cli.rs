@@ -559,3 +559,115 @@ fn sigint_cancels_with_130_and_leaves_no_files() {
         .collect();
     assert_eq!(names, ["in.wav"], "{names:?}");
 }
+
+fn run_env(env: &[(&str, &str)], args: &[&str]) -> Output {
+    let home = tempfile::tempdir().unwrap();
+    Command::new(env!("CARGO_BIN_EXE_slowdown"))
+        .args(args)
+        .env_clear()
+        .env("HOME", home.path())
+        .env("XDG_CONFIG_HOME", home.path().join("config"))
+        .envs(env.iter().copied())
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn spec_cli_001_ac4_no_color_env_and_flag_turn_colour_off() {
+    // CLICOLOR_FORCE makes clap colour even though the output is a pipe.
+    let esc = |o: &Output| err(o).contains('\x1b') || out(o).contains('\x1b');
+    let force = [("CLICOLOR_FORCE", "1")];
+    assert!(esc(&run_env(&force, &["bogus"])), "colour is on by default here");
+    assert!(esc(&run_env(&force, &["--help"])));
+    // NO_COLOR (non-empty) wins over the force switch, for errors and help.
+    let nc = [("CLICOLOR_FORCE", "1"), ("NO_COLOR", "1")];
+    assert!(!esc(&run_env(&nc, &["bogus"])));
+    assert!(!esc(&run_env(&nc, &["--help"])));
+    // So does --no-color.
+    assert!(!esc(&run_env(&force, &["--no-color", "bogus"])));
+    assert!(!esc(&run_env(&force, &["--no-color", "--help"])));
+    // Still a usage error with the same exit code.
+    assert_eq!(code(&run_env(&nc, &["bogus"])), 2);
+}
+
+#[test]
+fn spec_cli_010_ac5_dry_run_prints_settings_and_names_without_rendering() {
+    let dir = tempfile::tempdir().unwrap();
+    let i = dir.path().join("in.wav");
+    sine_wav(&i, 4);
+    let out_dir = dir.path().join("o");
+    std::fs::create_dir(&out_dir).unwrap();
+    let (is, os) = (i.to_str().unwrap(), out_dir.to_str().unwrap());
+    let args = [
+        "render", is, "-o", os, "-s", "70%", "-p", "-2st+15c", "--bits", "24", "--dither", "none",
+        "--range", "1-2", "--dry-run",
+    ];
+    let mut json_args = vec!["--json", "--quality", "fast"];
+    json_args.extend(args);
+    let o = run(&json_args);
+    assert_eq!(code(&o), 0, "{}", err(&o));
+    let v: serde_json::Value = serde_json::from_str(&out(&o)).unwrap();
+    assert_eq!(v["schema"], 1);
+    assert_eq!(v["input"], is);
+    assert_eq!(v["output"], out_dir.join("in-70.wav").to_str().unwrap());
+    assert!((v["speed_percent"].as_f64().unwrap() - 70.0).abs() < 1e-9);
+    assert!((v["pitch_cents"].as_f64().unwrap() + 185.0).abs() < 1e-9);
+    assert_eq!(v["quality"], "fast");
+    assert_eq!(v["bypass"], false);
+    assert_eq!(v["offline_stretch"], false);
+    assert_eq!(v["format"], "Wav24");
+    assert_eq!(v["dither"], "None");
+    assert_eq!(v["range"]["from"], 1.0);
+    assert_eq!(v["range"]["to"], 2.0);
+    // Human form: every setting is named on stdout.
+    let mut text_args = vec!["--quality", "fast"];
+    text_args.extend(args);
+    let text = out(&run(&text_args));
+    for want in [
+        "speed:   70.0%",
+        "pitch:   -185 cents",
+        "quality: fast",
+        "stretch: real-time",
+        "format:  Wav24",
+        "dither:  None",
+        "range:   1.000 s to 2.000 s",
+        "in-70.wav",
+    ] {
+        assert!(text.contains(want), "missing {want:?} in:\n{text}");
+    }
+    // `-o -` is shown as "-", and nothing is rendered or created.
+    let o = run(&["--json", "render", is, "-o", "-", "--dry-run"]);
+    let v: serde_json::Value = serde_json::from_str(&out(&o)).unwrap();
+    assert_eq!(v["output"], "-");
+    assert_eq!(std::fs::read_dir(&out_dir).unwrap().count(), 0);
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+}
+
+#[test]
+fn spec_cli_003_ac1_unwritable_output_exits_5() {
+    let dir = tempfile::tempdir().unwrap();
+    let i = dir.path().join("in.wav");
+    sine_wav(&i, 1);
+    let is = i.to_str().unwrap();
+    // The parent directory does not exist.
+    let bad = dir.path().join("missing").join("o.wav");
+    let o = run(&["render", is, "-o", bad.to_str().unwrap()]);
+    assert_eq!(code(&o), 5, "{}", err(&o));
+    // An existing output without -y is 5 too.
+    let ex = dir.path().join("ex.wav");
+    std::fs::write(&ex, b"x").unwrap();
+    let o = run(&["render", is, "-o", ex.to_str().unwrap()]);
+    assert_eq!(code(&o), 5, "{}", err(&o));
+    assert_eq!(std::fs::read(&ex).unwrap(), b"x");
+    // A read-only directory (running as root ignores modes, so only check if it held).
+    use std::os::unix::fs::PermissionsExt;
+    let ro = dir.path().join("ro");
+    std::fs::create_dir(&ro).unwrap();
+    std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let o = run(&["render", is, "-o", ro.join("o.wav").to_str().unwrap()]);
+    let wrote = ro.join("o.wav").exists();
+    std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o755)).unwrap();
+    if !wrote {
+        assert_eq!(code(&o), 5, "{}", err(&o));
+    }
+}

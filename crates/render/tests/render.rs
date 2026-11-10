@@ -451,6 +451,200 @@ fn spec_exp_003_bypass_and_limiter() {
     assert!(peak <= 0.5 + 1e-6);
 }
 
+/// Write interleaved `data` as a 32-bit float WAV with `channels` and decode it.
+fn pcm_from(dir: &Path, channels: u16, data: &[f32]) -> Pcm {
+    let path = dir.join("custom.wav");
+    let spec = hound::WavSpec {
+        channels,
+        sample_rate: SR,
+        bits_per_sample: 32,
+        sample_format: hound::SampleFormat::Float,
+    };
+    let mut w = hound::WavWriter::create(&path, spec).unwrap();
+    for s in data {
+        w.write_sample(*s).unwrap();
+    }
+    w.finalize().unwrap();
+    open(&path).unwrap().decode(|_| {}).unwrap()
+}
+
+#[test]
+fn spec_exp_003_ac3_mono_song_exports_as_mono_stereo_stays_stereo() {
+    let d = dir("mono");
+    let mono = signal::sine(SR, 1.0, 440.0, 0.5);
+    let pcm = pcm_from(&d, 1, &mono);
+    let s = Settings {
+        speed: speed(80.0),
+        ..Settings::default()
+    };
+    let r = do_render(&pcm, &s);
+    assert_eq!((r.channels, r.sample_rate), (1, SR));
+    assert_eq!(r.frames(), (f64::from(SR) / 0.8).round() as usize);
+    assert!((measure::pitch_hz(&r.samples[12_000..36_000], SR) - 440.0).abs() < 3.0);
+    for (fmt, name) in [(Format::Wav16, "m.wav"), (Format::Flac16, "m.flac")] {
+        let out = d.join(name);
+        let mut j = job(&pcm, &out, fmt);
+        j.settings = s;
+        run(&j).unwrap();
+        let back = open(&out).unwrap().decode(|_| {}).unwrap();
+        assert_eq!(back.channels(), 1, "{fmt:?}");
+    }
+    let wav = hound::WavReader::open(d.join("m.wav")).unwrap();
+    assert_eq!(wav.spec().channels, 1);
+    // A stereo song stays stereo (no stereo effect is active in M1).
+    let (_, st) = song(&d, 1.0);
+    assert_eq!(do_render(&st, &s).channels, 2);
+}
+
+#[test]
+fn spec_play_050_ac3_volume_is_not_applied_to_exports() {
+    // Settings has no volume field: destructuring it exhaustively makes adding one (SPEC-EXP-004,
+    // v1) a compile error here, so whoever adds it must revisit this test.
+    let Settings {
+        speed: _,
+        pitch: _,
+        quality: _,
+        bypass: _,
+        limiter: _,
+        range: _,
+        offline_stretch: _,
+    } = Settings::default();
+    // A 0.5-amplitude source exports at full level: no gain or mute is applied.
+    let d = dir("volume");
+    let (_, pcm) = song(&d, 1.0);
+    let r = do_render(&pcm, &Settings::default());
+    let left = signal::channel(&r.samples, 2, 0);
+    let rms = measure::rms_dbfs(&left[4800..43_200]);
+    assert!((rms - (-9.03)).abs() < 0.2, "rms {rms} dBFS (0.5 sine is -9.03)");
+}
+
+/// A stereo song: silence for the first second, then 440 Hz on both channels.
+fn silence_then_tone(d: &Path) -> (Pcm, Vec<f32>) {
+    let n = 4 * SR as usize;
+    let tone = signal::sine(SR, 4.0, 440.0, 0.5);
+    let left: Vec<f32> = (0..n)
+        .map(|i| if i < SR as usize { 0.0 } else { tone[i] })
+        .collect();
+    let data = signal::interleave(&[&left, &left]);
+    (pcm_from(d, 2, &data), left)
+}
+
+#[test]
+fn spec_exp_001_ac2_range_start_is_the_first_sample() {
+    let d = dir("range_start");
+    let (pcm, left) = silence_then_tone(&d);
+    let ms = |m: f64| (m * f64::from(SR) / 1000.0) as usize;
+    let range = |from: f64| Some((Time::from_secs(from), Some(Time::from_secs(3.0))));
+    // Starting on the tone: signal from the first (post-fade) samples, no start-up silence.
+    for pct in [100.0, 70.0] {
+        let s = Settings {
+            speed: speed(pct),
+            range: range(1.0),
+            ..Settings::default()
+        };
+        let l = signal::channel(&do_render(&pcm, &s).samples, 2, 0);
+        let head = measure::rms_dbfs(&l[ms(6.0)..ms(30.0)]);
+        assert!(head > -14.0, "{pct}%: head {head} dBFS");
+    }
+    // Starting 100 ms before the tone: that much silence comes first (scaled by the speed).
+    for pct in [100.0, 70.0] {
+        let s = Settings {
+            speed: speed(pct),
+            range: range(0.9),
+            ..Settings::default()
+        };
+        let l = signal::channel(&do_render(&pcm, &s).samples, 2, 0);
+        let lead = 100.0 * 100.0 / pct;
+        let quiet = measure::rms_dbfs(&l[..ms(lead - 25.0)]);
+        let loud = measure::rms_dbfs(&l[ms(lead + 25.0)..ms(lead + 60.0)]);
+        assert!(quiet < -50.0, "{pct}%: lead-in {quiet} dBFS");
+        assert!(loud > -14.0, "{pct}%: after lead-in {loud} dBFS");
+    }
+    // Bypass at 100 %: the output is the source from the range start, sample for sample
+    // (past the 5 ms fade).
+    let start = SR as usize + 123;
+    let s = Settings {
+        bypass: true,
+        range: Some((Time::from_secs(start as f64 / f64::from(SR)), Some(Time::from_secs(3.0)))),
+        ..Settings::default()
+    };
+    let l = signal::channel(&do_render(&pcm, &s).samples, 2, 0);
+    for i in ms(6.0)..ms(60.0) {
+        assert!((l[i] - left[start + i]).abs() < 1e-3, "frame {i}");
+    }
+}
+
+#[test]
+fn spec_exp_040_ac1_progress_is_reported_at_least_once_per_second() {
+    let d = dir("progress_rate");
+    let (_, pcm) = song(&d, 6.0);
+    for offline_stretch in [false, true] {
+        let s = Settings {
+            speed: speed(70.0),
+            offline_stretch,
+            ..Settings::default()
+        };
+        let (mut last, mut max_wall, mut max_frames) = (std::time::Instant::now(), 0.0f64, 0u64);
+        let mut prev = 0u64;
+        render(&pcm, &s, &AtomicBool::new(false), &mut |p| {
+            max_wall = max_wall.max(last.elapsed().as_secs_f64());
+            last = std::time::Instant::now();
+            max_frames = max_frames.max(p.done.abs_diff(prev));
+            prev = p.done;
+        })
+        .unwrap();
+        // Rendering is faster than real time, so a report per second of OUTPUT audio
+        // is at least one per second of wall time; check both.
+        assert!(max_frames <= u64::from(SR), "offline={offline_stretch}: {max_frames} frames between reports");
+        assert!(max_wall < 1.0, "offline={offline_stretch}: {max_wall} s between reports");
+    }
+}
+
+#[test]
+fn spec_exp_040_ac2_cancel_stops_within_one_second() {
+    use std::time::{Duration, Instant};
+    let d = dir("cancel_bound");
+    let (_, pcm) = song(&d, 30.0);
+    for offline_stretch in [false, true] {
+        let s = Settings {
+            speed: speed(50.0),
+            offline_stretch,
+            ..Settings::default()
+        };
+        // Cancel from inside the progress callback after some output exists (or, in offline
+        // mode, during the study), then time the return.
+        let cancel = AtomicBool::new(false);
+        let mut at = None;
+        let r = render(&pcm, &s, &cancel, &mut |p| {
+            if p.done > 0 && at.is_none() {
+                at = Some(Instant::now());
+                cancel.store(true, Ordering::Relaxed);
+            }
+        });
+        let took = at.unwrap().elapsed();
+        assert!(matches!(r, Err(RenderError::Cancelled)), "offline={offline_stretch}");
+        assert!(took < Duration::from_secs(1), "offline={offline_stretch}: {took:?}");
+    }
+    // Cancelled before the start: the stretcher warm-up must not delay the return past 1 s.
+    let t = Instant::now();
+    let r = render(&pcm, &Settings::default(), &AtomicBool::new(true), &mut |_| {});
+    assert!(matches!(r, Err(RenderError::Cancelled)));
+    assert!(t.elapsed() < Duration::from_secs(1), "{:?}", t.elapsed());
+    // Through `export`: also quick, and no files remain.
+    let out = d.join("c.wav");
+    let cancel = AtomicBool::new(false);
+    let mut at = None;
+    let r = export(&job(&pcm, &out, Format::Wav16), &cancel, &mut |p| {
+        if p.fraction() > 0.2 && at.is_none() {
+            at = Some(Instant::now());
+            cancel.store(true, Ordering::Relaxed);
+        }
+    });
+    assert!(matches!(r, Err(RenderError::Cancelled)));
+    assert!(at.unwrap().elapsed() < Duration::from_secs(1));
+    assert!(!out.exists());
+}
+
 #[test]
 fn cancel_during_study_returns_promptly() {
     let d = dir("study_cancel");
