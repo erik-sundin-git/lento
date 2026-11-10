@@ -76,6 +76,7 @@ Each milestone ends with something that can be demoed. Issues are sized at one P
 ### M2: Loops, markers, sessions, terminal player
 - A-B loops (crossfade in the source reader), with nudging in 1, 10 and 100 ms steps. Pre-roll, count-in and a gap between loop passes.
 - Named markers, loop presets (slots 1–9), and the speed trainer (+X% every N loops).
+- Beat-timed loops on a manual tempo grid (typed or tapped BPM, downbeat): loop points snap to beats or bars, and gap, pre-roll and count-in follow the grid (`SPEC-LOOP-030/031/032`). Automatic beat detection fills the same grid in M8+.
 - The `session` crate: storage keyed by hash, migrations, atomic writes, sidecar mode.
 - `slowdown play` as a ratatui terminal player with live keys, and `session show/set`.
 - A loop-seam click detector test.
@@ -131,7 +132,7 @@ Design and options: [`docs/research/stems.md`](docs/research/stems.md).
 - **Exit:** a bassist can mute the bass on a song, slow it to 70% and play along, and export that mix.
 
 ### M8+: Further beyond the original (v2)
-- BPM, beat and bar detection with loops that snap to bars. Key detection, with the key shown before and after the pitch shift.
+- BPM, beat and bar detection that fills the M2 tempo grid (loops already snap to it). Key detection, with the key shown before and after the pitch shift.
 - A spectrogram view and a chord lane.
 - More stem models (6-stem with guitar and piano) if quality improves.
 - Ports to macOS (notarised DMG) and Windows (SignPath signing, MSI, winget).

@@ -37,7 +37,7 @@ Hides sidebar and drawer and scales waveform, transport and readouts to about 2Ã
 - AC2: a release within 3 px of the press is a click: it seeks only.
 - AC3: A and B flags can be dragged; the pointer shows a resize cursor over them.
 - AC4: Shift+drag extends the existing loop to the drag end. Alt+drag pans.
-- AC5: [v1] edges snap to markers, then [v2] beats, then zero crossings within 8 px; holding Ctrl while dragging disables snapping.
+- AC5: edges snap to the tempo grid when one is set (`SPEC-LOOP-031`); [v1] otherwise to markers, then zero crossings within 8 px; holding Ctrl while dragging disables snapping.
 - AC6: [v1] Shift-click on two markers makes a loop between them.
 
 ### SPEC-GUI-011 [MVP] Value controls

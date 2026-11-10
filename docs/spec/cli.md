@@ -35,7 +35,8 @@ Accepted by `play`, `render` and [v1] `batch`:
 - `-s, --speed SPEED` (e.g. `70%`, `0.7`)
 - `-p, --pitch PITCH` (e.g. `-2`, `+3st`, `-2st+15c`, `-35c`)
 - `--range A-B` or `--from T --to T` (`--ss` is an alias of `--from`); `A-B` may use `..` between `@names`
-- `--loop A-B` or `--loop @name`, `--pre-roll SECONDS`, `--gap SECONDS`, `--count-in BEATS`, `--beats-per-loop N`
+- `--loop A-B` or `--loop @name`, `--pre-roll SECONDS|Nb|Nbar`, `--gap SECONDS|Nb|Nbar`, `--count-in BEATS`, `--beats-per-loop N`
+- `--bpm BPM`, `--downbeat T`, `--beats-per-bar N` (tempo grid, `SPEC-LOOP-030`); `--snap beat|bar|off`
 - `--bypass`
 - [v1] `--loop-count N`, `--eq "FREQ:GAIN,…"` (nearest band, e.g. `60:+3,1k:-2`), `--eq-preset NAME`, `--preamp DB`, `--channel stereo|left|right|mono|swap|invert`, `--balance -100..100`, `--gain DB`, `--fade-in T`, `--fade-out T`, `--normalize[=DB]`, `--formant`
 

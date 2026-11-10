@@ -44,12 +44,12 @@ Pre-roll starts playback a set time before A so the player hears the lead-in.
 ### SPEC-LOOP-011 [MVP] Gap between passes
 - AC1: a gap of 0–10 s (0.1 s steps) of silence is inserted after B before the next pass. [v1] A "gap equals loop length" option.
 - AC2: the output pass before the gap fades out over the crossfade time; the next pass fades in; no clicks.
-- AC3: the gap is in output (wall-clock) time, not scaled by speed.
+- AC3: a gap in seconds is in output (wall-clock) time, not scaled by speed. A gap in beats follows the tempo grid (`SPEC-LOOP-032`).
 
 ### SPEC-LOOP-012 [MVP] Count-in
 Clicks before the loop so the player can come in on time.
 - AC1: 0–8 beats, default 4 when on. Beat 1 is accented (higher pitch).
-- AC2: tempo comes from "beats per loop": beat length = `(B − A) / beats_per_loop × 100 / speed` seconds. [v1] A manual source BPM may be set instead (then beat length = `60 / (BPM × speed / 100)`). [v2] Detected BPM.
+- AC2: with a tempo grid (`SPEC-LOOP-030`), beat length = `60 / (BPM × speed / 100)` seconds. Without one, tempo comes from "beats per loop": beat length = `(B − A) / beats_per_loop × 100 / speed` seconds. [v2] The grid may come from beat detection.
 - AC3: count-in plays when playback starts at the loop. With "count-in every pass" it plays before each pass, inside the gap; a gap shorter than the count-in is lengthened to fit.
 - AC4: the clicks are generated tones, not affected by EQ or pitch, and go through volume and the limiter.
 - AC5: the last click's onset falls exactly one beat before the first sample of A (±2 ms).
@@ -57,6 +57,29 @@ Clicks before the loop so the player can come in on time.
 ### SPEC-LOOP-013 [v1] Start delay and loop count
 - AC1: a start delay of 0–30 s of silence before playback begins (for walking to the instrument).
 - AC2: loop count: loop forever (default) or N passes (1–999), then stop at B.
+
+## Tempo grid and beat-timed loops
+
+The *tempo grid* gives a song a steady beat so that loops, gaps and pre-roll stay in time with the music. In M2 the user sets it by hand; [v2] beat detection fills the same grid (`SPEC-MARK-003`). The grid assumes a constant tempo; [v2] a detected beat map may vary.
+
+### SPEC-LOOP-030 [MVP] Manual tempo grid
+- AC1: the grid is a source tempo in BPM (20.00–300.00, 0.01 resolution, the tempo at 100% speed), a downbeat time (source time of a bar's first beat) and beats per bar (1–16, default 4). Beat *k* lies at `downbeat + k × 60 / BPM` source seconds, for any integer *k*.
+- AC2: the BPM can be typed or tapped. Tapping takes at least 4 taps during playback; the BPM is the median tap interval converted to source tempo (`tapped BPM × 100 / speed`). A pause of more than 2 s starts a new tap series.
+- AC3: "set downbeat" places the downbeat at the playhead (or a typed time). Nudging the downbeat uses the `SPEC-LOOP-003` steps. Halve and double the BPM are one action each.
+- AC4: the grid is stored in the session (`SPEC-SESS-010`) and can be cleared. With no grid, everything in this section is off and loops behave as in `SPEC-LOOP-001`.
+- AC5: changing speed or pitch never changes the grid (it is in source time).
+
+### SPEC-LOOP-031 [MVP] Beat-timed loops
+- AC1: with a grid set and snapping on (default on when a grid exists), setting A or B at the playhead, by drag, or by marker snaps it to the nearest grid line. The snap unit is beat (default) or bar. Typed times are not snapped. Snapping can be turned off.
+- AC2: a snapped loop is a whole number of snap units long (at least one beat). A loop length can also be set directly: "loop N beats/bars from A" (N = 1–64).
+- AC3: nudging a snapped A, B or whole loop moves by one snap unit; the `SPEC-LOOP-003` ms steps stay available with snapping off.
+- AC4: in time across the wrap: on a click track at the grid tempo with a beat-timed loop, the interval between the last click before B and the first click after A in the output is one beat (`60 / (BPM × speed / 100)` s) ±2 ms, over 100 wraps at 50%, 100% and 150% speed, with and without the trainer changing speed at the wrap.
+- AC5: named loops (`SPEC-LOOP-020`) store whether they were beat-timed; a recalled beat-timed loop keeps its exact A and B even if the grid changes later.
+
+### SPEC-LOOP-032 [MVP] Gap, pre-roll and count-in in beats
+- AC1: with a grid set, the gap (`SPEC-LOOP-011`) and pre-roll (`SPEC-LOOP-010`) can be given in beats or bars (0–16 bars) instead of seconds. A gap in beats lasts `n × 60 / (BPM × speed / 100)` s of output, so the next pass starts on the beat.
+- AC2: the count-in (`SPEC-LOOP-012`) takes its beat length from the grid when one is set, else from "beats per loop". A count-in in a beat-timed gap fills the last beats of the gap.
+- AC3: AC4 of `SPEC-LOOP-031` holds with a gap or pre-roll in beats: the first beat after the gap or pre-roll is one gap length (or one beat) after the last beat before it, ±2 ms.
 
 ## Named loops (loop presets)
 
@@ -82,7 +105,7 @@ Clicks before the loop so the player can come in on time.
 - AC3: [v1] make a loop from marker i to marker i+1, or between any two chosen markers.
 
 ### SPEC-MARK-003 [v2] Bar and beat markers
-Generate markers every N bars from detected beats, and snap loop points to the beat grid.
+Detect beats and downbeats and fill the tempo grid (`SPEC-LOOP-030`) from them; the user can correct it with the manual controls. Generate markers every N bars from the grid.
 
 ## Speed trainer
 
