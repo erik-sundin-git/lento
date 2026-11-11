@@ -41,3 +41,7 @@ parse_color(&str) -> Option<u32>; format_color(u32) -> String   // top byte mask
 - Slots: save takes the lowest free slot 1..=9 (none if all taken); `assign_slot` steals a taken slot from its holder.
 - `prev_marker` skips a marker if `pos` is within 0.5 s after it (inclusive) or at it. Markers stay sorted (stable); times clamp to `[0, duration]`.
 - Marker colour is stored as a normalised lowercase `#rrggbb` string; `extra` survives all ops.
+- Navigation (`next_marker`, `prev_marker`, `marker_number`) and the default loop name do not rely on marker order; `normalize()` sorts after `Store::open`.
+- Ids (`loopN`, `mN`) and default labels ("Loop N", "Marker N") use max suffix + 1, never reused after a delete.
+- `marker_to_types` turns a bad stored colour into `None`; `#RGB` is rejected on purpose; `set_marker_color` returns `ParseError`.
+- Recall AC3 (looping on, playhead to A, speed restore) is the caller's job.

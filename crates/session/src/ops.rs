@@ -2,7 +2,7 @@
 //! Pure operations on the session model (SPEC-LOOP-020, SPEC-MARK-001/002, SPEC-SESS-010 tempo grid).
 //! No I/O. Conversions to and from `slowdown-types` live here; `extra` fields are never dropped.
 
-use crate::model::{Extra, Loop, Marker, Session, TempoGrid};
+use crate::model::{Loop, Marker, Session, TempoGrid};
 use slowdown_types::{Clamped, LoopRegion, ParseError, Time, validate_name};
 
 /// Seconds after a marker within which "previous" goes to the marker before it (SPEC-MARK-002 AC1).
@@ -41,12 +41,13 @@ fn clamp_t(t: f64, duration: f64) -> f64 {
     }
 }
 
-fn next_id<'a>(prefix: &str, used: impl Iterator<Item = &'a str>) -> String {
-    let used: Vec<&str> = used.collect();
-    (1..)
-        .map(|n| format!("{prefix}{n}"))
-        .find(|id| !used.contains(&id.as_str()))
-        .unwrap()
+/// Max numeric suffix of `prefix<n>` over `items`, plus one (never reuses a deleted id/number).
+fn next_n<'a>(prefix: &str, items: impl Iterator<Item = &'a str>) -> usize {
+    items
+        .filter_map(|x| x.strip_prefix(prefix)?.parse::<usize>().ok())
+        .max()
+        .unwrap_or(0)
+        + 1
 }
 
 fn region_of(a: f64, b: f64, duration: f64) -> Clamped<LoopRegion> {
@@ -78,13 +79,21 @@ impl Session {
         let name = name.map(str::to_owned).unwrap_or_else(|| {
             self.markers
                 .iter()
-                .rev()
-                .find(|m| m.t <= a)
+                .filter(|m| m.t <= a)
+                .max_by(|x, y| x.t.total_cmp(&y.t))
                 .map(|m| m.label.clone())
-                .unwrap_or_else(|| format!("Loop {}", self.loops.len() + 1))
+                .unwrap_or_else(|| {
+                    format!(
+                        "Loop {}",
+                        next_n("Loop ", self.loops.iter().map(|l| l.name.as_str()))
+                    )
+                })
         });
         let slot = (1..=9u8).find(|s| !self.loops.iter().any(|l| l.slot == Some(*s)));
-        let id = next_id("loop", self.loops.iter().map(|l| l.id.as_str()));
+        let id = format!(
+            "loop{}",
+            next_n("loop", self.loops.iter().map(|l| l.id.as_str()))
+        );
         self.loops.push(Loop {
             id: id.clone(),
             name,
@@ -115,7 +124,8 @@ impl Session {
         true
     }
 
-    /// Recall by id: makes it active (SPEC-LOOP-020 AC3). Stored A/B are repaired, not trusted.
+    /// Recall by id: makes it active (SPEC-LOOP-020 AC3). Looping on, moving the playhead to A and
+    /// restoring speed are the caller's job. Stored A/B are repaired, not trusted.
     pub fn recall_loop(&mut self, id: &str, duration: f64) -> Option<Recalled> {
         let l = self.loops.iter().find(|l| l.id == id)?;
         let out = Recalled {
@@ -167,9 +177,13 @@ impl Session {
     pub fn add_marker(&mut self, t: f64, duration: f64, label: Option<&str>) -> String {
         let t = clamp_t(t, duration);
         let label = label.map(str::to_owned).unwrap_or_else(|| {
-            slowdown_types::Marker::new(Time::from_secs(t), self.markers.len() + 1).label
+            let n = next_n("Marker ", self.markers.iter().map(|m| m.label.as_str()));
+            slowdown_types::Marker::new(Time::from_secs(t), n).label
         });
-        let id = next_id("m", self.markers.iter().map(|m| m.id.as_str()));
+        let id = format!(
+            "m{}",
+            next_n("m", self.markers.iter().map(|m| m.id.as_str()))
+        );
         self.markers.push(Marker {
             id: id.clone(),
             t,
@@ -202,11 +216,14 @@ impl Session {
         true
     }
 
-    /// Set or clear a colour from `#rrggbb`. `Err(())` on a bad string (marker unchanged).
-    #[allow(clippy::result_unit_err)]
-    pub fn set_marker_color(&mut self, id: &str, color: Option<&str>) -> Result<bool, ()> {
+    /// Set or clear a colour from `#rrggbb`. `#RGB` is rejected on purpose. Bad string: marker unchanged.
+    pub fn set_marker_color(&mut self, id: &str, color: Option<&str>) -> Result<bool, ParseError> {
         let c = match color {
-            Some(s) => Some(format_color(parse_color(s).ok_or(())?)),
+            Some(s) => Some(format_color(parse_color(s).ok_or_else(|| ParseError {
+                what: "colour",
+                input: s.to_owned(),
+                reason: "expected #rrggbb",
+            })?)),
             None => None,
         };
         Ok(self
@@ -223,9 +240,18 @@ impl Session {
         self.markers.len() != n
     }
 
-    /// Next marker strictly after `pos` (SPEC-MARK-002 AC1).
+    /// Sort markers by time. Call after `Store::open`; navigation does not depend on it.
+    pub fn normalize(&mut self) {
+        self.sort_markers();
+    }
+
+    /// Next marker strictly after `pos` (SPEC-MARK-002 AC1). Order-independent.
     pub fn next_marker(&self, pos: f64) -> Option<f64> {
-        self.markers.iter().map(|m| m.t).find(|&t| t > pos)
+        self.markers
+            .iter()
+            .map(|m| m.t)
+            .filter(|&t| t > pos)
+            .min_by(f64::total_cmp)
     }
 
     /// Previous marker; within 0.5 s after a marker it skips to the one before it.
@@ -233,18 +259,21 @@ impl Session {
         self.markers
             .iter()
             .map(|m| m.t)
-            .rfind(|&t| t < pos - PREV_WINDOW_S)
+            .filter(|&t| t < pos - PREV_WINDOW_S)
+            .max_by(f64::total_cmp)
     }
 
-    /// Marker `n` (1..=9, time order) (SPEC-MARK-002 AC2).
+    /// Marker `n` (1..=9, time order, order-independent) (SPEC-MARK-002 AC2).
     pub fn marker_number(&self, n: usize) -> Option<f64> {
         if !(1..=9).contains(&n) {
             return None;
         }
-        self.markers.get(n - 1).map(|m| m.t)
+        let mut ts: Vec<f64> = self.markers.iter().map(|m| m.t).collect();
+        ts.sort_by(f64::total_cmp);
+        ts.get(n - 1).copied()
     }
 
-    /// Marker as a `types::Marker` (colour parsed; an unparsable stored colour becomes `None`).
+    /// Marker as a `types::Marker`. A bad stored colour silently becomes `None`.
     pub fn marker_to_types(m: &Marker) -> slowdown_types::Marker {
         slowdown_types::Marker {
             time: Time::from_secs(m.t),
@@ -268,11 +297,7 @@ impl Session {
 
     /// Store a grid; unknown fields of an existing grid are kept.
     pub fn set_tempo_grid(&mut self, g: &slowdown_types::TempoGrid, snap: bool) {
-        let extra = self
-            .tempo
-            .take()
-            .map(|t| t.extra)
-            .unwrap_or_else(Extra::new);
+        let extra = self.tempo.take().map(|t| t.extra).unwrap_or_default();
         self.tempo = Some(TempoGrid {
             bpm: g.bpm(),
             downbeat_s: g.downbeat.secs(),
@@ -288,6 +313,7 @@ impl Session {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 
@@ -320,9 +346,14 @@ mod tests {
         assert_eq!(s.loops[2].slot, None);
         assert_eq!(s.loops[9].slot, Some(3));
         assert!(!s.assign_slot("loop1", Some(0)) && !s.assign_slot("nope", Some(1)));
-        s.delete_loop("loop10");
-        assert_eq!(s.save_loop(1.0, 2.0, D, None, None, false), "loop10");
-        assert_eq!(s.loops[9].slot, Some(3), "freed slot is reused");
+        s.delete_loop("loop5");
+        assert_eq!(
+            s.save_loop(1.0, 2.0, D, None, None, false),
+            "loop11",
+            "ids are not reused"
+        );
+        assert_eq!(s.loops[9].slot, Some(5), "freed slot is reused");
+        assert_eq!(s.loops[9].name, "Loop 11", "default name uses max+1");
     }
 
     #[test]
@@ -413,6 +444,14 @@ mod tests {
         assert_eq!(s.prev_marker(20.0), Some(10.0), "at a marker");
         assert_eq!(s.prev_marker(20.3), Some(10.0), "just after");
         assert_eq!(s.prev_marker(20.5), Some(10.0), "exactly 0.5 s after");
+        assert_eq!(s.prev_marker(20.4999), Some(10.0));
+        s.markers.reverse();
+        assert_eq!(
+            (s.next_marker(15.0), s.prev_marker(25.0), s.marker_number(1)),
+            (Some(20.0), Some(20.0), Some(10.0))
+        );
+        s.normalize();
+        assert_eq!(s.markers[0].t, 10.0);
         assert_eq!(s.prev_marker(25.0), Some(20.0), "well after");
         assert_eq!(s.prev_marker(10.2), None);
         assert_eq!(s.marker_number(2), Some(20.0));
