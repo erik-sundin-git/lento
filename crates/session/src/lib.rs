@@ -1,2 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Per-song session model, storage and migrations.
+//!
+//! All times are seconds of the original song. Unknown fields survive a load/save round trip.
+
+pub mod migrate;
+mod model;
+mod store;
+
+pub use model::*;
+pub use store::{Opened, SessionError, Status, Store, session_dir_from_env};
+
+/// Value of `"format"` in every session file.
+pub const FORMAT: &str = "slowdown-session";
+/// Schema version written by this build.
+pub const CURRENT_VERSION: u32 = 1;
