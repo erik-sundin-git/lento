@@ -16,7 +16,7 @@ pub fn fast_id(path: &Path) -> io::Result<String>   // hex BLAKE3: first MiB + l
 Store::lookup(&self, song: &Path) -> Result<Lookup, SessionError>
 enum Lookup { Found{key}, RelinkCandidate{key, old_key}, Fresh{key} }  // key = song's fast_id; CLI/GUI decide on relink
 Store::save_for(&self, song, key, &Session)   // also sets id.fast_id/size, media.last_path; updates <dir>/index.json (canonical path -> key)
-Store::relink(&self, old_key, new_key)        // moves the session file, repoints index; AlreadyExists if target has one
+Store::relink(&self, song, old_key, new_key)        // moves the session file, repoints index; AlreadyExists if target has one
 Store::{recent(), touch_recent(song, title), remove_recent(path), clear_recent()}  // <dir>/recent.json, newest first, max 20 (RECENT_MAX); Recent{path,title,opened,missing}
 enum Status { Loaded, Fresh, Recovered(PathBuf), ReadOnly }
 pub fn session_dir_from_env(env: impl Fn(&str) -> Option<String>) -> Option<PathBuf>
@@ -30,4 +30,6 @@ pub fn session_dir_from_env(env: impl Fn(&str) -> Option<String>) -> Option<Path
 - `version` greater than current: `Status::ReadOnly`; `save` returns `SessionError::ReadOnly` and leaves the file untouched. Any `version` above current counts as newer. Lower versions go through the crate-private `migrate`. The read-only check and the rename are not atomic across processes.
 - Keys are ASCII alphanumeric, `-` or `_`, at least 2 chars (use a hex digest, not `b3f:...`).
 - Loop/marker/tempo structs are local for now; M2-06 maps them to `slowdown-types`.
-- `index.json` and `recent.json` live in the store dir, written with the same atomic scheme; unparsable ones read as empty. Sidecar mode is not implemented. Index/recent updates are read-modify-write, not locked across processes.
+- `index.json` and `recent.json` live in the store dir, written with the same atomic scheme; unparsable ones read as empty. Sidecar mode is not implemented.
+- `index.json` and `recent.json` are read-modify-write with no lock: across processes the last writer wins, and a lost update is harmless (the index is a fallback, the list is a convenience). `save_for` drops index entries whose session file is gone.
+- Non-UTF-8 song paths are not indexed or listed (no `last_path` either). `relink(song, old_key, new_key)` hard-links then removes, so it never overwrites, and rewrites `id`/`media` via `save_for`.

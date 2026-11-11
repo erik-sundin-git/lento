@@ -58,11 +58,12 @@ pub struct Recent {
 
 type Index = BTreeMap<String, String>;
 
-fn canon(path: &Path) -> String {
-    fs::canonicalize(path)
-        .unwrap_or_else(|_| path.to_path_buf())
-        .to_string_lossy()
-        .into_owned()
+/// Canonical absolute path as UTF-8; `None` for non-UTF-8 paths (they are not indexed or listed).
+fn canon(path: &Path) -> Option<String> {
+    let p = fs::canonicalize(path).unwrap_or_else(|_| {
+        std::env::current_dir().map_or_else(|_| path.to_path_buf(), |d| d.join(path))
+    });
+    p.to_str().map(str::to_owned)
 }
 
 impl Store {
@@ -86,7 +87,7 @@ impl Store {
             return Ok(Lookup::Found { key });
         }
         let index: Index = self.load_json("index.json")?;
-        match index.get(&canon(song)) {
+        match canon(song).and_then(|p| index.get(&p).cloned()).as_ref() {
             Some(old) if *old != key && self.exists(old)? => Ok(Lookup::RelinkCandidate {
                 key,
                 old_key: old.clone(),
@@ -96,35 +97,34 @@ impl Store {
     }
 
     /// Save `session` for `song` under `key`, recording `id.fast_id`, `id.size`, `media.last_path`
-    /// and the path index entry.
+    /// and the path index entry (the last two are skipped for non-UTF-8 paths). Index entries
+    /// whose session file no longer exists are dropped.
     pub fn save_for(&self, song: &Path, key: &str, session: &Session) -> Result<(), SessionError> {
         let mut s = session.clone();
         let path = canon(song);
         s.id.fast_id = Some(key.to_string());
         s.id.size = fs::metadata(song).ok().map(|m| m.len());
-        s.media.last_path = Some(path.clone());
+        s.media.last_path = path.clone();
         self.save(key, &s)?;
         let mut index: Index = self.load_json("index.json")?;
-        index.insert(path, key.to_string());
+        if let Some(p) = path {
+            index.insert(p, key.to_string());
+        }
+        index.retain(|_, k| self.exists(k).unwrap_or(false));
         self.store_json("index.json", &index)
     }
 
-    /// Move the session `old_key` to `new_key` and repoint the path index. Fails with
-    /// `AlreadyExists` if `new_key` already has a session.
-    pub fn relink(&self, old_key: &str, new_key: &str) -> Result<(), SessionError> {
+    /// Move the session `old_key` to `new_key` for `song`, rewriting its identity fields and the
+    /// path index. Never overwrites: fails with `AlreadyExists` if `new_key` has a session.
+    pub fn relink(&self, song: &Path, old_key: &str, new_key: &str) -> Result<(), SessionError> {
         let (old, new) = (self.path_for(old_key)?, self.path_for(new_key)?);
-        if new.exists() {
-            return Err(io::Error::from(io::ErrorKind::AlreadyExists).into());
-        }
         if let Some(p) = new.parent() {
             fs::create_dir_all(p)?;
         }
-        fs::rename(old, new)?;
-        let mut index: Index = self.load_json("index.json")?;
-        for v in index.values_mut().filter(|v| *v == old_key) {
-            *v = new_key.to_string();
-        }
-        self.store_json("index.json", &index)
+        fs::hard_link(&old, &new)?;
+        fs::remove_file(&old)?;
+        let session = self.open(new_key)?.session;
+        self.save_for(song, new_key, &session)
     }
 
     /// Recent files, newest first, with `missing` filled in.
@@ -137,7 +137,9 @@ impl Store {
     }
     /// Record that `song` was opened: moves it to the front, keeps at most [`RECENT_MAX`].
     pub fn touch_recent(&self, song: &Path, title: Option<&str>) -> Result<(), SessionError> {
-        let path = canon(song);
+        let Some(path) = canon(song) else {
+            return Ok(()); // non-UTF-8 paths are not listed
+        };
         let mut v: Vec<Recent> = self.load_json("recent.json")?;
         v.retain(|r| r.path != path);
         v.insert(
@@ -225,6 +227,38 @@ mod tests {
     }
 
     #[test]
+    fn fast_id_between_1_and_2_mib_is_whole_file_and_2mib_plus_1_is_split() {
+        let d = tmp();
+        let data = bytes(MIB as usize * 3 / 2, 5);
+        let id = fast_id(&put(&d, "mid.bin", &data)).unwrap();
+        assert_eq!(id, blake3::hash(&data).to_hex().to_string());
+        let n = 2 * MIB as usize + 1;
+        let data = bytes(n, 6);
+        let mut h = blake3::Hasher::new();
+        h.update(&data[..MIB as usize]);
+        h.update(&data[n - MIB as usize..]);
+        h.update(&(n as u64).to_le_bytes());
+        let id = fast_id(&put(&d, "p1.bin", &data)).unwrap();
+        assert_eq!(id, h.finalize().to_hex().to_string());
+    }
+
+    #[test]
+    fn index_entry_for_deleted_session_is_fresh() {
+        let d = tmp();
+        let store = Store::new(d.join("store"));
+        let mut data = bytes(3000, 7);
+        let p = put(&d, "s.wav", &data);
+        let Lookup::Fresh { key } = store.lookup(&p).unwrap() else {
+            panic!()
+        };
+        store.save_for(&p, &key, &Session::default()).unwrap();
+        fs::remove_file(store.path_for(&key).unwrap()).unwrap();
+        data[0] ^= 1;
+        fs::write(&p, &data).unwrap();
+        assert!(matches!(store.lookup(&p).unwrap(), Lookup::Fresh { .. }));
+    }
+
+    #[test]
     fn copies_share_and_move_keeps_session() {
         let d = tmp();
         let store = Store::new(d.join("store"));
@@ -270,7 +304,13 @@ mod tests {
             panic!()
         };
         assert_eq!(old_key, old);
-        store.relink(&old_key, &key).unwrap();
+        store.relink(&p, &old_key, &key).unwrap();
+        let rl = store.open(&key).unwrap().session;
+        assert_eq!(rl.id.fast_id.as_deref(), Some(key.as_str()));
+        assert!(rl.media.last_path.is_some());
+        // Never overwrites an existing target session.
+        assert!(store.relink(&p, &key, &key).is_err());
+        assert!(store.path_for(&key).unwrap().exists());
         assert_eq!(
             store.lookup(&p).unwrap(),
             Lookup::Found { key: key.clone() }
