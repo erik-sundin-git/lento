@@ -34,6 +34,8 @@ static SERIAL: Mutex<()> = Mutex::new(());
 struct Capture {
     inner: NullOutput<ManualClock>,
     buf: Arc<Mutex<Vec<f32>>>,
+    /// The period the "host" grants, whatever is asked for (PipeWire may grant more).
+    period: Option<u32>,
 }
 
 impl AudioOutput for Capture {
@@ -41,6 +43,10 @@ impl AudioOutput for Capture {
 
     fn open(&self, req: OutputRequest, mut render: RenderFn) -> Result<Self::Stream, OutputError> {
         let buf = self.buf.clone();
+        let req = OutputRequest {
+            buffer_frames: self.period.unwrap_or(req.buffer_frames),
+            ..req
+        };
         self.inner.open(
             req,
             Box::new(move |out, t| {
@@ -83,11 +89,16 @@ struct Rig {
 
 impl Rig {
     fn new(pcm: &Pcm, p: &Params) -> Self {
+        Self::with_period(pcm, p, None)
+    }
+
+    fn with_period(pcm: &Pcm, p: &Params, period: Option<u32>) -> Self {
         let clock = Arc::new(ManualClock::default());
         let buf = Arc::new(Mutex::new(Vec::new()));
         let out = Capture {
             inner: NullOutput::new(clock.clone()),
             buf: buf.clone(),
+            period,
         };
         let mut pb = AudioPlayback::new(out).unwrap();
         pb.set_params(p);
@@ -252,17 +263,23 @@ fn spec_play_011_ac2_seek_during_playback_leaves_at_most_50_ms() {
     let _serial = SERIAL
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    for percent in [100.0, 70.0] {
+    // Also with the larger periods a PipeWire or Pulse host may grant.
+    for (period, percent) in [1024, 2048, 4096]
+        .into_iter()
+        .flat_map(|n| [(n, 100.0), (n, 70.0)])
+    {
         let p = Params {
             speed: Speed::from_percent(percent).value,
             ..Params::default()
         };
-        let mut r = Rig::new(&song("dc", false), &p);
+        let mut r = Rig::with_period(&song("dc", false), &p, Some(period));
         r.pb.play().unwrap();
         r.run(300, |_| {});
         // Several seeks, to different places, at different phases of the callback period.
         for (i, to) in [8.0, 3.0, 15.0].into_iter().enumerate() {
-            r.run(7 * i as u64, |_| {});
+            r.settle();
+            let phase = Duration::from_millis(7 * i as u64);
+            r.clock.advance_and_settle(phase, phase);
             let t_seek = r.frames();
             r.pb.seek(Time::from_secs(to));
             r.run(300, |_| {});
@@ -271,10 +288,33 @@ fn spec_play_011_ac2_seek_during_playback_leaves_at_most_50_ms() {
             let back = fade_in(&x, out.1);
             // The gap is the silence between the end of the old audio and the new audio.
             let gap = ms(back.0 - out.1);
-            eprintln!("{percent}% seek {i}: gap {gap:.1} ms");
-            assert!(gap <= 50.0, "{percent}% seek {i}: gap {gap:.1} ms");
+            eprintln!("{period} {percent}% seek {i}: gap {gap:.1} ms");
+            assert!(gap <= 50.0, "{period} {percent}% seek {i}: gap {gap:.1} ms");
         }
     }
+}
+
+/// A host that grants a 4096-frame period (4x the request): the ring keeps two periods
+/// queued, so play, pause, resume and seek never run it dry ([`Rig::settle`] checks).
+#[test]
+fn a_4096_frame_period_never_runs_the_ring_dry() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut r = Rig::with_period(&song("tone", true), &Params::default(), Some(4096));
+    r.pb.play().unwrap();
+    r.run(1000, |_| {});
+    r.pb.pause();
+    r.run(200, |_| {});
+    r.pb.play().unwrap();
+    r.run(500, |_| {});
+    r.pb.seek(Time::from_secs(10.0));
+    r.run(1000, |_| {});
+    r.settle();
+    let x = r.left();
+    // The last second is the tone throughout (no dropout).
+    let last = &x[x.len() - SR as usize..];
+    assert!(last.windows(48).all(|w| w.iter().any(|v| v.abs() > 0.1)));
 }
 
 #[test]

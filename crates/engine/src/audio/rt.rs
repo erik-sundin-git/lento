@@ -32,6 +32,10 @@ pub(crate) const BLOCK: usize = slowdown_dsp::stretch::LIVE_BLOCK;
 /// How long the DSP thread sleeps when the ring is full or it has nothing to play.
 const IDLE: Duration = Duration::from_millis(2);
 
+/// The largest callback period the ring is sized for, in frames (a PipeWire or Pulse
+/// quantum may be 2-4x the 1024 asked for). A bigger one is served with less headroom.
+pub(crate) const MAX_PERIOD: usize = 8192;
+
 /// Play, pause and seek fade over this long (`SPEC-PLAY-010` AC5: ≤ 10 ms).
 const FADE_SECS: f64 = 0.005;
 
@@ -117,6 +121,9 @@ pub(crate) struct Shared {
     pub idle: AtomicU64,
     /// Counts the times the ring ran dry while audio was playing (for tests).
     pub underruns: AtomicU64,
+    /// The largest callback seen or granted, in frames: the DSP thread keeps twice this
+    /// queued (the callback only plays what is queued when it starts).
+    pub period: AtomicU32,
     pub stamp: StampCell,
 }
 
@@ -160,6 +167,12 @@ pub(crate) struct Dsp {
     samples: Producer<f32>,
     marks: Producer<Mark>,
     live: Option<Box<Live>>,
+    /// The ring's capacity and the least it keeps queued, in output frames.
+    capacity: usize,
+    min_queued: usize,
+    /// Frames queued for the current chain so far: after a seek it renders up to the
+    /// target behind the stale audio, so the callback can switch over at once.
+    fresh: usize,
     /// One block at the song's channel count.
     scratch: Vec<f32>,
     out_channels: usize,
@@ -182,6 +195,7 @@ impl Dsp {
         in_channels: usize,
         out_channels: usize,
     ) -> Self {
+        let capacity = samples.buffer().capacity() / out_channels.max(1);
         Self {
             shared,
             inbox,
@@ -189,6 +203,9 @@ impl Dsp {
             samples,
             marks,
             live: None,
+            capacity,
+            min_queued: capacity / 2,
+            fresh: 0,
             scratch: vec![0.0; BLOCK * in_channels],
             out_channels,
             applied: None,
@@ -244,6 +261,14 @@ impl Dsp {
         if live.ended || self.samples.slots() < BLOCK * och || self.marks.slots() < 2 {
             return worked;
         }
+        // Keep twice the largest callback queued (at least `min_queued`), counting only
+        // this chain's frames while stale ones still wait to be dropped.
+        let period = self.shared.period.load(Ordering::Relaxed) as usize;
+        let target = (2 * period).max(self.min_queued).min(self.capacity / 2);
+        let queued = self.capacity - self.samples.slots() / och;
+        if queued >= target && self.fresh >= target {
+            return worked;
+        }
         let p0 = live.chain.source_position();
         let r = live.chain.process(&mut self.scratch);
         let p1 = live.chain.source_position();
@@ -272,6 +297,7 @@ impl Dsp {
             0
         };
         write_ring(&mut self.samples, &self.scratch, och, frames);
+        self.fresh = self.fresh.saturating_add(frames);
         let generation = live.generation;
         let mut push = |frames: usize, src: f64, step: f64, end: bool| {
             let m = Mark {
@@ -300,6 +326,7 @@ impl Dsp {
             match m {
                 ToDsp::Chain(new) => {
                     self.applied = None;
+                    self.fresh = 0;
                     if let Some(old) = self.live.replace(new) {
                         discard(&mut self.trash, Trash::Chain(old));
                     }
@@ -362,6 +389,9 @@ pub(crate) struct Render {
     last: (u32, f64),
     /// The generation whose end was played (0: none).
     ended: u32,
+    /// A newer chain was held back for lack of queued frames (an underrun), since the
+    /// flush value beside it.
+    deferred: Option<u32>,
     /// The last frame written, for fading out when the ring runs dry mid-callback.
     tail: [f32; TAIL],
 }
@@ -390,6 +420,7 @@ impl Render {
             history: History::default(),
             last: (0, 0.0),
             ended: 0,
+            deferred: None,
             tail: [0.0; TAIL],
         }
     }
@@ -400,24 +431,43 @@ impl Render {
         let frames = out.len() / ch;
         let playing = self.shared.playing.load(Ordering::Acquire);
         let flush = self.shared.flush.load(Ordering::Acquire);
+        if self.deferred.is_some_and(|f| f != flush) {
+            self.deferred = None;
+        }
+        let period = &self.shared.period;
+        if frames > period.load(Ordering::Relaxed) as usize {
+            period.store(frames as u32, Ordering::Relaxed);
+        }
         // Only the blocks already in the ring when the callback starts: one pushed while it
         // runs waits for the next callback, so what is played depends on the ring's state,
         // not on how the DSP thread is scheduled meanwhile (M1-14).
         let mut ready = self.marks.slots();
-        // Stale audio was played or dropped in this callback: the newer chain starts with
-        // the next one, once the DSP thread has had a period to fill the room it leaves
-        // (else the few new blocks queued behind the stale ones play and the ring runs dry).
+        // Stale audio was played or dropped in this callback: the newer chain starts now
+        // only if enough of it is queued to fill the callback (else it would run dry right
+        // after its first blocks); otherwise with the next callback.
         let mut flushed = false;
         let mut i = 0;
         while i < frames {
             if self.cur.is_none() && ready > 0 {
                 let fresh = self.marks.peek().is_ok_and(|m| m.generation >= flush);
-                if !(flushed && fresh) {
+                if !(flushed && fresh) || self.queued_covers(ready, flush, frames - i) {
                     self.cur = self.marks.pop().ok().map(|m| (m, 0));
                     ready -= 1;
+                    if fresh {
+                        self.deferred = None;
+                    }
+                } else {
+                    self.deferred = Some(flush);
                 }
             }
             let Some((m, used)) = self.cur else {
+                // Dry while the current chain plays, or a newer one held back: an underrun.
+                // Not one: paused, the song's end, or a seek still waiting for its chain.
+                let current = self.last.0 != 0 && self.last.0 >= flush;
+                let dry = self.ended != self.last.0 && (current || self.deferred.is_some());
+                if playing && dry {
+                    self.shared.underruns.fetch_add(1, Ordering::Relaxed);
+                }
                 self.silence(out, i);
                 break;
             };
@@ -479,6 +529,23 @@ impl Render {
         self.cur = None;
     }
 
+    /// Whether the first `ready` marks hold `need` frames of generation `flush` or newer
+    /// (or its end). Only looks: nothing is consumed.
+    fn queued_covers(&mut self, ready: usize, flush: u32, need: usize) -> bool {
+        let Ok(chunk) = self.marks.read_chunk(ready) else {
+            return false;
+        };
+        let (a, b) = chunk.as_slices();
+        let mut n = 0;
+        for m in a.iter().chain(b.iter()).filter(|m| m.generation >= flush) {
+            n += m.frames as usize;
+            if m.end || n >= need {
+                return true;
+            }
+        }
+        false
+    }
+
     /// Copy `n` frames into `out` at frame `at`, ramping the gain toward `target`.
     /// False if the ring holds fewer than `n` frames.
     fn copy(&mut self, out: &mut [f32], at: usize, n: usize, target: f32) -> bool {
@@ -511,9 +578,6 @@ impl Render {
         let ch = self.channels;
         let rest = out.get_mut(at * ch..).unwrap_or_default();
         rest.fill(0.0);
-        if self.gain > 0.0 && self.ended != self.last.0 {
-            self.shared.underruns.fetch_add(1, Ordering::Relaxed);
-        }
         if self.gain > 0.0 {
             let n = (self.gain / self.fade_step).ceil().max(1.0);
             for (k, frame) in rest.chunks_exact_mut(ch).take(n as usize).enumerate() {
@@ -562,8 +626,9 @@ pub(crate) struct Pipes {
 const INBOX: usize = 16;
 const TRASH: usize = 64;
 
-/// Build the pipes for a song with `in_channels` played on `out_channels` at `rate`,
-/// with a render-ahead ring of at least `ring_frames`. Allocates.
+/// Build the pipes for a song with `in_channels` played on `out_channels` at `rate`.
+/// The DSP thread keeps at least `ring_frames` queued, or twice the period if more (up
+/// to [`MAX_PERIOD`]). Allocates.
 pub(crate) fn pipes(
     shared: &Arc<Shared>,
     in_channels: usize,
@@ -571,13 +636,15 @@ pub(crate) fn pipes(
     rate: u32,
     ring_frames: usize,
 ) -> Pipes {
-    let blocks = ring_frames.div_ceil(BLOCK).max(2);
+    // Room for the largest target of stale frames plus as many of a new chain's.
+    let target = ring_frames.max(2 * MAX_PERIOD);
+    let blocks = (2 * target).div_ceil(BLOCK) + 2;
     let (samples_tx, samples_rx) = rtrb::RingBuffer::new(blocks * BLOCK * out_channels);
     // Up to two marks per block (a hold and the rest).
     let (marks_tx, marks_rx) = rtrb::RingBuffer::new(2 * blocks + 4);
     let (to_dsp, inbox) = rtrb::RingBuffer::new(INBOX);
     let (trash_tx, trash) = rtrb::RingBuffer::new(TRASH);
-    let dsp = Dsp::new(
+    let mut dsp = Dsp::new(
         shared.clone(),
         inbox,
         trash_tx,
@@ -586,6 +653,7 @@ pub(crate) fn pipes(
         in_channels,
         out_channels,
     );
+    dsp.min_queued = ring_frames;
     let render = Render::new(shared.clone(), samples_rx, marks_rx, out_channels, rate);
     Pipes {
         dsp,

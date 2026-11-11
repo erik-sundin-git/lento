@@ -162,9 +162,10 @@ fn seek_positions_within_1_ms() {
     assert_eq!(r.pos_ms(), 5000.0, "the target until new audio is heard");
     r.settle();
     r.run_to(800.0);
-    // The callback after the seek fades out the old audio; the next one plays the new.
-    let resumed = next_callback_ms(400.0);
-    assert_near(r.pos_ms(), expected_ms(800.0, resumed, 5000.0, speed), 1.0);
+    // The callback after the seek fades out the old audio (5 ms) and goes on with the new,
+    // which the DSP thread has queued behind it.
+    let heard_from = next_callback_ms(400.0) + 5.0 + LATENCY_MS + LOOKAHEAD_MS;
+    assert_near(r.pos_ms(), 5000.0 + (800.0 - heard_from) * speed, 1.0);
 }
 
 /// `SPEC-PLAY-040`: a quality change does not block the control thread (it only asks

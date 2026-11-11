@@ -105,8 +105,11 @@ song must stay attached and unchanged), `detach()`, `play()`,
   generations and drops them; pause and seek mark the ring stale at once, so while a seek
   waits (coalesced) for a spare the output is silent and the position is the target. An
   underrun fades the last frame out over 5 ms. The callback plays only the blocks queued
-  when it starts, and after stale audio it starts the newer chain with the next callback
-  (≤ one period more seek gap), so its output depends on the ring, not on thread timing. Pause = stop the
+  when it starts, so its output depends on the ring, not on thread timing. The DSP thread
+  keeps ≥ 50 ms and ≥ 2 periods queued (the granted period, raised by any larger callback;
+  ring sized for periods up to `MAX_PERIOD` = 8192 frames), and after a seek queues that
+  much of the new chain behind the stale audio, so the switch happens in the same callback;
+  a new chain too short to fill the callback waits for the next one. Pause = stop the
   callback consuming + seek to the heard position, so play resumes exactly there.
 - Position: the callback stamps `{source_frame, step, run, callback_ns, playback_ns,
   generation, ended}` for the frame one output latency back (seqlock); the control thread
