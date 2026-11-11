@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 
+use symphonia::core::audio::{Channels, Position};
 use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
 use symphonia::core::errors::Error as SymError;
 use symphonia::core::formats::probe::Hint;
@@ -51,6 +52,43 @@ pub struct Source {
     trim: Trim,
     /// Ogg/Matroska Opus pre-skip (48 kHz frames), until the first packet has been checked.
     opus_pre_skip: Option<u64>,
+    /// Per-file-channel `[left, right]` gains when the file has more than two channels.
+    downmix: Option<Vec<[f32; 2]>>,
+}
+
+/// Gain of the centre channel into each side: -3 dB (SPEC-PLAY-001 AC6).
+const CENTRE_GAIN: f32 = std::f32::consts::FRAC_1_SQRT_2;
+
+/// Stereo downmix gains per file channel. Only front left/right and centre are kept; LFE,
+/// surround and every other position are dropped (the spec names nothing else). Channels are
+/// matched by position; without positions the order FL FR FC LFE BL BR is assumed.
+fn downmix_gains(chs: Option<&Channels>, count: usize) -> Vec<[f32; 2]> {
+    let c = CENTRE_GAIN;
+    let by_index = |i: usize| match i {
+        0 => [1.0, 0.0],
+        1 => [0.0, 1.0],
+        2 => [c, c],
+        _ => [0.0, 0.0],
+    };
+    let Some(Channels::Positioned(set)) = chs else {
+        return (0..count).map(by_index).collect();
+    };
+    // Buffer order is ascending position bit.
+    let gains: Vec<[f32; 2]> = set
+        .iter()
+        .map(|p| match p {
+            Position::FRONT_LEFT => [1.0, 0.0],
+            Position::FRONT_RIGHT => [0.0, 1.0],
+            Position::FRONT_CENTER => [c, c],
+            _ => [0.0, 0.0],
+        })
+        .collect();
+    // No front left, right or centre at all (e.g. surrounds only): never play silence;
+    // fall back to the index order instead.
+    if gains.iter().all(|g| *g == [0.0, 0.0]) {
+        return (0..count).map(by_index).collect();
+    }
+    gains
 }
 
 impl std::fmt::Debug for Source {
@@ -131,6 +169,8 @@ pub fn open(path: &Path) -> Result<Source, DecodeError> {
         track_id: track.id,
         time_base: track.time_base,
         trim,
+        downmix: (channels > 2)
+            .then(|| downmix_gains(params.channels.as_ref(), usize::from(channels))),
         opus_pre_skip: (params.codec == CODEC_ID_OPUS)
             .then(|| trim::opus_pre_skip(params.extra_data.as_deref()))
             .flatten(),
@@ -211,8 +251,13 @@ impl Source {
     }
 
     fn writer(&self) -> PcmWriter {
-        PcmWriter::new(self.info.sample_rate, self.info.channels, self.info.frames)
-            .hold_back(self.trim.end)
+        // More than two channels are downmixed to stereo while decoding.
+        let ch = if self.downmix.is_some() {
+            2
+        } else {
+            self.info.channels
+        };
+        PcmWriter::new(self.info.sample_rate, ch, self.info.frames).hold_back(self.trim.end)
     }
 
     /// Frames in a packet's `dur` (valid frames, delay and padding already excluded).
@@ -235,6 +280,8 @@ impl Source {
         cancel: &AtomicBool,
     ) -> Result<(), ErrorKind> {
         let ch = self.info.channels.max(1) as usize;
+        let out_ch = if self.downmix.is_some() { 2 } else { ch };
+        let mut mixed: Vec<f32> = Vec::new();
         let total = self.info.frames;
         let mut report = |p: Progress| {
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| progress(p)))
@@ -299,6 +346,17 @@ impl Source {
                     buf.resize(decoded.samples_interleaved(), 0.0);
                     decoded.copy_to_slice_interleaved(&mut buf);
                     let len = (buf.len() / ch) as u64;
+                    if let Some(gains) = &self.downmix {
+                        mixed.clear();
+                        for f in buf.chunks_exact(ch) {
+                            let (mut l, mut r) = (0.0, 0.0);
+                            for (x, g) in f.iter().zip(gains) {
+                                l += x * g[0];
+                                r += x * g[1];
+                            }
+                            mixed.extend([l, r]);
+                        }
+                    }
                     if let Some(skip) = self.opus_pre_skip.take() {
                         // The adapter drops the pre-skip from the first packet only; what
                         // does not fit in it is ours to trim (see `trim`).
@@ -309,7 +367,8 @@ impl Source {
                     }
                     let (from, to) = self.trim.window(raw, len);
                     raw += len;
-                    w.push(&buf[from as usize * ch..to as usize * ch])
+                    let src = if self.downmix.is_some() { &mixed } else { &buf };
+                    w.push(&src[from as usize * out_ch..to as usize * out_ch])
                         .map_err(too_long)?;
                     decoded_ok += 1;
                 }
