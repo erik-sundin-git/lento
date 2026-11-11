@@ -33,11 +33,14 @@ impl TempoGrid {
             (bpm.clamp(20.0, 300.0) * 100.0).round() / 100.0
         };
         let bars = beats_per_bar.clamp(1, 16);
-        let warning = ((bpm - used).abs() > 0.005 || bars != beats_per_bar).then(|| RangeWarning {
-            what: "tempo grid",
-            requested: format!("{bpm} bpm, {beats_per_bar} beats/bar"),
-            used: format!("{used} bpm, {bars} beats/bar"),
-        });
+        let warning =
+            (bpm.is_nan() || (bpm - used).abs() > 0.005 || bars != beats_per_bar).then(|| {
+                RangeWarning {
+                    what: "tempo grid",
+                    requested: format!("{bpm} bpm, {beats_per_bar} beats/bar"),
+                    used: format!("{used} bpm, {bars} beats/bar"),
+                }
+            });
         Clamped {
             value: TempoGrid {
                 bpm: used,
@@ -84,8 +87,9 @@ impl TempoGrid {
     /// `t` snapped to the nearest beat or bar line (ties round up).
     pub fn snap(&self, t: Time, unit: SnapUnit) -> Time {
         let n = i64::from(self.unit_beats(unit));
+        // `as` saturates on huge or non-finite input; keep `k * n` in range.
         let k = (self.beat_at(t) / n as f64 + 0.5).floor() as i64;
-        self.beat_time(k * n)
+        self.beat_time(k.saturating_mul(n))
     }
 
     /// "Loop N beats/bars from A" (N clamped to 1..=64), ending at `A + N units`.
@@ -193,5 +197,18 @@ mod tests {
         assert!(tap_tempo(&[0.0, 0.5, 1.0, 1.5, 5.0, 5.5, 6.0], s100).is_none());
         let s50 = Speed::from_percent(50.0).value;
         assert!((tap_tempo(&taps, s50).expect("tempo") - 240.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn nan_bpm_warns_and_huge_times_do_not_overflow() {
+        let g = TempoGrid::new(f64::NAN, Time::from_secs(0.0), 4);
+        assert!(g.warning.is_some());
+        let g = g.value;
+        for x in [1e300, -1e300] {
+            let _ = g.snap(Time::from_secs(x), SnapUnit::Bar);
+        }
+        // Ties round up: 1.25 s at 120 bpm is halfway between beats 2 and 3.
+        let s = g.snap(Time::from_secs(1.25), SnapUnit::Beat).secs();
+        assert!((s - 1.5).abs() < 1e-9);
     }
 }

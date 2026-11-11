@@ -71,8 +71,13 @@ impl LoopRegion {
     }
 
     /// Nudges A by `delta` seconds, stopping at 0 and at `b - 50 ms` (`SPEC-LOOP-003` AC3).
+    /// A non-finite `delta` leaves the loop unchanged.
     pub fn nudge_a(&self, delta: f64) -> LoopRegion {
-        let a = (self.a.secs() + delta).clamp(0.0, self.b.secs() - MIN_LOOP_SECS);
+        if !delta.is_finite() {
+            return *self;
+        }
+        let hi = (self.b.secs() - MIN_LOOP_SECS).max(0.0);
+        let a = (self.a.secs() + delta).max(0.0).min(hi);
         LoopRegion {
             a: Time::from_secs(a),
             b: self.b,
@@ -80,8 +85,15 @@ impl LoopRegion {
     }
 
     /// Nudges B by `delta` seconds, stopping at `a + 50 ms` and the song end.
+    /// A non-finite `delta` leaves the loop unchanged.
     pub fn nudge_b(&self, delta: f64, duration: Time) -> LoopRegion {
-        let b = (self.b.secs() + delta).clamp(self.a.secs() + MIN_LOOP_SECS, duration.secs());
+        if !delta.is_finite() {
+            return *self;
+        }
+        let lo = self.a.secs() + MIN_LOOP_SECS;
+        let b = (self.b.secs() + delta)
+            .min(duration.secs())
+            .max(lo.min(self.b.secs()));
         LoopRegion {
             a: self.a,
             b: Time::from_secs(b),
@@ -90,7 +102,11 @@ impl LoopRegion {
 
     /// Moves the whole loop, keeping its length exactly (`SPEC-LOOP-003` AC2);
     /// stops at 0 and the song end.
+    /// A non-finite `delta` leaves the loop unchanged.
     pub fn nudge_whole(&self, delta: f64, duration: Time) -> LoopRegion {
+        if !delta.is_finite() {
+            return *self;
+        }
         let len = self.len_secs();
         let a = (self.a.secs() + delta).clamp(0.0, (duration.secs() - len).max(0.0));
         LoopRegion {
@@ -170,5 +186,24 @@ mod tests {
     #[test]
     fn marker_default_label() {
         assert_eq!(Marker::new(t(1.0), 3).label, "Marker 3");
+    }
+
+    #[test]
+    fn nudges_never_panic_on_degenerate_loops() {
+        // Song shorter than 50 ms: the loop is the whole song.
+        let short = LoopRegion::new(t(0.0), t(0.01), t(0.02)).value;
+        let n = short.nudge_a(0.1);
+        assert!(n.a().secs() <= n.b().secs());
+        let n = short.nudge_b(-0.1, t(0.02));
+        assert!(n.b().secs() <= 0.02 && n.a().secs() <= n.b().secs());
+        // Song reloaded shorter than A + 50 ms.
+        let l = LoopRegion::new(t(10.0), t(12.0), t(20.0)).value;
+        let n = l.nudge_b(0.5, t(10.02));
+        assert!(n.b().secs() <= 12.0);
+        for d in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(l.nudge_a(d), l);
+            assert_eq!(l.nudge_b(d, t(20.0)), l);
+            assert_eq!(l.nudge_whole(d, t(20.0)), l);
+        }
     }
 }
