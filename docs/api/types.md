@@ -40,9 +40,11 @@ LoopRegion::{nudge_a(delta), nudge_b(delta, dur), nudge_whole(delta, dur)} -> Lo
 pub struct Marker { pub time: Time, pub label: String, pub color: Option<u32> };  Marker::new(time, number) // "Marker N"
 // Tempo grid: beat k at downbeat + k*60/bpm
 TempoGrid::new(bpm, downbeat, beats_per_bar: u8) -> Clamped<TempoGrid>     // bpm 20..=300 (0.01), bars 1..=16; pub downbeat
-TempoGrid::{bpm, beats_per_bar, beat_len, beat_time(i64), beat_at(Time)->f64, snap(Time, SnapUnit), loop_from(a, n, SnapUnit, dur), halved, doubled}
+TempoGrid::{bpm, beats_per_bar, beat_len, beat_time(i64), beat_at(Time)->f64, snap(Time, SnapUnit), loop_from(a, n, SnapUnit, dur) (warns if n not in 1..=64), halved, doubled}
+TempoGrid::snap_loop(p, q, unit, dur) -> Clamped<LoopRegion>  // whole units, >= 1 unit; A moves back at song end; warns only if song < 1 unit
+TempoGrid::{nudge_a_units(r, n, unit), nudge_b_units(r, n, unit, dur), nudge_loop_units(r, n, unit, dur)} -> LoopRegion  // stop at 0 / song end / 1 unit between A and B
 pub enum SnapUnit { Beat /*default*/, Bar }
-tap_tempo(taps: &[f64], speed: Speed) -> Option<f64>   // >=4 taps in last series (gap >2 s resets), median interval, x100/speed
+tap_tempo(taps: &[f64], speed: Speed) -> Option<f64>   // >=4 taps in last series (gap >2 s resets), median interval, x100/speed; result NOT clamped to 20..=300 (TempoGrid::new clamps)
 
 pub enum Quality { Best /*default*/, Fast }   Quality::ALL: [Quality; 2]; name(self) -> &'static str ("best"/"fast")
 Quality::engine(self) -> StretchEngineKind     // Best->R3Finer, Fast->R3Short (only place the mapping lives, ADR 0001)
