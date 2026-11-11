@@ -1,0 +1,188 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#![allow(clippy::unwrap_used)] // Tests panic on purpose.
+use slowdown_session::*;
+use std::{fs, path::PathBuf};
+
+fn tmp(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("slowdown-sess-{}-{name}", std::process::id()));
+    let _ = fs::remove_dir_all(&d);
+    fs::create_dir_all(&d).unwrap();
+    d
+}
+
+#[test]
+fn fresh_save_load_round_trip() {
+    let st = Store::new(tmp("rt"));
+    assert_eq!(st.open("abcdef").unwrap().status, Status::Fresh);
+    let mut s = Session::default();
+    s.playback.speed = 0.75;
+    s.loops.push(Loop {
+        id: "l1".into(),
+        a: 62.1,
+        b: 70.85,
+        ..Default::default()
+    });
+    st.save("abcdef", &s).unwrap();
+    assert!(st.dir().join("ab/abcdef.json").exists());
+    let o = st.open("abcdef").unwrap();
+    assert!(
+        o.session
+            .updated
+            .as_deref()
+            .is_some_and(|u| u.ends_with('Z') && u.len() == 20)
+    );
+    s.updated = o.session.updated.clone();
+    assert_eq!((o.status, o.session), (Status::Loaded, s));
+}
+
+#[test]
+fn leftover_temp_does_not_corrupt_and_is_replaced() {
+    let st = Store::new(tmp("kill"));
+    let mut s = Session {
+        position_s: 5.0,
+        ..Default::default()
+    };
+    st.save("abcdef", &s).unwrap();
+    let p = st.path_for("abcdef").unwrap();
+    let junk = p.with_file_name(".abcdef.1.0.tmp");
+    fs::write(&junk, b"{\"format\": \"slowdown-ses").unwrap(); // killed mid-write
+    let o = st.open("abcdef").unwrap();
+    assert_eq!((o.status, o.session.position_s), (Status::Loaded, 5.0));
+    s.position_s = 9.0;
+    st.save("abcdef", &s).unwrap();
+
+    assert_eq!(st.open("abcdef").unwrap().session.position_s, 9.0);
+}
+
+#[test]
+fn corrupt_file_is_renamed_aside_with_timestamp() {
+    let st = Store::new(tmp("corrupt"));
+    let p = st.path_for("abcdef").unwrap();
+    fs::create_dir_all(p.parent().unwrap()).unwrap();
+    let mut asides = vec![];
+    for _ in 0..2 {
+        fs::write(&p, b"not json").unwrap();
+        let o = st.open("abcdef").unwrap();
+        assert_eq!(o.session, Session::default());
+        let Status::Recovered(aside) = o.status else {
+            panic!("not recovered")
+        };
+        let name = aside.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(name.starts_with("abcdef.json.corrupt-"), "{name}");
+        assert!(aside.exists() && !p.exists());
+        asides.push(aside);
+    }
+    assert_ne!(asides[0], asides[1]);
+}
+
+#[test]
+fn unique_temp_names_and_stale_cleanup() {
+    let st = Store::new(tmp("tmpnames"));
+    let s = Session::default();
+    st.save("abcdef", &s).unwrap();
+    st.save("abcdef", &s).unwrap();
+    let dir = st
+        .path_for("abcdef")
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let stale = dir.join(".abcdef.1.0.tmp");
+    let fresh = dir.join(".abcdef.2.0.tmp");
+    let other = dir.join(".abxyz.1.0.tmp");
+    for p in [&stale, &fresh, &other] {
+        fs::write(p, b"{").unwrap();
+    }
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(7200);
+    for p in [&stale, &other] {
+        fs::File::options()
+            .write(true)
+            .open(p)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+    }
+    st.open("abcdef").unwrap();
+    assert!(!stale.exists() && fresh.exists() && other.exists());
+    // no temp left from the saves themselves
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 3);
+}
+
+#[test]
+fn partial_sections_get_neutral_defaults() {
+    let st = Store::new(tmp("partial"));
+    let p = st.path_for("abcdef").unwrap();
+    fs::create_dir_all(p.parent().unwrap()).unwrap();
+    fs::write(
+        &p,
+        r#"{"format":"slowdown-session","version":1,"playback":{"newknob":true}}"#,
+    )
+    .unwrap();
+    let o = st.open("abcdef").unwrap();
+    assert_eq!(
+        (o.session.playback.speed, o.session.playback.volume),
+        (1.0, 1.0)
+    );
+    assert_eq!(o.session.playback.extra["newknob"], true);
+}
+
+#[test]
+fn newer_version_is_read_only_and_never_overwritten() {
+    let st = Store::new(tmp("newer"));
+    let p = st.path_for("abcdef").unwrap();
+    fs::create_dir_all(p.parent().unwrap()).unwrap();
+    let text = r#"{"format":"slowdown-session","version":2,"position_s":3.0,"future":{"x":1}}"#;
+    fs::write(&p, text).unwrap();
+    let o = st.open("abcdef").unwrap();
+    assert_eq!((&o.status, o.session.position_s), (&Status::ReadOnly, 3.0));
+    assert!(matches!(
+        st.save("abcdef", &o.session),
+        Err(SessionError::ReadOnly)
+    ));
+    assert_eq!(fs::read_to_string(&p).unwrap(), text);
+}
+
+#[test]
+fn unknown_fields_round_trip() {
+    let st = Store::new(tmp("extra"));
+    let p = st.path_for("abcdef").unwrap();
+    fs::create_dir_all(p.parent().unwrap()).unwrap();
+    fs::write(
+        &p,
+        r#"{"format":"slowdown-session","version":1,"zzz":[1,2],
+        "playback":{"speed":0.5,"newknob":true},"loops":[{"id":"l","a":1.0,"b":2.0,"color":"red"}],
+        "markers":[{"id":"m","t":1.0,"label":"x","icon":"star"}]}"#,
+    )
+    .unwrap();
+    let o = st.open("abcdef").unwrap();
+    st.save("abcdef", &o.session).unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&fs::read(&p).unwrap()).unwrap();
+    assert_eq!(v["zzz"], serde_json::json!([1, 2]));
+    assert_eq!(v["playback"]["newknob"], true);
+    assert_eq!(v["playback"]["speed"], 0.5);
+    assert_eq!(v["loops"][0]["color"], "red");
+    assert_eq!(v["markers"][0]["icon"], "star");
+}
+
+#[test]
+fn env_override_and_bad_keys() {
+    let dir = |vars: &'static [(&str, &str)]| {
+        session_dir_from_env(move |k| vars.iter().find(|v| v.0 == k).map(|v| v.1.to_string()))
+    };
+    let both = &[("SLOWDOWN_SESSION_DIR", "/x/s"), ("XDG_DATA_HOME", "/d")];
+    assert_eq!(dir(both), Some("/x/s".into()));
+    assert_eq!(
+        dir(&[("XDG_DATA_HOME", "/d")]),
+        Some("/d/slowdown/sessions".into())
+    );
+    // empty and relative values are ignored; HOME fallback
+    let rel = &[
+        ("SLOWDOWN_SESSION_DIR", ""),
+        ("XDG_DATA_HOME", "rel"),
+        ("HOME", "/h"),
+    ];
+    assert_eq!(dir(rel), Some("/h/.local/share/slowdown/sessions".into()));
+    assert_eq!(dir(&[]), None);
+    let st = Store::new("/nonexistent");
+    assert!(matches!(st.path_for("../x"), Err(SessionError::BadKey)));
+}
