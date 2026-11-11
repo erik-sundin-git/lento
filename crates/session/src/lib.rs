@@ -3,10 +3,12 @@
 //!
 //! All times are seconds of the original song. Unknown fields survive a load/save round trip.
 
+mod identity;
 mod migrate;
 mod model;
 mod store;
 
+pub use identity::{Lookup, RECENT_MAX, Recent, fast_id};
 pub use model::*;
 pub use store::{Opened, SessionError, Status, Store, session_dir_from_env};
 
