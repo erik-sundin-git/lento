@@ -7,6 +7,11 @@ Test helpers: generated signals, audio measurements, click/onset detection, form
 fixture(name: &str) -> Option<PathBuf>
 find_clicks(x: &[f32], sr: u32) -> Vec<usize>;  assert_no_clicks(x: &[f32], sr: u32)
 onsets(x: &[f32], sr: u32) -> Vec<f64>;  assert_onsets(found: &[f64], expected: &[f64], tolerance: f64)   // seconds
+assert_no_seam_clicks(x, sr, first_seam: usize, period: usize, wraps: usize)   // seam::; frames; panics listing failed wraps; clicks within 2 ms of a seam
+seam::seam_clicks(x, sr, first_seam, period, wraps, tol_frames) -> Vec<SeamClick{wrap,frame,offset,jump}>
+bpm_click_track(sr, secs, bpm, beats_per_bar /*0 = no accent; else bar-start amp, others amp/2*/, amp) -> Vec<f32>;  seam::beat_period(bpm, speed) -> f64
+onset_tolerance(speed) -> f64   // seconds: 5 ms at >=50%, linear to 20 ms at <=25% (ADR 0001)
+assert_beat_intervals(found: &[f64], bpm, speed, tolerance)   // every interval == 60/(bpm*speed) +- tol (spec uses 2 ms across wraps)
 pitch_cents(x: &[f32], sr: u32, reference_hz: f64) -> f64;  assert_duration(actual: usize, expected: usize, tolerance: usize, sr: u32)
 null_test(reference: &[f32], actual: &[f32], max_lag: usize) -> Result<NullTest, String>
   // NullTest { lag: isize, correlation: f64, overlap: usize, residual_dbfs: f64, residual_db: f64 }
