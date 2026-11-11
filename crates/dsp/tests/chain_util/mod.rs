@@ -3,11 +3,11 @@
 //! stretcher, warmed Rubber Band instances and a block-wise render loop.
 #![allow(dead_code)]
 
-use slowdown_dsp::chain::{Chain, Source, SourceRead};
 use slowdown_dsp::stretch::{
     Latency, ProcessMode, RubberBand, RubberBandEngine, StretchConfig, StretchError, Stretcher,
     warm_up,
 };
+use slowdown_dsp::{Chain, SeekSource, Source, SourceRead};
 use slowdown_testkit::signal::{interleave, sine};
 use std::collections::VecDeque;
 
@@ -59,6 +59,12 @@ impl Source for VecSource {
     }
 }
 
+impl SeekSource for VecSource {
+    fn seek(&mut self, frame: u64) {
+        self.pos = (frame as usize * 2).min(self.data.len());
+    }
+}
+
 /// A stretcher that passes audio through unchanged with a 100-frame pad and delay, and
 /// counts calls into it. `live` sets `live_changes_rt_safe`; `stuck` makes it report
 /// output it never delivers.
@@ -71,6 +77,7 @@ pub struct Fifo {
     pub cents: f64,
     pub speed_calls: usize,
     pub pitch_calls: usize,
+    pub resets: usize,
     pub done: bool,
 }
 
@@ -88,6 +95,7 @@ impl Fifo {
             cents: 0.0,
             speed_calls: 0,
             pitch_calls: 0,
+            resets: 0,
             done: false,
         }
     }
@@ -155,7 +163,9 @@ impl Stretcher for Fifo {
         }
         n
     }
-    fn reset(&mut self) {}
+    fn reset(&mut self) {
+        self.resets += 1;
+    }
 }
 
 /// A real-time Rubber Band instance, warmed up.
