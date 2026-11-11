@@ -10,8 +10,8 @@ pub const MIN_LOOP_SECS: f64 = 0.05;
 /// An A-B loop with `0 <= a`, `b <= duration` and `b - a >= 50 ms`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LoopRegion {
-    a: Time,
-    b: Time,
+    pub(crate) a: Time,
+    pub(crate) b: Time,
 }
 
 impl LoopRegion {

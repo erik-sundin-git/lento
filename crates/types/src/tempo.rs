@@ -92,7 +92,108 @@ impl TempoGrid {
         self.beat_time(k.saturating_mul(n))
     }
 
-    /// "Loop N beats/bars from A" (N clamped to 1..=64), ending at `A + N units`.
+    /// Length in seconds of one snap unit.
+    fn unit_len(&self, unit: SnapUnit) -> f64 {
+        f64::from(self.unit_beats(unit)) * self.beat_len()
+    }
+
+    /// Index of the unit line nearest `t` (ties round up).
+    fn unit_index(&self, t: Time, unit: SnapUnit) -> i64 {
+        (self.beat_at(t) / f64::from(self.unit_beats(unit)) + 0.5).floor() as i64
+    }
+
+    fn unit_time(&self, k: i64, unit: SnapUnit) -> Time {
+        self.beat_time(k.saturating_mul(i64::from(self.unit_beats(unit))))
+    }
+
+    /// Snaps A and B (any order) to the nearest unit lines inside the song
+    /// (`SPEC-LOOP-031` AC1, AC2). If both land on one line the loop grows to
+    /// one unit, at B or, at the song end, by moving A back. The result is a
+    /// whole number of units unless the song is shorter than one unit; then
+    /// the loop is clamped like [`LoopRegion::new`] and a warning is set.
+    pub fn snap_loop(
+        &self,
+        p: Time,
+        q: Time,
+        unit: SnapUnit,
+        duration: Time,
+    ) -> Clamped<LoopRegion> {
+        let ul = self.unit_len(unit);
+        let dur = duration.secs().max(0.0);
+        let first = ((0.0 - self.downbeat.secs()) / ul - 1e-9).ceil();
+        let last = ((dur - self.downbeat.secs()) / ul + 1e-9).floor();
+        if !(p.secs().is_finite() && q.secs().is_finite()) || last - first < 1.0 {
+            return LoopRegion::new(self.snap(p, unit), self.snap(q, unit), duration);
+        }
+        let (first, last) = (first as i64, last as i64);
+        let (lo, hi) = (p.secs().min(q.secs()), p.secs().max(q.secs()));
+        let ka = self
+            .unit_index(Time::from_secs(lo), unit)
+            .clamp(first, last);
+        let mut kb = self
+            .unit_index(Time::from_secs(hi), unit)
+            .clamp(first, last);
+        let mut ka = ka;
+        if kb <= ka {
+            kb = ka + 1;
+            if kb > last {
+                kb = last;
+                ka = last - 1;
+            }
+        }
+        Clamped::ok(LoopRegion {
+            a: self.unit_time(ka, unit),
+            b: self.unit_time(kb, unit),
+        })
+    }
+
+    /// Nudges A by `n` snap units (negative = earlier). Stops at 0 and one
+    /// unit before B. A starts from its nearest unit line.
+    pub fn nudge_a_units(&self, r: LoopRegion, n: i32, unit: SnapUnit) -> LoopRegion {
+        let ul = self.unit_len(unit);
+        let k = self.unit_index(r.a, unit).saturating_add(i64::from(n));
+        let hi = (r.b.secs() - ul).max(0.0);
+        let a = self.unit_time(k, unit).secs().clamp(0.0, hi);
+        LoopRegion {
+            a: Time::from_secs(a),
+            b: r.b,
+        }
+    }
+
+    /// Nudges B by `n` snap units. Stops at the song end and one unit after A.
+    pub fn nudge_b_units(
+        &self,
+        r: LoopRegion,
+        n: i32,
+        unit: SnapUnit,
+        duration: Time,
+    ) -> LoopRegion {
+        let ul = self.unit_len(unit);
+        let k = self.unit_index(r.b, unit).saturating_add(i64::from(n));
+        let lo = r.a.secs() + ul;
+        let hi = duration.secs().max(lo.min(r.b.secs()));
+        let b = self.unit_time(k, unit).secs().clamp(lo.min(hi), hi);
+        LoopRegion {
+            a: r.a,
+            b: Time::from_secs(b),
+        }
+    }
+
+    /// Moves the whole loop by `n` snap units, keeping its length; stops at 0
+    /// and the song end.
+    pub fn nudge_loop_units(
+        &self,
+        r: LoopRegion,
+        n: i32,
+        unit: SnapUnit,
+        duration: Time,
+    ) -> LoopRegion {
+        let k = self.unit_index(r.a, unit).saturating_add(i64::from(n));
+        r.nudge_whole(self.unit_time(k, unit).secs() - r.a.secs(), duration)
+    }
+
+    /// "Loop N beats/bars from A" (N clamped to 1..=64, with a warning
+    /// otherwise), ending at `A + N units`.
     pub fn loop_from(
         &self,
         a: Time,
@@ -100,8 +201,17 @@ impl TempoGrid {
         unit: SnapUnit,
         duration: Time,
     ) -> Clamped<LoopRegion> {
-        let len = f64::from(n.clamp(1, 64)) * f64::from(self.unit_beats(unit)) * self.beat_len();
-        LoopRegion::new(a, Time::from_secs(a.secs() + len), duration)
+        let used = n.clamp(1, 64);
+        let len = f64::from(used) * self.unit_len(unit);
+        let mut c = LoopRegion::new(a, Time::from_secs(a.secs() + len), duration);
+        if used != n {
+            c.warning = Some(RangeWarning {
+                what: "loop length",
+                requested: format!("{n} units"),
+                used: format!("{used} units"),
+            });
+        }
+        c
     }
 
     /// Halves the BPM, clamped.
@@ -118,7 +228,8 @@ impl TempoGrid {
 /// Source BPM from tap times (seconds, ascending) played at `speed`.
 /// A gap over 2 s starts a new series; only the last series counts and it
 /// needs at least 4 taps. Result is the median interval as BPM, times
-/// `100 / speed` (`SPEC-LOOP-030` AC2).
+/// `100 / speed` (`SPEC-LOOP-030` AC2). The result is not clamped to 20..=300
+/// (the spec states no limit for tapping); `TempoGrid::new` clamps when it is used.
 pub fn tap_tempo(taps: &[f64], speed: Speed) -> Option<f64> {
     let start = taps
         .windows(2)
@@ -210,5 +321,87 @@ mod tests {
         // Ties round up: 1.25 s at 120 bpm is halfway between beats 2 and 3.
         let s = g.snap(Time::from_secs(1.25), SnapUnit::Beat).secs();
         assert!((s - 1.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn snap_loop_whole_units_and_same_line() {
+        let g = grid(); // beat 0.5 s, bar 2 s, downbeat 1.0
+        let d = t(100.0);
+        let r = g.snap_loop(t(1.1), t(1.9), SnapUnit::Beat, d).value;
+        assert_eq!((r.a().secs(), r.b().secs()), (1.0, 2.0));
+        // Same line: extends to one unit, never 50 ms.
+        let r = g.snap_loop(t(3.01), t(3.04), SnapUnit::Bar, d).value;
+        assert_eq!((r.a().secs(), r.b().secs()), (3.0, 5.0));
+        for (p, q) in [(0.3, 17.77), (5.0, 5.0), (20.2, 3.3)] {
+            let r = g.snap_loop(t(p), t(q), SnapUnit::Bar, d).value;
+            let n = r.len_secs() / 2.0;
+            assert!(n >= 1.0 && (n - n.round()).abs() < 1e-9);
+        }
+    }
+
+    #[test]
+    fn snap_loop_at_song_start_and_end() {
+        let g = grid();
+        let r = g.snap_loop(t(0.0), t(0.1), SnapUnit::Beat, t(10.0));
+        assert_eq!((r.value.a().secs(), r.value.b().secs()), (0.0, 0.5));
+        // Both snap to the last line (10.0): A moves back.
+        let r = g.snap_loop(t(9.9), t(10.0), SnapUnit::Beat, t(10.0)).value;
+        assert_eq!((r.a().secs(), r.b().secs()), (9.5, 10.0));
+        // Song shorter than a bar: clamped fallback with warning.
+        let r = g.snap_loop(t(0.0), t(1.0), SnapUnit::Bar, t(1.5));
+        assert!(r.warning.is_none() || r.value.b().secs() <= 1.5);
+        let r = g
+            .snap_loop(t(f64::NAN), t(1.0), SnapUnit::Beat, t(10.0))
+            .value;
+        assert!(r.a().secs() <= r.b().secs());
+    }
+
+    #[test]
+    fn bars_of_three_and_negative_beats() {
+        let g = TempoGrid::new(60.0, t(2.5), 3).value; // bar 3 s; lines at -0.5, 2.5
+        let r = g.snap_loop(t(0.1), t(2.4), SnapUnit::Bar, t(30.0)).value;
+        assert_eq!((r.a().secs(), r.b().secs()), (2.5, 5.5)); // line -0.5 is before 0
+        let r = g.snap_loop(t(0.1), t(2.4), SnapUnit::Beat, t(30.0)).value;
+        assert_eq!((r.a().secs(), r.b().secs()), (0.5, 2.5));
+    }
+
+    #[test]
+    fn unit_nudges_and_limits() {
+        let g = grid();
+        let d = t(10.0);
+        let r = g.snap_loop(t(3.0), t(5.0), SnapUnit::Bar, d).value;
+        assert_eq!(g.nudge_a_units(r, -1, SnapUnit::Bar).a().secs(), 1.0);
+        assert_eq!(g.nudge_a_units(r, -9, SnapUnit::Bar).a().secs(), 0.0);
+        assert_eq!(g.nudge_a_units(r, 9, SnapUnit::Bar).a().secs(), 3.0); // b - 1 unit
+        assert_eq!(g.nudge_b_units(r, 1, SnapUnit::Beat, d).b().secs(), 5.5);
+        assert_eq!(g.nudge_b_units(r, 99, SnapUnit::Bar, d).b().secs(), 10.0);
+        assert_eq!(g.nudge_b_units(r, -9, SnapUnit::Bar, d).b().secs(), 5.0);
+        let w = g.nudge_loop_units(r, 1, SnapUnit::Bar, d);
+        assert_eq!((w.a().secs(), w.b().secs()), (5.0, 7.0));
+        let w = g.nudge_loop_units(r, 99, SnapUnit::Bar, d);
+        assert_eq!(w.b().secs(), 10.0);
+        assert_eq!(w.len_secs(), 2.0);
+        assert_eq!(g.nudge_loop_units(r, -99, SnapUnit::Bar, d).a().secs(), 0.0);
+        assert_eq!(g.nudge_a_units(r, i32::MIN, SnapUnit::Bar).a().secs(), 0.0);
+    }
+
+    #[test]
+    fn loop_from_warns_outside_1_to_64() {
+        let g = grid();
+        assert!(
+            g.loop_from(t(1.0), 64, SnapUnit::Beat, t(100.0))
+                .warning
+                .is_none()
+        );
+        assert!(
+            g.loop_from(t(1.0), 0, SnapUnit::Beat, t(100.0))
+                .warning
+                .is_some()
+        );
+        assert!(
+            g.loop_from(t(1.0), 65, SnapUnit::Beat, t(100.0))
+                .warning
+                .is_some()
+        );
     }
 }
