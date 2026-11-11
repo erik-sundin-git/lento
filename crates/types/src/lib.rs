@@ -4,14 +4,18 @@
 //! The parsers here are shared by the CLI, the GUI and IPC, so every
 //! front end accepts the same syntax (`docs/spec/README.md`).
 
+mod loops;
 mod pitch;
 mod quality;
 mod speed;
+mod tempo;
 mod time;
 
+pub use loops::{LoopRegion, MIN_LOOP_SECS, Marker};
 pub use pitch::Pitch;
 pub use quality::{Quality, StretchEngineKind};
 pub use speed::Speed;
+pub use tempo::{SnapUnit, TempoGrid, tap_tempo};
 pub use time::{ResolveError, SamplePos, Time, TimeContext, TimeDisplay, TimeRef, validate_name};
 
 use std::fmt;

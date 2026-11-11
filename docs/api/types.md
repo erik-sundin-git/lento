@@ -33,6 +33,17 @@ pub trait TimeContext { fn duration(&self) -> Time; fn named(&self, name: &str) 
 pub enum ResolveError { UnknownName(String), NoMarker(usize) }
 pub fn validate_name(name: &str) -> Result<(), ParseError>
 
+// Loops and markers (times are source seconds; 50 ms minimum loop)
+LoopRegion::new(p: Time, q: Time, duration: Time) -> Clamped<LoopRegion>  // swaps so A<B, clamps, extends at B (else A moves at song end)
+LoopRegion::{a(), b(), len_secs(), set_a(t, dur), set_b(t, dur)}           // set_* swap if crossing
+LoopRegion::{nudge_a(delta), nudge_b(delta, dur), nudge_whole(delta, dur)} -> LoopRegion  // stop at limits; whole keeps length
+pub struct Marker { pub time: Time, pub label: String, pub color: Option<u32> };  Marker::new(time, number) // "Marker N"
+// Tempo grid: beat k at downbeat + k*60/bpm
+TempoGrid::new(bpm, downbeat, beats_per_bar: u8) -> Clamped<TempoGrid>     // bpm 20..=300 (0.01), bars 1..=16; pub downbeat
+TempoGrid::{bpm, beats_per_bar, beat_len, beat_time(i64), beat_at(Time)->f64, snap(Time, SnapUnit), loop_from(a, n, SnapUnit, dur), halved, doubled}
+pub enum SnapUnit { Beat /*default*/, Bar }
+tap_tempo(taps: &[f64], speed: Speed) -> Option<f64>   // >=4 taps in last series (gap >2 s resets), median interval, x100/speed
+
 pub enum Quality { Best /*default*/, Fast }   Quality::ALL: [Quality; 2]; name(self) -> &'static str ("best"/"fast")
 Quality::engine(self) -> StretchEngineKind     // Best->R3Finer, Fast->R3Short (only place the mapping lives, ADR 0001)
 pub enum StretchEngineKind { R3Finer, R3Short, R2Mixed }   // mirrors slowdown_dsp RubberBandEngine 1:1
