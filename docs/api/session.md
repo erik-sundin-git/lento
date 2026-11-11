@@ -1,5 +1,5 @@
 # slowdown-session
-Per-song session model and store: JSON, atomic writes, corruption recovery, schema versioning. Package `slowdown-session`. Depends on serde/serde_json only. Key computation (`fast_id`), path index, relink and recent files are not here yet (M2-03b).
+Per-song session model and store: JSON, atomic writes, corruption recovery, schema versioning. Package `slowdown-session`. Depends on serde/serde_json/blake3. Also song identity: `fast_id`, path index, relink, recent files.
 
 ## API
 ```rust
@@ -12,6 +12,12 @@ pub struct Store;   // Store::new(dir), Store::from_env() -> Option<Store>, dir(
 Store::path_for(&self, key: &str) -> Result<PathBuf, SessionError>      // <dir>/<hh>/<key>.json
 Store::open(&self, key: &str) -> Result<Opened, SessionError>           // Opened { session, status }
 Store::save(&self, key: &str, s: &Session) -> Result<(), SessionError>
+pub fn fast_id(path: &Path) -> io::Result<String>   // hex BLAKE3: first MiB + last MiB + size LE u64; <= 2 MiB whole
+Store::lookup(&self, song: &Path) -> Result<Lookup, SessionError>
+enum Lookup { Found{key}, RelinkCandidate{key, old_key}, Fresh{key} }  // key = song's fast_id; CLI/GUI decide on relink
+Store::save_for(&self, song, key, &Session)   // also sets id.fast_id/size, media.last_path; updates <dir>/index.json (canonical path -> key)
+Store::relink(&self, song, old_key, new_key)        // moves the session file, repoints index; AlreadyExists if target has one
+Store::{recent(), touch_recent(song, title), remove_recent(path), clear_recent()}  // <dir>/recent.json, newest first, max 20 (RECENT_MAX); Recent{path,title,opened,missing}
 enum Status { Loaded, Fresh, Recovered(PathBuf), ReadOnly }
 pub fn session_dir_from_env(env: impl Fn(&str) -> Option<String>) -> Option<PathBuf>
 ```
@@ -24,6 +30,9 @@ pub fn session_dir_from_env(env: impl Fn(&str) -> Option<String>) -> Option<Path
 - `version` greater than current: `Status::ReadOnly`; `save` returns `SessionError::ReadOnly` and leaves the file untouched. Any `version` above current counts as newer. Lower versions go through the crate-private `migrate`. The read-only check and the rename are not atomic across processes.
 - Keys are ASCII alphanumeric, `-` or `_`, at least 2 chars (use a hex digest, not `b3f:...`).
 - Loop/marker/tempo structs are local for now; M2-06 maps them to `slowdown-types`.
+- `index.json` and `recent.json` live in the store dir, written with the same atomic scheme; unparsable ones read as empty. Sidecar mode is not implemented.
+- `index.json` and `recent.json` are read-modify-write with no lock: across processes the last writer wins, and a lost update is harmless (the index is a fallback, the list is a convenience). `save_for` drops index entries whose session file is gone.
+- Non-UTF-8 song paths are not indexed or listed (no `last_path` either). `relink(song, old_key, new_key)` hard-links then removes, so it never overwrites, and rewrites `id`/`media` via `save_for`.
 
 ## Model operations (M2-06, `ops.rs`, pure, no I/O)
 Methods on `Session`; durations are passed in as seconds. Types are mapped to `slowdown-types` here only.
@@ -42,6 +51,6 @@ parse_color(&str) -> Option<u32>; format_color(u32) -> String   // top byte mask
 - `prev_marker` skips a marker if `pos` is within 0.5 s after it (inclusive) or at it. Markers stay sorted (stable); times clamp to `[0, duration]`.
 - Marker colour is stored as a normalised lowercase `#rrggbb` string; `extra` survives all ops.
 - Navigation (`next_marker`, `prev_marker`, `marker_number`) and the default loop name do not rely on marker order; `normalize()` sorts after `Store::open`.
-- Ids (`loopN`, `mN`) and default labels ("Loop N", "Marker N") use max suffix + 1, never reused after a delete.
+- Ids (`loopN`, `mN`) and default labels ("Loop N", "Marker N") use max suffix + 1 (only the id of the highest-numbered item can come back after deleting it).
 - `marker_to_types` turns a bad stored colour into `None`; `#RGB` is rejected on purpose; `set_marker_color` returns `ParseError`.
 - Recall AC3 (looping on, playhead to A, speed restore) is the caller's job.

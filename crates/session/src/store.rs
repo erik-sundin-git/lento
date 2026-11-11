@@ -175,40 +175,48 @@ impl Store {
     /// Atomically write `session` and stamp `updated`. Refuses (`ReadOnly`) if the file on disk is
     /// from a newer version.
     pub fn save(&self, key: &str, session: &Session) -> Result<(), SessionError> {
-        static COUNTER: AtomicU64 = AtomicU64::new(0);
         let path = self.path_for(key)?;
         if let Some(bytes) = read_opt(&path)? {
             if matches!(parse(&bytes), Some((_, true))) {
                 return Err(SessionError::ReadOnly);
             }
         }
-        let parent = path.parent().ok_or(SessionError::BadKey)?;
-        fs::create_dir_all(parent)?;
-        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let tmp = parent.join(format!(".{key}.{}.{n}.tmp", std::process::id()));
         let mut s = session.clone();
         (s.format, s.version) = (FORMAT.into(), CURRENT_VERSION);
         s.updated = Some(rfc3339(unix_secs()));
-        let write = || -> Result<(), SessionError> {
-            let mut f = fs::File::create(&tmp)?;
-            f.write_all(&serde_json::to_vec_pretty(&s).map_err(io::Error::from)?)?;
-            f.sync_all()?;
-            drop(f);
-            fs::rename(&tmp, &path)?;
-            Ok(())
-        };
-        if let Err(e) = write() {
-            let _ = fs::remove_file(&tmp);
-            return Err(e);
-        }
-        if let Ok(d) = fs::File::open(parent) {
-            let _ = d.sync_all(); // best effort: persist the rename
-        }
-        Ok(())
+        let bytes = serde_json::to_vec_pretty(&s).map_err(io::Error::from)?;
+        Ok(atomic_write(&path, &bytes)?)
     }
 }
 
-fn read_opt(path: &Path) -> io::Result<Option<Vec<u8>>> {
+/// Write `bytes` to `path` via a unique temp file in the same dir, `sync_all`, then rename.
+pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let parent = path
+        .parent()
+        .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    fs::create_dir_all(parent)?;
+    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let tmp = parent.join(format!(".{name}.{}.{n}.tmp", std::process::id()));
+    let write = || -> io::Result<()> {
+        let mut f = fs::File::create(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+        drop(f);
+        fs::rename(&tmp, path)
+    };
+    if let Err(e) = write() {
+        let _ = fs::remove_file(&tmp);
+        return Err(e);
+    }
+    if let Ok(d) = fs::File::open(parent) {
+        let _ = d.sync_all(); // best effort: persist the rename
+    }
+    Ok(())
+}
+
+pub(crate) fn read_opt(path: &Path) -> io::Result<Option<Vec<u8>>> {
     match fs::read(path) {
         Ok(b) => Ok(Some(b)),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -216,7 +224,7 @@ fn read_opt(path: &Path) -> io::Result<Option<Vec<u8>>> {
     }
 }
 
-fn unix_secs() -> u64 {
+pub(crate) fn unix_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs())
