@@ -3,7 +3,7 @@
 //!
 //! All times are seconds of the original song. Unknown fields survive a load/save round trip.
 
-pub mod migrate;
+mod migrate;
 mod model;
 mod store;
 

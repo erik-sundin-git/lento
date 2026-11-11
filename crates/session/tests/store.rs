@@ -25,6 +25,13 @@ fn fresh_save_load_round_trip() {
     st.save("abcdef", &s).unwrap();
     assert!(st.dir().join("ab/abcdef.json").exists());
     let o = st.open("abcdef").unwrap();
+    assert!(
+        o.session
+            .updated
+            .as_deref()
+            .is_some_and(|u| u.ends_with('Z') && u.len() == 20)
+    );
+    s.updated = o.session.updated.clone();
     assert_eq!((o.status, o.session), (Status::Loaded, s));
 }
 
@@ -37,28 +44,86 @@ fn leftover_temp_does_not_corrupt_and_is_replaced() {
     };
     st.save("abcdef", &s).unwrap();
     let p = st.path_for("abcdef").unwrap();
-    fs::write(p.with_extension("json.tmp"), b"{\"format\": \"slowdown-ses").unwrap(); // killed mid-write
+    let junk = p.with_file_name(".abcdef.1.0.tmp");
+    fs::write(&junk, b"{\"format\": \"slowdown-ses").unwrap(); // killed mid-write
     let o = st.open("abcdef").unwrap();
     assert_eq!((o.status, o.session.position_s), (Status::Loaded, 5.0));
     s.position_s = 9.0;
     st.save("abcdef", &s).unwrap();
-    assert!(!p.with_extension("json.tmp").exists());
+
     assert_eq!(st.open("abcdef").unwrap().session.position_s, 9.0);
 }
 
 #[test]
-fn corrupt_file_is_renamed_aside() {
+fn corrupt_file_is_renamed_aside_with_timestamp() {
     let st = Store::new(tmp("corrupt"));
     let p = st.path_for("abcdef").unwrap();
     fs::create_dir_all(p.parent().unwrap()).unwrap();
-    for n in 1..=2 {
+    let mut asides = vec![];
+    for _ in 0..2 {
         fs::write(&p, b"not json").unwrap();
         let o = st.open("abcdef").unwrap();
         assert_eq!(o.session, Session::default());
-        let aside = p.with_extension(format!("json.corrupt-{n}"));
-        assert_eq!(o.status, Status::Recovered(aside.clone()));
+        let Status::Recovered(aside) = o.status else {
+            panic!("not recovered")
+        };
+        let name = aside.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(name.starts_with("abcdef.json.corrupt-"), "{name}");
         assert!(aside.exists() && !p.exists());
+        asides.push(aside);
     }
+    assert_ne!(asides[0], asides[1]);
+}
+
+#[test]
+fn unique_temp_names_and_stale_cleanup() {
+    let st = Store::new(tmp("tmpnames"));
+    let s = Session::default();
+    st.save("abcdef", &s).unwrap();
+    st.save("abcdef", &s).unwrap();
+    let dir = st
+        .path_for("abcdef")
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let stale = dir.join(".abcdef.1.0.tmp");
+    let fresh = dir.join(".abcdef.2.0.tmp");
+    let other = dir.join(".abxyz.1.0.tmp");
+    for p in [&stale, &fresh, &other] {
+        fs::write(p, b"{").unwrap();
+    }
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(7200);
+    for p in [&stale, &other] {
+        fs::File::options()
+            .write(true)
+            .open(p)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+    }
+    st.open("abcdef").unwrap();
+    assert!(!stale.exists() && fresh.exists() && other.exists());
+    // no temp left from the saves themselves
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 3);
+}
+
+#[test]
+fn partial_sections_get_neutral_defaults() {
+    let st = Store::new(tmp("partial"));
+    let p = st.path_for("abcdef").unwrap();
+    fs::create_dir_all(p.parent().unwrap()).unwrap();
+    fs::write(
+        &p,
+        r#"{"format":"slowdown-session","version":1,"playback":{"newknob":true}}"#,
+    )
+    .unwrap();
+    let o = st.open("abcdef").unwrap();
+    assert_eq!(
+        (o.session.playback.speed, o.session.playback.volume),
+        (1.0, 1.0)
+    );
+    assert_eq!(o.session.playback.extra["newknob"], true);
 }
 
 #[test]
@@ -101,17 +166,23 @@ fn unknown_fields_round_trip() {
 
 #[test]
 fn env_override_and_bad_keys() {
-    let env = |k: &str| match k {
-        "SLOWDOWN_SESSION_DIR" => Some("/x/s".to_string()),
-        "XDG_DATA_HOME" => Some("/d".to_string()),
-        _ => None,
+    let dir = |vars: &'static [(&str, &str)]| {
+        session_dir_from_env(move |k| vars.iter().find(|v| v.0 == k).map(|v| v.1.to_string()))
     };
-    assert_eq!(session_dir_from_env(env), Some("/x/s".into()));
-    let env = |k: &str| (k == "XDG_DATA_HOME").then(|| "/d".to_string());
+    let both = &[("SLOWDOWN_SESSION_DIR", "/x/s"), ("XDG_DATA_HOME", "/d")];
+    assert_eq!(dir(both), Some("/x/s".into()));
     assert_eq!(
-        session_dir_from_env(env),
+        dir(&[("XDG_DATA_HOME", "/d")]),
         Some("/d/slowdown/sessions".into())
     );
+    // empty and relative values are ignored; HOME fallback
+    let rel = &[
+        ("SLOWDOWN_SESSION_DIR", ""),
+        ("XDG_DATA_HOME", "rel"),
+        ("HOME", "/h"),
+    ];
+    assert_eq!(dir(rel), Some("/h/.local/share/slowdown/sessions".into()));
+    assert_eq!(dir(&[]), None);
     let st = Store::new("/nonexistent");
     assert!(matches!(st.path_for("../x"), Err(SessionError::BadKey)));
 }

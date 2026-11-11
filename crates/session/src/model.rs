@@ -9,9 +9,9 @@ use serde_json::{Map, Value};
 pub type Extra = Map<String, Value>;
 
 macro_rules! sect {
-    ($(#[$m:meta])* $name:ident { $($f:ident : $t:ty),* $(,)? }) => {
+    ($(#[$m:meta])* [$($d:ident),*] $name:ident { $($f:ident : $t:ty),* $(,)? }) => {
         $(#[$m])*
-        #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+        #[derive(Debug, Clone, PartialEq, Serialize, Deserialize $(, $d)*)]
         #[serde(default)]
         pub struct $name {
             $(pub $f: $t,)*
@@ -22,27 +22,53 @@ macro_rules! sect {
 }
 
 sect!(/// Song identity.
-    Identity { fast_id: Option<String>, content_hash: Option<String>, size: Option<u64> });
+    [Default] Identity { fast_id: Option<String>, content_hash: Option<String>, size: Option<u64> });
 sect!(/// Last known media facts.
-    Media { last_path: Option<String>, title: Option<String>, duration_s: Option<f64>, sample_rate: Option<u32> });
+    [Default] Media { last_path: Option<String>, title: Option<String>, duration_s: Option<f64>, sample_rate: Option<u32> });
 sect!(/// Playback settings.
-    Playback { speed: f64, pitch_semitones: i32, cents: i32, volume: f64,
+    [] Playback { speed: f64, pitch_semitones: i32, cents: i32, volume: f64,
                stretch_quality: Option<String>, bypass: bool });
 sect!(/// Equalizer band.
-    EqBand { r#type: String, freq: f64, gain_db: f64, q: f64 });
+    [Default] EqBand { r#type: String, freq: f64, gain_db: f64, q: f64 });
 sect!(/// Equalizer state.
-    Eq { bypass: bool, preamp_db: f64, bands: Vec<EqBand> });
+    [Default] Eq { bypass: bool, preamp_db: f64, bands: Vec<EqBand> });
 sect!(/// A loop region (A/B in seconds); also used for the temporary loop.
-    Loop { id: String, name: String, slot: Option<u8>, a: f64, b: f64, pre_roll_s: f64,
+    [Default] Loop { id: String, name: String, slot: Option<u8>, a: f64, b: f64, pre_roll_s: f64,
            speed_override: Option<f64>, enabled: bool });
 sect!(/// A marker.
-    Marker { id: String, t: f64, label: String, color: Option<String> });
+    [Default] Marker { id: String, t: f64, label: String, color: Option<String> });
 sect!(/// Tempo grid and snap setting.
-    TempoGrid { bpm: f64, downbeat_s: f64, beats_per_bar: u32, snap: bool });
+    [] TempoGrid { bpm: f64, downbeat_s: f64, beats_per_bar: u32, snap: bool });
 sect!(/// Pre-roll, gap and count-in settings.
-    Practice { pre_roll_s: f64, gap_s: f64, count_in_beats: u32, every_pass: bool });
+    [Default] Practice { pre_roll_s: f64, gap_s: f64, count_in_beats: u32, every_pass: bool });
 sect!(/// Speed trainer settings.
-    Trainer { enabled: bool, start_speed: f64, end_speed: f64, step: f64, repeats: u32 });
+    [Default] Trainer { enabled: bool, start_speed: f64, end_speed: f64, step: f64, repeats: u32 });
+
+impl Default for Playback {
+    fn default() -> Self {
+        Playback {
+            speed: 1.0,
+            pitch_semitones: 0,
+            cents: 0,
+            volume: 1.0,
+            stretch_quality: None,
+            bypass: false,
+            extra: Extra::new(),
+        }
+    }
+}
+
+impl Default for TempoGrid {
+    fn default() -> Self {
+        TempoGrid {
+            bpm: 120.0,
+            downbeat_s: 0.0,
+            beats_per_bar: 4,
+            snap: false,
+            extra: Extra::new(),
+        }
+    }
+}
 
 /// One song's session.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -77,11 +103,7 @@ impl Default for Session {
             version: CURRENT_VERSION,
             id: Identity::default(),
             media: Media::default(),
-            playback: Playback {
-                speed: 1.0,
-                volume: 1.0,
-                ..Default::default()
-            },
+            playback: Playback::default(),
             eq: Eq::default(),
             temp_loop: None,
             loops: vec![],

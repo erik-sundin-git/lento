@@ -6,6 +6,8 @@ use std::{
     fs, io,
     io::Write,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 #[derive(Debug)]
@@ -54,8 +56,10 @@ pub struct Opened {
 /// `SLOWDOWN_SESSION_DIR`, else `$XDG_DATA_HOME/slowdown/sessions`, else `~/.local/share/...`.
 pub fn session_dir_from_env(env: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
     let get = |k: &str| env(k).filter(|v| !v.is_empty()).map(PathBuf::from);
+    // XDG: a relative XDG_DATA_HOME must be ignored.
+    let xdg = || get("XDG_DATA_HOME").filter(|p| p.is_absolute());
     get("SLOWDOWN_SESSION_DIR").or_else(|| {
-        let data = get("XDG_DATA_HOME").or_else(|| get("HOME").map(|h| h.join(".local/share")))?;
+        let data = xdg().or_else(|| get("HOME").map(|h| h.join(".local/share")))?;
         Some(data.join("slowdown").join("sessions"))
     })
 }
@@ -91,63 +95,151 @@ impl Store {
 
     pub fn open(&self, key: &str) -> Result<Opened, SessionError> {
         let path = self.path_for(key)?;
-        let bytes = match fs::read(&path) {
-            Ok(b) => b,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+        self.clean_stale_temps(key, &path);
+        let Some(bytes) = read_opt(&path)? else {
+            return Ok(Opened {
+                session: Session::default(),
+                status: Status::Fresh,
+            });
+        };
+        if let Some((session, newer)) = parse(&bytes) {
+            let status = if newer {
+                Status::ReadOnly
+            } else {
+                Status::Loaded
+            };
+            return Ok(Opened { session, status });
+        }
+        // Another process may have replaced the bad file meanwhile: re-check before moving it.
+        match read_opt(&path)? {
+            None => {
                 return Ok(Opened {
                     session: Session::default(),
                     status: Status::Fresh,
                 });
             }
-            Err(e) => return Err(e.into()),
-        };
-        match parse(&bytes) {
-            Some((session, newer)) => Ok(Opened {
-                session,
-                status: if newer {
-                    Status::ReadOnly
-                } else {
-                    Status::Loaded
-                },
-            }),
-            None => {
-                let aside = (1..)
-                    .map(|n| path.with_extension(format!("json.corrupt-{n}")))
-                    .find(|p| !p.exists())
-                    .expect("unbounded range");
-                fs::rename(&path, &aside)?;
-                Ok(Opened {
-                    session: Session::default(),
-                    status: Status::Recovered(aside),
-                })
+            Some(b) => {
+                if let Some((session, newer)) = parse(&b) {
+                    let status = if newer {
+                        Status::ReadOnly
+                    } else {
+                        Status::Loaded
+                    };
+                    return Ok(Opened { session, status });
+                }
+            }
+        }
+        let ts = unix_secs();
+        for n in 0..1000u32 {
+            let suffix = if n == 0 {
+                format!("corrupt-{ts}")
+            } else {
+                format!("corrupt-{ts}-{n}")
+            };
+            let aside = path.with_extension(format!("json.{suffix}"));
+            match fs::hard_link(&path, &aside) {
+                Ok(()) => {
+                    fs::remove_file(&path)?;
+                    return Ok(Opened {
+                        session: Session::default(),
+                        status: Status::Recovered(aside),
+                    });
+                }
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+        Err(io::Error::from(io::ErrorKind::AlreadyExists).into())
+    }
+
+    /// Remove temp files of this key left by killed writers (older than an hour; younger may be live).
+    fn clean_stale_temps(&self, key: &str, path: &Path) {
+        let Some(parent) = path.parent() else { return };
+        let Ok(rd) = fs::read_dir(parent) else { return };
+        let prefix = format!(".{key}.");
+        for e in rd.flatten() {
+            let name = e.file_name();
+            let name = name.to_string_lossy();
+            let old = e
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.elapsed().ok())
+                .is_some_and(|d| d.as_secs() > 3600);
+            if name.starts_with(&prefix) && name.ends_with(".tmp") && old {
+                let _ = fs::remove_file(e.path());
             }
         }
     }
 
-    /// Atomically write `session`. Refuses (`ReadOnly`) if the file on disk is from a newer major version.
+    /// Atomically write `session` and stamp `updated`. Refuses (`ReadOnly`) if the file on disk is
+    /// from a newer version.
     pub fn save(&self, key: &str, session: &Session) -> Result<(), SessionError> {
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
         let path = self.path_for(key)?;
-        if let Ok(bytes) = fs::read(&path) {
+        if let Some(bytes) = read_opt(&path)? {
             if matches!(parse(&bytes), Some((_, true))) {
                 return Err(SessionError::ReadOnly);
             }
         }
-        let parent = path.parent().expect("sharded path has a parent");
+        let parent = path.parent().ok_or(SessionError::BadKey)?;
         fs::create_dir_all(parent)?;
-        // Fixed temp name: a leftover from a killed write is truncated by the next save.
-        let tmp = path.with_extension("json.tmp");
-        let mut f = fs::File::create(&tmp)?;
+        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let tmp = parent.join(format!(".{key}.{}.{n}.tmp", std::process::id()));
         let mut s = session.clone();
         (s.format, s.version) = (FORMAT.into(), CURRENT_VERSION);
-        f.write_all(&serde_json::to_vec_pretty(&s).map_err(io::Error::from)?)?;
-        f.sync_all()?;
-        drop(f);
-        fs::rename(&tmp, &path)?;
+        s.updated = Some(rfc3339(unix_secs()));
+        let write = || -> Result<(), SessionError> {
+            let mut f = fs::File::create(&tmp)?;
+            f.write_all(&serde_json::to_vec_pretty(&s).map_err(io::Error::from)?)?;
+            f.sync_all()?;
+            drop(f);
+            fs::rename(&tmp, &path)?;
+            Ok(())
+        };
+        if let Err(e) = write() {
+            let _ = fs::remove_file(&tmp);
+            return Err(e);
+        }
         if let Ok(d) = fs::File::open(parent) {
             let _ = d.sync_all(); // best effort: persist the rename
         }
         Ok(())
     }
+}
+
+fn read_opt(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    match fs::read(path) {
+        Ok(b) => Ok(Some(b)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+fn unix_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// RFC 3339 UTC from Unix seconds (civil-from-days algorithm).
+pub(crate) fn rfc3339(secs: u64) -> String {
+    let (days, rem) = ((secs / 86400) as i64, secs % 86400);
+    let z = days + 719_468;
+    let era = z / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z",
+        rem / 3600,
+        rem % 3600 / 60,
+        rem % 60
+    )
 }
 
 /// `(session, from_newer_major)`; `None` when the bytes are not a session.
