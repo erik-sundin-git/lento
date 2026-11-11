@@ -115,6 +115,8 @@ pub(crate) struct Shared {
     bypass: AtomicBool,
     /// Counts the DSP thread's idle waits (for tests: "it caught up").
     pub idle: AtomicU64,
+    /// Counts the times the ring ran dry while audio was playing (for tests).
+    pub underruns: AtomicU64,
     pub stamp: StampCell,
 }
 
@@ -398,10 +400,22 @@ impl Render {
         let frames = out.len() / ch;
         let playing = self.shared.playing.load(Ordering::Acquire);
         let flush = self.shared.flush.load(Ordering::Acquire);
+        // Only the blocks already in the ring when the callback starts: one pushed while it
+        // runs waits for the next callback, so what is played depends on the ring's state,
+        // not on how the DSP thread is scheduled meanwhile (M1-14).
+        let mut ready = self.marks.slots();
+        // Stale audio was played or dropped in this callback: the newer chain starts with
+        // the next one, once the DSP thread has had a period to fill the room it leaves
+        // (else the few new blocks queued behind the stale ones play and the ring runs dry).
+        let mut flushed = false;
         let mut i = 0;
         while i < frames {
-            if self.cur.is_none() {
-                self.cur = self.marks.pop().ok().map(|m| (m, 0));
+            if self.cur.is_none() && ready > 0 {
+                let fresh = self.marks.peek().is_ok_and(|m| m.generation >= flush);
+                if !(flushed && fresh) {
+                    self.cur = self.marks.pop().ok().map(|m| (m, 0));
+                    ready -= 1;
+                }
             }
             let Some((m, used)) = self.cur else {
                 self.silence(out, i);
@@ -413,6 +427,7 @@ impl Render {
                 continue;
             }
             let stale = m.generation < flush;
+            flushed |= stale;
             if self.gain <= 0.0 && stale {
                 if let Ok(c) = self.samples.read_chunk(left as usize * ch) {
                     c.commit_all();
@@ -496,6 +511,9 @@ impl Render {
         let ch = self.channels;
         let rest = out.get_mut(at * ch..).unwrap_or_default();
         rest.fill(0.0);
+        if self.gain > 0.0 && self.ended != self.last.0 {
+            self.shared.underruns.fetch_add(1, Ordering::Relaxed);
+        }
         if self.gain > 0.0 {
             let n = (self.gain / self.fade_step).ceil().max(1.0);
             for (k, frame) in rest.chunks_exact_mut(ch).take(n as usize).enumerate() {

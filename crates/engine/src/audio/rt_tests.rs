@@ -78,6 +78,11 @@ impl Pipes {
     /// Fill the ring, then run one callback. `rt-critical` parts only.
     fn callback(&mut self) {
         while self.p.dsp.step() {}
+        self.render();
+    }
+
+    /// One callback, without filling the ring first.
+    fn render(&mut self) {
         let t = Timing {
             frames_before: 0,
             callback_ns: self.now,
@@ -90,6 +95,27 @@ impl Pipes {
     fn stamp(&self) -> position::Stamp {
         self.shared.stamp.load(16).unwrap()
     }
+}
+
+/// A ring that runs dry while audio plays is counted (tests assert there is none).
+#[test]
+fn a_dry_ring_counts_an_underrun() {
+    let Some(pcm) = song() else { return };
+    let p = params(100.0);
+    let mut t = Pipes::new(&p);
+    let st = worker::build(key(Quality::Best)).unwrap();
+    t.seek(rt::live(&pcm, 0.0, st, &p, 1));
+    t.shared.playing.store(true, Ordering::Release);
+    for _ in 0..4 {
+        t.callback();
+    }
+    let underruns = |t: &Pipes| t.shared.underruns.load(Ordering::Relaxed);
+    assert_eq!(underruns(&t), 0);
+    // The ring holds 2560 frames; without the DSP step, the second callback runs dry.
+    t.render();
+    assert_eq!(underruns(&t), 0);
+    t.render();
+    assert_eq!(underruns(&t), 1);
 }
 
 /// Neither the DSP step nor the callback allocates or frees, through play, a seek, a
@@ -198,9 +224,10 @@ fn stamp_follows_the_heard_frame_through_a_seek() {
         2,
     ));
     // The callback that sees the seek fades the old audio out (5 ms = 240 frames), drops
-    // the rest, and goes on with the new chain the DSP step has rendered meanwhile.
+    // the rest and is silent after it; the new chain starts with the next callback (M1-14:
+    // never with just the few new blocks queued behind the stale ones).
     t.callback();
-    let new_from = 20 * u64::from(DEFAULT_BUFFER_FRAMES) + 240;
+    let new_from = 21 * u64::from(DEFAULT_BUFFER_FRAMES);
     let latency = LATENCY_MS * 48.0;
     let lookahead = LOOKAHEAD_MS * 48.0;
     for k in 21..30u64 {

@@ -7,11 +7,11 @@
 //! - `SPEC-PLAY-011` AC2: a seek during playback leaves a gap of at most 50 ms.
 //! - `SPEC-PLAY-020` AC3: a speed change is audible within 250 ms, without clicks.
 //!
-//! The stream clock only moves when the test moves it, so times are stream times. Each
-//! 10 ms step also gives the DSP thread 6 ms of wall time (as in `render_vs_live`).
+//! The stream clock only moves when the test moves it, so times are stream times. Before
+//! each 10 ms step the DSP thread fills the ring ([`settle`]), so what is heard does not
+//! depend on thread timing (M1-14).
 #![allow(clippy::unwrap_used)]
 
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -19,15 +19,16 @@ use slowdown_audio_out::{
     AudioOutput, ManualClock, NullOutput, NullStream, OutputError, OutputRequest, RenderFn,
 };
 use slowdown_decode::{Pcm, open};
-use slowdown_engine::{AudioPlayback, Params, Playback, PlaybackEvent};
 use slowdown_testkit::{assert_no_clicks, signal};
 use slowdown_types::{Speed, Time};
+
+use super::tests::{settle, underruns};
+use crate::{AudioPlayback, Params, Playback, PlaybackEvent};
 
 const SR: u32 = 48_000;
 const LEVEL: f32 = 0.25;
 
-/// Live captures are paced by wall time: one at a time, so the DSP threads of parallel
-/// tests do not starve each other (an xrun fails the test).
+/// One live capture at a time, so the tests' wall time stays short.
 static SERIAL: Mutex<()> = Mutex::new(());
 
 struct Capture {
@@ -53,7 +54,8 @@ impl AudioOutput for Capture {
 /// A 20 s stereo song: a constant `LEVEL` (a fade shows as a plain ramp) or a 440 Hz tone
 /// (a click shows as a discontinuity).
 fn song(name: &str, tone: bool) -> Pcm {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("transitions_audio");
+    let pid = std::process::id();
+    let dir = std::env::temp_dir().join(format!("slowdown-transitions-audio-{pid}"));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join(format!("{name}.wav"));
     let spec = hound::WavSpec {
@@ -91,22 +93,25 @@ impl Rig {
         pb.set_params(p);
         pb.attach(pcm.clone()).unwrap();
         // The first sound waits for a warmed stretcher (slow in debug builds).
-        std::thread::sleep(Duration::from_millis(1500));
-        Self { pb, clock, buf }
+        let mut r = Self { pb, clock, buf };
+        r.settle();
+        r
+    }
+
+    /// Let the DSP thread catch up (see [`settle`]); an xrun or a dry ring fails.
+    fn settle(&mut self) {
+        for e in settle(&mut self.pb) {
+            assert!(!matches!(e, PlaybackEvent::Xrun { .. }), "xrun");
+        }
+        assert_eq!(underruns(&self.pb), 0, "the ring ran dry");
     }
 
     /// Advance the stream clock by `ms` in 10 ms steps; `each` runs after every step.
     fn run(&mut self, ms: u64, mut each: impl FnMut(&Self)) {
         for _ in 0..ms / 10 {
-            std::thread::sleep(Duration::from_millis(6));
+            self.settle();
             let step = Duration::from_millis(10);
             self.clock.advance_and_settle(step, step);
-            while let Some(e) = self.pb.poll_event() {
-                assert!(
-                    !matches!(e, PlaybackEvent::Xrun { .. }),
-                    "xrun: the DSP thread fell behind"
-                );
-            }
             each(self);
         }
     }

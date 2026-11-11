@@ -78,7 +78,7 @@ song must stay attached and unchanged), `detach()`, `play()`,
 - `DeviceLost` while playing → `Paused` + one `DeviceLost`; repeats are ignored until the next
   successful `Play`.
 - The snapshot is published before each event is sent, so after an event the snapshot is at
-  least that new. Position is refreshed every 10 ms while a song is loaded; `Event::Position`
+  least that new; a state change also refreshes the position (the song end reads the end). Position is refreshed every 10 ms while a song is loaded; `Event::Position`
   is also sent every 30 ms while playing and the playhead moves (`SPEC-PLAY-012`).
 - Replaced songs are dropped (decode cancelled and joined) on a reaper thread, never on the
   control thread. Shutdown (`Command::Shutdown` or dropping the last `Engine`) joins the
@@ -104,7 +104,9 @@ song must stay attached and unchanged), `detach()`, `play()`,
   (`Chain::new` allocates ≈ 1 MB, no warm-up), new generation; the callback fades out older
   generations and drops them; pause and seek mark the ring stale at once, so while a seek
   waits (coalesced) for a spare the output is silent and the position is the target. An
-  underrun fades the last frame out over 5 ms. Pause = stop the
+  underrun fades the last frame out over 5 ms. The callback plays only the blocks queued
+  when it starts, and after stale audio it starts the newer chain with the next callback
+  (≤ one period more seek gap), so its output depends on the ring, not on thread timing. Pause = stop the
   callback consuming + seek to the heard position, so play resumes exactly there.
 - Position: the callback stamps `{source_frame, step, run, callback_ns, playback_ns,
   generation, ended}` for the frame one output latency back (seqlock); the control thread
@@ -115,6 +117,11 @@ song must stay attached and unchanged), `detach()`, `play()`,
   (no resampling yet). `DeviceLost` is passed on every time; `play` restarts the stream.
 
 ## Gotchas
+
+- Live-audio tests on `ManualClock` must let the DSP thread fill the ring before moving the
+  clock (`audio::tests::settle`; `Shared::underruns` counts dry rings), or the output depends
+  on scheduling. The capture tests (`render_vs_live`, `transitions_audio`) are unit tests in
+  `src/audio/` for that reason.
 
 - With `NoAudio`, the playhead only moves on seek, so no playing position stream is sent.
 - `AudioPlayback` needs a spare warmed stretcher before the first sound: a few tens of ms in

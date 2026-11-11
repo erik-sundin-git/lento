@@ -6,7 +6,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use slowdown_audio_out::{Clock, ManualClock, NullOutput};
+use slowdown_audio_out::{AudioOutput, Clock, ManualClock, NullOutput};
 use slowdown_decode::Pcm;
 use slowdown_types::Quality;
 
@@ -41,24 +41,8 @@ impl Rig {
     /// Wait (wall time) until every seek and swap is sent, spares are built, and the DSP
     /// thread has filled the ring.
     fn settle(&mut self) {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        loop {
-            while let Some(e) = self.pb.poll_event() {
-                self.events.push(e);
-            }
-            let s = self.session();
-            if !s.seek_pending && !s.swap_pending && self.pb.in_flight == 0 {
-                break;
-            }
-            assert!(Instant::now() < deadline, "never settled");
-            std::thread::sleep(Duration::from_millis(1));
-        }
-        let idle = &self.session().shared.idle;
-        let start = idle.load(Ordering::Acquire);
-        while idle.load(Ordering::Acquire) < start + 2 {
-            assert!(Instant::now() < deadline, "the DSP thread never caught up");
-            std::thread::sleep(Duration::from_millis(1));
-        }
+        let e = settle(&mut self.pb);
+        self.events.extend(e);
     }
 
     /// Advance the stream clock to `ms`, in callback-sized steps with the ring full.
@@ -76,6 +60,44 @@ impl Rig {
     fn pos_ms(&self) -> f64 {
         self.pb.position().secs() * 1e3
     }
+}
+
+/// Wait (wall time) until every seek and swap of `pb` is sent, its spares are built, and
+/// the DSP thread has filled the ring (or played the song to its end). Returns the events
+/// polled meanwhile. With the stream clock moved only after this, what the callback plays
+/// does not depend on thread timing (M1-14).
+pub(super) fn settle<O>(pb: &mut AudioPlayback<O>) -> Vec<PlaybackEvent>
+where
+    O: AudioOutput + Send + 'static,
+    O::Stream: 'static,
+{
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut events = Vec::new();
+    loop {
+        while let Some(e) = pb.poll_event() {
+            events.push(e);
+        }
+        let s = pb.session.as_ref().unwrap();
+        if !s.seek_pending && !s.swap_pending && pb.in_flight == 0 {
+            break;
+        }
+        assert!(Instant::now() < deadline, "never settled");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let idle = &pb.session.as_ref().unwrap().shared.idle;
+    let start = idle.load(Ordering::Acquire);
+    // Two idle waits: at least one whole step found nothing to do after `start`.
+    while idle.load(Ordering::Acquire) < start + 2 {
+        assert!(Instant::now() < deadline, "the DSP thread never caught up");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    events
+}
+
+/// How often the ring of `pb` ran dry while audio played.
+pub(super) fn underruns<O: AudioOutput>(pb: &AudioPlayback<O>) -> u64 {
+    let s = pb.session.as_ref().unwrap();
+    s.shared.underruns.load(Ordering::Relaxed)
 }
 
 /// The first callback after `t_ms` (callbacks run every period from time 0).

@@ -146,6 +146,11 @@ impl<P: Playback> Control<P> {
 
     fn set_state(&mut self, s: PlayState) {
         if self.snap.state != s {
+            // With the playhead of now, not of the last tick: a front end that sees the
+            // song end (or a pause) reads where it stopped (M1-14).
+            if self.song.is_some() {
+                self.snap.position = self.playback.position();
+            }
             self.snap.state = s;
             self.emit(Event::StateChanged(s));
         }
@@ -574,6 +579,24 @@ mod tests {
         assert_eq!(r.c.snap.state, PlayState::Playing);
         assert_eq!(r.c.snap.duration, Some(at));
         assert!(r.c.song.is_some());
+    }
+
+    /// M1-14: the snapshot published with a state change carries the playhead of that
+    /// moment, not the one from the last tick (the song end once read 9.9907 s of 10).
+    #[test]
+    fn a_state_change_publishes_the_current_position() {
+        let Some(path) = slowdown_testkit::fixture("wav16") else {
+            return;
+        };
+        let mut r = rig();
+        r.load_now(path);
+        r.c.command(Command::Play);
+        // The playhead moves on without a tick in between (NoAudio moves it on seek).
+        r.c.playback.seek(Time::from_secs(5.0));
+        r.c.playback_event(PlaybackEvent::EndOfSong);
+        let snap = r.c.cell.load();
+        assert_eq!(snap.state, PlayState::Paused);
+        assert_eq!(snap.position, Time::from_secs(5.0));
     }
 
     /// M1-09a review: with the length unknown, a seek beyond what is decoded keeps its
