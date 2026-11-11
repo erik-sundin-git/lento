@@ -74,14 +74,21 @@ fn downmix_gains(chs: Option<&Channels>, count: usize) -> Vec<[f32; 2]> {
         return (0..count).map(by_index).collect();
     };
     // Buffer order is ascending position bit.
-    set.iter()
+    let gains: Vec<[f32; 2]> = set
+        .iter()
         .map(|p| match p {
             Position::FRONT_LEFT => [1.0, 0.0],
             Position::FRONT_RIGHT => [0.0, 1.0],
             Position::FRONT_CENTER => [c, c],
             _ => [0.0, 0.0],
         })
-        .collect()
+        .collect();
+    // No front left, right or centre at all (e.g. surrounds only): never play silence;
+    // fall back to the index order instead.
+    if gains.iter().all(|g| *g == [0.0, 0.0]) {
+        return (0..count).map(by_index).collect();
+    }
+    gains
 }
 
 impl std::fmt::Debug for Source {

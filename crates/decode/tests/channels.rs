@@ -100,3 +100,18 @@ fn position_not_index_decides_the_mapping() {
     assert_eq!(ch, 2);
     close(&f, &[0.0, A]);
 }
+
+#[test]
+fn surround_only_layout_falls_back_to_index_order() {
+    // Mask BL BR SL SR: no front or centre channel; never decode to silence.
+    let (ch, f) = mid_frame(&wav(4, Some(0x630), 0));
+    assert_eq!(ch, 2);
+    close(&f, &[A, 0.0]);
+}
+
+#[test]
+fn six_channels_without_mask_assume_five_one_order() {
+    let (ch, f) = mid_frame(&wav(6, None, 2));
+    assert_eq!(ch, 2);
+    close(&f, &[C, C]);
+}
