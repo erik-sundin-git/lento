@@ -10,11 +10,23 @@ pub const MIN_LOOP_SECS: f64 = 0.05;
 /// An A-B loop with `0 <= a`, `b <= duration` and `b - a >= 50 ms`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LoopRegion {
-    pub(crate) a: Time,
-    pub(crate) b: Time,
+    a: Time,
+    b: Time,
 }
 
 impl LoopRegion {
+    /// Builds a loop from already-checked times for other modules of this crate
+    /// (snapping). Clamps A to `>= 0` and B to `<= duration` against float drift;
+    /// callers guarantee `b - a` is at least one snap unit or the whole song.
+    pub(crate) fn from_checked(a: f64, b: f64, duration: Option<f64>) -> LoopRegion {
+        let a = a.max(0.0);
+        let b = duration.map_or(b, |d| b.min(d)).max(a);
+        LoopRegion {
+            a: Time::from_secs(a),
+            b: Time::from_secs(b),
+        }
+    }
+
     /// Builds a loop from two points in any order. Swaps so A < B, clamps to
     /// `[0, duration]`, and extends a too-short loop at B; if B would pass
     /// the end, A moves back instead (`SPEC-LOOP-001` AC2, AC3).

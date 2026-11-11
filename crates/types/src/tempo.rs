@@ -109,8 +109,9 @@ impl TempoGrid {
     /// Snaps A and B (any order) to the nearest unit lines inside the song
     /// (`SPEC-LOOP-031` AC1, AC2). If both land on one line the loop grows to
     /// one unit, at B or, at the song end, by moving A back. The result is a
-    /// whole number of units unless the song is shorter than one unit; then
-    /// the loop is clamped like [`LoopRegion::new`] and a warning is set.
+    /// whole number of units unless the song holds fewer than two unit lines;
+    /// then the whole song is the loop and a warning is set. Non-finite input
+    /// falls back to [`LoopRegion::new`].
     pub fn snap_loop(
         &self,
         p: Time,
@@ -122,8 +123,18 @@ impl TempoGrid {
         let dur = duration.secs().max(0.0);
         let first = ((0.0 - self.downbeat.secs()) / ul - 1e-9).ceil();
         let last = ((dur - self.downbeat.secs()) / ul + 1e-9).floor();
-        if !(p.secs().is_finite() && q.secs().is_finite()) || last - first < 1.0 {
+        if !(p.secs().is_finite() && q.secs().is_finite()) {
             return LoopRegion::new(self.snap(p, unit), self.snap(q, unit), duration);
+        }
+        if last - first < 1.0 {
+            // Fewer than two unit lines inside the song: loop the whole song.
+            let mut c = LoopRegion::new(Time::from_secs(0.0), duration, duration);
+            c.warning.get_or_insert(RangeWarning {
+                what: "snapped loop",
+                requested: format!("{:.3}-{:.3} s", p.secs(), q.secs()),
+                used: format!("0.000-{dur:.3} s (song shorter than one unit)"),
+            });
+            return c;
         }
         let (first, last) = (first as i64, last as i64);
         let (lo, hi) = (p.secs().min(q.secs()), p.secs().max(q.secs()));
@@ -141,23 +152,21 @@ impl TempoGrid {
                 ka = last - 1;
             }
         }
-        Clamped::ok(LoopRegion {
-            a: self.unit_time(ka, unit),
-            b: self.unit_time(kb, unit),
-        })
+        Clamped::ok(LoopRegion::from_checked(
+            self.unit_time(ka, unit).secs(),
+            self.unit_time(kb, unit).secs(),
+            Some(dur),
+        ))
     }
 
     /// Nudges A by `n` snap units (negative = earlier). Stops at 0 and one
     /// unit before B. A starts from its nearest unit line.
     pub fn nudge_a_units(&self, r: LoopRegion, n: i32, unit: SnapUnit) -> LoopRegion {
         let ul = self.unit_len(unit);
-        let k = self.unit_index(r.a, unit).saturating_add(i64::from(n));
-        let hi = (r.b.secs() - ul).max(0.0);
+        let k = self.unit_index(r.a(), unit).saturating_add(i64::from(n));
+        let hi = (r.b().secs() - ul).max(0.0);
         let a = self.unit_time(k, unit).secs().clamp(0.0, hi);
-        LoopRegion {
-            a: Time::from_secs(a),
-            b: r.b,
-        }
+        LoopRegion::from_checked(a, r.b().secs(), None)
     }
 
     /// Nudges B by `n` snap units. Stops at the song end and one unit after A.
@@ -169,14 +178,11 @@ impl TempoGrid {
         duration: Time,
     ) -> LoopRegion {
         let ul = self.unit_len(unit);
-        let k = self.unit_index(r.b, unit).saturating_add(i64::from(n));
-        let lo = r.a.secs() + ul;
-        let hi = duration.secs().max(lo.min(r.b.secs()));
+        let k = self.unit_index(r.b(), unit).saturating_add(i64::from(n));
+        let lo = r.a().secs() + ul;
+        let hi = duration.secs().max(lo.min(r.b().secs()));
         let b = self.unit_time(k, unit).secs().clamp(lo.min(hi), hi);
-        LoopRegion {
-            a: r.a,
-            b: Time::from_secs(b),
-        }
+        LoopRegion::from_checked(r.a().secs(), b, Some(duration.secs()))
     }
 
     /// Moves the whole loop by `n` snap units, keeping its length; stops at 0
@@ -188,8 +194,8 @@ impl TempoGrid {
         unit: SnapUnit,
         duration: Time,
     ) -> LoopRegion {
-        let k = self.unit_index(r.a, unit).saturating_add(i64::from(n));
-        r.nudge_whole(self.unit_time(k, unit).secs() - r.a.secs(), duration)
+        let k = self.unit_index(r.a(), unit).saturating_add(i64::from(n));
+        r.nudge_whole(self.unit_time(k, unit).secs() - r.a().secs(), duration)
     }
 
     /// "Loop N beats/bars from A" (N clamped to 1..=64, with a warning
@@ -347,9 +353,16 @@ mod tests {
         // Both snap to the last line (10.0): A moves back.
         let r = g.snap_loop(t(9.9), t(10.0), SnapUnit::Beat, t(10.0)).value;
         assert_eq!((r.a().secs(), r.b().secs()), (9.5, 10.0));
-        // Song shorter than a bar: clamped fallback with warning.
+        // Song shorter than a bar: the whole song becomes the loop.
         let r = g.snap_loop(t(0.0), t(1.0), SnapUnit::Bar, t(1.5));
-        assert!(r.warning.is_none() || r.value.b().secs() <= 1.5);
+        assert!(r.warning.is_some());
+        assert_eq!((r.value.a().secs(), r.value.b().secs()), (0.0, 1.5));
+        // Non-dyadic BPM: the length is still a whole number of beats.
+        let g2 = TempoGrid::new(123.45, t(0.37), 4).value;
+        let r = g2.snap_loop(t(3.0), t(41.0), SnapUnit::Beat, t(60.0)).value;
+        let beats = r.len_secs() / (60.0 / 123.45);
+        assert!((beats - beats.round()).abs() < 1e-6, "{beats}");
+        assert!(r.a().secs() >= 0.0 && r.b().secs() <= 60.0);
         let r = g
             .snap_loop(t(f64::NAN), t(1.0), SnapUnit::Beat, t(10.0))
             .value;
