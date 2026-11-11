@@ -2145,6 +2145,7 @@ dependencies = [
  "blake3",
  "serde",
  "serde_json",
+ "slowdown-types",
 ]
 
 [[package]]

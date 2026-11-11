@@ -34,7 +34,7 @@ sect!(/// Equalizer state.
     [Default] Eq { bypass: bool, preamp_db: f64, bands: Vec<EqBand> });
 sect!(/// A loop region (A/B in seconds); also used for the temporary loop.
     [Default] Loop { id: String, name: String, slot: Option<u8>, a: f64, b: f64, pre_roll_s: f64,
-           speed_override: Option<f64>, enabled: bool });
+           speed_override: Option<f64>, enabled: bool, beat_timed: bool });
 sect!(/// A marker.
     [Default] Marker { id: String, t: f64, label: String, color: Option<String> });
 sect!(/// Tempo grid and snap setting.

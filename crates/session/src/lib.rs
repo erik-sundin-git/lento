@@ -5,9 +5,11 @@
 
 mod migrate;
 mod model;
+mod ops;
 mod store;
 
 pub use model::*;
+pub use ops::{Recalled, format_color, parse_color};
 pub use store::{Opened, SessionError, Status, Store, session_dir_from_env};
 
 /// Value of `"format"` in every session file.
