@@ -19,9 +19,13 @@ mod rt;
 mod worker;
 
 #[cfg(test)]
+mod render_vs_live;
+#[cfg(test)]
 mod rt_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod transitions_audio;
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -178,6 +182,11 @@ where
                 got.sample_rate, got.channels
             )));
         }
+        // The ring keeps two of the granted periods queued (the callback raises it if
+        // it is ever asked for more).
+        shared
+            .period
+            .fetch_max(got.buffer_frames, Ordering::Relaxed);
         let dsp = std::thread::Builder::new()
             .name("engine-dsp".into())
             .spawn(move || dsp.run())

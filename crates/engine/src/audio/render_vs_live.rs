@@ -8,26 +8,32 @@
 //! Signals are generated; no audio is committed.
 //!
 //! Every case must meet the spec's -60 dBFS; `CASES` lists the measured residuals.
+//!
+//! The stream clock moves only once the DSP thread has filled the ring
+//! ([`settle`]), so the capture does not depend on thread timing (M1-14): a fixed wall-time
+//! pace let the ring run dry under load, at the latest at Rubber Band's end-of-stream
+//! flush (one `process` of ≈ 12 ms in a debug build), and shifted the rest by a block.
 #![allow(clippy::unwrap_used)]
 
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use slowdown_audio_out::{
-    AudioOutput, ManualClock, NullOutput, NullStream, OutputError, OutputRequest, RenderFn,
+    AudioOutput, Clock, ManualClock, NullOutput, NullStream, OutputError, OutputRequest, RenderFn,
 };
 use slowdown_decode::{Pcm, open};
-use slowdown_engine::{AudioPlayback, Params, Playback, PlaybackEvent};
 use slowdown_render::{Settings, render};
 use slowdown_testkit::{measure::null_test, signal};
 use slowdown_types::{Pitch, Quality, Speed, Time};
 
+use super::tests::{settle, underruns};
+use crate::{AudioPlayback, Params, Playback, PlaybackEvent};
+
 const SR: u32 = 48_000;
 const SECS: f64 = 4.0;
 
-/// The live captures are paced by wall time: run them one at a time so they do not starve
-/// each other's DSP threads (an xrun fails the test).
+/// One live capture at a time, so the tests' wall time stays short.
 static SERIAL: Mutex<()> = Mutex::new(());
 
 /// `NullOutput` that also records every callback buffer.
@@ -52,7 +58,7 @@ impl AudioOutput for Capture {
 }
 
 fn song(name: &str) -> Pcm {
-    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("render_vs_live");
+    let dir = std::env::temp_dir().join(format!("slowdown-render-vs-live-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join(format!("{name}.wav"));
     let spec = hound::WavSpec {
@@ -81,24 +87,23 @@ fn live(pcm: &Pcm, p: &Params, start: Option<Time>) -> Vec<f32> {
     pb.set_params(p);
     pb.attach(pcm.clone()).unwrap();
     // The first sound waits for a warmed stretcher (slow in debug builds).
-    std::thread::sleep(Duration::from_millis(1500));
+    let mut events = settle(&mut pb);
     if let Some(t) = start {
         pb.seek(t);
+        events.extend(settle(&mut pb));
     }
     pb.play().unwrap();
     let step = Duration::from_millis(10);
-    let deadline = Instant::now() + Duration::from_secs(120);
     let mut ended = false;
     let mut after_end = 0;
     while after_end < 60 {
-        assert!(Instant::now() < deadline, "playback never ended");
-        // Give the DSP thread wall time to keep the ring full.
-        std::thread::sleep(Duration::from_millis(6));
+        assert!(clock.now_ns() < 120_000_000_000, "playback never ended");
         clock.advance_and_settle(step, step);
-        while let Some(e) = pb.poll_event() {
+        events.extend(settle(&mut pb));
+        for e in events.drain(..) {
             match e {
                 PlaybackEvent::EndOfSong => ended = true,
-                PlaybackEvent::Xrun { .. } => panic!("xrun: the DSP thread fell behind"),
+                PlaybackEvent::Xrun { .. } => panic!("xrun"),
                 _ => {}
             }
         }
@@ -106,6 +111,7 @@ fn live(pcm: &Pcm, p: &Params, start: Option<Time>) -> Vec<f32> {
             after_end += 1; // flush the latency and the limiter tail
         }
     }
+    assert_eq!(underruns(&pb), 0, "the ring ran dry");
     drop(pb);
     // Not a tail expression: the guard must drop before `buf`.
     #[allow(clippy::let_and_return)]
