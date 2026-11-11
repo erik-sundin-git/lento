@@ -605,8 +605,11 @@ fn spec_exp_040_ac1_progress_is_reported_at_least_once_per_second() {
             max_frames <= u64::from(SR),
             "offline={offline_stretch}: {max_frames} frames between reports"
         );
+        // The frames bound above is the deterministic check. The wall-clock bound only
+        // catches a render that stops reporting; it is loose because CI and agent machines
+        // run other builds at the same time (a 1 s bound failed at load average 21).
         assert!(
-            max_wall < 1.0,
+            max_wall < 5.0,
             "offline={offline_stretch}: {max_wall} s between reports"
         );
     }
