@@ -161,11 +161,13 @@ struct Case {
 
 // Measured on a debug build (worst channel; stable over repeated runs). The render runs
 // Rubber Band in real-time mode with the same warmed stretcher, block grid and chain setup
-// as playback (M1-07c), so the paths compute the same samples; what differs is the first
-// ~5 ms, where the live callback fades in.
+// as playback (M1-07c), so the paths compute the same samples. Live play fades in over
+// its first 5 ms of sound (`SPEC-PLAY-010` AC5, M1-15) and a whole-song render does not,
+// so the reference gets the same ramp ([`play_fade_in`]); without it the fade alone
+// leaves -44.5 dBFS (100 %).
 //
-// - 100 % and bypass: -67 dBFS (the fade-in on unstretched audio).
-// - 70 % -2 st best: -91 dBFS; 70 % fast: -72 dBFS.
+// - Every case: -168 to -181 dBFS (float rounding: the same samples).
+// - Range after a seek (below): -82 dBFS (the render's range fade is a raised cosine).
 //
 // (With studied offline mode, `Settings::offline_stretch`, the stretched cases measured
 // -16 and -5 dBFS: same spectrum and envelope, different phase. That mode is opt-in.)
@@ -208,6 +210,16 @@ const CASES: &[Case] = &[
     },
 ];
 
+/// The callback's fade-in at play (`Render::copy`): the gain rises by 1/240 per frame
+/// (5 ms at 48 kHz) from the first frame of sound.
+fn play_fade_in(interleaved: &mut [f32]) {
+    let n = SR as usize / 200;
+    for (k, frame) in interleaved.chunks_exact_mut(2).take(n).enumerate() {
+        let g = (k + 1) as f32 / n as f32;
+        frame.iter_mut().for_each(|v| *v *= g);
+    }
+}
+
 #[test]
 fn render_matches_live_playback() {
     let _serial = SERIAL
@@ -234,6 +246,8 @@ fn render_matches_live_playback() {
             &mut |_| {},
         )
         .unwrap();
+        let mut rendered = rendered.samples;
+        play_fade_in(&mut rendered);
         let captured = live(
             &pcm,
             &Params {
@@ -248,7 +262,7 @@ fn render_matches_live_playback() {
         let mut worst = f64::MIN;
         let mut worst_env = 0.0f64;
         for ch in 0..2 {
-            let r = signal::channel(&rendered.samples, 2, ch);
+            let r = signal::channel(&rendered, 2, ch);
             let a = signal::channel(&captured, 2, ch);
             let t = null_test(&r, &a, SR as usize).unwrap();
             report.push(format!(

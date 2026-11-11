@@ -173,9 +173,6 @@ fn assert_fade(what: &str, (a, b): (usize, usize)) {
     );
 }
 
-const BUG: &str = "M1-13: the 5 ms fade-in starts while the chain still emits its 4 ms limiter \
-look-ahead silence, so play, resume and seek start at ~80 % gain mid-waveform (a click)";
-
 #[test]
 fn spec_play_010_ac5_pause_and_seek_fade_out_over_5_ms() {
     let _serial = SERIAL
@@ -202,9 +199,7 @@ fn spec_play_010_ac5_pause_and_seek_fade_out_over_5_ms() {
 }
 
 #[test]
-#[ignore = "M1-13: the fade-in is mostly hidden by the chain's start silence (see BUG)"]
 fn spec_play_010_ac5_play_resume_and_seek_fade_in_over_5_ms() {
-    let _ = BUG;
     let _serial = SERIAL
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -230,7 +225,6 @@ fn spec_play_010_ac5_play_resume_and_seek_fade_in_over_5_ms() {
 }
 
 #[test]
-#[ignore = "M1-13: resume and seek start mid-waveform at ~80 % gain (a 0.13 step in a 0.5 tone)"]
 fn spec_play_010_ac5_transport_changes_do_not_click() {
     let _serial = SERIAL
         .lock()

@@ -494,7 +494,15 @@ impl Render {
             if fade_out {
                 n = n.min((self.gain / self.fade_step).ceil().max(1.0) as usize);
             }
-            if !self.copy(out, i, n, if fade_out { 0.0 } else { 1.0 }) {
+            // A hold (the chain's look-ahead silence before its first frame, or a starved
+            // source) is not faded over: a fade-in starts with the first sound (M1-15).
+            let hold = m.step == 0.0 && !m.end;
+            let target = match (fade_out, hold) {
+                (true, _) => 0.0,
+                (false, true) => self.gain,
+                (false, false) => 1.0,
+            };
+            if !self.copy(out, i, n, target) {
                 // Cannot happen (samples are pushed before their mark); never desync.
                 self.cur = None;
                 self.silence(out, i);
