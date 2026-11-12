@@ -180,6 +180,11 @@ pub fn record(s: &mut Session, eff: &Settings, bypass: bool, pr: &Practice) {
     s.playback.cents = eff.pitch.value.cents();
     s.playback.stretch_quality = Some(eff.quality.value.name().to_string());
     s.playback.bypass = bypass;
+    record_practice(s, pr);
+}
+
+/// The tempo grid, pre-roll, gap, count-in and loop part of `record`.
+pub fn record_practice(s: &mut Session, pr: &Practice) {
     if let Some(g) = &pr.grid {
         s.set_tempo_grid(&g.grid, g.snap.is_some());
         if let (Some(t), Some(u)) = (s.tempo.as_mut(), g.snap) {

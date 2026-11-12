@@ -312,3 +312,113 @@ fn loop_and_grid_flag_errors_exit_2() {
         assert_eq!(code(&o), 2, "{extra:?}");
     }
 }
+
+#[test]
+fn spec_cli_013_session_set_and_show_snapshots() {
+    let f = Fixture::new(4);
+    let song = f.song.to_str().unwrap();
+    let show = |json: bool| {
+        let mut a = vec!["session", "show", song];
+        if json {
+            a.insert(0, "--json");
+        }
+        let o = f.run(&a);
+        assert_eq!(code(&o), 0, "{}", err(&o));
+        String::from_utf8(o.stdout).unwrap()
+    };
+    assert_eq!(show(false), "no session stored\n");
+    let o = f.run(&[
+        "session",
+        "set",
+        song,
+        "speed=70%",
+        "pitch=-2st+15c",
+        "quality=fast",
+        "bpm=120",
+        "beats-per-bar=3",
+        "snap=bar",
+        "loop=0.5-3.5",
+        "gap=1b",
+        "pre-roll=0.5",
+        "count-in=2",
+    ]);
+    assert_eq!(code(&o), 0, "{}", err(&o));
+    insta::assert_snapshot!("session_show_text", show(false));
+    insta::assert_snapshot!("session_show_json", show(true));
+    // The render flags see the stored values.
+    let v = f.dry_json(&[]);
+    assert_eq!(
+        (v["speed_percent"].as_f64(), v["pitch_cents"].as_f64()),
+        (Some(70.0), Some(-185.0))
+    );
+    // `loop=none` clears the loop and keeps the rest.
+    let o = f.run(&["session", "set", song, "loop=none"]);
+    assert_eq!(code(&o), 0, "{}", err(&o));
+    assert!(show(false).contains("Loop:     none"));
+    assert!(show(false).contains("Speed:    70.0%"));
+}
+
+#[test]
+fn spec_cli_013_ac1_set_rejects_unknown_keys_and_bad_values_with_exit_2() {
+    let f = Fixture::new(2);
+    let song = f.song.to_str().unwrap();
+    for pair in [
+        "colour=red",
+        "speed",
+        "speed=fast",
+        "pitch=high",
+        "quality=ultra",
+        "snap=weird",
+        "bpm=abc",
+        "loop=5",
+        "gap=-1",
+        "snap=bar",
+        "count-in=-1",
+    ] {
+        let o = f.run(&["session", "set", song, pair]);
+        assert_eq!(code(&o), 2, "{pair}: {}", err(&o));
+    }
+    assert!(
+        !f.home.path().join("sessions").exists(),
+        "nothing was written"
+    );
+    // Out-of-range values are clamped with a warning, as for the flags.
+    let o = f.run(&["session", "set", song, "speed=300%"]);
+    assert_eq!(code(&o), 0);
+    assert!(err(&o).contains("warning"), "{}", err(&o));
+    assert_eq!(f.session().playback.speed, 2.0);
+    assert_eq!(code(&f.run(&["--no-session", "session", "show", song])), 2);
+    assert_eq!(code(&f.run(&["session", "show", "/nonexistent/x.wav"])), 3);
+}
+
+#[test]
+fn spec_cli_011_ac1_info_reports_session_status_with_counts() {
+    let f = Fixture::new(2);
+    let song = f.song.to_str().unwrap();
+    let info = |extra: &[&str]| {
+        let mut a = vec!["--json"];
+        a.extend(extra);
+        a.extend(["info", song]);
+        let o = f.run(&a);
+        assert_eq!(code(&o), 0, "{}", err(&o));
+        serde_json::from_slice::<serde_json::Value>(&o.stdout).unwrap()["session"].clone()
+    };
+    assert_eq!(
+        info(&[]),
+        serde_json::json!({"status": "none", "loops": 0, "markers": 0})
+    );
+    let mut s = Session::default();
+    s.add_marker(0.5, 2.0, Some("a"));
+    s.add_marker(1.0, 2.0, Some("b"));
+    s.save_loop(0.1, 0.9, 2.0, Some("lick"), None, false);
+    f.store()
+        .save_for(&f.song, &slowdown_session::fast_id(&f.song).unwrap(), &s)
+        .unwrap();
+    assert_eq!(
+        info(&[]),
+        serde_json::json!({"status": "stored", "loops": 1, "markers": 2})
+    );
+    assert_eq!(info(&["--no-session"])["status"], "none");
+    let o = f.run(&["info", song]);
+    assert!(String::from_utf8_lossy(&o.stdout).contains("stored (1 loops, 2 markers)"));
+}

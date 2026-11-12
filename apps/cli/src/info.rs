@@ -6,6 +6,7 @@ use std::path::Path;
 use serde::Serialize;
 
 use crate::exit::CliError;
+use crate::sess::SessionCtx;
 
 #[derive(Debug, Serialize)]
 pub struct Info {
@@ -37,7 +38,8 @@ pub struct Session {
     pub markers: u32,
 }
 
-pub fn read(path: &Path) -> Result<Info, CliError> {
+/// `session`: the stored session of the file, if any (SPEC-CLI-011 AC1).
+pub fn read(path: &Path, session: Option<&SessionCtx>) -> Result<Info, CliError> {
     let i = slowdown_engine::probe(path)?;
     Ok(Info {
         schema: 1,
@@ -53,11 +55,17 @@ pub fn read(path: &Path) -> Result<Info, CliError> {
             artist: i.artist.clone(),
             album: i.album.clone(),
         },
-        // Follow-up: look the session up once the session store exists.
-        session: Session {
-            status: "none",
-            loops: 0,
-            markers: 0,
+        session: match session.filter(|c| c.existed) {
+            Some(c) => Session {
+                status: "stored",
+                loops: c.session.loops.len() as u32,
+                markers: c.session.markers.len() as u32,
+            },
+            None => Session {
+                status: "none",
+                loops: 0,
+                markers: 0,
+            },
         },
     })
 }

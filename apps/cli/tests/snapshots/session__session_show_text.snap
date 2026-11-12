@@ -1,0 +1,13 @@
+---
+source: apps/cli/tests/session.rs
+expression: show(false)
+---
+Speed:    70.0%
+Pitch:    -185 cents
+Quality:  fast
+Bypass:   false
+Loop:     0.000 s to 3.000 s (beat-timed)
+Tempo:    120 bpm, downbeat 0.000 s, 3 beats per bar, snap bar
+Practice: pre-roll 0.5 s, gap 0.5 s, count-in 2 beats
+Loops:    0
+Markers:  0

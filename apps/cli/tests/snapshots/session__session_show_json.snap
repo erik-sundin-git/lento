@@ -1,0 +1,34 @@
+---
+source: apps/cli/tests/session.rs
+expression: show(true)
+---
+{
+  "loop": {
+    "a": 0.0,
+    "b": 3.0,
+    "beat_timed": true,
+    "enabled": true
+  },
+  "loops": [],
+  "markers": [],
+  "playback": {
+    "bypass": false,
+    "pitch_cents": -185,
+    "quality": "fast",
+    "speed_percent": 70.0
+  },
+  "practice": {
+    "count_in_beats": 2,
+    "gap_s": 0.5,
+    "pre_roll_s": 0.5
+  },
+  "schema": 1,
+  "status": "stored",
+  "tempo": {
+    "beats_per_bar": 3,
+    "bpm": 120.0,
+    "downbeat_s": 0.0,
+    "snap": true,
+    "snap_unit": "bar"
+  }
+}

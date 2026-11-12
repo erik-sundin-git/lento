@@ -92,9 +92,30 @@ pub enum Progress {
 pub enum Command {
     /// Show duration, format, tags and session status of files
     Info(InfoArgs),
+    /// Show or change the stored session of a file
+    #[command(subcommand)]
+    Session(SessionCmd),
     /// Render a file with speed, pitch and loop settings applied
     #[command(visible_alias = "export")]
     Render(Box<RenderArgs>),
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SessionCmd {
+    /// Print the stored session
+    Show {
+        #[arg(value_name = "FILE")]
+        file: PathBuf,
+    },
+    /// Set values, e.g. speed=70% pitch=-2 loop=10-20 bpm=96 gap=1b
+    Set {
+        #[arg(value_name = "FILE")]
+        file: PathBuf,
+        /// Keys: speed, pitch, quality, bypass, loop (A-B, @name or none), pre-roll, gap,
+        /// count-in, beats-per-loop, bpm, downbeat, beats-per-bar, snap (beat|bar|off)
+        #[arg(required = true, value_name = "KEY=VALUE")]
+        pairs: Vec<String>,
+    },
 }
 
 #[derive(Debug, Args)]
