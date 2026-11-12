@@ -16,7 +16,7 @@ All times are source time (see [README.md](README.md)). The *temporary loop* is 
 - AC1: the wrap from B to A uses an equal-power crossfade of 10 ms (setting: 5–20 ms). For loops shorter than 4× the crossfade, the crossfade is a quarter of the loop length.
 - AC2: the loop-seam click detector reports no click across 100 consecutive wraps of a 2 s loop of a 1 kHz sine whose A and B fall at non-zero phases, at 50%, 100% and 150% speed.
 - AC3: the stretcher is not reset at a wrap: speed, pitch and EQ continue without a gap or a re-priming silence.
-- AC4: loop length in output is `(B − A) × 100 / speed` ±1 ms per pass (when gap and count-in are off).
+- AC4: loop length in output is `(B − A) × 100 / speed` ±1 ms per pass at 100% and above (when gap and count-in are off). Below 100% the stretcher itself moves transients by a few ms (ADR 0001), so there the average pass length over all passes is within ±1 ms, and each single pass is within ±1 ms plus the stretcher's own onset jitter measured inside a pass.
 - AC5: each wrap emits a "loop wrapped" event carrying the pass number (1-based, counting from loop start).
 
 ### SPEC-LOOP-003 [MVP] Nudge loop points
@@ -73,7 +73,7 @@ The *tempo grid* gives a song a steady beat so that loops, gaps and pre-roll sta
 - AC1: with a grid set and snapping on (default on when a grid exists), setting A or B at the playhead, by drag, or by marker snaps it to the nearest grid line. The snap unit is beat (default) or bar. Typed times are not snapped. Snapping can be turned off.
 - AC2: a snapped loop is a whole number of snap units long (at least one beat). A loop length can also be set directly: "loop N beats/bars from A" (N = 1–64).
 - AC3: nudging a snapped A, B or whole loop moves by one snap unit; the `SPEC-LOOP-003` ms steps stay available with snapping off.
-- AC4: in time across the wrap: on a click track at the grid tempo with a beat-timed loop, the interval between the last click before B and the first click after A in the output is one beat (`60 / (BPM × speed / 100)` s) ±2 ms, over 100 wraps at 50%, 100% and 150% speed, with and without the trainer changing speed at the wrap.
+- AC4: in time across the wrap: on a click track at the grid tempo with a beat-timed loop, the interval between the last click before B and the first click after A in the output is one beat (`60 / (BPM × speed / 100)` s) ±2 ms, over 100 wraps at 100% and 150% speed, with and without the trainer changing speed at the wrap. Below 100% (tested at 50%) the error of the interval across the wrap is at most the largest beat-interval error measured inside a pass (the stretcher's own jitter) plus 2 ms: the loop adds no more than 2 ms. _(Changed 2026-11-12 with the owner's approval: R3 places clicks up to ±4 ms off at 50% with no wrap involved.)_
 - AC5: named loops (`SPEC-LOOP-020`) store whether they were beat-timed; a recalled beat-timed loop keeps its exact A and B even if the grid changes later.
 
 ### SPEC-LOOP-032 [MVP] Gap, pre-roll and count-in in beats
