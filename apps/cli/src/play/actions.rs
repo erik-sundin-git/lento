@@ -34,41 +34,20 @@ pub enum Action {
     Quit,
 }
 
-impl Action {
-    #[allow(dead_code)] // reused by the key help (M2-09c), MIDI and IPC maps
-    /// The stable name used by key, MIDI and IPC maps (SPEC-INPUT-001).
-    pub fn name(self) -> &'static str {
-        match self {
-            Action::TogglePlay => "toggle-play",
-            Action::PlayFromLastStart => "play-from-last-start",
-            Action::PlayFromLoopStart => "play-from-loop-start",
-            Action::GoStart => "go-start",
-            Action::GoEnd => "go-end",
-            Action::Seek(_) => "seek",
-            Action::SetA => "set-a",
-            Action::SetB => "set-b",
-            Action::ToggleLoop => "toggle-loop",
-            Action::ClearLoop => "clear-loop",
-            Action::AddMarker => "add-marker",
-            Action::PrevMarker => "prev-marker",
-            Action::NextMarker => "next-marker",
-            Action::GotoMarker(_) => "goto-marker",
-            Action::SpeedStep(_) => "speed-step",
-            Action::SpeedReset => "speed-reset",
-            Action::PitchStep(_) => "pitch-step",
-            Action::PitchReset => "pitch-reset",
-            Action::SaveSession => "save-session",
-            Action::Quit => "quit",
-        }
-    }
-}
-
 /// Default key map (SPEC-GUI-020 where a terminal can deliver the key; SPEC-INPUT-011
 /// pedals: PageDown toggles play, PageUp plays from the last start point).
 pub fn from_key(k: KeyEvent) -> Option<Action> {
-    let shift = k.modifiers.contains(KeyModifiers::SHIFT);
-    if k.modifiers.contains(KeyModifiers::CONTROL) {
-        return matches!(k.code, KeyCode::Char('c')).then_some(Action::Quit);
+    let m = k.modifiers;
+    let shift = m.contains(KeyModifiers::SHIFT);
+    if m.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) {
+        // Terminals rarely deliver Ctrl+digit, so Alt+digit is the alternative.
+        return match k.code {
+            KeyCode::Char('c') if m.contains(KeyModifiers::CONTROL) => Some(Action::Quit),
+            KeyCode::Char('0') => Some(Action::SpeedReset),
+            KeyCode::Char(c @ '1'..='9') => Some(Action::GotoMarker(c as u8 - b'0')),
+            KeyCode::Up => Some(Action::PitchReset),
+            _ => None,
+        };
     }
     Some(match k.code {
         KeyCode::Char(' ') | KeyCode::PageDown => Action::TogglePlay,
@@ -81,14 +60,13 @@ pub fn from_key(k: KeyEvent) -> Option<Action> {
         KeyCode::Right => Action::Seek(if shift { 10.0 } else { 2.0 }),
         KeyCode::Up => Action::PitchStep(if shift { 5 } else { 100 }),
         KeyCode::Down => Action::PitchStep(if shift { -5 } else { -100 }),
-        KeyCode::Char('a' | '[') => Action::SetA,
-        KeyCode::Char('b' | ']') => Action::SetB,
+        KeyCode::Char('[') => Action::SetA,
+        KeyCode::Char(']') => Action::SetB,
         KeyCode::Char('l') => Action::ToggleLoop,
         KeyCode::Char('0') => Action::ClearLoop,
         KeyCode::Char('m') => Action::AddMarker,
         KeyCode::Char(',') => Action::PrevMarker,
         KeyCode::Char('.') => Action::NextMarker,
-        KeyCode::Char(c @ '1'..='9') => Action::GotoMarker(c as u8 - b'0'),
         KeyCode::Char('-') => Action::SpeedStep(-5.0),
         KeyCode::Char('=') => Action::SpeedStep(5.0),
         KeyCode::Char('_') => Action::SpeedStep(-1.0),
@@ -170,7 +148,10 @@ pub fn plan(v: &mut View, action: Action) -> Plan {
     let commands = match action {
         Action::TogglePlay => vec![Command::TogglePlay],
         Action::PlayFromLastStart => vec![Command::PlayFromLastStart],
-        Action::PlayFromLoopStart if v.region.is_some() => vec![Command::PlayFromA],
+        Action::PlayFromLoopStart if v.region.is_some() => {
+            v.looping = true; // PlayFromA turns looping on
+            vec![Command::PlayFromA]
+        }
         Action::PlayFromLoopStart | Action::GoStart => seek(0.0),
         Action::GoEnd => seek(v.duration),
         Action::Seek(d) => seek(v.pos + d),

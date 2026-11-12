@@ -95,17 +95,6 @@ impl TuiScreen<CrosstermBackend<Stdout>> {
     }
 }
 
-impl<B: Backend> TuiScreen<B> {
-    #[cfg(test)]
-    pub fn with(term: Terminal<B>, title: String) -> Self {
-        Self { term, title }
-    }
-    #[cfg(test)]
-    pub fn terminal(&self) -> &Terminal<B> {
-        &self.term
-    }
-}
-
 impl<B: Backend> Screen for TuiScreen<B> {
     fn draw(&mut self, v: &View) -> Result<(), CliError> {
         self.term
@@ -153,8 +142,9 @@ pub struct Guard(bool);
 impl Guard {
     pub fn new(alt_screen: bool) -> io::Result<Self> {
         enable_raw_mode()?;
-        if alt_screen {
-            execute!(io::stdout(), EnterAlternateScreen)?;
+        if alt_screen && let Err(e) = execute!(io::stdout(), EnterAlternateScreen) {
+            let _ = disable_raw_mode();
+            return Err(e);
         }
         let prev = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {

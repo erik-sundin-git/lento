@@ -9,13 +9,13 @@ use std::time::{Duration, Instant};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{Terminal, backend::TestBackend};
 use slowdown_config::{Layer, Overrides, Paths, load_with};
-use slowdown_engine::{Engine, EngineConfig, PlayState};
+use slowdown_engine::{Engine, Params, PlayState};
 use slowdown_session::{Session, Store};
 use slowdown_types::{Pitch, Speed};
 
 use super::actions::{Action, View, from_key, plan};
-use super::screen::{LineScreen, TuiScreen, status_line};
-use super::{Init, Keys, run_loop};
+use super::screen::{LineScreen, Screen, render, status_line};
+use super::{Init, Keys, run_loop, start};
 use crate::args::Global;
 use crate::exit::CliError;
 use crate::sess::SessionCtx;
@@ -88,9 +88,14 @@ struct Run {
     sctx: Option<SessionCtx>,
     engine: Engine,
     view: View,
+    warning: Option<String>,
 }
 
 fn play(keys: &str, no_session: bool) -> Run {
+    play_with(keys, no_session, |_, _| {})
+}
+
+fn play_with(keys: &str, no_session: bool, prep: impl FnOnce(&Path, &Path)) -> Run {
     let dir = tempfile::tempdir().unwrap();
     let song = wav(dir.path(), 30);
     let sessions = dir.path().join("sessions");
@@ -98,6 +103,7 @@ fn play(keys: &str, no_session: bool) -> Run {
         config_file: dir.path().join("c.toml"),
         session_dir: sessions.clone(),
     };
+    prep(&sessions, &song);
     let env = |k: &str| (k == "SLOWDOWN_SESSION_DIR").then(|| sessions.display().to_string());
     let cfg = load_with(
         &Overrides {
@@ -122,7 +128,7 @@ fn play(keys: &str, no_session: bool) -> Run {
         no_color: true,
     };
     let sctx = SessionCtx::open(&g, &cfg, &song).unwrap();
-    let (engine, events) = Engine::new(EngineConfig::default()).unwrap();
+    let (engine, mut events) = start(Params::default()).unwrap();
     let mut v = view();
     v.session = sctx.as_ref().map(|c| c.session.clone()).unwrap_or_default();
     let init = Init {
@@ -132,9 +138,9 @@ fn play(keys: &str, no_session: bool) -> Run {
     };
     let mut screen = LineScreen::new(Vec::new());
     let mut script = Script::new(keys);
-    run_loop(
+    let warning = run_loop(
         &engine,
-        poll!(events),
+        &mut events,
         &mut script,
         &mut screen,
         &mut v,
@@ -143,6 +149,7 @@ fn play(keys: &str, no_session: bool) -> Run {
     )
     .unwrap();
     Run {
+        warning,
         dir,
         song,
         sctx,
@@ -163,12 +170,6 @@ fn wait_for(engine: &Engine, f: impl Fn(&slowdown_engine::PlayerSnapshot) -> boo
 }
 
 #[test]
-fn space_toggles_play() {
-    let r = play(" q", true);
-    assert!(wait_for(&r.engine, |s| s.state == PlayState::Playing));
-}
-
-#[test]
 fn a_and_b_set_the_loop() {
     // Seek with the keys between the two points: `.` is not usable with no markers, so
     // move the playhead by Right (+2 s) before B.
@@ -176,7 +177,7 @@ fn a_and_b_set_the_loop() {
     v.pos = 3.0;
     let p = plan(
         &mut v,
-        from_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE)).unwrap(),
+        from_key(KeyEvent::new(KeyCode::Char('['), KeyModifiers::NONE)).unwrap(),
     );
     assert!(p.commands.is_empty());
     v.pos = 8.0;
@@ -192,23 +193,45 @@ fn a_and_b_set_the_loop() {
     );
     plan(&mut v, Action::ClearLoop);
     assert!(v.region.is_none());
+    plan(&mut v, Action::SetA);
+    plan(&mut v, Action::SetB);
+    v.looping = false;
+    plan(&mut v, Action::PlayFromLoopStart);
+    assert!(v.looping, "PlayFromA turns looping on");
     // The loop also reaches the engine and is saved with the session.
-    let r = play("a]q", false);
+    let r = play("[]q", false);
     assert!(r.view.region.is_some() && r.view.looping);
 }
 
 #[test]
-fn marker_jump_and_pedals() {
+fn keys_markers_and_pedals() {
     let mut v = view();
     v.session.add_marker(20.0, 60.0, None);
     assert_eq!(plan(&mut v, Action::GotoMarker(1)).commands.len(), 1);
     assert!(plan(&mut v, Action::GotoMarker(5)).commands.is_empty());
     assert_eq!(v.msg, "no such marker");
-    let key = |c| from_key(KeyEvent::new(c, KeyModifiers::NONE));
-    assert_eq!(key(KeyCode::PageDown), Some(Action::TogglePlay));
-    assert_eq!(key(KeyCode::PageUp), Some(Action::PlayFromLastStart));
-    // End to end: add a marker with `m`, jump to it with `1`.
-    let r = play("m1q", true);
+    let k = |c, m| from_key(KeyEvent::new(c, m));
+    let none = KeyModifiers::NONE;
+    assert_eq!(k(KeyCode::PageDown, none), Some(Action::TogglePlay));
+    assert_eq!(k(KeyCode::PageUp, none), Some(Action::PlayFromLastStart));
+    // SPEC-GUI-020: plain 1-9 and `b` are not ours; Ctrl/Alt+n is marker n.
+    assert_eq!(k(KeyCode::Char('1'), none), None);
+    assert_eq!(k(KeyCode::Char('b'), none), None);
+    assert_eq!(
+        k(KeyCode::Char('3'), KeyModifiers::CONTROL),
+        Some(Action::GotoMarker(3))
+    );
+    assert_eq!(
+        k(KeyCode::Up, KeyModifiers::CONTROL),
+        Some(Action::PitchReset)
+    );
+    assert_eq!(
+        k(KeyCode::Char('0'), KeyModifiers::CONTROL),
+        Some(Action::SpeedReset)
+    );
+    // End to end: Space plays, `m` adds a marker.
+    let r = play(" mq", true);
+    assert!(wait_for(&r.engine, |s| s.state == PlayState::Playing));
     assert_eq!(r.view.session.markers.len(), 1);
 }
 
@@ -224,12 +247,14 @@ fn speed_and_pitch_steps_clamp() {
 
 #[test]
 fn quit_saves_the_session_and_no_session_does_not() {
-    let r = play("-=-m]q", false);
+    let r = play("-=-m[]q", false);
     let ctx = r.sctx.unwrap();
     let key = slowdown_session::fast_id(&r.song).unwrap();
     let store = Store::new(r.dir.path().join("sessions"));
     let s = store.open(&key).unwrap().session;
     assert!((s.playback.speed - 0.95).abs() < 1e-9);
+    assert!((r.view.speed.ratio() - r.engine.snapshot().params.speed.ratio()).abs() < 1e-9);
+    assert!(s.temp_loop.is_some());
     assert_eq!(s.markers.len(), 1);
     drop(ctx);
     let r = play("-q", true);
@@ -237,7 +262,20 @@ fn quit_saves_the_session_and_no_session_does_not() {
 }
 
 #[test]
-fn status_line_format() {
+fn read_only_session_is_a_message_not_a_failure() {
+    let r = play_with("sq", false, |sessions, song| {
+        let store = Store::new(sessions.to_path_buf());
+        let path = store
+            .path_for(&slowdown_session::fast_id(song).unwrap())
+            .unwrap();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, r#"{"format":"slowdown-session","version":99}"#).unwrap();
+    });
+    assert!(r.warning.unwrap().contains("not saved"));
+}
+
+#[test]
+fn status_line_and_minimal_frame() {
     let mut v = view();
     v.state = PlayState::Playing;
     v.speed = Speed::from_percent(70.0).value;
@@ -247,26 +285,19 @@ fn status_line_format() {
     );
     let mut out = Vec::new();
     let mut s = LineScreen::new(&mut out);
-    super::screen::Screen::draw(&mut s, &v).unwrap();
-    super::screen::Screen::draw(&mut s, &v).unwrap(); // unchanged: not redrawn
+    s.draw(&v).unwrap();
+    s.draw(&v).unwrap(); // unchanged: not redrawn
     drop(s);
     assert!(
         String::from_utf8(out)
             .unwrap()
             .starts_with("\r\x1b[Kplaying")
     );
-}
-
-#[test]
-fn minimal_frame_snapshot() {
-    let mut v = view();
+    v.state = PlayState::Paused;
     v.speed = Speed::from_percent(80.0).value;
-    let mut s = TuiScreen::with(
-        Terminal::new(TestBackend::new(40, 5)).unwrap(),
-        "song.wav".into(),
-    );
-    super::screen::Screen::draw(&mut s, &v).unwrap();
-    insta::assert_snapshot!(s.terminal().backend(), @r#"
+    let mut t = Terminal::new(TestBackend::new(40, 5)).unwrap();
+    t.draw(|f| render(f, "song.wav", &v)).unwrap();
+    insta::assert_snapshot!(t.backend(), @r#"
 "song.wav                                "
 "0:12.0 / 1:00.0  [paused]               "
 "speed 80.0%  pitch +0.00 st  no loop    "

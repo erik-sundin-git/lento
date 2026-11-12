@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Ctrl-C (SIGINT) as a flag. A one-function C declaration keeps this free of extra
+//! Ctrl-C (SIGINT, also SIGTERM and SIGHUP) as a flag. A one-function C declaration keeps this free of extra
 //! crates; the handler only stores to an atomic, which is async-signal-safe.
 
 use std::sync::atomic::AtomicBool;
@@ -13,19 +13,20 @@ mod imp {
 
     use super::INTERRUPTED;
 
-    const SIGINT: i32 = 2;
+    /// SIGHUP, SIGINT, SIGTERM: all end a render or the player cleanly.
+    const SIGNALS: [i32; 3] = [1, 2, 15];
     const SIG_DFL: usize = 0;
 
     unsafe extern "C" {
         fn signal(signum: i32, handler: usize) -> usize;
     }
 
-    extern "C" fn on_sigint(_: i32) {
+    extern "C" fn on_signal(sig: i32) {
         INTERRUPTED.store(true, Ordering::Relaxed);
-        // A second Ctrl-C kills the process.
+        // A second signal kills the process.
         // SAFETY: `signal` is async-signal-safe.
         unsafe {
-            signal(SIGINT, SIG_DFL);
+            signal(sig, SIG_DFL);
         }
     }
 
@@ -33,7 +34,9 @@ mod imp {
         // SAFETY: `signal` is given a valid `extern "C" fn(i32)` that only does an
         // atomic store. The previous handler is not needed.
         unsafe {
-            signal(SIGINT, on_sigint as extern "C" fn(i32) as usize);
+            for sig in SIGNALS {
+                signal(sig, on_signal as extern "C" fn(i32) as usize);
+            }
         }
     }
 }

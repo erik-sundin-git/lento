@@ -3,18 +3,6 @@
 //! line, and the session on open and on quit. Key reading and drawing stay on this (the UI)
 //! thread; engine events are drained without blocking.
 
-/// Wraps an engine event receiver as a `FnMut(Duration) -> Poll` (the receiver type is not
-/// re-exported by the engine, so it cannot be named here).
-macro_rules! poll {
-    ($rx:expr) => {
-        |t: std::time::Duration| match $rx.recv_timeout(t) {
-            Ok(e) => $crate::play::Poll::Event(e),
-            Err(e) if e.is_timeout() => $crate::play::Poll::Empty,
-            Err(_) => $crate::play::Poll::Closed,
-        }
-    };
-}
-
 pub mod actions;
 mod screen;
 #[cfg(test)]
@@ -41,13 +29,8 @@ use screen::{LineScreen, Screen, TuiScreen};
 /// Poll interval for keys (30-50 ms keeps drawing smooth without a busy loop).
 const TICK: Duration = Duration::from_millis(40);
 
-/// One poll of the engine's event stream (the receiver type is not re-exported, so the
-/// caller wraps `recv_timeout` in a closure).
-pub enum Poll {
-    Event(Event),
-    Empty,
-    Closed,
-}
+/// Reads the engine's event stream: waits up to the timeout for one event.
+pub type Events<'a> = &'a mut dyn FnMut(Duration) -> Option<Event>;
 
 /// A source of key presses.
 pub trait Keys {
@@ -90,33 +73,65 @@ pub struct Init {
     pub paused: bool,
 }
 
-/// Loads the song, restores the loop, then runs keys and drawing until quit.
-/// Returns the final view (what was saved on quit).
+/// Applies the engine's own view of speed, pitch and loop, so what is saved is what the engine
+/// has even after a clamp or a rejected command.
+fn apply(ev: Event, view: &mut View) {
+    match ev {
+        Event::ParamsChanged(p) => (view.speed, view.pitch) = (p.speed, p.pitch),
+        Event::LoopChanged(l) => {
+            (view.region, view.looping) = (l.region, l.enabled);
+            if l.region.is_none() {
+                (view.a, view.b) = (None, None);
+            }
+        }
+        Event::Warning(EngineWarning::Rejected { .. }) => {}
+        Event::Warning(w) => view.msg = format!("{w:?}"),
+        Event::DeviceLost => view.msg = "audio device lost".into(),
+        _ => {}
+    }
+}
+
+/// Handles the events that have arrived, waiting up to `wait` for the first.
+fn drain(events: Events, view: &mut View, wait: Duration) -> Result<(), CliError> {
+    let mut t = wait;
+    while let Some(ev) = events(t) {
+        if let Event::Error(e) = ev {
+            return Err(CliError::Other(e.to_string()));
+        }
+        apply(ev, view);
+        t = Duration::ZERO;
+    }
+    Ok(())
+}
+
+/// Saves the session; a failure (a read-only newer-version file, a full disk) is a message,
+/// never the end of the player.
+fn try_save(view: &mut View, events: Events, sctx: Option<&SessionCtx>) -> Option<String> {
+    let _ = drain(events, view, Duration::from_millis(50)); // pick up the last loop change
+    save(view, sctx)
+        .err()
+        .map(|e| format!("session not saved: {e}"))
+}
+
+/// Loads the song, restores the loop, then runs keys and drawing until quit. Returns a
+/// warning when the final save failed.
 pub fn run_loop(
     engine: &Engine,
-    mut events: impl FnMut(Duration) -> Poll,
+    events: Events,
     keys: &mut dyn Keys,
     screen: &mut dyn Screen,
     view: &mut View,
     sctx: Option<&SessionCtx>,
     init: &Init,
-) -> Result<(), CliError> {
+) -> Result<Option<String>, CliError> {
     engine.send(Command::Load {
         path: init.path.clone(),
     });
-    wait_loaded(&mut events)?;
+    wait_loaded(events)?;
     view.duration = engine.snapshot().duration.map_or(0.0, |d| d.secs());
     restore(engine, view, init);
     loop {
-        while let Poll::Event(ev) = events(Duration::ZERO) {
-            match ev {
-                Event::Warning(EngineWarning::Rejected { .. }) => {}
-                Event::Warning(w) => view.msg = format!("{w:?}"),
-                Event::Error(e) => return Err(CliError::Other(e.to_string())),
-                Event::DeviceLost => view.msg = "audio device lost".into(),
-                _ => {}
-            }
-        }
+        drain(events, view, Duration::ZERO)?;
         let snap = engine.snapshot();
         (view.state, view.pos) = (snap.state, snap.position.secs());
         screen.draw(view)?;
@@ -124,7 +139,7 @@ pub fn run_loop(
             && snap.state == PlayState::Paused
             && view.pos >= view.duration - 0.05;
         if ended || INTERRUPTED.load(Ordering::Relaxed) {
-            return save(view, sctx);
+            return Ok(try_save(view, events, sctx));
         }
         let Some(key) = keys.next(TICK)? else {
             continue;
@@ -138,30 +153,30 @@ pub fn run_loop(
             engine.send(c);
         }
         if p.save {
-            save(view, sctx)?;
-            view.msg = "session saved".into();
-        }
-        if p.quit {
-            return Ok(());
+            let w = try_save(view, events, sctx);
+            if p.quit {
+                return Ok(w);
+            }
+            view.msg = w.unwrap_or_else(|| "session saved".into());
         }
     }
 }
 
-fn wait_loaded(events: &mut impl FnMut(Duration) -> Poll) -> Result<(), CliError> {
+fn wait_loaded(events: Events) -> Result<(), CliError> {
     let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        let left = deadline.saturating_duration_since(Instant::now());
-        match events(left) {
-            Poll::Event(Event::Loaded { .. }) => return Ok(()),
-            Poll::Event(Event::Warning(EngineWarning::LoadFailed(e)) | Event::Error(e)) => {
+    while Instant::now() < deadline {
+        if INTERRUPTED.load(Ordering::Relaxed) {
+            return Err(CliError::Other("interrupted".into()));
+        }
+        match events(TICK) {
+            Some(Event::Loaded { .. }) => return Ok(()),
+            Some(Event::Warning(EngineWarning::LoadFailed(e)) | Event::Error(e)) => {
                 return Err(CliError::Other(e.to_string()));
             }
-            Poll::Event(_) => {}
-            Poll::Empty if left.is_zero() => return Err(CliError::Other("load timed out".into())),
-            Poll::Empty => {}
-            Poll::Closed => return Err(CliError::Other("engine stopped".into())),
+            _ => {}
         }
     }
+    Err(CliError::Other("load timed out".into()))
 }
 
 /// Restores the stored temporary loop, markers (they live in the session) and the start.
@@ -224,8 +239,8 @@ pub fn run(g: &Global, a: &PlayArgs, cfg: &Config) -> Result<Exit, CliError> {
         quality: eff.quality.value,
         ..Params::default()
     };
-    let (engine, events) = Engine::new(EngineConfig::with_params(params))
-        .map_err(|e| CliError::Other(e.to_string()))?;
+    // M2-07c: `Engine::live(config, a.device)` goes here; until then the CLI is silent.
+    let (engine, mut events) = start(params)?;
     let session = sctx.as_ref().map(|c| c.session.clone()).unwrap_or_default();
     let mut view = View {
         state: PlayState::Empty,
@@ -263,6 +278,11 @@ pub fn run(g: &Global, a: &PlayArgs, cfg: &Config) -> Result<Exit, CliError> {
     };
     crate::signal::install();
     let interactive = std::io::stdin().is_terminal();
+    if a.no_tui && a.paused && !interactive {
+        return Err(CliError::Usage(
+            "--paused needs a terminal to resume from".into(),
+        ));
+    }
     let mut keys = TermKeys { interactive };
     let title = a
         .input
@@ -276,7 +296,7 @@ pub fn run(g: &Global, a: &PlayArgs, cfg: &Config) -> Result<Exit, CliError> {
         let mut screen = LineScreen::new(std::io::stderr());
         let r = run_loop(
             &engine,
-            poll!(events),
+            &mut events,
             &mut keys,
             &mut screen,
             &mut view,
@@ -290,7 +310,7 @@ pub fn run(g: &Global, a: &PlayArgs, cfg: &Config) -> Result<Exit, CliError> {
         let mut screen = TuiScreen::stdout(title).map_err(|e| CliError::Other(e.to_string()))?;
         run_loop(
             &engine,
-            poll!(events),
+            &mut events,
             &mut keys,
             &mut screen,
             &mut view,
@@ -299,29 +319,41 @@ pub fn run(g: &Global, a: &PlayArgs, cfg: &Config) -> Result<Exit, CliError> {
         )
     };
     engine.send(Command::Shutdown);
-    res.map(|()| Exit::Success)
+    if let Some(w) = res? {
+        eprintln!("slowdown: warning: {w}");
+    }
+    Ok(Exit::Success)
 }
 
 fn reject_unsupported(a: &PlayArgs) -> Result<(), CliError> {
     let p = &a.processing;
-    let set = p.range.is_some()
-        || p.from.is_some()
-        || p.to.is_some()
-        || p.loop_.is_some()
-        || p.pre_roll.is_some()
-        || p.gap.is_some()
-        || p.count_in.is_some()
-        || p.beats_per_loop.is_some()
-        || p.bpm.is_some()
-        || p.downbeat.is_some()
-        || p.beats_per_bar.is_some()
-        || p.snap.is_some();
-    if set {
+    let set = [
+        p.range.is_some(),
+        p.from.is_some(),
+        p.to.is_some(),
+        p.loop_.is_some(),
+        p.pre_roll.is_some(),
+        p.gap.is_some(),
+        p.count_in.is_some(),
+        p.beats_per_loop.is_some(),
+        p.bpm.is_some(),
+        p.downbeat.is_some(),
+        p.beats_per_bar.is_some(),
+        p.snap.is_some(),
+    ];
+    if set.contains(&true) {
         return Err(CliError::Usage(
             "play takes only --speed, --pitch and --bypass for now; set loops with the keys".into(),
         ));
     }
     Ok(())
+}
+
+/// Starts the engine and wraps its event receiver (a type the engine does not re-export).
+pub fn start(params: Params) -> Result<(Engine, impl FnMut(Duration) -> Option<Event>), CliError> {
+    let (engine, rx) = Engine::new(EngineConfig::with_params(params))
+        .map_err(|e| CliError::Other(e.to_string()))?;
+    Ok((engine, move |t| rx.recv_timeout(t).ok()))
 }
 
 /// Used by tests and the line screen: `m:ss.t`.
