@@ -397,3 +397,26 @@ fn loop_changes_while_playing() {
     assert!((1000.0..1300.0).contains(&r.pos_ms()), "{}", r.pos_ms());
     assert_eq!(wraps(&r.events), 1);
 }
+
+/// Review fix: a wrap of the chain before a seek, heard but not yet polled when the seek
+/// comes, is not reported (the control thread counts passes from the seek).
+#[test]
+fn wraps_from_before_a_seek_are_not_reported() {
+    let Some(pcm) = song() else { return };
+    let mut r = Rig::new(pcm, &params(100.0));
+    r.pb.set_loop(lp(1.5), 10.0);
+    r.pb.seek(Time::from_secs(1.0));
+    r.run_to(10.0);
+    r.pb.play().unwrap();
+    r.run_to(530.0);
+    // On past the wrap (heard at ≈ 545 ms, stamped at the 555 ms callback), unpolled.
+    let step = Duration::from_millis(30);
+    r.clock.advance_and_settle(step, step);
+    let st = r.session().shared.stamp.load(16).unwrap();
+    assert_eq!(st.wraps, 1, "the wrap was heard");
+    let before = wraps(&r.events);
+    r.pb.seek(Time::from_secs(1.2));
+    r.settle();
+    r.run_to(700.0);
+    assert_eq!(wraps(&r.events), before);
+}

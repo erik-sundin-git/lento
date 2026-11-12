@@ -25,7 +25,7 @@ pub(crate) struct Stamp {
     pub generation: u32,
     /// True when the song's end has been heard.
     pub ended: bool,
-    /// Loop wraps heard in this generation.
+    /// Loop wraps heard in this generation, modulo 2^31.
     pub wraps: u32,
 }
 
@@ -37,6 +37,9 @@ impl Stamp {
         self.source_frame + dt.min(self.run).max(0.0) * self.step
     }
 }
+
+/// The wrap count bits a [`StampCell`] keeps.
+pub(crate) const WRAPS_MASK: u32 = 0x7fff_ffff;
 
 /// One [`Stamp`], written by the callback and read by the control thread without locks.
 #[derive(Debug, Default)]
@@ -52,7 +55,9 @@ impl StampCell {
         let seq = self.seq.load(r);
         self.seq.store(seq.wrapping_add(1), r);
         fence(Ordering::Release);
-        let flags = u64::from(s.generation) | u64::from(s.ended) << 32 | u64::from(s.wraps) << 33;
+        // 32 bits of generation, the end flag, 31 bits of wraps (they wrap around).
+        let wraps = u64::from(s.wraps & WRAPS_MASK);
+        let flags = u64::from(s.generation) | u64::from(s.ended) << 32 | wraps << 33;
         let values = [
             s.source_frame.to_bits(),
             s.step.to_bits(),
@@ -264,6 +269,19 @@ mod tests {
         let c = StampCell::default();
         c.store(&s);
         assert_eq!(c.load(1), Some(s));
+        // The wrap count keeps 31 bits and never touches the generation or the end flag.
+        let big = Stamp {
+            generation: u32::MAX,
+            ended: false,
+            wraps: u32::MAX,
+            ..s
+        };
+        c.store(&big);
+        let got = c.load(1).unwrap();
+        assert_eq!(
+            (got.generation, got.ended, got.wraps),
+            (u32::MAX, false, WRAPS_MASK)
+        );
         // 10 ms later at 48 kHz: 480 output frames, 240 source frames.
         assert_eq!(s.frame_at(1_010_000_000, 48_000.0), 5040.0);
         // Never beyond the run, never before the stamp.

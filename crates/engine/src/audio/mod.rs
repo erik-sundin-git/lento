@@ -448,7 +448,10 @@ where
             s.end_sent = true;
             return Some(PlaybackEvent::EndOfSong);
         }
-        if let Some(st) = s.shared.stamp.load(16).filter(|st| st.generation != 0) {
+        // Only wraps of the newest chain: older ones heard after a seek belong to the loop
+        // before it, which the control thread has stopped counting.
+        let newest = |st: &position::Stamp| !s.seek_pending && st.generation == s.generation;
+        if let Some(st) = s.shared.stamp.load(16).filter(newest) {
             let seen = if s.wraps.0 == st.generation {
                 s.wraps.1
             } else {

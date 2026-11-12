@@ -104,7 +104,7 @@ impl Source for LoopSource {
                 (true, Some((a, _))) => a,
                 _ => p0,
             };
-            self.wrapped += u32::from(wrapped);
+            self.wrapped = self.wrapped.wrapping_add(u32::from(wrapped));
             let tail = (p1.saturating_sub(from)).min(n as u64);
             let head = n as u64 - tail;
             if tail > 0 && self.song + head != from {

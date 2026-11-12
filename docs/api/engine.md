@@ -30,8 +30,10 @@ Re-exported from decode: `SongInfo`, `DecodeJob`, `DecodeError`, `DecodeErrorKin
 None clears A/B), `SetLooping(bool)`, `SetLoopCrossfade(f64 ms, clamped 5–20)`,
 `SetTempoGrid(Option<TempoGrid>)`, `PlayFromA` (needs a region; turns looping on), `PlayFromLastStart` (`SPEC-PLAY-011` AC3), `Shutdown`.
 Loop commands work in every state and echo `LoopChanged(LoopSettings{region, enabled,
-crossfade_ms, grid})` (`#[non_exhaustive]`). The caller builds `LoopRegion` with the song's
-duration (not re-clamped). A new song clears region and grid.
+crossfade_ms, grid})` (`#[non_exhaustive]`). `SetLoop` is rejected with no song and none
+loading; it is clamped to the song (`Warning(Clamped)`); `None` also turns looping off. `Load`
+clears region and grid at once; loop commands sent while it loads are kept for the new song
+(fitted when it is ready) and dropped if the load fails.
 
 **Event:** `StateChanged(PlayState)`, `LoadStarted{path}`, `Loaded{info: SongInfo}`,
 `LoadProgress{frames, fraction: Option<f32>}`, `Decoded{duration}`, `Position{pos}`,
@@ -151,6 +153,8 @@ song must stay attached and unchanged), `detach()`, `play()`,
   AC2) yet.
 - Events are not throttled: decode progress is about one event per 65,536 frames.
 - A loop change applies at the reader, ≈ 0.15–0.25 s ahead of the listener at 100%: a B
-  moved ahead within that wraps at the old place this pass (`SPEC-LOOP-003` AC4).
+  moved ahead within that wraps at the old place this pass, and after B is moved behind the
+  playhead up to ≈ 0.25 s past the new B can be heard before the wrap (`SPEC-LOOP-003` AC4).
+  Wraps of a chain older than the latest seek are not reported.
   Pre-roll, gap, count-in: M2-07a2 (`// M2-07a2:` markers).
 - No sessions, markers or EQ yet (`apply_session` from the t3-a2 sketch is left out).

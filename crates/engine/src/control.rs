@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender, select};
 use slowdown_decode::{DecodeError, DecodeJob, ErrorKind, Pcm, Progress, SongInfo, Source};
-use slowdown_types::{Pitch, RangeWarning, Speed, Time};
+use slowdown_types::{LoopRegion, Pitch, RangeWarning, Speed, Time};
 
 use crate::api::clamp_volume;
 use crate::reaper::Reaper;
@@ -194,7 +194,9 @@ impl<P: Playback> Control<P> {
                 self.set_state(Ready);
             }
             (Command::Seek { pos }, Ready | Playing | Paused) => self.seek(*pos),
-            (Command::PlayFromA, Ready | Playing | Paused) if self.loops.region.is_some() => {
+            (Command::PlayFromA, Ready | Playing | Paused)
+                if self.loops.region.is_some() && !self.snap.loading =>
+            {
                 // M2-07a2: start at A − pre-roll, and count in.
                 let a = self.loops.region.map_or(Time::ZERO, |r| r.a());
                 self.set_loop(|l| l.enabled = true);
@@ -203,9 +205,14 @@ impl<P: Playback> Control<P> {
             (Command::PlayFromLastStart, Ready | Playing | Paused) => {
                 self.play_from(self.last_start);
             }
-            (Command::SetLoop(r), _) => self.set_loop(|l| {
-                (l.region, l.enabled) = (*r, r.is_some() || l.enabled);
-            }),
+            // While a song loads, the loop is kept for it and fitted when it is ready.
+            (Command::SetLoop(_), _) if !state.has_song() && !self.snap.loading => {
+                self.reject(&c);
+            }
+            (Command::SetLoop(r), _) => {
+                let r = if self.snap.loading { *r } else { self.fit(*r) };
+                self.set_loop(|l| (l.region, l.enabled) = (r, r.is_some()));
+            }
             (Command::SetLooping(on), _) => self.set_loop(|l| l.enabled = *on),
             (Command::SetLoopCrossfade(ms), _) => {
                 let (lo, hi) = slowdown_dsp::loop_reader::LOOP_XFADE_RANGE_MS;
@@ -253,9 +260,35 @@ impl<P: Playback> Control<P> {
         if !was {
             self.passes = 0;
         }
-        self.playback
-            .set_loop(l.region.filter(|_| l.enabled), l.crossfade_ms);
+        if !self.snap.loading {
+            self.playback
+                .set_loop(l.region.filter(|_| l.enabled), l.crossfade_ms);
+        }
         self.emit(Event::LoopChanged(l));
+    }
+
+    /// A loop and a grid belong to a song: clear them (keeping the crossfade).
+    fn clear_loop(&mut self) {
+        if self.loops.region.is_some() || self.loops.grid.is_some() {
+            let crossfade_ms = self.loops.crossfade_ms;
+            self.set_loop(|l| {
+                *l = LoopSettings {
+                    crossfade_ms,
+                    ..LoopSettings::default()
+                }
+            });
+        }
+    }
+
+    /// `r` clamped to the song (`SPEC-LOOP-001` AC3), with a warning if it changed.
+    fn fit(&self, r: Option<LoopRegion>) -> Option<LoopRegion> {
+        let (r, d) = (r?, self.snap.duration);
+        let Some(d) = d else { return Some(r) };
+        let c = LoopRegion::new(r.a(), r.b(), d);
+        if let Some(w) = c.warning {
+            self.emit(Event::Warning(EngineWarning::Clamped(w)));
+        }
+        Some(c.value)
     }
 
     /// Seek to `pos` and play, or keep playing from there (`SPEC-PLAY-011` AC3).
@@ -313,6 +346,10 @@ impl<P: Playback> Control<P> {
         // A song still decoding its first chunk is superseded too (`SPEC-PLAY-001` AC7).
         self.drop_pending();
         let generation = self.load_gen;
+        // The new song starts without the old one's loop; loop commands from now on are
+        // for it (a front end restoring its session).
+        self.snap.loading = false;
+        self.clear_loop();
         self.snap.loading = true;
         self.emit(Event::LoadStarted { path: path.clone() });
         if !self.snap.state.has_song() {
@@ -412,15 +449,10 @@ impl<P: Playback> Control<P> {
         self.snap.position = Time::ZERO;
         self.last_start = Time::ZERO;
         self.snap.song += 1;
-        // A loop and a grid belong to a song: the new one starts without.
-        if self.loops.region.is_some() || self.loops.grid.is_some() {
-            let crossfade_ms = self.loops.crossfade_ms;
-            self.set_loop(|l| {
-                *l = LoopSettings {
-                    crossfade_ms,
-                    ..LoopSettings::default()
-                }
-            });
+        // A loop set while it loaded applies now, fitted to its length.
+        if self.loops.region.is_some() {
+            let r = self.fit(self.loops.region);
+            self.set_loop(|l| l.region = r);
         }
         self.song = Some(song);
         // A new song always starts stopped, even when the old one was playing, and
@@ -435,6 +467,8 @@ impl<P: Playback> Control<P> {
     /// (`SPEC-PLAY-001` AC4); with none, it is an error.
     fn load_failed(&mut self, e: EngineError) {
         self.snap.loading = false;
+        // A loop set for the song that failed does not apply to the one playing.
+        self.clear_loop();
         if self.snap.state.has_song() {
             self.emit(Event::Warning(EngineWarning::LoadFailed(e)));
         } else {
@@ -551,6 +585,7 @@ mod tests {
     use super::*;
     use crate::NoAudio;
     use slowdown_decode::ErrorKind;
+    use slowdown_types::TempoGrid;
 
     /// A control state machine driven by hand, without its thread.
     struct Rig {
@@ -735,5 +770,58 @@ mod tests {
         r.c.command(Command::SetLoopCrossfade(50.0));
         let last = r.events.try_iter().last();
         assert!(matches!(last, Some(Event::LoopChanged(l)) if l.crossfade_ms == 20.0));
+    }
+
+    /// Review fixes: `SetLoop` needs a song (or one loading); a region past the song end is
+    /// clamped with a warning; `SetLoop(None)` turns looping off; a new `Load` clears the
+    /// old loop at once, and a loop set while it loads applies to the new song.
+    #[test]
+    fn loop_regions_fit_the_song_and_survive_its_load() {
+        let Some(path) = slowdown_testkit::fixture("wav16") else {
+            return;
+        };
+        let t = Time::from_secs;
+        let past_end = Some(LoopRegion::new(t(0.1), t(1000.0), t(2000.0)).value);
+        let mut r = rig();
+        r.c.command(Command::SetLoop(past_end));
+        assert!(matches!(
+            r.events.try_recv(),
+            Ok(Event::Warning(EngineWarning::Rejected { .. }))
+        ));
+        r.load_now(path.clone());
+        let dur = r.c.snap.duration.unwrap();
+        r.c.command(Command::SetLoop(past_end));
+        let got: Vec<_> = r.events.try_iter().collect();
+        assert!(matches!(
+            got[..],
+            [
+                Event::Warning(EngineWarning::Clamped(_)),
+                Event::LoopChanged(_)
+            ]
+        ));
+        assert!(
+            r.c.loops.region.unwrap().b() <= dur,
+            "no looping over silence"
+        );
+        r.c.command(Command::SetLoop(None));
+        assert!(!r.c.loops.enabled);
+        // Load the song again; the front end restores a loop before it is ready.
+        r.c.command(Command::SetLoop(past_end));
+        r.c.command(Command::Load { path: path.clone() });
+        assert_eq!(r.c.loops.region, None, "cleared when the load starts");
+        r.c.command(Command::SetLoop(past_end));
+        r.c.command(Command::SetTempoGrid(Some(
+            TempoGrid::new(120.0, t(0.0), 4).value,
+        )));
+        let source = slowdown_decode::open(&path).unwrap();
+        r.c.internal(Internal::Opened(r.c.load_gen, Ok(Box::new(source))));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while r.c.snap.loading {
+            assert!(Instant::now() < deadline, "song never became playable");
+            r.c.tick();
+        }
+        let l = r.c.loops;
+        assert!(l.enabled && l.grid.is_some());
+        assert!(l.region.unwrap().b() <= dur, "fitted to the new song");
     }
 }

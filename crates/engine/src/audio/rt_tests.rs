@@ -399,7 +399,8 @@ fn loop_commands_and_wraps_do_not_allocate() {
 }
 
 /// M1-14/15 follow-up (`SPEC-PLAY-020` AC3): one oversized callback raises the queued
-/// target for at most a second, then it falls back to the granted period.
+/// target for at most a second, then it falls back to the granted period; steady large
+/// callbacks keep it raised and never run dry.
 #[test]
 fn an_oversized_callback_raises_the_period_only_for_a_while() {
     let Some(pcm) = song() else { return };
@@ -421,6 +422,14 @@ fn an_oversized_callback_raises_the_period_only_for_a_while() {
     };
     t.p.render.render(&mut big, &timing);
     let period = |t: &Pipes| t.shared.period.load(Ordering::Relaxed);
+    assert_eq!(period(&t), 8192);
+    // While the host keeps asking for 8192 frames, the ring keeps two of them queued.
+    t.shared.playing.store(true, Ordering::Release);
+    for _ in 0..10 {
+        while t.p.dsp.step() {}
+        t.p.render.render(&mut big, &timing);
+    }
+    assert_eq!(t.shared.underruns.load(Ordering::Relaxed), 0);
     assert_eq!(period(&t), 8192);
     for _ in 0..47 {
         t.callback();
