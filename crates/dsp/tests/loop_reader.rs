@@ -10,10 +10,12 @@ use slowdown_dsp::{Chain, LoopReader, Source, SourceRead};
 use slowdown_testkit::signal::{channel, interleave, sine};
 use slowdown_testkit::{
     assert_beat_intervals, assert_no_alloc, assert_no_clicks, assert_no_seam_clicks,
-    bpm_click_track, onset_tolerance, onsets, rt::permit_alloc,
+    bpm_click_track, onsets, rt::permit_alloc,
 };
 use slowdown_types::{LoopRegion, Speed, Time};
-use std::sync::atomic::Ordering;
+use std::f32::consts::FRAC_PI_2;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 fn region(a: f64, b: f64) -> Option<LoopRegion> {
     Some(LoopRegion::new(Time::from_secs(a), Time::from_secs(b), Time::from_secs(1e3)).value)
@@ -25,11 +27,46 @@ fn reader(mono: &[f32], a: f64, b: f64) -> LoopReader<VecSource> {
     r
 }
 
-/// Loop `ab` of `mono` through R3 at `speed` for `secs` of output: (left, wraps, latency).
-fn play(mono: &[f32], (a, b): (f64, f64), speed: f64, secs: f64) -> (Vec<f32>, u64, usize) {
+/// A signal whose sample is its song frame.
+fn ramp(n: usize) -> Vec<f32> {
+    (0..n).map(|i| i as f32).collect()
+}
+
+/// Equal-power (in, out) gains of crossfade frame `i` of `x`.
+fn gains(i: usize, x: usize) -> (f32, f32) {
+    ((i as f32 + 0.5) / x as f32 * FRAC_PI_2).sin_cos()
+}
+
+/// Hands the reader's frames to the chain one at a time and notes the index of each
+/// frame at which the wrap counter steps.
+struct Counted(LoopReader<VecSource>, Arc<AtomicU64>, u64, Vec<u64>);
+
+impl Source for Counted {
+    fn read(&mut self, out: &mut [f32]) -> SourceRead {
+        let mut n = 0;
+        for f in out.chunks_exact_mut(2) {
+            let w = self.1.load(Ordering::Acquire);
+            match self.0.read(f) {
+                SourceRead::Frames(_) => {}
+                r if n == 0 => return r,
+                _ => break,
+            }
+            if self.1.load(Ordering::Acquire) != w {
+                self.3.push(self.2);
+            }
+            (self.2, n) = (self.2 + 1, n + 1);
+        }
+        SourceRead::Frames(n)
+    }
+}
+
+/// Loop `ab` of `mono` through R3 at `speed` for `secs` of output: (left, latency). Also
+/// asserts that every pass hands the stretcher exactly B − A source frames.
+fn play(mono: &[f32], (a, b): (f64, f64), speed: f64, secs: f64) -> (Vec<f32>, usize) {
     let r = reader(mono, a, b);
     let wraps = r.wrap_counter();
-    let mut chain = Chain::new(r, warmed(RubberBandEngine::R3Finer));
+    let src = Counted(r, wraps, 0, Vec::with_capacity(1024));
+    let mut chain = Chain::new(src, warmed(RubberBandEngine::R3Finer));
     chain.set_speed(Speed::from_ratio(speed).value);
     let out = render(
         &mut chain,
@@ -37,68 +74,175 @@ fn play(mono: &[f32], (a, b): (f64, f64), speed: f64, secs: f64) -> (Vec<f32>, u
         (secs * f64::from(SR)) as usize,
         |_, _| {},
     );
-    let lat = chain.latency_frames();
-    (channel(&out, 2, 0), wraps.load(Ordering::Acquire), lat)
+    let pass = ((b * f64::from(SR)).round() - (a * f64::from(SR)).round()) as u64;
+    let at = &chain.source_mut().3;
+    assert!(
+        at.len() >= 2 && at.windows(2).all(|w| w[1] - w[0] == pass),
+        "passes at {speed}"
+    );
+    (channel(&out, 2, 0), chain.latency_frames())
 }
 
-#[test]
-fn no_seam_clicks_on_a_tone_at_50_100_150() {
-    let (a, b) = (0.500_3, 0.900_7); // non-zero phases of a 1 kHz sine
-    let (tone, sr) = (sine(SR, 2.0, 1000.0, 0.5), f64::from(SR));
+/// SPEC-LOOP-002 AC2: no click at `wraps` seams of loop [a, b) of a 1 kHz sine.
+fn seams(a: f64, b: f64, wraps: usize) {
+    let (tone, sr) = (sine(SR, b + 0.1, 1000.0, 0.5), f64::from(SR));
     for speed in [0.5, 1.0, 1.5] {
-        let (out, wraps, lat) = play(&tone, (a, b), speed, (b + 10.0 * (b - a)) / speed);
-        assert!(wraps >= 10, "{wraps} wraps at {speed}");
+        let secs = (b + (wraps + 1) as f64 * (b - a)) / speed;
+        let (out, lat) = play(&tone, (a, b), speed, secs);
         let seam = lat + (b * sr / speed).round() as usize;
-        assert_no_seam_clicks(&out, SR, seam, ((b - a) * sr / speed).round() as usize, 9);
+        let period = ((b - a) * sr / speed).round() as usize;
+        assert_no_seam_clicks(&out, SR, seam, period, wraps);
         assert_no_clicks(&out[4800..], SR);
     }
 }
 
 #[test]
-fn beat_and_pass_length_hold_across_the_wrap() {
-    // 240 BPM: clicks every 0.25 s, half a beat in; the loop is 4 beats.
-    let clicks = bpm_click_track(SR, 3.0, 240.0, 0, 0.8);
+fn no_seam_clicks_on_a_tone_at_50_100_150() {
+    seams(0.500_3, 0.900_7, 10); // A and B at non-zero phases
+}
+
+#[test]
+#[ignore = "the full SPEC-LOOP-002 AC2 run (100 wraps of a 2 s loop) takes minutes"]
+fn no_seam_clicks_spec_length() {
+    seams(0.500_3, 2.500_7, 100);
+}
+
+/// SPEC-LOOP-031 AC4 and SPEC-LOOP-002 AC4 on a 240 BPM click track (clicks every 0.25 s,
+/// half a beat in) looped over the 4 beats [0.5, 1.5) for `passes` passes.
+fn beats(passes: usize) {
+    let clicks = bpm_click_track(SR, 2.0, 240.0, 0, 0.8);
     let (a, b) = (0.5, 1.5);
     for speed in [0.5, 1.0, 1.5] {
-        let (out, wraps, _) = play(&clicks, (a, b), speed, (a + 9.0 * (b - a)) / speed);
-        assert!(wraps >= 8, "{wraps} wraps at {speed}");
-        let on = onsets(&out, SR);
-        // R3 places single clicks up to ±4 ms off at 50 %, inside a pass as much as across
-        // the wrap (ADR 0001): the spec's 2 ms holds from 100 % up; 50 % gets the ADR's 5 ms.
-        let exact = speed >= 1.0;
-        let tol = if exact { 0.002 } else { onset_tolerance(speed) };
-        assert_beat_intervals(&on, 240.0, speed, tol); // SPEC-LOOP-031 AC4
-        // SPEC-LOOP-002 AC4: a pass (4 beats) is (B − A) / speed ± 1 ms; at 50 % on average.
-        let (want, k) = ((b - a) / speed, (on.len() - 1) / 4);
+        let secs = (a + (passes as f64 + 0.1) * (b - a)) / speed;
+        let on = onsets(&play(&clicks, (a, b), speed, secs).0, SR);
+        assert_eq!(on.len(), 2 + 4 * passes, "onsets at {speed}");
+        let (beat, want) = (0.25 / speed, (b - a) / speed);
+        // Interval i (onset i to i + 1) crosses a wrap when onset i is the last click of a
+        // pass; onsets 0 and 1 are before A.
+        let across = |i: &usize| *i >= 5 && i % 4 == 1;
+        let err: Vec<f64> = on.windows(2).map(|w| (w[1] - w[0] - beat).abs()).collect();
+        let inside = (0..err.len()).filter(|i| !across(i)).map(|i| err[i]);
+        // From 100 % up the fixed limits; below, R3's own jitter measured inside a pass is
+        // allowed on top (ADR 0001; spec changed 2026-11-12).
+        let jitter = if speed >= 1.0 {
+            0.0
+        } else {
+            inside.fold(0.0, f64::max)
+        };
+        if speed >= 1.0 {
+            assert_beat_intervals(&on, 240.0, speed, 0.002);
+        }
+        for i in (0..err.len()).filter(across) {
+            assert!(
+                err[i] <= jitter + 0.002,
+                "wrap interval {i}: {} at {speed}",
+                err[i]
+            );
+        }
+        let k = (on.len() - 1) / 4;
         let mean = (on[4 * k] - on[0]) / k as f64;
-        for p in on
-            .windows(5)
-            .map(|w| w[4] - w[0])
-            .filter(|_| exact)
-            .chain([mean])
-        {
-            assert!((p - want).abs() <= 0.001, "pass {p} s at {speed}");
+        assert!((mean - want).abs() <= 0.001, "mean pass {mean} at {speed}");
+        for p in on.windows(5).map(|w| w[4] - w[0]) {
+            assert!((p - want).abs() <= 0.001 + jitter, "pass {p} s at {speed}");
         }
     }
 }
 
-/// Read `n` frames from `r` (stereo) and return the last left sample.
-fn take(r: &mut LoopReader<VecSource>, n: usize) -> f32 {
+#[test]
+fn beat_and_pass_length_hold_across_the_wrap() {
+    beats(9);
+}
+
+#[test]
+#[ignore = "the full 100-wrap SPEC-LOOP-031 AC4 run takes minutes"]
+fn beat_and_pass_length_spec_length() {
+    beats(101);
+}
+
+/// Read `n` frames from `r` (stereo) in `chunk`-frame reads; returns the left channel.
+fn read(r: &mut LoopReader<VecSource>, n: usize, chunk: usize) -> Vec<f32> {
     let mut buf = vec![0.0; n * 2];
     let mut at = 0;
     while at < n {
-        let SourceRead::Frames(k) = r.read(&mut buf[at * 2..]) else {
+        let end = (at + chunk).min(n);
+        let SourceRead::Frames(k) = r.read(&mut buf[at * 2..end * 2]) else {
             panic!("read")
         };
         at += k;
     }
-    buf[n * 2 - 2]
+    channel(&buf, 2, 0)
+}
+
+/// Read `n` frames and return the last left sample.
+fn take(r: &mut LoopReader<VecSource>, n: usize) -> f32 {
+    read(r, n, n)[n - 1]
+}
+
+#[test]
+fn chunking_never_changes_the_output() {
+    let tone = sine(SR, 0.5, 1000.0, 0.5);
+    let whole = read(&mut reader(&tone, 0.100_3, 0.200_7), 48_000, 48_000);
+    for chunk in [1, 7, 333] {
+        let out = read(&mut reader(&tone, 0.100_3, 0.200_7), 48_000, chunk);
+        assert!(out == whole, "chunk {chunk}");
+    }
+}
+
+#[test]
+fn fade_into_silence_at_the_song_end_and_before_the_song_start() {
+    // B past the decoded end (47 800): the tail runs out into silence, then A (38 400).
+    let mut r = reader(&ramp(47_800), 0.8, 1.0);
+    r.seek(47_000);
+    let out = read(&mut r, 1001, 1001); // 520 frames, the 480-frame fade, A
+    for i in 280..480 {
+        assert!((out[520 + i] - (37_920 + i) as f32 * gains(i, 480).0).abs() < 0.05);
+    }
+    assert_eq!(out[1000], 38_400.0);
+    // The song ends before the fade would start: wrap from there.
+    let mut r = reader(&ramp(47_000), 0.8, 1.0);
+    r.seek(46_900);
+    assert_eq!(take(&mut r, 581), 38_400.0);
+    // A (240) < x (480): the first 240 lead-in frames are silence, the rest frames 0..240.
+    let mut r = reader(&ramp(48_000), 0.005, 0.06);
+    r.seek(2000);
+    let out = read(&mut r, 881, 881);
+    for i in 0..480 {
+        let (g_in, g_out) = gains(i, 480);
+        let lead = if i < 240 { 0.0 } else { (i - 240) as f32 };
+        let want = (2400 + i) as f32 * g_out + lead * g_in;
+        assert!((out[400 + i] - want).abs() < 0.05, "frame {i}");
+    }
+    assert_eq!(out[880], 240.0);
+}
+
+#[test]
+fn a_started_fade_finishes_into_the_old_a_and_a_seek_cancels_it() {
+    let mut r = reader(&ramp(48_000), 0.1, 0.2); // A 4800, B 9600, fade from 9120
+    let wraps = r.wrap_counter();
+    r.seek(9000);
+    take(&mut r, 320); // 200 frames into the fade
+    r.set_loop(region(0.15, 0.3)); // A 7200, B 14 400: from the next pass
+    assert_eq!(take(&mut r, 281), 4800.0);
+    take(&mut r, 13_920 - 4801);
+    assert_eq!(take(&mut r, 481), 7200.0);
+    // Cleared mid-fade: the fade still lands on the old A, then no more wraps.
+    r.seek(13_900);
+    take(&mut r, 220);
+    r.set_loop(None);
+    assert_eq!(take(&mut r, 281), 7200.0);
+    take(&mut r, 20_000);
+    assert_eq!(wraps.load(Ordering::Acquire), 3);
+    // A seek mid-fade drops the fade.
+    r.set_loop(region(0.1, 0.2));
+    r.seek(9000);
+    take(&mut r, 220);
+    r.seek(1000);
+    assert_eq!(take(&mut r, 1), 1000.0);
 }
 
 #[test]
 fn changes_apply_at_the_next_wrap_and_a_b_behind_wraps_at_once() {
-    let ramp: Vec<f32> = (0..48_000).map(|i| i as f32).collect(); // sample = song frame
-    let mut r = reader(&ramp, 0.1, 0.2);
+    let mut r = reader(&ramp(48_000), 0.1, 0.2);
     let wraps = r.wrap_counter();
     take(&mut r, 7000);
     // A and B change mid-pass: the pass now ends at the new B, then goes to the new A.
@@ -120,6 +264,11 @@ fn changes_apply_at_the_next_wrap_and_a_b_behind_wraps_at_once() {
     r.set_loop(region(0.1, 0.2));
     take(&mut r, 100);
     assert_eq!(wraps.load(Ordering::Acquire), 2);
+    // A playhead before A is not looping yet: a loop set wholly behind it is not entered.
+    let mut r = reader(&ramp(48_000), 0.5, 0.6);
+    take(&mut r, 7000);
+    r.set_loop(region(0.05, 0.1));
+    assert_eq!(take(&mut r, 1000), 7999.0);
 }
 
 #[test]

@@ -51,7 +51,9 @@ pub struct LoopReader<R> {
 
 impl<R: SeekSource> LoopReader<R> {
     /// A reader at song frame 0 with no loop. Allocates: call it off the real-time thread.
+    /// Panics if `channels` is 0.
     pub fn new(inner: R, sample_rate: u32, channels: usize) -> Self {
+        assert!(channels > 0, "LoopReader needs at least one channel");
         let max_x = frames(LOOP_XFADE_RANGE_MS.1 / 1000.0, sample_rate).max(1) as usize;
         Self {
             inner,
@@ -80,13 +82,14 @@ impl<R: SeekSource> LoopReader<R> {
 
     /// `rt-critical`. Set or clear (`None`) the loop. The next wrap goes to the new A. A
     /// new B ahead of the playhead ends the current pass; a B now behind it (or within one
-    /// crossfade) wraps at once if the playhead was looping or headed for the loop
-    /// (SPEC-LOOP-003 AC4). A loop entirely behind a playhead that had left the old loop
-    /// is not entered (SPEC-LOOP-001 AC5).
+    /// crossfade) wraps at once if the playhead was inside the loop (SPEC-LOOP-003 AC4).
+    /// A loop wholly behind a playhead outside the loop is not entered (SPEC-LOOP-001 AC5).
+    /// A crossfade under way always finishes, into the old A (also after `None`).
     pub fn set_loop(&mut self, region: Option<LoopRegion>) {
         let f = |t: Time| t.to_sample_pos(self.rate).0;
         let new = region.map(|r| (f(r.a()), f(r.b())));
-        self.armed = new.is_some_and(|(_, b)| self.pos < b || self.armed);
+        let inside = self.armed && self.region.is_some_and(|(a, _)| self.pos >= a);
+        self.armed = new.is_some_and(|(_, b)| self.pos < b || inside);
         self.region = new;
     }
 

@@ -66,7 +66,8 @@ fn seek(&mut self, frame: u64);  fn set_loop(&mut self, Option<LoopRegion>);  fn
 fn wrap_counter(&self) -> Arc<AtomicU64>;  fn position(&self) -> u64    // wraps so far (Release); song frame read next
 ```
 - The chain's source: `Chain<LoopReader<_>, _>`, setters via `source_mut()`. Wrap: the X frames before B crossfade (equal power) with the X frames *leading into* A, then reading goes on at A; a pass is exactly B − A frames, A plays at full level. X = setting, ≤ loop/4. Never touches the stretcher.
-- `set_loop` applies at once to what is not yet read: the next wrap goes to the new A; a B behind the playhead (or within X) wraps at once if it was looping or headed for B; a loop wholly behind a playhead that had left the loop is not entered. `seek` arms it if before B. The chain's `source_position()` counts frames read from the reader (monotonic across wraps), not song frames. Pre-roll (SPEC-LOOP-010) is M2-05a2.
+- `set_loop` applies at once to what is not yet read: the next wrap goes to the new A; a B behind the playhead (or within X) wraps at once if it was looping or headed for B; a loop wholly behind a playhead that had left the loop is not entered. `seek` arms it if before B; it cancels a crossfade under way, while `set_loop` (even `None`) lets it finish into the old A. A B moved to within X of the playhead lets up to X frames past the new B be heard.
+- `wraps` counts every wrap since `new` and is never reset by `set_loop`: the engine keeps a baseline to number passes from the loop start (SPEC-LOOP-002 AC5). The chain's `source_position()` counts frames read from the reader (monotonic across wraps), not song frames. Pre-roll (SPEC-LOOP-010) is M2-05a2.
 
 ## Public API (`slowdown_dsp::limiter`)
 ```rust
