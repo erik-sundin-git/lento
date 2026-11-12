@@ -291,6 +291,15 @@ impl<P: Playback> Control<P> {
         Some(c.value)
     }
 
+    /// Re-fit the loop once the song length becomes known: a region set while the song
+    /// was still decoding was not clamped (review M2-07a round 2).
+    fn refit_loop(&mut self) {
+        let fitted = self.fit(self.loops.region);
+        if fitted != self.loops.region {
+            self.set_loop(|l| l.region = fitted);
+        }
+    }
+
     /// Seek to `pos` and play, or keep playing from there (`SPEC-PLAY-011` AC3).
     fn play_from(&mut self, pos: Time) {
         self.seek(pos);
@@ -509,6 +518,7 @@ impl<P: Playback> Control<P> {
                 self.snap.duration = song_length(&pcm);
                 let duration = self.snap.duration.unwrap_or(Time::ZERO);
                 self.emit(Event::Decoded { duration });
+                self.refit_loop();
             }
             Err(e) if matches!(e.kind, ErrorKind::Cancelled) => {}
             Err(e) => {
@@ -519,6 +529,7 @@ impl<P: Playback> Control<P> {
                 self.snap.duration = Some(at);
                 let error = e.into();
                 self.emit(Event::Warning(EngineWarning::Truncated { at, error }));
+                self.refit_loop();
             }
         }
     }
@@ -823,5 +834,27 @@ mod tests {
         let l = r.c.loops;
         assert!(l.enabled && l.grid.is_some());
         assert!(l.region.unwrap().b() <= dur, "fitted to the new song");
+    }
+
+    /// Review round 2: a loop set while the song is still decoding (length unknown) is
+    /// fitted when decoding finishes.
+    #[test]
+    fn loop_set_while_decoding_is_fitted_when_the_length_is_known() {
+        let Some(path) = slowdown_testkit::fixture("wav16") else {
+            return;
+        };
+        let t = Time::from_secs;
+        let mut r = rig();
+        r.load_now(path.clone());
+        let dur = r.c.snap.duration.unwrap();
+        r.c.snap.duration = None; // as if still decoding
+        r.c.command(Command::SetLoop(Some(
+            LoopRegion::new(t(0.1), t(1000.0), t(2000.0)).value,
+        )));
+        assert!(r.c.loops.region.unwrap().b() > dur, "not clamped yet");
+        let pcm = slowdown_decode::open(&path).unwrap().decode(|_| {});
+        r.c.decoded(pcm);
+        assert!(r.c.loops.region.unwrap().b() <= dur, "fitted once decoded");
+        assert!(r.c.loops.enabled);
     }
 }
