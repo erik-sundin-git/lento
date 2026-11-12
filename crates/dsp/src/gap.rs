@@ -3,10 +3,12 @@
 //! (SPEC-LOOP-011, SPEC-LOOP-012, SPEC-LOOP-032). The loop reader reports each wrap as a
 //! [`Seam`] in stream frames (frames it handed out); the chain stamps every output frame
 //! with the stream frame it plays, so the stage finds the seam in *output* time behind the
-//! stretcher's latency: the output fades out over [`GAP_FADE_MS`] up to the frame that
-//! plays the seam, the lanes hold for the gap, then the next pass fades in over the wrap
-//! crossfade, so A plays at full level exactly one gap later than without a gap. Count-in
-//! clicks are generated here, so EQ and pitch never touch them.
+//! stretcher's latency. Fades follow each frame's stamp: the output fades out over the
+//! wrap crossfade's length up to the frame that plays the seam, the lanes hold for the
+//! gap, then the next pass fades in over the crossfade itself, so its first frame (A, or
+//! A − pre-roll) plays at full level exactly one gap later than without a gap. Count-in
+//! clicks are generated here, so EQ and pitch never touch them; they are placed against
+//! the output frame that plays A, at wraps and at a loop start alike.
 
 use std::f64::consts::{PI, TAU};
 
@@ -17,8 +19,9 @@ pub const MAX_GAP_SECS: f64 = 10.0;
 pub const MAX_GAP_BEATS: f64 = 256.0;
 /// Most count-in beats (SPEC-LOOP-012 AC1).
 pub const MAX_COUNT_IN: u8 = 8;
-/// Fade-out before and fade-in after a gap (SPEC-LOOP-011 AC2).
-pub const GAP_FADE_MS: f64 = 10.0;
+/// Longest beat length, seconds; longest gap with a lengthening count-in, seconds.
+pub const MAX_BEAT_SECS: f64 = 10.0;
+const MAX_REST_SECS: f64 = 3600.0;
 /// Click: (accented, other) tone in Hz, amplitude, decay and length in ms.
 const CLICK_HZ: (f64, f64) = (1760.0, 880.0);
 const CLICK_AMP: f64 = 0.5;
@@ -37,19 +40,20 @@ pub enum GapLen {
 #[derive(Debug)]
 pub(crate) struct Gap {
     rate: f64,
-    fade: usize,
     len: GapLen,
     beat_secs: f64,
     count: u8,
     every: bool,
+    /// A count-in waits for the next loop start.
+    armed: bool,
     seams: [Seam; SEAMS],
     head: usize,
     queued: usize,
-    /// Silent output frames still to emit; fade-in frames still to apply.
+    /// Silent output frames still to emit.
     rest: usize,
-    fade_in: usize,
-    /// Output frames from the next chunk's first frame to the seam, while fading out.
-    dist: Option<f64>,
+    /// The wrap whose gap ends ahead (fade-out), the one fading in after its gap.
+    ahead: Option<Seam>,
+    fading: Option<Seam>,
     /// Count-in: first click (output frame), beat (output frames), number of clicks.
     clicks: (f64, f64, u8),
 }
@@ -61,20 +65,19 @@ fn rc(t: f64) -> f32 {
 
 impl Gap {
     pub(crate) fn new(rate: u32) -> Self {
-        let rate = f64::from(rate);
         Self {
-            rate,
-            fade: (GAP_FADE_MS * rate / 1000.0).round().max(1.0) as usize,
+            rate: f64::from(rate),
             len: GapLen::Seconds(0.0),
             beat_secs: 0.0,
             count: 0,
             every: false,
+            armed: false,
             seams: [Seam::default(); SEAMS],
             head: 0,
             queued: 0,
             rest: 0,
-            fade_in: 0,
-            dist: None,
+            ahead: None,
+            fading: None,
             clicks: (0.0, 0.0, 0),
         }
     }
@@ -89,7 +92,7 @@ impl Gap {
 
     pub(crate) fn set_beat_secs(&mut self, secs: f64) {
         if secs.is_finite() {
-            self.beat_secs = secs.max(0.0);
+            self.beat_secs = secs.clamp(0.0, MAX_BEAT_SECS);
         }
     }
 
@@ -97,7 +100,12 @@ impl Gap {
         (self.count, self.every) = (beats.min(MAX_COUNT_IN), every_pass);
     }
 
-    /// `rt-critical`. Queue a wrap (oldest dropped when full).
+    /// Play the count-in at the next loop start the source reports.
+    pub(crate) fn arm_count_in(&mut self) {
+        self.armed = true;
+    }
+
+    /// `rt-critical`. Queue a wrap or loop start (oldest dropped when full).
     pub(crate) fn push(&mut self, s: Seam) {
         if self.queued == SEAMS {
             (self.head, self.queued) = ((self.head + 1) % SEAMS, SEAMS - 1);
@@ -106,69 +114,68 @@ impl Gap {
         self.queued += 1;
     }
 
-    /// Whether a wrap can start a gap (the chain then reads the source a little ahead).
+    /// Whether a seam can start a gap (the chain then reads the source a little ahead).
     pub(crate) fn active(&self) -> bool {
-        self.rest_len(1.0) > 0
+        !matches!(self.len, GapLen::Seconds(0.0) | GapLen::Beats(0.0)) || self.count > 0
     }
 
     pub(crate) fn resting(&self) -> usize {
         self.rest
     }
 
-    pub(crate) fn fade_frames(&self) -> usize {
-        self.fade
-    }
-
     fn beat(&self, speed: f64) -> f64 {
         self.beat_secs * self.rate / speed
     }
 
-    /// Gap frames at a wrap, lengthened to fit a count-in every pass (SPEC-LOOP-012 AC3).
-    fn rest_len(&self, speed: f64) -> usize {
-        let mut g = match self.len {
-            GapLen::Seconds(s) => s * self.rate,
-            GapLen::Beats(n) => n * self.beat(speed),
-        };
-        if self.every {
-            g = g.max(f64::from(self.count) * self.beat(speed));
-        }
-        g.round() as usize
-    }
-
-    /// `rt-critical`. `n` beats of clicks from output frame `now`, then the stream goes on
-    /// one beat after the last click (SPEC-LOOP-012 AC3/AC5).
-    pub(crate) fn start_count_in(&mut self, now: u64, speed: f64) {
+    /// Clicks before seam `s` and its gap in output frames, lengthened so the clicks fit
+    /// before A (SPEC-LOOP-012 AC3; a pre-roll plays under them).
+    fn plan(&self, s: &Seam, speed: f64) -> (bool, usize) {
         let beat = self.beat(speed);
-        if self.count > 0 && beat >= 1.0 {
-            self.rest = (f64::from(self.count) * beat).round() as usize;
-            self.clicks = (now as f64, beat, self.count);
+        let counts = self.count > 0 && beat >= 1.0 && if s.start { self.armed } else { self.every };
+        let mut g = match (s.start, self.len) {
+            (true, _) => 0.0,
+            (_, GapLen::Seconds(x)) => x * self.rate,
+            (_, GapLen::Beats(n)) => n * beat,
+        };
+        if counts {
+            g = g.max(f64::from(self.count) * beat - (s.a - s.resume) as f64 / speed);
         }
+        (
+            counts,
+            g.round().clamp(0.0, MAX_REST_SECS * self.rate) as usize,
+        )
     }
 
     /// `rt-critical`. Of the next frames, stamped `stamps` (stream frames, `speed` per
     /// output frame) and starting at output frame `now`: how many play before a gap. 0
     /// starts the gap at `now`.
     pub(crate) fn cut(&mut self, stamps: &[f64], speed: f64, now: u64) -> usize {
-        self.dist = None;
-        let (rest, k) = (self.rest_len(speed), stamps.len());
+        self.ahead = None;
+        let k = stamps.len();
         while self.queued > 0 && k > 0 {
             let s = self.seams[self.head];
+            let (counts, rest) = self.plan(&s, speed);
             let (at, p0) = (s.at as f64, stamps[0]);
             if p0 < at {
                 if rest == 0 {
                     return k;
                 }
-                self.dist = Some((at - p0) / speed);
+                self.ahead = Some(s);
                 return stamps.iter().position(|&p| p >= at).unwrap_or(k);
             }
             (self.head, self.queued) = ((self.head + 1) % SEAMS, self.queued - 1);
-            if rest > 0 && p0 < s.resume as f64 {
-                (self.rest, self.fade_in) = (rest, self.fade);
+            self.armed &= !s.start;
+            if p0 - at >= (s.resume - s.at).max(1) as f64 + speed {
+                continue; // passed long ago (settings changed)
+            }
+            if counts {
+                let a = (now + rest as u64) as f64 + (s.a as f64 - p0) / speed;
                 let beat = self.beat(speed);
-                if self.every && self.count > 0 && beat >= 1.0 {
-                    let a = (now + rest as u64) as f64 + (s.resume as f64 - p0) / speed;
-                    self.clicks = (a - f64::from(self.count) * beat, beat, self.count);
-                }
+                self.clicks = (a - f64::from(self.count) * beat, beat, self.count);
+            }
+            if rest > 0 {
+                self.rest = rest;
+                self.fading = Some(s).filter(|s| s.resume > s.at);
                 return 0;
             }
         }
@@ -176,19 +183,30 @@ impl Gap {
     }
 
     /// `rt-critical`. Apply the fades (or the gap's silence) to `k` frames of planar `work`
-    /// starting at output frame `now`, and add the clicks.
-    pub(crate) fn shape(&mut self, work: &mut [f32], block: usize, k: usize, now: u64) {
+    /// starting at output frame `now`, stamped `stamps` (`None` in a gap), and add the
+    /// clicks.
+    pub(crate) fn shape(
+        &mut self,
+        work: &mut [f32],
+        block: usize,
+        k: usize,
+        now: u64,
+        stamps: Option<&[f64]>,
+    ) {
         let resting = self.rest > 0;
         for i in 0..k {
-            let mut g = 1.0;
-            if resting {
-                g = 0.0;
-            } else if self.fade_in > 0 {
-                g = rc(1.0 - self.fade_in as f64 / self.fade as f64);
-                self.fade_in -= 1;
-            }
-            if let Some(d) = self.dist.filter(|_| !resting) {
-                g *= rc((d - i as f64) / self.fade as f64);
+            let mut g = if resting { 0.0 } else { 1.0 };
+            if let Some(p) = stamps.filter(|_| !resting).map(|s| s[i]) {
+                if let Some(f) = self.fading {
+                    if p < f.resume as f64 {
+                        g *= rc((p - f.at as f64) / (f.resume - f.at) as f64);
+                    } else {
+                        self.fading = None;
+                    }
+                }
+                if let Some(s) = self.ahead.filter(|s| s.resume > s.at) {
+                    g *= rc((s.at as f64 - p) / (s.resume - s.at) as f64);
+                }
             }
             let click = self.click(now + i as u64);
             for plane in work.chunks_mut(block) {

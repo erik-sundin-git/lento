@@ -3,7 +3,7 @@
 
 mod chain_util;
 
-use chain_util::{BLOCK, Fifo, SR, VecSource, render, warmed};
+use chain_util::{BLOCK, Fifo, SR, VecSource, render, run_to, warmed};
 use slowdown_dsp::stretch::{RubberBandEngine, Stretcher};
 use slowdown_dsp::{Chain, GapLen, LoopReader};
 use slowdown_testkit::signal::{channel, interleave, sine};
@@ -31,6 +31,11 @@ fn silences(x: &[f32]) -> Vec<(usize, usize)> {
         at += n.max(1);
     }
     runs
+}
+
+fn region(a: f64, b: f64) -> Option<LoopRegion> {
+    let d = Time::from_secs(1e3);
+    Some(LoopRegion::new(Time::from_secs(a), Time::from_secs(b), d).value)
 }
 
 fn rc(t: f64) -> f32 {
@@ -70,8 +75,13 @@ fn no_clicks_at_the_gap_edges_and_chunking_never_changes_the_output() {
         c.set_beat_secs(0.05);
         c.set_gap(GapLen::Beats(1.5));
         c.set_count_in(3, true);
+        c.source_mut().seek_loop_start();
         c.start_count_in();
-        render(&mut c, block, 72_000, |_, _| {})
+        let mut out = Vec::new();
+        run_to(&mut c, &mut out, block, 30_000, |_, _| {});
+        c.source_mut().set_loop(region(0.2, 0.33)); // the stream frame it applies at is fixed
+        run_to(&mut c, &mut out, block, 72_000, |_, _| {});
+        out
     };
     let whole = run(BLOCK);
     for block in [1, 37, 4096] {
@@ -91,22 +101,25 @@ fn no_clicks_at_the_gap_edges_and_chunking_never_changes_the_output() {
 #[test]
 fn beats_keep_time_across_the_gap() {
     let clicks = bpm_click_track(SR, 2.0, 240.0, 0, 0.8);
-    for (speed, gap, secs) in [
-        (0.5, GapLen::Beats(2.0), 1.0),
-        (1.0, GapLen::Beats(2.0), 0.5),
-        (1.5, GapLen::Beats(2.0), 0.5 / 1.5),
-        (1.5, GapLen::Seconds(0.3), 0.3),
+    for (speed, gap, secs, pre) in [
+        (0.5, GapLen::Beats(2.0), 1.0, 0.0),
+        (1.0, GapLen::Beats(2.0), 0.5, 0.0),
+        (1.5, GapLen::Beats(2.0), 0.5 / 1.5, 0.0),
+        (1.5, GapLen::Seconds(0.3), 0.3, 0.0),
+        (1.0, GapLen::Beats(2.0), 0.5, 0.25), // pre-roll every pass: 1 more click a pass
     ] {
         let mut c = chain(&clicks, (0.5, 1.5), warmed(RubberBandEngine::R3Finer));
+        c.source_mut().set_pre_roll(pre, true);
         c.set_speed(Speed::from_ratio(speed).value);
         c.set_beat_secs(0.25);
         c.set_gap(gap);
-        let pass = 1.0 / speed + secs;
+        let pass = (1.0 + pre) / speed + secs;
         let n = ((0.5 / speed + 3.05 * pass) * f64::from(SR)) as usize;
         let on = onsets(&channel(&render(&mut c, BLOCK, n, |_, _| {}), 2, 0), SR);
-        assert_eq!(on.len(), 2 + 4 * 3, "onsets at {speed}");
+        let m = if pre > 0.0 { 5 } else { 4 };
+        assert_eq!(on.len(), 2 + m * 3, "onsets at {speed}");
         let beat = 0.25 / speed;
-        let across = |i: usize| i >= 5 && i % 4 == 1;
+        let across = |i: usize| on[i + 1] - on[i] > 1.5 * beat;
         let err = |i: usize| {
             let want = if across(i) { beat + secs } else { beat };
             (on[i + 1] - on[i] - want).abs()
@@ -134,29 +147,33 @@ fn beats_keep_time_across_the_gap() {
 #[test]
 fn count_in_ends_one_beat_before_a() {
     let clicks = bpm_click_track(SR, 2.0, 240.0, 0, 0.8);
-    for speed in [1.0, 1.5] {
+    // With pre-roll every pass the clicks still end one beat before A (owner decision
+    // 2026-11-12); the pre-roll (one click) plays under the last beat.
+    for (speed, pre) in [(0.5, 0.0), (1.0, 0.0), (1.5, 0.0), (1.0, 0.25), (1.5, 0.25)] {
         let mut c = chain(&clicks, (0.5, 1.5), warmed(RubberBandEngine::R3Finer));
+        c.source_mut().set_pre_roll(pre, true);
         c.source_mut().seek_loop_start();
         c.set_speed(Speed::from_ratio(speed).value);
         c.set_beat_secs(0.25);
         c.set_count_in(4, true);
         c.start_count_in();
         let beat = 0.25 / speed;
-        let n = ((3.0 * (8.0 * beat) + 4.2 * beat) * f64::from(SR)) as usize;
+        let n = (27.3 * beat * f64::from(SR)) as usize;
         let on = onsets(&channel(&render(&mut c, BLOCK, n, |_, _| {}), 2, 0), SR);
-        assert_eq!(on.len(), 3 * 8 + 4, "onsets at {speed}");
+        let g = if pre > 0.0 { 9 } else { 8 };
+        assert_eq!(on.len(), 3 * g + 4, "onsets at {speed}");
         let lat = c.latency_frames() as f64 / f64::from(SR);
         assert!(
             (on[0] - lat).abs() <= 0.002,
             "first click {} at {speed}",
             on[0]
         );
-        let (pass, rest) = (1.0 / speed, 4.0 * beat);
+        let (pass, rest) = ((1.0 + pre) / speed, 4.0 * beat - pre / speed);
         for p in 0..4 {
-            let a = lat + rest + p as f64 * (pass + rest);
+            let a = lat + 4.0 * beat + p as f64 * (pass + rest);
             for j in 0..4 {
                 let want = a - (4 - j) as f64 * beat;
-                let got = on[8 * p + j];
+                let got = on[g * p + j];
                 assert!(
                     (got - want).abs() <= 0.002,
                     "pass {p} click {j}: {got} at {speed}"
@@ -164,7 +181,8 @@ fn count_in_ends_one_beat_before_a() {
             }
             if speed == 1.0 && p < 3 {
                 // A is half a beat before the next track click.
-                assert!((on[8 * p + 4] - beat / 2.0 - a).abs() <= 0.002, "A {p}");
+                let t = on[g * p + g - 4];
+                assert!((t - beat / 2.0 - a).abs() <= 0.002, "A {p}: {t}");
             }
         }
     }
@@ -193,4 +211,92 @@ fn process_never_allocates_with_gap_and_count_in() {
             c.process(&mut buf);
         }
     });
+}
+
+/// SPEC-LOOP-011 AC2 and SPEC-LOOP-002: the fades follow the wrap crossfade (5 and 20 ms)
+/// in output time at 50/100/150%, and A plays at full level.
+#[test]
+fn fades_follow_the_crossfade_and_a_plays_at_full_level() {
+    for speed in [0.5, 1.0, 1.5] {
+        for ms in [5.0, 20.0] {
+            let mut c = chain(
+                &[0.5; 96_000],
+                (0.5, 1.0),
+                warmed(RubberBandEngine::R3Finer),
+            );
+            c.set_speed(Speed::from_ratio(speed).value);
+            c.source_mut().set_crossfade_ms(ms);
+            c.set_gap(GapLen::Seconds(0.1));
+            let n = ((1.0 / speed + 0.3) * f64::from(SR)) as usize;
+            let out = channel(&render(&mut c, BLOCK, n, |_, _| {}), 2, 0);
+            let (at, len) = silences(&out)[1];
+            let x = ms * 48.0 / speed; // the crossfade in output frames
+            let mid = 0.5 * rc(0.5);
+            let fade_out = out[at - (x / 2.0).round() as usize];
+            assert!(
+                (fade_out - mid).abs() < 0.03,
+                "{speed} {ms}: fade-out {fade_out}"
+            );
+            let a = at + len + x.ceil() as usize;
+            // Never below 0.5: R3 smears the equal-power bump (<= 0.71) a few ms past A.
+            for (i, &y) in out[a..a + 200].iter().enumerate() {
+                assert!((0.495..0.75).contains(&y), "{speed} {ms}: A + {i} at {y}");
+            }
+        }
+    }
+}
+
+/// A count-in started mid-stream waits for the old audio still in the stretcher: the
+/// last click is one beat before the output frame that plays A.
+#[test]
+fn a_count_in_after_a_seek_lands_one_beat_before_a() {
+    let clicks = bpm_click_track(SR, 2.0, 240.0, 0, 0.8);
+    let mut c = chain(&clicks, (0.5, 1.5), warmed(RubberBandEngine::R3Finer));
+    let mut out = Vec::new();
+    run_to(&mut c, &mut out, BLOCK, 21_600, |_, _| {}); // 0.45 s: clicks at 0.125, 0.375
+    c.set_beat_secs(0.25);
+    c.set_count_in(4, false);
+    c.source_mut().seek_loop_start();
+    c.start_count_in();
+    run_to(&mut c, &mut out, BLOCK, 21_600 + 72_000, |_, _| {});
+    let on = onsets(&channel(&out, 2, 0), SR);
+    assert!(on.len() >= 7 && on[2] > 0.45, "{on:?}");
+    for i in 2..5 {
+        assert!(
+            (on[i + 1] - on[i] - 0.25).abs() <= 0.002,
+            "click {i}: {on:?}"
+        );
+    }
+    assert!((on[6] - 0.125 - on[5] - 0.25).abs() <= 0.002, "A: {on:?}");
+}
+
+/// Huge beat lengths are clamped: no overflow (fix from review).
+#[test]
+fn a_huge_beat_is_clamped() {
+    let mut c = chain(&[0.5; 9600], (0.05, 0.1), Fifo::new(true));
+    c.set_beat_secs(1e300);
+    c.set_count_in(8, true);
+    c.set_gap(GapLen::Beats(256.0));
+    c.set_speed(Speed::from_percent(20.0).value);
+    render(&mut c, BLOCK, 48_000, |_, _| {});
+}
+
+/// A 50 ms loop at 200% through a stretcher swap: every wrap still gets its gap.
+#[test]
+fn every_wrap_gets_its_gap_through_a_swap() {
+    let tone = sine(SR, 1.0, 440.0, 0.5);
+    let mut c = chain(&tone, (0.5, 0.55), warmed(RubberBandEngine::R3Finer));
+    c.set_speed(Speed::from_ratio(2.0).value);
+    c.set_gap(GapLen::Seconds(0.05));
+    let spare = warmed(RubberBandEngine::R3Short);
+    let mut out = Vec::new();
+    run_to(&mut c, &mut out, BLOCK, 24_000, |_, _| {});
+    assert!(c.swap_stretcher(spare).is_ok());
+    run_to(&mut c, &mut out, BLOCK, 120_000, |_, _| {});
+    let gaps = &silences(&channel(&out, 2, 0))[1..];
+    assert!(gaps.len() >= 25, "{} gaps", gaps.len());
+    for w in gaps.windows(2) {
+        assert_eq!(w[1].1, w[0].1, "{gaps:?}");
+        assert!(w[1].0 - w[0].0 <= 3600 + 2, "a gap was dropped: {gaps:?}");
+    }
 }

@@ -56,7 +56,7 @@ pub struct LoopReader<R> {
     xf_len: usize,
     /// Frames handed out so far, and wraps not yet taken (oldest first; full drops oldest).
     emitted: u64,
-    seams: [Seam; 8],
+    seams: [Seam; 64],
     seams_head: usize,
     seams_len: usize,
 }
@@ -83,7 +83,7 @@ impl<R: SeekSource> LoopReader<R> {
             xf_at: 0,
             xf_len: 0,
             emitted: 0,
-            seams: [Seam::default(); 8],
+            seams: [Seam::default(); 64],
             seams_head: 0,
             seams_len: 0,
         }
@@ -137,6 +137,7 @@ impl<R: SeekSource> LoopReader<R> {
         let (a, _) = self.region?;
         let start = a.saturating_sub(self.pre);
         self.seek(start);
+        self.push_seam(0, self.emitted + a - start, true);
         Some(start)
     }
 
@@ -157,15 +158,35 @@ impl<R: SeekSource> LoopReader<R> {
         (x as usize).clamp(1, self.max_x)
     }
 
+    /// `rt-critical`. Report a seam whose crossfade of `x` frames starts at the next frame
+    /// handed out; A plays at stream frame `a`. Full: the oldest is dropped.
+    fn push_seam(&mut self, x: u64, a: u64, start: bool) {
+        let n = self.seams.len();
+        if self.seams_len == n {
+            (self.seams_head, self.seams_len) = ((self.seams_head + 1) % n, n - 1);
+        }
+        let (at, resume) = (self.emitted, self.emitted + x);
+        self.seams[(self.seams_head + self.seams_len) % n] = Seam {
+            at,
+            resume,
+            a,
+            start,
+        };
+        self.seams_len += 1;
+    }
+
     /// `rt-critical`. Crossfade the next `x` frames at the playhead into the lead-in of A
     /// (or A − pre-roll with "every pass") and jump there. False (nothing changed) if the
     /// source is not ready.
     fn wrap(&mut self, a: u64, x: usize) -> bool {
-        let a = if self.pre_every {
-            a.saturating_sub(self.pre)
-        } else {
-            a
-        };
+        let (song_a, a) = (
+            a,
+            if self.pre_every {
+                a.saturating_sub(self.pre)
+            } else {
+                a
+            },
+        );
         let ch = self.channels;
         let skip = (x as u64).saturating_sub(a) as usize;
         let (tail, lead) = self.buf.split_at_mut(self.max_x * ch);
@@ -186,13 +207,8 @@ impl<R: SeekSource> LoopReader<R> {
         }
         (self.xf_at, self.xf_len, self.pos) = (0, x, a);
         self.wraps.fetch_add(1, Ordering::Release);
-        let n = self.seams.len();
-        if self.seams_len == n {
-            (self.seams_head, self.seams_len) = ((self.seams_head + 1) % n, n - 1);
-        }
-        let (at, resume) = (self.emitted, self.emitted + x as u64);
-        self.seams[(self.seams_head + self.seams_len) % n] = Seam { at, resume };
-        self.seams_len += 1;
+        let resume = self.emitted + x as u64;
+        self.push_seam(x as u64, resume + song_a - a, false);
         true
     }
 }

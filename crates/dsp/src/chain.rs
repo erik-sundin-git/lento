@@ -70,6 +70,7 @@
 
 use crate::gap::{Gap, GapLen};
 use crate::limiter::Limiter;
+use crate::loop_reader::LOOP_XFADE_RANGE_MS;
 use crate::ramp::Ramp;
 use crate::stretch::{MAX_CHANNELS, ProcessMode, Stretcher};
 use slowdown_types::{Pitch, Speed};
@@ -116,19 +117,23 @@ pub trait Source: Send {
     /// multiple of the chain's channel count). Must not block, allocate or lock.
     fn read(&mut self, out: &mut [f32]) -> SourceRead;
 
-    /// `rt-critical`. The oldest loop wrap read and not yet taken, if any (the gap stage
-    /// takes them). The default source never wraps.
+    /// `rt-critical`. The oldest loop wrap or start read and not yet taken, if any (the gap
+    /// stage takes them). The default source never wraps; a wrapper must forward this, or
+    /// gaps and count-ins are silently lost.
     fn take_seam(&mut self) -> Option<Seam> {
         None
     }
 }
 
-/// A loop wrap in stream frames (frames the source handed out since it was created): the
-/// wrap crossfade starts at `at`; the next pass (A, or A − pre-roll) starts at `resume`.
+/// A loop wrap or loop start in stream frames (frames the source handed out since it was
+/// created): the wrap crossfade starts at `at`; the next pass (A, or A − pre-roll) starts
+/// at `resume`, and A itself at `a`. A loop start (`start`) has `at == resume`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Seam {
     pub at: u64,
     pub resume: u64,
+    pub a: u64,
+    pub start: bool,
 }
 
 /// What one [`Chain::process`] call produced.
@@ -222,6 +227,15 @@ fn planes(buf: &[f32], block: usize, range: std::ops::Range<usize>) -> [&[f32]; 
         *slot = &plane[range.clone()];
     }
     arr
+}
+
+/// The lane `w` of (stretch, other, dry).
+fn pick<'a, S>(w: Which, s: &'a Lane<S>, o: &'a Lane<S>, d: &'a Lane<S>) -> &'a Lane<S> {
+    match w {
+        Which::Stretch => s,
+        Which::Other => o,
+        Which::Dry => d,
+    }
 }
 
 fn ms_to_frames(ms: f64, sample_rate: u32) -> usize {
@@ -710,6 +724,9 @@ pub struct Chain<Src, S> {
     limiter: Limiter,
     gain_reduction_db: f32,
     gap: Gap,
+    rate: u32,
+    /// Source frame the history is read to while a gap or count-in is set (per grid cell).
+    read_to: i64,
 }
 
 impl<Src: Source, S: Stretcher> Chain<Src, S> {
@@ -765,6 +782,8 @@ impl<Src: Source, S: Stretcher> Chain<Src, S> {
             limiter,
             gain_reduction_db: 0.0,
             gap: Gap::new(cfg.sample_rate),
+            rate: cfg.sample_rate,
+            read_to: 0,
         };
         chain.apply_stretch_params();
         chain.stretch.prime(0.0);
@@ -805,7 +824,7 @@ impl<Src: Source, S: Stretcher> Chain<Src, S> {
             }
             if self.gap.resting() > 0 {
                 let k = n.min(self.gap.resting());
-                self.gap.shape(&mut self.work, b, k, self.frames_out);
+                self.gap.shape(&mut self.work, b, k, self.frames_out, None);
                 self.post(out, r.frames, k);
                 r.frames += k;
                 self.frames_out += k as u64;
@@ -813,12 +832,13 @@ impl<Src: Source, S: Stretcher> Chain<Src, S> {
             }
             if cell_left == b {
                 self.on_grid();
+                // Read far enough ahead that a wrap is known before its fade-out starts
+                // within this cell (≤ 2 blocks of playhead, ≤ 20 ms fade).
+                let x = ms_to_frames(LOOP_XFADE_RANGE_MS.1, self.rate) as i64;
+                self.read_to = self.source_position() as i64 + 2 * (b as i64 + x) + 1;
             }
             if self.gap.active() {
-                // Read far enough ahead that a wrap is known before its fade-out starts.
-                let ahead = 2 * (self.gap.fade_frames() + n) as i64 + 1;
-                let p = self.source_position() as i64;
-                self.hist.ensure(&mut self.source, p + ahead);
+                self.hist.ensure(&mut self.source, self.read_to);
             }
             if let Phase::Xfade(x) = self.phase {
                 n = n.min(self.xfade_len - x.at);
@@ -852,12 +872,9 @@ impl<Src: Source, S: Stretcher> Chain<Src, S> {
             while let Some(seam) = self.source.take_seam() {
                 self.gap.push(seam);
             }
-            let lane = match to.unwrap_or(from) {
-                Which::Stretch => &self.stretch,
-                Which::Other => &self.other,
-                Which::Dry => &self.dry,
-            };
+            let w = to.unwrap_or(from);
             let v = self.out_speed();
+            let lane = pick(w, &self.stretch, &self.other, &self.dry);
             let c = self
                 .gap
                 .cut(&lane.pos_buf[..k.min(lane.len)], v, self.frames_out);
@@ -868,7 +885,9 @@ impl<Src: Source, S: Stretcher> Chain<Src, S> {
                 continue;
             }
             self.mix(from, to, k);
-            self.gap.shape(&mut self.work, b, k, self.frames_out);
+            let stamps = &pick(w, &self.stretch, &self.other, &self.dry).pos_buf[..k];
+            self.gap
+                .shape(&mut self.work, b, k, self.frames_out, Some(stamps));
             self.lane_mut(from).consume(k);
             if let Some(w) = to {
                 self.lane_mut(w).consume(k);
@@ -954,12 +973,13 @@ impl<Src: Source, S: Stretcher> Chain<Src, S> {
         self.gap.set_count_in(beats, every_pass);
     }
 
-    /// `rt-critical`. Play the count-in now: its beats of clicks over silence, then the
-    /// stream goes on one beat after the last click (SPEC-LOOP-012 AC3/AC5). Call it when
-    /// playback starts at the loop, before the first output frame or right after a seek
-    /// (no fade-out is applied).
+    /// `rt-critical`. Play the count-in at the next loop start the source reports
+    /// ([`LoopReader::seek_loop_start`](crate::LoopReader::seek_loop_start)): its beats of
+    /// clicks, the last one beat before the output frame that plays A, over silence (a
+    /// pre-roll plays under them) (SPEC-LOOP-012 AC3/AC5). Audio still in the stretcher
+    /// from before the seek plays first, without a fade-out: the caller fades its seek.
     pub fn start_count_in(&mut self) {
-        self.gap.start_count_in(self.frames_out, self.out_speed());
+        self.gap.arm_count_in();
     }
 
     /// Speed of the audible output (1.0 while the dry lane plays).
