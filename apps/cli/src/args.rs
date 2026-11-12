@@ -107,7 +107,7 @@ pub enum SessionCmd {
         #[arg(value_name = "FILE")]
         file: PathBuf,
     },
-    /// Set values, e.g. speed=70% pitch=-2 loop=10-20 bpm=96 gap=1b
+    /// Set values (creates the session if the file has none), e.g. speed=70% pitch=-2 loop=10-20 bpm=96 gap=1b
     Set {
         #[arg(value_name = "FILE")]
         file: PathBuf,

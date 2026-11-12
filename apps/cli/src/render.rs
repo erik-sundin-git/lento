@@ -60,9 +60,13 @@ fn render(
 
     crate::signal::install();
     let (info, job) = slowdown_engine::start_decode(&r.input)?;
-    let sctx = SessionCtx::open(g, cfg, &r.input, r.dry_run)?;
+    let sctx = SessionCtx::open(g, cfg, &r.input)?;
     let session = sctx.as_ref().map(|c| &c.session);
     let eff = cfg.resolve(sctx.as_ref().and_then(SessionCtx::layer).as_ref());
+    let bypass = p.bypass
+        || sctx
+            .as_ref()
+            .is_some_and(|c| c.existed && c.session.playback.bypass);
     let has_range = range_flags.0.is_some() || range_flags.1.is_some();
     let needs_duration = has_range
         || r.dry_run
@@ -80,7 +84,7 @@ fn render(
         speed: eff.speed.value,
         pitch: eff.pitch.value,
         quality: eff.quality.value,
-        bypass: p.bypass,
+        bypass,
         offline_stretch: r.offline_stretch,
         ..Settings::default()
     };
@@ -132,7 +136,7 @@ fn render(
                 "slowdown: warning: pre-roll, gap and count-in are saved but not applied by render yet"
             );
         }
-        save_session(sctx.as_ref(), &eff, p.bypass, &pr, &info, duration)?;
+        save_session(sctx.as_ref(), &eff, bypass, &pr, &info, duration)?;
     }
 
     let tags =

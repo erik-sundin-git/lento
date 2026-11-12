@@ -21,22 +21,17 @@ pub fn run(g: &Global, cfg: &slowdown_config::Config, c: &SessionCmd) -> Result<
     }
 }
 
-fn open(
-    g: &Global,
-    cfg: &slowdown_config::Config,
-    file: &Path,
-    dry: bool,
-) -> Result<SessionCtx, CliError> {
+fn open(g: &Global, cfg: &slowdown_config::Config, file: &Path) -> Result<SessionCtx, CliError> {
     if !file.is_file() {
         slowdown_engine::probe(file)?; // exit 3 with the usual message
         return Err(CliError::Other(format!("{} is not a file", file.display())));
     }
-    SessionCtx::open(g, cfg, file, dry)?
+    SessionCtx::open(g, cfg, file)?
         .ok_or_else(|| CliError::Usage("session commands cannot be used with --no-session".into()))
 }
 
 fn show(g: &Global, cfg: &slowdown_config::Config, file: &Path) -> Result<Exit, CliError> {
-    let c = open(g, cfg, file, true)?;
+    let c = open(g, cfg, file)?;
     for w in &c.warnings {
         eprintln!("slowdown: warning: {w}");
     }
@@ -64,7 +59,7 @@ fn set(
     file: &Path,
     pairs: &[String],
 ) -> Result<Exit, CliError> {
-    let c = open(g, cfg, file, false)?;
+    let c = open(g, cfg, file)?;
     let info = slowdown_engine::probe(file)?;
     let mut s = c.session.clone();
     let mut p = Processing::default();
@@ -118,7 +113,18 @@ fn set(
             }
         }
     }
-    let duration = Time::from_secs(info.duration_secs().or(s.media.duration_s).unwrap_or(0.0));
+    let known = info.duration_secs().or(s.media.duration_s);
+    if known.is_none() && (p.loop_.is_some() || p.downbeat.is_some()) {
+        return Err(CliError::Usage(
+            "the song length is unknown, so loop and downbeat cannot be checked".into(),
+        ));
+    }
+    if clear_loop && p.loop_.is_some() {
+        return Err(CliError::Usage(
+            "loop=none contradicts another loop=".into(),
+        ));
+    }
+    let duration = Time::from_secs(known.unwrap_or(0.0));
     let pr = practice::resolve(&p, Some(&s), duration, &mut warnings)?;
     sess::record_practice(&mut s, &pr);
     if clear_loop {
@@ -147,6 +153,9 @@ fn round1(x: f64) -> f64 {
 
 /// A stable, path-free view of a session (schema 1).
 fn doc(s: &Session, stored: bool) -> Value {
+    if !stored {
+        return json!({"schema": 1, "status": "none", "session": null});
+    }
     let pb = &s.playback;
     json!({
         "schema": 1,
@@ -161,7 +170,7 @@ fn doc(s: &Session, stored: bool) -> Value {
             "a": l.a, "b": l.b, "beat_timed": l.beat_timed, "enabled": l.enabled })),
         "tempo": s.tempo.as_ref().map(|t| json!({
             "bpm": t.bpm, "downbeat_s": t.downbeat_s, "beats_per_bar": t.beats_per_bar,
-            "snap": t.snap, "snap_unit": t.extra.get("snap_unit") })),
+            "snap": t.snap, "snap_unit": t.snap_unit })),
         "practice": {
             "pre_roll_s": s.practice.pre_roll_s, "gap_s": s.practice.gap_s,
             "count_in_beats": s.practice.count_in_beats },
@@ -197,10 +206,7 @@ fn text(s: &Session) -> String {
             t.downbeat_s,
             t.beats_per_bar,
             if t.snap {
-                t.extra
-                    .get("snap_unit")
-                    .and_then(Value::as_str)
-                    .unwrap_or("beat")
+                t.snap_unit.as_deref().unwrap_or("beat")
             } else {
                 "off"
             }
