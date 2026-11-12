@@ -1,0 +1,147 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! M2-05b: the gap stage (SPEC-LOOP-011, SPEC-LOOP-032).
+
+mod chain_util;
+
+use chain_util::{BLOCK, Fifo, SR, VecSource, render, warmed};
+use slowdown_dsp::stretch::{RubberBandEngine, Stretcher};
+use slowdown_dsp::{Chain, GapLen, LoopReader};
+use slowdown_testkit::signal::{channel, interleave, sine};
+use slowdown_testkit::{assert_no_alloc, assert_no_clicks, bpm_click_track, onsets};
+use slowdown_types::{LoopRegion, Speed, Time};
+
+fn chain<S: Stretcher>(mono: &[f32], (a, b): (f64, f64), s: S) -> Chain<LoopReader<VecSource>, S> {
+    let mut r = LoopReader::new(VecSource::new(interleave(&[mono, mono])), SR, 2);
+    let d = Time::from_secs(1e3);
+    r.set_loop(Some(
+        LoopRegion::new(Time::from_secs(a), Time::from_secs(b), d).value,
+    ));
+    Chain::new(r, s)
+}
+
+/// Runs of exact zeros longer than 100 frames: (start, length).
+fn silences(x: &[f32]) -> Vec<(usize, usize)> {
+    let mut runs = Vec::new();
+    let mut at = 0;
+    while at < x.len() {
+        let n = x[at..].iter().take_while(|&&v| v == 0.0).count();
+        if n > 100 {
+            runs.push((at, n));
+        }
+        at += n.max(1);
+    }
+    runs
+}
+
+fn rc(t: f64) -> f32 {
+    (0.5 - 0.5 * (std::f64::consts::PI * t).cos()) as f32
+}
+
+#[test]
+fn the_gap_is_silence_in_output_time_between_fades() {
+    // DC through the pass-through stretcher: the output is the gain itself (x 0.5).
+    let mut c = chain(&[0.5; 96_000], (0.5, 1.0), Fifo::new(true));
+    c.set_gap(GapLen::Seconds(0.25));
+    let out = channel(&render(&mut c, BLOCK, 96_000, |_, _| {}), 2, 0);
+    let seam = c.latency_frames() + 48_000 - 480; // the wrap crossfade starts at B - 10 ms
+    // Two wraps: 12 000 silent frames (the fade-in's first frame is 0 too).
+    assert_eq!(
+        silences(&out)[1..],
+        [(seam, 12_001), (seam + 36_000, 12_001)]
+    );
+    for m in 1..=480 {
+        let want = 0.5 * rc(m as f64 / 480.0);
+        assert!((out[seam - m] - want).abs() < 1e-6, "fade-out {m}");
+    }
+    let resume = seam + 12_000;
+    for i in 0..480 {
+        let (g_in, g_out) = ((i as f32 + 0.5) / 480.0 * std::f32::consts::FRAC_PI_2).sin_cos();
+        let want = 0.5 * (g_in + g_out) * rc(i as f64 / 480.0);
+        assert!((out[resume + i] - want).abs() < 1e-6, "fade-in {i}");
+    }
+    assert_eq!(out[resume + 480], 0.5, "A at full level");
+}
+
+#[test]
+fn no_clicks_at_the_gap_edges_and_chunking_never_changes_the_output() {
+    let tone = sine(SR, 1.0, 1000.0, 0.5);
+    let run = |block: usize| {
+        let mut c = chain(&tone, (0.300_3, 0.500_7), Fifo::new(true));
+        c.set_beat_secs(0.05);
+        c.set_gap(GapLen::Beats(1.5));
+        render(&mut c, block, 72_000, |_, _| {})
+    };
+    let whole = run(BLOCK);
+    for block in [1, 37, 4096] {
+        assert!(run(block) == whole, "block {block}");
+    }
+    // No click at any fade.
+    let mut c = chain(&tone, (0.300_3, 0.500_7), Fifo::new(true));
+    c.set_gap(GapLen::Seconds(0.1));
+    let out = channel(&render(&mut c, BLOCK, 72_000, |_, _| {}), 2, 0);
+    assert!(silences(&out).len() >= 4);
+    assert_no_clicks(&out[4800..], SR);
+}
+
+/// SPEC-LOOP-032 AC3 and SPEC-LOOP-011 AC3 on a 240 BPM click track (clicks half a beat
+/// in), looped over the 4 beats [0.5, 1.5): the interval across each gap is one beat plus
+/// the gap in output time.
+#[test]
+fn beats_keep_time_across_the_gap() {
+    let clicks = bpm_click_track(SR, 2.0, 240.0, 0, 0.8);
+    for (speed, gap, secs) in [
+        (0.5, GapLen::Beats(2.0), 1.0),
+        (1.0, GapLen::Beats(2.0), 0.5),
+        (1.5, GapLen::Beats(2.0), 0.5 / 1.5),
+        (1.5, GapLen::Seconds(0.3), 0.3),
+    ] {
+        let mut c = chain(&clicks, (0.5, 1.5), warmed(RubberBandEngine::R3Finer));
+        c.set_speed(Speed::from_ratio(speed).value);
+        c.set_beat_secs(0.25);
+        c.set_gap(gap);
+        let pass = 1.0 / speed + secs;
+        let n = ((0.5 / speed + 3.05 * pass) * f64::from(SR)) as usize;
+        let on = onsets(&channel(&render(&mut c, BLOCK, n, |_, _| {}), 2, 0), SR);
+        assert_eq!(on.len(), 2 + 4 * 3, "onsets at {speed}");
+        let beat = 0.25 / speed;
+        let across = |i: usize| i >= 5 && i % 4 == 1;
+        let err = |i: usize| {
+            let want = if across(i) { beat + secs } else { beat };
+            (on[i + 1] - on[i] - want).abs()
+        };
+        let jitter = match speed < 1.0 {
+            true => (0..on.len() - 1)
+                .filter(|&i| !across(i))
+                .map(err)
+                .fold(0.0, f64::max),
+            false => 0.0,
+        };
+        for i in 0..on.len() - 1 {
+            assert!(
+                err(i) <= jitter + 0.002,
+                "interval {i}: {} at {speed}",
+                err(i)
+            );
+        }
+    }
+}
+
+#[test]
+fn process_never_allocates_with_gap_and_count_in() {
+    let tone = sine(SR, 2.0, 440.0, 0.5);
+    let mut c = chain(&tone, (0.3, 0.5), warmed(RubberBandEngine::R3Finer));
+    c.set_speed(Speed::from_percent(70.0).value);
+    let mut buf = vec![0.0f32; BLOCK * 2];
+    slowdown_testkit::rt::permit_alloc(|| c.process(&mut buf));
+    assert_no_alloc(|| {
+        for i in 0..400 {
+            match i {
+                0 => c.set_beat_secs(0.1),
+                100 => c.set_gap(GapLen::Beats(3.0)),
+                200 => c.set_gap(GapLen::Seconds(0.2)),
+                _ => {}
+            }
+            c.process(&mut buf);
+        }
+    });
+}

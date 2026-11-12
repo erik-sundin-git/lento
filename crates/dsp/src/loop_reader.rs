@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use slowdown_types::{LoopRegion, Time};
 
-use crate::chain::{Source, SourceRead};
+use crate::chain::{Seam, Source, SourceRead};
 
 /// Default wrap crossfade (SPEC-LOOP-002 AC1).
 pub const LOOP_XFADE_MS: f64 = 10.0;
@@ -54,6 +54,11 @@ pub struct LoopReader<R> {
     /// Mixed crossfade frames still to hand out: `buf[xf_at..xf_len]`.
     xf_at: usize,
     xf_len: usize,
+    /// Frames handed out so far, and wraps not yet taken (oldest first; full drops oldest).
+    emitted: u64,
+    seams: [Seam; 8],
+    seams_head: usize,
+    seams_len: usize,
 }
 
 impl<R: SeekSource> LoopReader<R> {
@@ -77,6 +82,10 @@ impl<R: SeekSource> LoopReader<R> {
             max_x,
             xf_at: 0,
             xf_len: 0,
+            emitted: 0,
+            seams: [Seam::default(); 8],
+            seams_head: 0,
+            seams_len: 0,
         }
     }
 
@@ -177,6 +186,13 @@ impl<R: SeekSource> LoopReader<R> {
         }
         (self.xf_at, self.xf_len, self.pos) = (0, x, a);
         self.wraps.fetch_add(1, Ordering::Release);
+        let n = self.seams.len();
+        if self.seams_len == n {
+            (self.seams_head, self.seams_len) = ((self.seams_head + 1) % n, n - 1);
+        }
+        let (at, resume) = (self.emitted, self.emitted + x as u64);
+        self.seams[(self.seams_head + self.seams_len) % n] = Seam { at, resume };
+        self.seams_len += 1;
         true
     }
 }
@@ -193,6 +209,7 @@ impl<R: SeekSource> Source for LoopReader<R> {
                 out[done * ch..(done + k) * ch]
                     .copy_from_slice(&self.buf[self.xf_at * ch..(self.xf_at + k) * ch]);
                 (self.xf_at, done) = (self.xf_at + k, done + k);
+                self.emitted += k as u64;
                 continue;
             }
             let mut k = want - done;
@@ -213,6 +230,7 @@ impl<R: SeekSource> Source for LoopReader<R> {
                 SourceRead::Frames(n) if n > 0 => {
                     let n = n.min(k);
                     self.pos += n as u64;
+                    self.emitted += n as u64;
                     done += n;
                 }
                 // The song ended before B (B past a short decode): wrap from here.
@@ -226,6 +244,17 @@ impl<R: SeekSource> Source for LoopReader<R> {
         } else {
             SourceRead::Frames(done)
         }
+    }
+
+    /// `rt-critical`. Each wrap: `at` is the stream frame of the first crossfade frame.
+    fn take_seam(&mut self) -> Option<Seam> {
+        if self.seams_len == 0 {
+            return None;
+        }
+        let s = self.seams[self.seams_head];
+        self.seams_head = (self.seams_head + 1) % self.seams.len();
+        self.seams_len -= 1;
+        Some(s)
     }
 }
 

@@ -38,7 +38,9 @@ Audio is non-interleaved: one slice per channel, all equal length.
 pub const VOLUME_RAMP_MS: f64 = 20.0;  pub const CROSSFADE_MS: f64 = 15.0;  pub const NEUTRAL_HOLD_MS: f64 = 250.0;
 pub const HISTORY_SECONDS: f64 = 2.0;  pub const HISTORY_FRAMES: usize = 65_536 /* minimum */;  pub const RETIRE_SLOTS: usize = 4;
 pub enum SourceRead { Frames(usize), NotReady, End }
-pub trait Source: Send { fn read(&mut self, out: &mut [f32]) -> SourceRead; }   // interleaved whole frames; rt-critical
+pub trait Source: Send { fn read(&mut self, out: &mut [f32]) -> SourceRead;    // interleaved whole frames; rt-critical
+    fn take_seam(&mut self) -> Option<Seam> { None } }                          // oldest wrap not yet taken; rt-critical
+pub struct Seam { pub at: u64, pub resume: u64 }   // stream frames (handed out so far): wrap crossfade start, next pass start
 pub struct Rendered { pub frames: usize, pub starved: usize, pub ended: bool }
 pub enum SwapError<S> { Mismatch /* instance retired */, RetireFull(S) /* handed back */ }
 pub struct Chain<Src: Source, S: Stretcher>;
@@ -47,6 +49,7 @@ fn process(&mut self, out: &mut [f32]) -> Rendered         // interleaved, any l
 fn set_speed(&mut self, Speed);  fn set_pitch(&mut self, Pitch);   // rt-critical
 fn set_volume_db(&mut self, f32);                         // NEG_INFINITY (mute) ..= 0 dB, clamped; NaN ignored
 fn set_bypass(&mut self, bool);  fn set_limiter(&mut self, bool);
+fn set_gap(&mut self, GapLen);  fn set_beat_secs(&mut self, f64);   // rt-critical; beat in song seconds (60/BPM or (B-A)/beats_per_loop)
 #[must_use] fn swap_stretcher(&mut self, new: S) -> Result<(), SwapError<S>>;  fn take_retired(&mut self) -> Option<S>;
 fn stretch_change_pending(&self) -> bool;
 fn speed(&self) -> Speed;  fn pitch(&self) -> Pitch;  fn volume_db(&self) -> f32;  fn bypass(&self) -> bool;  fn limiter(&self) -> bool;
@@ -70,6 +73,15 @@ fn wrap_counter(&self) -> Arc<AtomicU64>;  fn position(&self) -> u64    // wraps
 - `set_loop` applies at once to what is not yet read: the next wrap goes to the new A; a B behind the playhead (or within X) wraps at once if it was looping or headed for B; a loop wholly behind a playhead that had left the loop is not entered. `seek` arms it if before B; it cancels a crossfade under way, while `set_loop` (even `None`) lets it finish into the old A. A B moved to within X of the playhead lets up to X frames past the new B be heard.
 - `wraps` counts every wrap since `new` and is never reset by `set_loop`: the engine keeps a baseline to number passes from the loop start (SPEC-LOOP-002 AC5). The chain's `source_position()` counts frames read from the reader (monotonic across wraps), not song frames. - Pre-roll (SPEC-LOOP-010): song seconds, clamped 0–10 s, converted to frames in the setter (no allocation). `seek_loop_start` starts the first pass at A − pre-roll (clamped to 0; call it for play from A, loop recall, trainer start). With `every_pass` each wrap goes to A − pre-roll instead of A (from the next wrap), crossfading into it exactly as into A, so a pass is B − A + pre-roll frames; the wrap counter is unchanged (pre-roll is not a pass). For `set_loop`, a playhead in the pre-roll counts as inside the loop.
 
+## Public API (`slowdown_dsp::gap`; `GapLen` at the root)
+```rust
+pub enum GapLen { Seconds(f64) /* output time, 0-10 */, Beats(f64) /* 0-256 */ }
+pub const MAX_GAP_SECS: f64 = 10.0;  pub const MAX_GAP_BEATS: f64 = 256.0;  pub const GAP_FADE_MS: f64 = 10.0;
+```
+- Stage after the stretcher, before volume/limiter (SPEC-LOOP-011/032). `LoopReader` queues a `Seam` per wrap (8 deep); the chain takes them after its reads and finds the seam in **output** time from the per-frame source stamps of the audible lane (so the stretcher's latency is accounted for). It fades out over `GAP_FADE_MS` ending at the frame that plays `at` (the wrap crossfade start), holds every lane for the gap (output silence; not counted as `starved`), then fades in over the wrap crossfade, so A plays at full level exactly one gap later. While a gap is set, the chain reads the source ≈ 2 × (fade + block) ahead of the playhead so a wrap is known before its fade starts (the dry lane reads little ahead otherwise).
+- Gap seconds are output time; beats are `n × beat_secs / speed` (beat length 0 turns them off). Count-in: M2-05b2.
+- Settings apply from the next wrap; the speed is the chain's (1.0 while dry plays). `source_position()` holds during a gap; a render's output is longer by the gaps (M2-07a).
+
 ## Public API (`slowdown_dsp::limiter`)
 ```rust
 pub const CEILING_DBFS: f32 = -1.0;  pub const LOOKAHEAD_MS: f64 = 4.0;  pub const RELEASE_MS: f64 = 100.0;
@@ -92,7 +104,7 @@ fn take_gain_reduction_db(&mut self) -> f32;   // max since last call (>= 0), th
 - Real-time alignment: feed `latency().start_pad` frames of silence first, then discard `start_delay` output frames. `Offline` needs no alignment. **`Chain` does this itself**, for every swapped-in instance too.
 - Wrong channel count: `process` returns 0, `retrieve` returns 0. `RubberBand` is `Send`, not `Sync`.
 - After `process(.., last=true)` further `process` calls are no-ops until `reset`.
-- **Chain order:** Source → [v1 channel matrix] → stretcher → [v1 EQ] → [count-in] → volume → limiter. One `Chain` serves live and render (SPEC-EXP-001).
+- **Chain order:** Source → [v1 channel matrix] → stretcher → [v1 EQ] → gap → [count-in] → volume → limiter. One `Chain` serves live and render (SPEC-EXP-001).
 - **Chain is block-size independent:** engines get whole `max_block` blocks only when they run dry, the source is read in block-aligned requests into a history ring, background work and switch decisions run on an output grid of one `max_block`, ramps and crossfades count frames, and an underrun inserts exactly one block of silence. Same calls at the same output frames → identical output (tested with speed/pitch changes, bypass, a swap and a stall). Requests take effect at the next grid point (≤ one block).
 - **Chain `process` never allocates** (tested at speed/pitch extremes, with bypass toggles and a swap). `Rendered.frames < requested` only when `ended`; `starved` counts underrun silence (one block per stall; the playhead holds). An engine that reports output but delivers none is an underrun. Non-finite input samples become 0.
 - **Live speed/pitch:** passed to the engine at once if `live_changes_rt_safe()`; otherwise only stored, never sent from `process`, and `stretch_change_pending()` turns true. Then build + warm a new instance with `chain.speed()`/`chain.pitch()` off-thread and `swap_stretcher` it.
