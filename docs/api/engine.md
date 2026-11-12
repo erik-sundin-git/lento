@@ -26,11 +26,16 @@ Re-exported from decode: `SongInfo`, `DecodeJob`, `DecodeError`, `DecodeErrorKin
 
 **Command:** `Load{path}`, `Unload`, `Play`, `Pause`, `Stop`, `TogglePlay`, `Seek{pos: Time}`,
 `Nudge{delta: f64}`, `SetSpeed(f64 ratio)`, `SetPitch{semitones, cents}`, `SetVolume(f32 dB)`,
-`SetQuality(Quality)`, `SetBypass(bool)`, `Shutdown`.
+`SetQuality(Quality)`, `SetBypass(bool)`, `SetLoop(Option<LoopRegion>)` (Some turns looping on,
+None clears A/B), `SetLooping(bool)`, `SetLoopCrossfade(f64 ms, clamped 5–20)`,
+`SetTempoGrid(Option<TempoGrid>)`, `PlayFromA` (needs a region; turns looping on), `Shutdown`.
+Loop commands work in every state and echo `LoopChanged(LoopSettings{region, enabled,
+crossfade_ms, grid})` (`#[non_exhaustive]`). The caller builds `LoopRegion` with the song's
+duration (not re-clamped). A new song clears region and grid.
 
 **Event:** `StateChanged(PlayState)`, `LoadStarted{path}`, `Loaded{info: SongInfo}`,
 `LoadProgress{frames, fraction: Option<f32>}`, `Decoded{duration}`, `Position{pos}`,
-`ParamsChanged(Params)`, `Xrun{count}`, `DeviceChanged`, `DeviceLost`,
+`ParamsChanged(Params)`, `LoopChanged(LoopSettings)`, `LoopWrapped{pass}`, `Xrun{count}`, `DeviceChanged`, `DeviceLost`,
 `Warning(EngineWarning::{Rejected{command, state}, Clamped(RangeWarning), LoadFailed(EngineError),
 Truncated{at: Time, error}})`,
 `Error(EngineError::{Decode(Arc<DecodeError>), Output(String), Thread(&str)})`.
@@ -73,6 +78,9 @@ song must stay attached and unchanged), `detach()`, `play()`,
   that fails after the switch sends `Warning(Truncated{at})`; the decoded part stays playable
   and `duration` becomes `at`. (Symphonia rarely fails mid-file: cut or damaged files usually
   just decode shorter.)
+- `LoopWrapped{pass}` is sent as each wrap is heard; `pass` counts wraps since the loop started
+  (set or turned on from off, a seek, `PlayFromA`): the first is 1. A nudge (`SetLoop` on an
+  active loop) and pause/resume keep counting (`SPEC-LOOP-002` AC5).
 - Seek clamps to `[0, duration]` (`SPEC-PLAY-011` AC4); with the length unknown only the start
   clamps, never to what is decoded (the cursor waits for the decoder). `Stop` returns to where the last
   `Play` began (`SPEC-PLAY-010` AC2). `EndOfSong` while playing → `Paused`.

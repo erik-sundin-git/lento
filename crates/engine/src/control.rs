@@ -13,7 +13,9 @@ use slowdown_types::{Pitch, RangeWarning, Speed, Time};
 use crate::api::clamp_volume;
 use crate::reaper::Reaper;
 use crate::snapshot::{PlayerSnapshot, SnapshotCell};
-use crate::{Command, EngineError, EngineWarning, Event, PlayState, Playback, PlaybackEvent};
+use crate::{
+    Command, EngineError, EngineWarning, Event, LoopSettings, PlayState, Playback, PlaybackEvent,
+};
 
 /// How often the control thread polls the decoder and the audio side while a song is
 /// loaded or loading.
@@ -62,6 +64,9 @@ pub(crate) struct Control<P> {
     pending: Option<Pending>,
     /// Where the most recent play began (`SPEC-PLAY-010` AC2).
     last_start: Time,
+    loops: LoopSettings,
+    /// Loop wraps heard since the loop started (`SPEC-LOOP-002` AC5).
+    passes: u32,
     /// Set by a `DeviceLost`, cleared by the next successful play.
     device_lost: bool,
     /// `open` threads, joined on shutdown.
@@ -90,6 +95,8 @@ impl<P: Playback> Control<P> {
             song: None,
             pending: None,
             last_start: Time::ZERO,
+            loops: LoopSettings::default(),
+            passes: 0,
             device_lost: false,
             openers: Vec::new(),
             reaper: Reaper::new("engine-reaper"),
@@ -187,6 +194,22 @@ impl<P: Playback> Control<P> {
                 self.set_state(Ready);
             }
             (Command::Seek { pos }, Ready | Playing | Paused) => self.seek(*pos),
+            (Command::PlayFromA, Ready | Playing | Paused) if self.loops.region.is_some() => {
+                // M2-07a2: start at A − pre-roll, and count in.
+                let a = self.loops.region.map_or(Time::ZERO, |r| r.a());
+                self.set_loop(|l| l.enabled = true);
+                self.play_from(a);
+            }
+            (Command::SetLoop(r), _) => self.set_loop(|l| {
+                (l.region, l.enabled) = (*r, r.is_some() || l.enabled);
+            }),
+            (Command::SetLooping(on), _) => self.set_loop(|l| l.enabled = *on),
+            (Command::SetLoopCrossfade(ms), _) => {
+                let (lo, hi) = slowdown_dsp::loop_reader::LOOP_XFADE_RANGE_MS;
+                let ms = if ms.is_nan() { lo } else { ms.clamp(lo, hi) };
+                self.set_loop(|l| l.crossfade_ms = ms);
+            }
+            (Command::SetTempoGrid(g), _) => self.set_loop(|l| l.grid = *g),
             (Command::Nudge { delta }, Ready | Playing | Paused) => {
                 let pos = self.playback.position().secs() + delta;
                 self.seek(Time::from_secs(pos));
@@ -218,6 +241,29 @@ impl<P: Playback> Control<P> {
         self.emit(Event::ParamsChanged(self.snap.params));
     }
 
+    /// Change the loop settings, tell the audio side and echo them. Passes count from 0
+    /// again when the loop starts (it was off or had no region).
+    fn set_loop(&mut self, f: impl FnOnce(&mut LoopSettings)) {
+        let was = self.loops.enabled && self.loops.region.is_some();
+        f(&mut self.loops);
+        let l = self.loops;
+        if !was {
+            self.passes = 0;
+        }
+        self.playback
+            .set_loop(l.region.filter(|_| l.enabled), l.crossfade_ms);
+        self.emit(Event::LoopChanged(l));
+    }
+
+    /// Seek to `pos` and play, or keep playing from there (`SPEC-PLAY-011` AC3).
+    fn play_from(&mut self, pos: Time) {
+        self.seek(pos);
+        match self.snap.state {
+            PlayState::Playing => self.last_start = self.snap.position,
+            _ => self.play(),
+        }
+    }
+
     fn play(&mut self) {
         match self.playback.play() {
             Ok(()) => {
@@ -241,6 +287,7 @@ impl<P: Playback> Control<P> {
             secs.clamp(0.0, end)
         };
         let pos = Time::from_secs(secs);
+        self.passes = 0;
         self.playback.seek(pos);
         self.snap.position = pos;
         self.emit_position();
@@ -362,6 +409,16 @@ impl<P: Playback> Control<P> {
         self.snap.position = Time::ZERO;
         self.last_start = Time::ZERO;
         self.snap.song += 1;
+        // A loop and a grid belong to a song: the new one starts without.
+        if self.loops.region.is_some() || self.loops.grid.is_some() {
+            let crossfade_ms = self.loops.crossfade_ms;
+            self.set_loop(|l| {
+                *l = LoopSettings {
+                    crossfade_ms,
+                    ..LoopSettings::default()
+                }
+            });
+        }
         self.song = Some(song);
         // A new song always starts stopped, even when the old one was playing, and
         // `StateChanged(Ready)` is sent even when the old one was `Ready` too.
@@ -447,8 +504,12 @@ impl<P: Playback> Control<P> {
                 self.set_state(PlayState::Paused);
             }
             PlaybackEvent::EndOfSong => {}
-            // M2-07a: loop commands and `Event::LoopWrapped` (next PR).
-            PlaybackEvent::LoopWrapped { .. } => {}
+            PlaybackEvent::LoopWrapped { count } => {
+                for _ in 0..count {
+                    self.passes += 1;
+                    self.emit(Event::LoopWrapped { pass: self.passes });
+                }
+            }
         }
     }
 
@@ -619,5 +680,49 @@ mod tests {
             pos: Time::from_secs(-1.0),
         });
         assert_eq!(r.c.playback.position(), Time::ZERO);
+    }
+
+    /// `SPEC-LOOP-002` AC5, `SPEC-LOOP-001` AC4: passes count from the loop start (not
+    /// reset by a nudge); play from A.
+    #[test]
+    fn loop_passes_and_play_from_a() {
+        let Some(path) = slowdown_testkit::fixture("wav16") else {
+            return;
+        };
+        let mut r = rig();
+        r.load_now(path);
+        let (t, dur) = (Time::from_secs, r.c.snap.duration.unwrap());
+        let region = |b| Some(slowdown_types::LoopRegion::new(t(0.2), t(b), dur).value);
+        let passes = |r: &mut Rig, count: u32| {
+            r.c.playback_event(PlaybackEvent::LoopWrapped { count });
+            let got = r.events.try_iter().filter_map(|e| match e {
+                Event::LoopWrapped { pass } => Some(pass),
+                _ => None,
+            });
+            got.collect::<Vec<_>>()
+        };
+        r.c.command(Command::PlayFromA);
+        assert!(matches!(r.events.try_recv(), Ok(Event::Warning(_))));
+        r.c.command(Command::SetLoop(region(0.4)));
+        let got: Vec<_> = r.events.try_iter().collect();
+        assert!(
+            matches!(got[..], [Event::LoopChanged(l)] if l.enabled),
+            "{got:?}"
+        );
+        r.c.command(Command::Play);
+        assert_eq!(passes(&mut r, 2), [1, 2]);
+        // A nudge goes on counting; turning looping off and on starts again.
+        r.c.command(Command::SetLoop(region(0.45)));
+        assert_eq!(passes(&mut r, 1), [3]);
+        r.c.command(Command::SetLooping(false));
+        r.c.command(Command::SetLooping(true));
+        assert_eq!(passes(&mut r, 1), [1]);
+        r.c.command(Command::Seek { pos: t(0.3) });
+        r.c.command(Command::PlayFromA);
+        assert_eq!(r.c.playback.position(), t(0.2));
+        assert_eq!(passes(&mut r, 1), [1]);
+        r.c.command(Command::SetLoopCrossfade(50.0));
+        let last = r.events.try_iter().last();
+        assert!(matches!(last, Some(Event::LoopChanged(l)) if l.crossfade_ms == 20.0));
     }
 }
