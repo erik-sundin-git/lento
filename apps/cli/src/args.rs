@@ -98,6 +98,29 @@ pub enum Command {
     /// Render a file with speed, pitch and loop settings applied
     #[command(visible_alias = "export")]
     Render(Box<RenderArgs>),
+    /// Play a file in the terminal
+    Play(Box<PlayArgs>),
+}
+
+#[derive(Debug, Args)]
+pub struct PlayArgs {
+    /// Audio file to play
+    #[arg(value_name = "FILE")]
+    pub input: PathBuf,
+    /// Start here (a time: 83.5, 1:23, @name)
+    #[arg(long, value_name = "T")]
+    pub start: Option<String>,
+    /// Open paused
+    #[arg(long)]
+    pub paused: bool,
+    /// One status line instead of the full screen
+    #[arg(long)]
+    pub no_tui: bool,
+    /// Output device
+    #[arg(long, value_name = "NAME")]
+    pub device: Option<String>,
+    #[command(flatten)]
+    pub processing: Processing,
 }
 
 #[derive(Debug, Subcommand)]
