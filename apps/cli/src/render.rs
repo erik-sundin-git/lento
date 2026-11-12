@@ -12,10 +12,12 @@ use slowdown_render::{
     DEFAULT_TEMPLATE, Dither, ExportJob, Format, NameFields, Progress as RenderProgress, Settings,
     Tags,
 };
-use slowdown_types::{Time, TimeContext, TimeRef};
+use slowdown_types::{Time, TimeRef};
 
 use crate::args::{Global, OutType, Progress, RenderArgs, Tags as TagsArg};
 use crate::exit::{CliError, Exit};
+use crate::practice::{self, Ctx};
+use crate::sess::{self, SessionCtx};
 use crate::signal::INTERRUPTED;
 
 pub fn run(g: &Global, r: &RenderArgs, cfg: &slowdown_config::Config) -> Result<Exit, CliError> {
@@ -42,8 +44,12 @@ fn render(
 ) -> Result<Exit, CliError> {
     reject_unsupported(r)?;
     let p = &r.processing;
-    let eff = cfg.resolve(None);
     let range_flags = range_refs(p)?;
+    if p.loop_.is_some() && (range_flags.0.is_some() || range_flags.1.is_some()) {
+        return Err(CliError::Usage(
+            "--loop cannot be combined with --range, --from or --to".into(),
+        ));
+    }
     let (dither, bits) = (
         parse_dither(r.dither.as_deref().or(cfg.render.dither.as_deref()))?,
         r.bits.as_deref().or(cfg.render.bits.as_deref()),
@@ -54,8 +60,17 @@ fn render(
 
     crate::signal::install();
     let (info, job) = slowdown_engine::start_decode(&r.input)?;
+    let sctx = SessionCtx::open(g, cfg, &r.input, r.dry_run)?;
+    let session = sctx.as_ref().map(|c| &c.session);
+    let eff = cfg.resolve(sctx.as_ref().and_then(SessionCtx::layer).as_ref());
     let has_range = range_flags.0.is_some() || range_flags.1.is_some();
-    let duration = if has_range || r.dry_run {
+    let needs_duration = has_range
+        || r.dry_run
+        || r.save
+        || p.loop_.is_some()
+        || p.downbeat.is_some()
+        || p.bpm.is_some() && (p.pre_roll.is_some() || p.gap.is_some());
+    let duration = if needs_duration {
         Time::from_secs(known_duration(&info, &job)?)
     } else {
         Time::ZERO
@@ -69,7 +84,19 @@ fn render(
         offline_stretch: r.offline_stretch,
         ..Settings::default()
     };
-    settings.range = resolve_range(range_flags, duration, g.quiet == 0)?;
+    let ctx = Ctx { duration, session };
+    settings.range = resolve_range(range_flags, &ctx, g.quiet == 0)?;
+    let mut warnings = sctx.as_ref().map_or_else(Vec::new, |c| c.warnings.clone());
+    let pr = practice::resolve(p, session, duration, &mut warnings)?;
+    if g.quiet == 0 {
+        for w in &warnings {
+            eprintln!("slowdown: warning: {w}");
+        }
+    }
+    if let Some(l) = &pr.loop_ {
+        // M2-07a: render has no loop export; one pass of A-B is rendered as a range.
+        settings.range = Some((l.region.a(), Some(l.region.b())));
+    }
     let pcm = job.pcm().clone();
 
     let output = match &r.output {
@@ -83,16 +110,29 @@ fn render(
                 .input
                 .file_stem()
                 .map_or_else(String::new, |s| s.to_string_lossy().into_owned());
-            let fields = NameFields::for_settings(&stem, format.extension(), &settings, 1);
-            dir.join(slowdown_render::expand_name(DEFAULT_TEMPLATE, &fields)?)
+            let mut fields = NameFields::for_settings(&stem, format.extension(), &settings, 1);
+            let start = settings.range.map_or(0.0, |(a, _)| a.secs());
+            fields.marker = session.and_then(|s| practice::marker_before(s, start));
+            fields.loop_name = pr.loop_.as_ref().map(|l| {
+                l.name.clone().unwrap_or_else(|| {
+                    format!("{:.1}-{:.1}", l.region.a().secs(), l.region.b().secs())
+                })
+            });
+            let template = r.name_template.as_deref().unwrap_or(DEFAULT_TEMPLATE);
+            dir.join(slowdown_render::expand_name(template, &fields)?)
         }
     };
     if r.dry_run {
         let shown = if to_stdout { Path::new("-") } else { &output };
         return dry_run(g, r, &settings, format, dither, shown);
     }
-    if r.save && g.quiet == 0 {
-        eprintln!("slowdown: warning: sessions are not available yet; --save ignored");
+    if r.save {
+        if g.quiet == 0 && (p.pre_roll.is_some() || p.gap.is_some() || p.count_in.is_some()) {
+            eprintln!(
+                "slowdown: warning: pre-roll, gap and count-in are saved but not applied by render yet"
+            );
+        }
+        save_session(sctx.as_ref(), &eff, p.bypass, &pr, &info, duration)?;
     }
 
     let tags =
@@ -153,15 +193,36 @@ fn render(
     Ok(Exit::Success)
 }
 
+/// `--save`: write the effective settings of this run to the session.
+fn save_session(
+    sctx: Option<&SessionCtx>,
+    eff: &slowdown_config::Settings,
+    bypass: bool,
+    pr: &practice::Practice,
+    info: &slowdown_engine::SongInfo,
+    duration: Time,
+) -> Result<(), CliError> {
+    // --no-session (or a missing song): nothing to write.
+    let Some(c) = sctx else { return Ok(()) };
+    let mut s = c.session.clone();
+    sess::record(&mut s, eff, bypass, pr);
+    s.media.title = info.title.clone().or(s.media.title);
+    s.media.duration_s = Some(duration.secs());
+    s.media.sample_rate = Some(info.sample_rate);
+    c.save(&s)
+}
+
 /// Flags that are parsed but cannot do anything yet are refused, never ignored.
 fn reject_unsupported(r: &RenderArgs) -> Result<(), CliError> {
     let p = &r.processing;
     let no = |what: &str| CliError::Usage(format!("{what} is not supported yet"));
-    if p.loop_.is_some() || p.pre_roll.is_some() || p.gap.is_some() {
-        return Err(no("--loop, --pre-roll and --gap (loop export)"));
-    }
-    if p.count_in.is_some() || p.beats_per_loop.is_some() {
-        return Err(no("--count-in and --beats-per-loop"));
+    // M2-07a/M2-05b: the engine and render stages for these do not exist yet; they can
+    // be stored with `--save` only through `session set`.
+    let practice = p.pre_roll.is_some() || p.gap.is_some() || p.count_in.is_some();
+    if practice && !r.save {
+        return Err(no(
+            "--pre-roll, --gap and --count-in in render (use --save to store them)",
+        ));
     }
     if r.rate.is_some() {
         return Err(no("--rate (resampling)"));
@@ -189,7 +250,7 @@ fn range_refs(p: &crate::args::Processing) -> Result<(Option<TimeRef>, Option<Ti
 }
 
 /// `A..B` splits anywhere; `A-B` only between plain times (so `end-2` stays one time).
-fn split_range(s: &str) -> Result<(&str, &str), CliError> {
+pub(crate) fn split_range(s: &str) -> Result<(&str, &str), CliError> {
     let plain = |t: &str| matches!(TimeRef::parse(t), Ok(TimeRef::Seconds(_)));
     if let Some((a, b)) = s.split_once("..") {
         return Ok((a.trim(), b.trim()));
@@ -204,30 +265,13 @@ fn split_range(s: &str) -> Result<(&str, &str), CliError> {
         })
 }
 
-struct Ctx(Time);
-
-impl TimeContext for Ctx {
-    fn duration(&self) -> Time {
-        self.0
-    }
-    // Names and markers need a session (not available yet).
-    fn named(&self, _: &str) -> Option<Time> {
-        None
-    }
-    fn marker(&self, _: usize) -> Option<Time> {
-        None
-    }
-}
-
 fn resolve_range(
     (from, to): (Option<TimeRef>, Option<TimeRef>),
-    duration: Time,
+    ctx: &Ctx,
     warn: bool,
 ) -> Result<Option<(Time, Option<Time>)>, CliError> {
     let resolve = |t: &TimeRef| {
-        let c = t
-            .resolve(&Ctx(duration))
-            .map_err(|e| CliError::Usage(e.to_string()))?;
+        let c = t.resolve(ctx).map_err(|e| CliError::Usage(e.to_string()))?;
         if let (true, Some(w)) = (warn, &c.warning) {
             eprintln!("slowdown: warning: {w}");
         }
@@ -240,6 +284,7 @@ fn resolve_range(
     if from.is_none() && to.is_none() {
         return Ok(None);
     }
+    let duration = ctx.duration;
     let start = from.unwrap_or(Time::ZERO);
     if to.unwrap_or(duration).secs() <= start.secs() {
         return Err(CliError::Usage(format!(

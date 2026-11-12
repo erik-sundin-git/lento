@@ -2060,6 +2060,7 @@ dependencies = [
  "slowdown-config",
  "slowdown-engine",
  "slowdown-render",
+ "slowdown-session",
  "slowdown-testkit",
  "slowdown-types",
  "tempfile",

@@ -15,7 +15,8 @@ Options:
       --json                 Machine-readable output on stdout
       --config <PATH>        Config file to use instead of the default
       --no-session           Ignore and do not write the session
-      --session <PATH>       Use this session file
+      --session <KEY|PATH>   Use this session: a store key or a session file path
+      --relink               Reuse the session of an earlier version of the file (it changed since)
       --quality <QUALITY>    Stretch quality [possible values: best, fast]
       --progress <PROGRESS>  When to show progress bars [default: auto] [possible values: never, auto, always]
       --no-color             Turn off colour (also: NO_COLOR)

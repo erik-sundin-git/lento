@@ -10,35 +10,42 @@ Arguments:
   <INPUT>  Input file, or - for stdin
 
 Options:
-  -o, --output <PATH>        Output file, or - for stdout
-  -v, --verbose...           More output (repeatable)
-  -q, --quiet...             Less output (repeatable)
-  -t, --type <KIND>          Output format (default: from the output extension) [possible values: wav, flac]
-      --input-type <TYPE>    Format of the input when it cannot be detected
-      --json                 Machine-readable output on stdout
-      --bits <BITS>          Sample format [possible values: 16, 24, 32f]
-      --config <PATH>        Config file to use instead of the default
-      --no-session           Ignore and do not write the session
-      --rate <HZ>            Output sample rate in Hz
-      --dither <DITHER>      Dither for 16-bit output [possible values: tpdf, none]
-      --session <PATH>       Use this session file
-      --quality <QUALITY>    Stretch quality [possible values: best, fast]
-  -y, --overwrite            Overwrite an existing output
-      --progress <PROGRESS>  When to show progress bars [default: auto] [possible values: never, auto, always]
-      --tags <TAGS>          Copy tags from the input or write none [possible values: copy, none]
-      --no-color             Turn off colour (also: NO_COLOR)
-      --save                 Write the effective settings to the session
-      --dry-run              Print the effective settings and output name without rendering
-      --offline-stretch      Stretch in studied offline mode (sounds slightly different from playback)
-  -s, --speed <SPEED>        Playback speed, e.g. 70% or 0.7
-  -p, --pitch <PITCH>        Pitch shift, e.g. -2, +3st, -2st+15c, -35c
-      --range <A-B>          Section to process, A-B (use .. between @names)
-      --from <T>             Start time of the section [alias: --ss]
-      --to <T>               End time of the section
-      --loop <A-B|@NAME>     Loop A-B or @name
-      --pre-roll <SECONDS>   Seconds played before the loop start
-      --gap <SECONDS>        Seconds of silence between loop repeats
-      --count-in <BEATS>     Count-in beats before the loop
-      --beats-per-loop <N>   Beats per loop, for the count-in
-      --bypass               Bypass all processing
-  -h, --help                 Print help
+  -o, --output <PATH>               Output file, or - for stdout
+  -v, --verbose...                  More output (repeatable)
+  -q, --quiet...                    Less output (repeatable)
+  -t, --type <KIND>                 Output format (default: from the output extension) [possible values: wav, flac]
+      --input-type <TYPE>           Format of the input when it cannot be detected
+      --json                        Machine-readable output on stdout
+      --bits <BITS>                 Sample format [possible values: 16, 24, 32f]
+      --config <PATH>               Config file to use instead of the default
+      --no-session                  Ignore and do not write the session
+      --rate <HZ>                   Output sample rate in Hz
+      --dither <DITHER>             Dither for 16-bit output [possible values: tpdf, none]
+      --session <KEY|PATH>          Use this session: a store key or a session file path
+      --relink                      Reuse the session of an earlier version of the file (it changed since)
+  -y, --overwrite                   Overwrite an existing output
+      --quality <QUALITY>           Stretch quality [possible values: best, fast]
+      --tags <TAGS>                 Copy tags from the input or write none [possible values: copy, none]
+      --progress <PROGRESS>         When to show progress bars [default: auto] [possible values: never, auto, always]
+      --save                        Write the effective settings to the session
+      --name-template <TEMPLATE>    Output name when -o is a directory or missing: {stem} {ext} {speed} {pitch} {marker} {loop} 
+                                    
+      --no-color                    Turn off colour (also: NO_COLOR)
+      --dry-run                     Print the effective settings and output name without rendering
+      --offline-stretch             Stretch in studied offline mode (sounds slightly different from playback)
+  -s, --speed <SPEED>               Playback speed, e.g. 70% or 0.7
+  -p, --pitch <PITCH>               Pitch shift, e.g. -2, +3st, -2st+15c, -35c
+      --range <A-B>                 Section to process, A-B (use .. between @names)
+      --from <T>                    Start time of the section [alias: --ss]
+      --to <T>                      End time of the section
+      --loop <A-B|@NAME>            Loop A-B or @name
+      --pre-roll <SECONDS|Nb|Nbar>  Time played before the loop start: SECONDS, Nb (beats) or Nbar
+      --gap <SECONDS|Nb|Nbar>       Silence between loop repeats: SECONDS, Nb (beats) or Nbar
+      --count-in <BEATS>            Count-in beats before the loop
+      --beats-per-loop <N>          Loop length in beats, from a single --loop start (needs the tempo grid)
+      --bpm <BPM>                   Tempo of the song in beats per minute
+      --downbeat <T>                Time of the first beat of a bar
+      --beats-per-bar <N>           Beats in a bar (1-16)
+      --snap <UNIT>                 Snap loops to the tempo grid [possible values: beat, bar, off]
+      --bypass                      Bypass all processing
+  -h, --help                        Print help

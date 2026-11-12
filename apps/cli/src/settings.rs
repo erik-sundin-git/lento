@@ -47,6 +47,7 @@ mod tests {
             config: None,
             no_session: false,
             session: None,
+            relink: false,
             quality: q,
             progress: crate::args::Progress::Auto,
             no_color: false,

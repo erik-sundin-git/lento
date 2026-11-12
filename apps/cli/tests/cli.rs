@@ -459,7 +459,6 @@ fn render_bad_arguments_exit_2() {
         &["--range", "0.8-0.2"],
         &["--from", "5"],
         &["--from", "@nope"],
-        &["--loop", "1-2"],
         &["--pre-roll", "1"],
         &["--gap", "1"],
         &["--bits", "32f", "-t", "flac"],
