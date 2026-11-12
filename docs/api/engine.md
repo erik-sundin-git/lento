@@ -97,6 +97,7 @@ points (0.1–50), every: u32 passes (1–99)}` (`#[non_exhaustive]`, `::new(..)
   does `PlayFromA`. Its passes count wraps heard since the start (seeks do not reset them);
   after each, `ParamsChanged` if the speed stepped, then `Trainer`. `StopTrainer`, `SetSpeed`
   (AC7), `Load` and `Unload` stop it with `Trainer{running: false}`, keeping the speed.
+  While it runs, the audio side owns the speed: `set_params` speeds are ignored by the DSP.
 - Seek clamps to `[0, duration]` (`SPEC-PLAY-011` AC4); with the length unknown only the start
   clamps, never to what is decoded (the cursor waits for the decoder). `Stop` returns to where the last
   `Play` began (`SPEC-PLAY-010` AC2). `EndOfSong` while playing → `Paused`.
@@ -117,7 +118,7 @@ points (0.1–50), every: u32 passes (1–99)}` (`#[non_exhaustive]`, `::new(..)
   the output callback (only copies, fades ≤ 5 ms, publishes the playhead), and
   `engine-audio-worker` (builds + warms stretchers, drops everything replaced).
 - `rt-critical`: `Dsp::step`, `Render::render`, `write_ring`, `CursorSource::{read, seek}`,
-  `LoopSource::{read, seek, set_loop, map}`,
+  `LoopSource::{read, seek, set_loop, map, wrap_read}`, `Stepped` (all), `rt::train`,
   `StampCell::store`, `History::{push, stamp_at}` (in `src/audio/`). No-alloc test:
   `audio::rt_tests::dsp_step_and_callback_do_not_allocate` (play, seek, swap, speed/pitch/
   volume/bypass, pause, song end). The DSP thread's only syscall is its idle `park_timeout`
@@ -171,4 +172,15 @@ points (0.1–50), every: u32 passes (1–99)}` (`#[non_exhaustive]`, `::new(..)
   playhead up to ≈ 0.25 s past the new B can be heard before the wrap (`SPEC-LOOP-003` AC4).
   Wraps of a chain older than the latest seek are not reported.
   Pre-roll, gap, count-in: M2-07a2 (`// M2-07a2:` markers).
+- Trainer steps (`stepped.rs`): the chain's engine is a `Stepped` RubberBand that splits one
+  `process` block at a scheduled input frame and sets the speed there; the chain is told
+  (`set_speed`, a no-op on the engine) after that `process`. A step at read frame W goes at
+  input W + 1.5 × pad (the chain feeds from −pad; R3 times clicks as if a change were heard
+  half a pad behind its input, measured), so it is heard from A on, at a fixed input frame
+  (block-independent), no reset. Each chain carries a `Run{base passes
+  heard, wraps applied}`; it is live while `Shared::trainer` holds its id. Fallbacks, not
+  exact: while the dry lane plays (100%) the step is set when the playhead reaches A (≤ one
+  block + the 15 ms crossfade late); for an engine swapped in mid-chain (quality change)
+  when the wrap is read (about one pad early). The chain's position clock learns the step
+  ≤ one `process` call late (display only, ≈ 1 ms per 5-point step).
 - No sessions, markers or EQ yet (`apply_session` from the t3-a2 sketch is left out).

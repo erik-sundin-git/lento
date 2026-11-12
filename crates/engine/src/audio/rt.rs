@@ -25,7 +25,8 @@ use slowdown_types::{LoopRegion, Pitch, Speed};
 
 use super::looping::LoopSource;
 use super::position::{History, Segment, StampCell};
-use crate::Params;
+use super::stepped::Stepped;
+use crate::{Params, TrainerSettings};
 
 /// Frames per DSP block: the chain's grid.
 pub(crate) const BLOCK: usize = slowdown_dsp::stretch::LIVE_BLOCK;
@@ -62,7 +63,7 @@ impl SeekSource for CursorSource {
     }
 }
 
-pub(crate) type LiveChain = Chain<LoopSource, RubberBand>;
+pub(crate) type LiveChain = Chain<LoopSource, Stepped>;
 
 /// A chain playing from a seek target, built off the real-time threads.
 pub(crate) struct Live {
@@ -71,6 +72,18 @@ pub(crate) struct Live {
     pub generation: u32,
     pub pcm: Pcm,
     pub ended: bool,
+    pub trainer: Option<Run>,
+}
+
+/// The trainer on one chain (`SPEC-TRAIN-001`): `base` passes were heard before it
+/// started, and `wraps` of its own wraps have their step applied. It is live while
+/// `Shared::trainer` holds its `id`.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Run {
+    pub settings: TrainerSettings,
+    pub base: u32,
+    pub id: u32,
+    pub wraps: u32,
 }
 
 impl std::fmt::Debug for Live {
@@ -98,7 +111,7 @@ pub(crate) enum ToDsp {
 #[allow(dead_code)] // The payloads are only held, to be dropped on another thread.
 pub(crate) enum Trash {
     Chain(Box<Live>),
-    Stretcher(RubberBand),
+    Stretcher(Stepped),
 }
 
 /// A block of rendered frames in the ring and where in the song they came from.
@@ -126,6 +139,8 @@ pub(crate) struct Shared {
     pitch: AtomicI32,
     volume: AtomicU32,
     bypass: AtomicBool,
+    /// The running trainer's id (0: none); while it runs it owns the speed.
+    pub trainer: AtomicU32,
     /// Counts the DSP thread's idle waits (for tests: "it caught up").
     pub idle: AtomicU64,
     /// Counts the times the ring ran dry while audio was playing (for tests).
@@ -246,10 +261,15 @@ impl Dsp {
     /// it did anything. `rt-critical`.
     pub(crate) fn step(&mut self) -> bool {
         let mut worked = self.receive();
-        let params = self.shared.params();
+        let mut params = self.shared.params();
         let Some(live) = self.live.as_deref_mut() else {
             return worked;
         };
+        let id = self.shared.trainer.load(Ordering::Acquire);
+        let training = live.trainer.is_some_and(|r| r.id == id && id != 0);
+        if training {
+            params.0 = live.chain.speed().tenths();
+        }
         if self.applied != Some(params) {
             let (speed, pitch, volume, bypass) = params;
             let s = (speed - Speed::MIN.tenths()).max(0) as usize;
@@ -282,9 +302,20 @@ impl Dsp {
         if queued >= target && self.fresh >= target {
             return worked;
         }
+        train(live, training, &self.speeds);
         let p0 = live.chain.source_position();
         let r = live.chain.process(&mut self.scratch);
         let p1 = live.chain.source_position();
+        if let Some(run) = live.trainer.as_mut().filter(|_| training) {
+            if live.chain.stretcher_mut().take_fired() {
+                // The engine has the new speed from the wrap on; the chain learns it now.
+                run.wraps += 1;
+                let t = run
+                    .settings
+                    .tenths_after(run.base.saturating_add(run.wraps));
+                live.chain.set_speed(speed_at(&self.speeds, t));
+            }
+        }
         let delay = live.chain.latency_frames() as f64;
         let mut frames = r.frames.min(BLOCK);
         let step = if frames > 0 {
@@ -365,18 +396,62 @@ impl Dsp {
                         live.chain.source_mut().set_loop(region, ms);
                     }
                 }
-                ToDsp::Swap(s) => match self.live.as_deref_mut() {
-                    Some(live) => match live.chain.swap_stretcher(s) {
+                ToDsp::Swap(s) => match (self.live.as_deref_mut(), Stepped::new(s, false)) {
+                    (Some(live), s) => match live.chain.swap_stretcher(s) {
                         Ok(()) | Err(SwapError::Mismatch) => {}
                         Err(SwapError::RetireFull(s)) => {
                             discard(&mut self.trash, Trash::Stretcher(s));
                         }
                     },
-                    None => discard(&mut self.trash, Trash::Stretcher(s)),
+                    (None, s) => discard(&mut self.trash, Trash::Stretcher(s)),
                 },
             }
         }
         got
+    }
+}
+
+/// A speed from the table built off the real-time thread. `rt-critical`.
+fn speed_at(speeds: &[Speed], tenths: i32) -> Speed {
+    let i = (tenths - Speed::MIN.tenths()).max(0) as usize;
+    speeds
+        .get(i.min(speeds.len().saturating_sub(1)))
+        .copied()
+        .unwrap_or_default()
+}
+
+/// Schedule the trainer's step for the next wrap (`SPEC-TRAIN-001` AC3) on the engine,
+/// at the input frame where it is heard from A on. While the dry lane plays (100%) or
+/// for an engine swapped in mid-chain, set it on the chain at the wrap instead: when
+/// the playhead reaches it, or when it is read. `rt-critical`.
+fn train(live: &mut Live, training: bool, speeds: &[Speed]) {
+    let chain = &mut live.chain;
+    let run = live.trainer.as_mut().filter(|_| training);
+    let next = run.as_ref().map_or(0, |r| r.wraps + 1);
+    let Some((run, w)) = run.zip(chain.source_mut().wrap_read(next)) else {
+        chain.stretcher_mut().schedule(None);
+        return;
+    };
+    let speed = speed_at(
+        speeds,
+        run.settings.tenths_after(run.base.saturating_add(next)),
+    );
+    let dry = chain.plays_dry();
+    let st = chain.stretcher_mut();
+    match st.input_frame(w).filter(|_| !dry) {
+        Some(at) => st.schedule(Some((at, speed.ratio()))),
+        None => {
+            st.schedule(None);
+            let due = if dry {
+                chain.source_position() >= w as f64
+            } else {
+                chain.source_mut().wrapped() >= next
+            };
+            if due {
+                chain.set_speed(speed);
+                run.wraps = next;
+            }
+        }
     }
 }
 
@@ -731,7 +806,7 @@ pub(crate) fn live(
     let channels = usize::from(pcm.channels()).max(1);
     let mut source = LoopSource::new(Cursor::new(pcm.clone()), pcm.sample_rate(), channels);
     source.seek(pcm.frame_at(at_secs));
-    let mut chain = Chain::new(source, stretcher);
+    let mut chain = Chain::new(source, Stepped::new(stretcher, true));
     chain.set_speed(params.speed);
     chain.set_pitch(params.pitch);
     chain.set_volume_db(params.volume_db);
@@ -741,5 +816,6 @@ pub(crate) fn live(
         generation,
         pcm: pcm.clone(),
         ended: false,
+        trainer: None,
     })
 }

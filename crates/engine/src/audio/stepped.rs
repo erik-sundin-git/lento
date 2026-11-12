@@ -1,0 +1,171 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The live stretcher, with one speed change scheduled at an exact input frame, so the
+//! trainer's step lands on the loop wrap (`SPEC-TRAIN-001` AC3) without a stretcher reset.
+//!
+//! The chain feeds its engine whole blocks from source frame −pad on. R3 times clicks as
+//! if a speed change were heard half a start pad behind the engine's input (measured
+//! with the click test in `rt_tests`, at 50 → 75% and 150 → 200%; one pad was 10–16 ms
+//! late, the chain's clock assumes one pad). So a step at read frame W belongs at input
+//! frame W + 1.5 × pad: [`Stepped::process`] splits the block there. R3 itself applies a
+//! ratio at its next analysis hop (a change anywhere within ±256 input frames of a 48 kHz
+//! split gave the same output), so that is the resolution. Every method is `rt-critical`
+//! (after the engine's warm-up).
+
+use slowdown_dsp::stretch::{
+    Latency, MAX_CHANNELS, RubberBand, StretchConfig, StretchError, Stretcher,
+};
+
+#[derive(Debug)]
+pub(crate) struct Stepped {
+    inner: RubberBand,
+    /// Frames fed so far, and the read frame of the first (`None`: unknown, a spare
+    /// swapped in mid-chain).
+    fed: u64,
+    origin: Option<i64>,
+    /// The scheduled change: (input frame, speed ratio).
+    at: Option<(u64, f64)>,
+    fired: bool,
+}
+
+impl Stepped {
+    /// `chain_start`: the chain starts with this engine (it primes it at frame 0).
+    pub(crate) fn new(inner: RubberBand, chain_start: bool) -> Self {
+        let origin = chain_start.then(|| -(inner.latency().start_pad as i64));
+        Self {
+            inner,
+            fed: 0,
+            origin,
+            at: None,
+            fired: false,
+        }
+    }
+
+    /// The input frame where a speed change heard from read frame `w` on belongs.
+    pub(crate) fn input_frame(&self, w: u64) -> Option<u64> {
+        let pad = self.inner.latency().start_pad as i64;
+        u64::try_from(w as i64 + pad / 2 - self.origin?).ok()
+    }
+
+    pub(crate) fn schedule(&mut self, at: Option<(u64, f64)>) {
+        self.at = at;
+    }
+
+    /// Whether the scheduled change was applied since the last call.
+    pub(crate) fn take_fired(&mut self) -> bool {
+        std::mem::take(&mut self.fired)
+    }
+
+    fn feed(&mut self, input: &[&[f32]], from: usize, to: usize, last: bool) -> usize {
+        if from >= to && !last {
+            return 0;
+        }
+        let mut part: [&[f32]; MAX_CHANNELS] = [&[]; MAX_CHANNELS];
+        for (p, c) in part.iter_mut().zip(input) {
+            *p = c.get(from..to).unwrap_or_default();
+        }
+        self.inner
+            .process(&part[..input.len().min(MAX_CHANNELS)], last)
+    }
+}
+
+impl Stretcher for Stepped {
+    fn config(&self) -> StretchConfig {
+        self.inner.config()
+    }
+    fn configure(&mut self, cfg: StretchConfig) -> Result<(), StretchError> {
+        self.origin = None;
+        self.inner.configure(cfg)
+    }
+    fn live_changes_rt_safe(&self) -> bool {
+        self.inner.live_changes_rt_safe()
+    }
+    fn set_speed(&mut self, speed: f64) -> f64 {
+        self.inner.set_speed(speed)
+    }
+    fn set_pitch_cents(&mut self, cents: f64) -> f64 {
+        self.inner.set_pitch_cents(cents)
+    }
+    fn speed(&self) -> f64 {
+        self.inner.speed()
+    }
+    fn pitch_cents(&self) -> f64 {
+        self.inner.pitch_cents()
+    }
+    fn latency(&self) -> Latency {
+        self.inner.latency()
+    }
+    fn samples_required(&self) -> usize {
+        self.inner.samples_required()
+    }
+    fn process(&mut self, input: &[&[f32]], last: bool) -> usize {
+        let n = input.first().map_or(0, |c| c.len());
+        let (mut k, mut done) = (0, 0);
+        if let Some((at, speed)) = self.at.filter(|a| a.0 < self.fed + n as u64) {
+            k = at.saturating_sub(self.fed) as usize;
+            done = self.feed(input, 0, k, false);
+            self.inner.set_speed(speed);
+            (self.at, self.fired) = (None, true);
+        }
+        self.fed += n as u64;
+        done + self.feed(input, k, n, last)
+    }
+    fn available(&self) -> Option<usize> {
+        self.inner.available()
+    }
+    fn retrieve(&mut self, output: &mut [&mut [f32]]) -> usize {
+        self.inner.retrieve(output)
+    }
+    fn reset(&mut self) {
+        self.origin = None;
+        self.inner.reset();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use crate::audio::worker::{Key, build};
+
+    /// The engine gets the new speed at the scheduled input frame: same output as an
+    /// engine split there by hand, not as one changed two blocks later.
+    #[test]
+    fn the_change_lands_on_its_input_frame() {
+        let key = Key {
+            rate: 48_000,
+            channels: 1,
+            quality: slowdown_types::Quality::Best,
+        };
+        let x = slowdown_testkit::signal::sine(48_000, 0.5, 440.0, 0.5);
+        let mut s = Stepped::new(build(key).unwrap(), true);
+        let pad = s.latency().start_pad as u64;
+        let at = s.input_frame(700).unwrap();
+        assert_eq!(at, 700 + pad + pad / 2);
+        s.schedule(Some((at, 0.75)));
+        let (mut by_hand, mut late) = (build(key).unwrap(), build(key).unwrap());
+        let run = |st: &mut dyn Stretcher, split: u64| {
+            let mut out = vec![];
+            for (i, b) in x.chunks(512).enumerate() {
+                let (from, k) = ((i * 512) as u64, b.len() as u64);
+                let cut = split.saturating_sub(from).min(k) as usize;
+                for (part, change) in [(&b[..cut], true), (&b[cut..], false)] {
+                    if !part.is_empty() {
+                        st.process(&[part], false);
+                    }
+                    if change && (from..from + k).contains(&split) {
+                        st.set_speed(0.75);
+                    }
+                }
+                let mut o = vec![0.0; st.available().unwrap_or(0)];
+                st.retrieve(&mut [&mut o]);
+                out.extend(o);
+            }
+            out
+        };
+        let got = run(&mut s, u64::MAX);
+        assert!(s.take_fired() && s.speed() == 0.75);
+        assert!(got.iter().skip(2 * at as usize).any(|v| v.abs() > 0.1));
+        assert_eq!(got, run(&mut by_hand, at));
+        assert_ne!(got, run(&mut late, at + 1024));
+    }
+}

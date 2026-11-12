@@ -436,3 +436,82 @@ fn an_oversized_callback_raises_the_period_only_for_a_while() {
     }
     assert_eq!(period(&t), 1024, "back to the granted period after ~1 s");
 }
+
+/// `SPEC-TRAIN-001` AC3 with `SPEC-LOOP-031` AC4: a 240 BPM click track looped over two
+/// beats, the trainer stepping 50% → 75% at the first wrap. The interval across it is
+/// half a beat at 50% plus half a beat at 75%, within R3's in-pass jitter + 2 ms (owner
+/// decision 2026-11-12); the step one block (512 frames) off would move it up to 7 ms.
+/// Rule 3: the steps (scheduled, split, applied) do not allocate.
+#[test]
+fn trainer_step_lands_on_the_wrap_without_allocating() {
+    let x = slowdown_testkit::seam::bpm_click_track(RATE, 1.5, 240.0, 0, 0.8);
+    let path = std::env::temp_dir().join(format!("slowdown-trainer-{}.wav", std::process::id()));
+    let spec = hound::WavSpec {
+        channels: 2,
+        sample_rate: RATE,
+        bits_per_sample: 32,
+        sample_format: hound::SampleFormat::Float,
+    };
+    let mut w = hound::WavWriter::create(&path, spec).unwrap();
+    x.iter()
+        .for_each(|&v| (0..2).for_each(|_| w.write_sample(v).unwrap()));
+    w.finalize().unwrap();
+    let pcm = slowdown_decode::open(&path)
+        .unwrap()
+        .decode(|_| {})
+        .unwrap();
+    let _ = std::fs::remove_file(&path);
+    let s = slowdown_types::Time::from_secs;
+    let region = slowdown_types::LoopRegion::new(s(0.5), s(1.0), s(1.5)).value;
+    // Below 100% the relative criterion; from 100% up ±2 ms on every interval.
+    for (from, to) in [(0.5, 0.75), (1.5, 2.0)] {
+        let p = params(from * 100.0);
+        let mut t = Pipes::new(&p);
+        let mut live = rt::live(&pcm, 0.5, worker::build(key(Quality::Best)).unwrap(), &p, 1);
+        live.chain.source_mut().set_loop(Some(region), 10.0);
+        let pct = |v: f64| Speed::from_percent(v * 100.0).value;
+        let settings = crate::TrainerSettings::new(pct(from), pct(to), 50.0, 1);
+        let (base, id, wraps) = (0, 1, 0);
+        live.trainer = Some(rt::Run {
+            settings,
+            base,
+            id,
+            wraps,
+        });
+        t.shared.trainer.store(1, Ordering::Release);
+        t.seek(live);
+        t.shared.playing.store(true, Ordering::Release);
+        let mut out = Vec::with_capacity(200 * DEFAULT_BUFFER_FRAMES as usize);
+        let (_, allocs) = slowdown_testkit::rt::count_allocs(|| {
+            for _ in 0..((0.6 / from + 2.0 / to) * f64::from(RATE) / 1024.0) as usize {
+                t.callback();
+                out.extend(t.buf.iter().step_by(2));
+            }
+        });
+        assert_eq!(allocs, 0);
+        // Clicks at 0.625 and 0.875 s each pass: interval 1 crosses the step, 3 and 5
+        // the wraps at the target.
+        let on = slowdown_testkit::onset::onsets(&out, RATE);
+        assert!(on.len() >= 8, "{on:?} at {from}");
+        let want = |i: usize| match i {
+            0 => 0.25 / from,
+            1 => 0.125 / from + 0.125 / to,
+            _ => 0.25 / to,
+        };
+        let err: Vec<f64> = (0..7)
+            .map(|i| (on[i + 1] - on[i] - want(i)).abs())
+            .collect();
+        let jitter = if from < 1.0 {
+            err.iter().step_by(2).fold(0.0, |a: f64, &b| a.max(b))
+        } else {
+            0.0
+        };
+        for (i, e) in err.iter().enumerate() {
+            let inside = i % 2 == 0 && jitter > 0.0;
+            assert!(
+                inside || *e <= jitter + 0.002,
+                "interval {i} at {from}: {err:?}"
+            );
+        }
+    }
+}
