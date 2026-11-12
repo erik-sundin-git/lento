@@ -9,7 +9,7 @@
 use slowdown_decode::Pcm;
 use slowdown_types::{LoopRegion, Time};
 
-use crate::{EngineError, Params};
+use crate::{EngineError, Params, TrainerSettings};
 
 /// Something the audio side noticed, drained by the control thread with
 /// [`Playback::poll_event`].
@@ -65,6 +65,10 @@ pub trait Playback: Send + 'static {
     /// Loop the playhead between A and B (`None`: no loop), with this wrap crossfade in
     /// ms. A change applies from the next pass (`SPEC-LOOP-003` AC4). The default ignores it.
     fn set_loop(&mut self, _region: Option<LoopRegion>, _crossfade_ms: f64) {}
+    /// Run the speed trainer (`None`: stop it) from the next seek on, stepping the speed
+    /// exactly at the wraps. The default ignores it: the speed then follows `set_params`,
+    /// which the engine calls as each wrap is heard.
+    fn set_trainer(&mut self, _trainer: Option<TrainerSettings>) {}
 }
 
 /// A [`Playback`] with no audio: it only remembers the playhead. Used until M1-09b and for

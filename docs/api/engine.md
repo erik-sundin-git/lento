@@ -28,7 +28,8 @@ Re-exported from decode: `SongInfo`, `DecodeJob`, `DecodeError`, `DecodeErrorKin
 `Nudge{delta: f64}`, `SetSpeed(f64 ratio)`, `SetPitch{semitones, cents}`, `SetVolume(f32 dB)`,
 `SetQuality(Quality)`, `SetBypass(bool)`, `SetLoop(Option<LoopRegion>)` (Some turns looping on,
 None clears A/B), `SetLooping(bool)`, `SetLoopCrossfade(f64 ms, clamped 5–20)`,
-`SetTempoGrid(Option<TempoGrid>)`, `PlayFromA` (needs a region; turns looping on), `PlayFromLastStart` (`SPEC-PLAY-011` AC3), `Shutdown`.
+`SetTempoGrid(Option<TempoGrid>)`, `PlayFromA` (needs a region; turns looping on), `PlayFromLastStart` (`SPEC-PLAY-011` AC3),
+`StartTrainer(TrainerSettings)` (needs a region, like `PlayFromA`), `StopTrainer`, `Shutdown`.
 Loop commands work in every state and echo `LoopChanged(LoopSettings{region, enabled,
 crossfade_ms, grid})` (`#[non_exhaustive]`). `SetLoop` is rejected with no song and none
 loading; it is clamped to the song (`Warning(Clamped)`); `None` also turns looping off. `Load`
@@ -37,7 +38,8 @@ clears region and grid at once; loop commands sent while it loads are kept for t
 
 **Event:** `StateChanged(PlayState)`, `LoadStarted{path}`, `Loaded{info: SongInfo}`,
 `LoadProgress{frames, fraction: Option<f32>}`, `Decoded{duration}`, `Position{pos}`,
-`ParamsChanged(Params)`, `LoopChanged(LoopSettings)`, `LoopWrapped{pass}`, `Xrun{count}`, `DeviceChanged`, `DeviceLost`,
+`ParamsChanged(Params)`, `LoopChanged(LoopSettings)`, `LoopWrapped{pass}`,
+`Trainer(TrainerProgress)`, `Xrun{count}`, `DeviceChanged`, `DeviceLost`,
 `Warning(EngineWarning::{Rejected{command, state}, Clamped(RangeWarning), LoadFailed(EngineError),
 Truncated{at: Time, error}})`,
 `Error(EngineError::{Decode(Arc<DecodeError>), Output(String), Thread(&str)})`.
@@ -48,7 +50,15 @@ song must stay attached and unchanged), `detach()`, `play()`,
 `poll_event() -> Option<PlaybackEvent::{Xrun, DeviceChanged, DeviceLost, EndOfSong, LoopWrapped{count}}>`,
 `set_loop(Option<LoopRegion>, crossfade_ms: f64)` (provided, default ignores it; `LoopWrapped` = wraps heard since the last report),
 `wants_poll() -> bool` (provided, default `false`: while true the control thread polls every
-10 ms even with no song, so device events are not late).
+10 ms even with no song, so device events are not late),
+`set_trainer(Option<TrainerSettings>)` (provided, default ignores it: the speed then steps
+by `set_params` as wraps are heard; applies from the next seek on).
+
+**Trainer** (`SPEC-TRAIN-001`): `TrainerSettings{start: Speed, target: Speed, step: f64
+points (0.1–50), every: u32 passes (1–99)}` (`#[non_exhaustive]`, `::new(..)`, `Default` 60 →
+100, 5, 2; out-of-range step/every are clamped when used), `speed_after(passes) -> Speed`.
+`TrainerProgress{settings, running, speed, passes, pass_in_step (1..=every), progress
+(0..=1)}` (`#[non_exhaustive]`).
 
 ## State machine
 
@@ -83,6 +93,10 @@ song must stay attached and unchanged), `detach()`, `play()`,
 - `LoopWrapped{pass}` is sent as each wrap is heard; `pass` counts wraps since the loop started
   (set or turned on from off, a seek, `PlayFromA`): the first is 1. A nudge (`SetLoop` on an
   active loop) and pause/resume keep counting (`SPEC-LOOP-002` AC5).
+- **Trainer:** `StartTrainer` sends `ParamsChanged` (start speed), `Trainer{running}`, then
+  does `PlayFromA`. Its passes count wraps heard since the start (seeks do not reset them);
+  after each, `ParamsChanged` if the speed stepped, then `Trainer`. `StopTrainer`, `SetSpeed`
+  (AC7), `Load` and `Unload` stop it with `Trainer{running: false}`, keeping the speed.
 - Seek clamps to `[0, duration]` (`SPEC-PLAY-011` AC4); with the length unknown only the start
   clamps, never to what is decoded (the cursor waits for the decoder). `Stop` returns to where the last
   `Play` began (`SPEC-PLAY-010` AC2). `EndOfSong` while playing → `Paused`.

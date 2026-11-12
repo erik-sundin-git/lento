@@ -101,6 +101,91 @@ impl Default for LoopSettings {
     }
 }
 
+/// The speed trainer's settings (`SPEC-TRAIN-001` AC1). Defaults: 60% to 100%, 5 points
+/// every 2 passes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub struct TrainerSettings {
+    /// The speed of the first passes.
+    pub start: Speed,
+    /// The speed it moves to and then keeps; below `start` it ramps down (AC4, AC5).
+    pub target: Speed,
+    /// Percentage points per step, 0.1–50 (clamped when used).
+    pub step: f64,
+    /// Completed passes per step, 1–99 (clamped when used).
+    pub every: u32,
+}
+
+impl Default for TrainerSettings {
+    fn default() -> Self {
+        Self::new(Speed::from_tenths(600).value, Speed::NORMAL, 5.0, 2)
+    }
+}
+
+impl TrainerSettings {
+    /// Settings from `start` to `target`, `step` points every `every` passes.
+    pub fn new(start: Speed, target: Speed, step: f64, every: u32) -> Self {
+        Self {
+            start,
+            target,
+            step,
+            every,
+        }
+    }
+
+    /// The speed in tenths of a percent after `passes` completed passes: one step per
+    /// `every` passes towards the target, never past it (AC3). `rt-critical`.
+    pub(crate) fn tenths_after(&self, passes: u32) -> i32 {
+        let step = (self.step * 10.0).round().clamp(1.0, 500.0) as i64;
+        let steps = i64::from(passes / self.every.clamp(1, 99));
+        let (s, t) = (
+            i64::from(self.start.tenths()),
+            i64::from(self.target.tenths()),
+        );
+        (s + (steps * step).min((t - s).abs()) * (t - s).signum()) as i32
+    }
+
+    /// The speed after `passes` completed passes (AC3, AC4, AC8).
+    pub fn speed_after(&self, passes: u32) -> Speed {
+        Speed::from_tenths(self.tenths_after(passes)).value
+    }
+
+    pub(crate) fn progress(&self, passes: u32, running: bool) -> TrainerProgress {
+        let (s, t) = (self.start.tenths(), self.target.tenths());
+        let now = self.tenths_after(passes);
+        TrainerProgress {
+            settings: *self,
+            running,
+            speed: self.speed_after(passes),
+            passes,
+            pass_in_step: passes % self.every.clamp(1, 99) + 1,
+            progress: if s == t {
+                1.0
+            } else {
+                (now - s) as f32 / (t - s) as f32
+            },
+        }
+    }
+}
+
+/// Where the trainer is, sent as [`Event::Trainer`] (`SPEC-TRAIN-001` AC6).
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub struct TrainerProgress {
+    /// Its settings.
+    pub settings: TrainerSettings,
+    /// False once stopped (`StopTrainer`, a manual speed change, a new song).
+    pub running: bool,
+    /// The speed of the pass now playing.
+    pub speed: Speed,
+    /// Passes completed since the start.
+    pub passes: u32,
+    /// The pass now playing within its step, `1..=every` ("pass 1/2").
+    pub pass_in_step: u32,
+    /// 0.0 at the start speed to 1.0 at the target.
+    pub progress: f32,
+}
+
 /// Clamps a volume to `-inf..=0` dB; NaN gives 0 dB. Warns when the value changed.
 pub(crate) fn clamp_volume(db: f32) -> (f32, Option<RangeWarning>) {
     let used = if db.is_nan() { 0.0 } else { db.min(0.0) };
@@ -173,6 +258,11 @@ pub enum Command {
     PlayFromA,
     /// Seek to where the last play began and play (`SPEC-PLAY-011` AC3).
     PlayFromLastStart,
+    /// Start the speed trainer: set the start speed, turn looping on and play from A
+    /// (`SPEC-TRAIN-001` AC2). Needs a loop region. Each step lands on a wrap (AC3).
+    StartTrainer(TrainerSettings),
+    /// Stop the trainer, keeping the current speed. `SetSpeed` also stops it (AC7).
+    StopTrainer,
     /// Stop the engine threads. Later commands are ignored.
     Shutdown,
 }
@@ -200,6 +290,8 @@ impl Command {
             Command::SetTempoGrid(_) => "set-tempo-grid",
             Command::PlayFromA => "play-from-a",
             Command::PlayFromLastStart => "play-from-last-start",
+            Command::StartTrainer(_) => "start-trainer",
+            Command::StopTrainer => "stop-trainer",
             Command::Shutdown => "shutdown",
         }
     }
@@ -250,6 +342,8 @@ pub enum Event {
         /// began it): the first wrap is 1.
         pass: u32,
     },
+    /// The trainer started, stopped, or heard a pass (`SPEC-TRAIN-001` AC6).
+    Trainer(TrainerProgress),
     /// The output had underruns (device xruns, or the render-ahead ring running dry).
     Xrun {
         /// How many, at least 1.

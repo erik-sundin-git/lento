@@ -15,6 +15,7 @@ use crate::reaper::Reaper;
 use crate::snapshot::{PlayerSnapshot, SnapshotCell};
 use crate::{
     Command, EngineError, EngineWarning, Event, LoopSettings, PlayState, Playback, PlaybackEvent,
+    TrainerSettings,
 };
 
 /// How often the control thread polls the decoder and the audio side while a song is
@@ -67,6 +68,8 @@ pub(crate) struct Control<P> {
     loops: LoopSettings,
     /// Loop wraps heard since the loop started (`SPEC-LOOP-002` AC5).
     passes: u32,
+    /// The running trainer and the passes heard since it started (`SPEC-TRAIN-001`).
+    trainer: Option<(TrainerSettings, u32)>,
     /// Set by a `DeviceLost`, cleared by the next successful play.
     device_lost: bool,
     /// `open` threads, joined on shutdown.
@@ -97,6 +100,7 @@ impl<P: Playback> Control<P> {
             last_start: Time::ZERO,
             loops: LoopSettings::default(),
             passes: 0,
+            trainer: None,
             device_lost: false,
             openers: Vec::new(),
             reaper: Reaper::new("engine-reaper"),
@@ -180,6 +184,7 @@ impl<P: Playback> Control<P> {
                 self.load_gen += 1;
                 self.drop_pending();
                 self.snap.loading = false;
+                self.stop_trainer();
                 self.unload();
                 self.set_state(PlayState::Empty);
             }
@@ -202,6 +207,17 @@ impl<P: Playback> Control<P> {
                 self.set_loop(|l| l.enabled = true);
                 self.play_from(a);
             }
+            (Command::StartTrainer(t), Ready | Playing | Paused)
+                if self.loops.region.is_some() && !self.snap.loading =>
+            {
+                // The trainer goes to the audio side first: the seek below starts it.
+                self.trainer = Some((*t, 0));
+                self.playback.set_trainer(Some(*t));
+                self.set_param(None, |p| p.speed = t.start);
+                self.emit(Event::Trainer(t.progress(0, true)));
+                self.command(Command::PlayFromA);
+            }
+            (Command::StopTrainer, _) => self.stop_trainer(),
             (Command::PlayFromLastStart, Ready | Playing | Paused) => {
                 self.play_from(self.last_start);
             }
@@ -225,6 +241,7 @@ impl<P: Playback> Control<P> {
                 self.seek(Time::from_secs(pos));
             }
             (Command::SetSpeed(r), _) => {
+                self.stop_trainer();
                 let c = Speed::from_ratio(*r);
                 self.set_param(c.warning, |p| p.speed = c.value);
             }
@@ -249,6 +266,14 @@ impl<P: Playback> Control<P> {
             self.emit(Event::Warning(EngineWarning::Clamped(w)));
         }
         self.emit(Event::ParamsChanged(self.snap.params));
+    }
+
+    /// Stop the trainer, if running, keeping the speed (`SPEC-TRAIN-001` AC7).
+    fn stop_trainer(&mut self) {
+        if let Some((t, passes)) = self.trainer.take() {
+            self.playback.set_trainer(None);
+            self.emit(Event::Trainer(t.progress(passes, false)));
+        }
     }
 
     /// Change the loop settings, tell the audio side and echo them. Passes count from 0
@@ -358,6 +383,7 @@ impl<P: Playback> Control<P> {
         // The new song starts without the old one's loop; loop commands from now on are
         // for it (a front end restoring its session).
         self.snap.loading = false;
+        self.stop_trainer();
         self.clear_loop();
         self.snap.loading = true;
         self.emit(Event::LoadStarted { path: path.clone() });
@@ -556,6 +582,15 @@ impl<P: Playback> Control<P> {
                 for _ in 0..count {
                     self.passes += 1;
                     self.emit(Event::LoopWrapped { pass: self.passes });
+                }
+                // The audio side stepped at the wrap; the settings follow as it is heard.
+                if let Some((t, passes)) = self.trainer.as_mut() {
+                    *passes = passes.saturating_add(count);
+                    let (t, passes) = (*t, *passes);
+                    if t.speed_after(passes) != self.snap.params.speed {
+                        self.set_param(None, |p| p.speed = t.speed_after(passes));
+                    }
+                    self.emit(Event::Trainer(t.progress(passes, true)));
                 }
             }
         }
@@ -781,6 +816,79 @@ mod tests {
         r.c.command(Command::SetLoopCrossfade(50.0));
         let last = r.events.try_iter().last();
         assert!(matches!(last, Some(Event::LoopChanged(l)) if l.crossfade_ms == 20.0));
+    }
+
+    /// `SPEC-TRAIN-001` AC2–AC8 as heard: start, passes per step, never past the target,
+    /// ramp down, stop and restart, a manual speed stops it.
+    #[test]
+    fn trainer_steps_every_n_passes_to_the_target() {
+        let Some(path) = slowdown_testkit::fixture("wav16") else {
+            return;
+        };
+        let mut r = rig();
+        r.load_now(path);
+        let (t, dur) = (Time::from_secs, r.c.snap.duration.unwrap());
+        let pct = |p| Speed::from_percent(p).value;
+        let wraps = |r: &mut Rig, n| {
+            let mut got = vec![];
+            for _ in 0..n {
+                r.c.playback_event(PlaybackEvent::LoopWrapped { count: 1 });
+                got.extend(r.events.try_iter().filter_map(|e| match e {
+                    Event::Trainer(p) => Some((p.speed.tenths(), p.pass_in_step)),
+                    _ => None,
+                }));
+            }
+            got
+        };
+        let ex = TrainerSettings::new(pct(60.0), pct(70.0), 5.0, 2);
+        r.c.command(Command::StartTrainer(ex));
+        assert!(
+            matches!(r.events.try_recv(), Ok(Event::Warning(_))),
+            "no loop"
+        );
+        r.c.command(Command::SetLoop(Some(
+            LoopRegion::new(t(0.2), t(0.4), dur).value,
+        )));
+        r.c.command(Command::StartTrainer(ex));
+        let now = (
+            r.c.snap.params.speed,
+            r.c.snap.state,
+            r.c.playback.position(),
+        );
+        assert_eq!(now, (pct(60.0), PlayState::Playing, t(0.2)));
+        let started = r
+            .events
+            .try_iter()
+            .filter(|e| matches!(e, Event::Trainer(p) if p.running));
+        assert_eq!(started.count(), 1);
+        // AC8: passes 1–2 at 60%, 3–4 at 65%, 5 on at 70%.
+        let want = [(600, 2), (650, 1), (650, 2), (700, 1), (700, 2), (700, 1)];
+        assert_eq!(wraps(&mut r, 6), want);
+        assert_eq!(r.c.snap.params.speed, pct(70.0));
+        // AC4: down from 80% by 4 points, stopping at 70% (not 68%).
+        let down = TrainerSettings::new(pct(80.0), pct(70.0), 4.0, 1);
+        r.c.command(Command::StartTrainer(down));
+        assert_eq!(r.c.snap.params.speed, pct(80.0), "restart at the start");
+        r.events.try_iter().for_each(drop);
+        let got: Vec<_> = wraps(&mut r, 4).iter().map(|w| w.0).collect();
+        assert_eq!(got, [760, 720, 700, 700]);
+        // Stop keeps the speed; a manual speed during a run stops it and stays (AC7).
+        r.c.command(Command::StopTrainer);
+        assert!(
+            r.events
+                .try_iter()
+                .any(|e| matches!(e, Event::Trainer(p) if !p.running))
+        );
+        assert!(wraps(&mut r, 2).is_empty());
+        r.c.command(Command::StartTrainer(down));
+        r.c.command(Command::SetSpeed(0.9));
+        assert!(
+            r.events
+                .try_iter()
+                .any(|e| matches!(e, Event::Trainer(p) if !p.running))
+        );
+        assert!(wraps(&mut r, 2).is_empty());
+        assert_eq!(r.c.snap.params.speed, pct(90.0));
     }
 
     /// Review fixes: `SetLoop` needs a song (or one loading); a region past the song end is
