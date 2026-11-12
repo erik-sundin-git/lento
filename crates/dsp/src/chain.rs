@@ -2,7 +2,7 @@
 //! The processing chain (SPEC-DSP-001, MVP stages):
 //!
 //! ```text
-//! Source ─▶ history ─▶ [v1 channel matrix] ─▶ Stretcher ─▶ [v1 EQ] ─▶ gap ─▶ [count-in] ─▶ volume ─▶ limiter ─▶ out
+//! Source ─▶ history ─▶ [v1 channel matrix] ─▶ Stretcher ─▶ [v1 EQ] ─▶ gap/count-in ─▶ volume ─▶ limiter ─▶ out
 //! ```
 //!
 //! One [`Chain`] serves live playback and offline render (`SPEC-EXP-001`). It pulls
@@ -805,7 +805,7 @@ impl<Src: Source, S: Stretcher> Chain<Src, S> {
             }
             if self.gap.resting() > 0 {
                 let k = n.min(self.gap.resting());
-                self.gap.shape(&mut self.work, b, k);
+                self.gap.shape(&mut self.work, b, k, self.frames_out);
                 self.post(out, r.frames, k);
                 r.frames += k;
                 self.frames_out += k as u64;
@@ -858,7 +858,9 @@ impl<Src: Source, S: Stretcher> Chain<Src, S> {
                 Which::Dry => &self.dry,
             };
             let v = self.out_speed();
-            let c = self.gap.cut(&lane.pos_buf[..k.min(lane.len)], v);
+            let c = self
+                .gap
+                .cut(&lane.pos_buf[..k.min(lane.len)], v, self.frames_out);
             if c < k {
                 (k, starve, end) = (c, false, false);
             }
@@ -866,7 +868,7 @@ impl<Src: Source, S: Stretcher> Chain<Src, S> {
                 continue;
             }
             self.mix(from, to, k);
-            self.gap.shape(&mut self.work, b, k);
+            self.gap.shape(&mut self.work, b, k, self.frames_out);
             self.lane_mut(from).consume(k);
             if let Some(w) = to {
                 self.lane_mut(w).consume(k);
@@ -938,11 +940,26 @@ impl<Src: Source, S: Stretcher> Chain<Src, S> {
         self.gap.set_len(len);
     }
 
-    /// `rt-critical`. Beat length in seconds of the original song, for gaps in beats:
-    /// `60 / BPM` with a tempo grid, else `(B − A) / beats_per_loop` (SPEC-LOOP-012 AC2).
-    /// 0 (the default) turns them off; non-finite is ignored.
+    /// `rt-critical`. Beat length in seconds of the original song, for gaps in beats and the
+    /// count-in: `60 / BPM` with a tempo grid, else `(B − A) / beats_per_loop`
+    /// (SPEC-LOOP-012 AC2). 0 (the default) turns both off; non-finite is ignored.
     pub fn set_beat_secs(&mut self, secs: f64) {
         self.gap.set_beat_secs(secs);
+    }
+
+    /// `rt-critical`. Count-in beats (clamped to 0–8; beat 1 accented). With `every_pass`
+    /// the clicks play before each pass, as the last beats of the gap, which is lengthened
+    /// to fit (SPEC-LOOP-012 AC3).
+    pub fn set_count_in(&mut self, beats: u8, every_pass: bool) {
+        self.gap.set_count_in(beats, every_pass);
+    }
+
+    /// `rt-critical`. Play the count-in now: its beats of clicks over silence, then the
+    /// stream goes on one beat after the last click (SPEC-LOOP-012 AC3/AC5). Call it when
+    /// playback starts at the loop, before the first output frame or right after a seek
+    /// (no fade-out is applied).
+    pub fn start_count_in(&mut self) {
+        self.gap.start_count_in(self.frames_out, self.out_speed());
     }
 
     /// Speed of the audible output (1.0 while the dry lane plays).

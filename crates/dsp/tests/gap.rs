@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! M2-05b: the gap stage (SPEC-LOOP-011, SPEC-LOOP-032).
+//! M2-05b: the gap and count-in stage (SPEC-LOOP-011, SPEC-LOOP-012, SPEC-LOOP-032).
 
 mod chain_util;
 
@@ -69,13 +69,15 @@ fn no_clicks_at_the_gap_edges_and_chunking_never_changes_the_output() {
         let mut c = chain(&tone, (0.300_3, 0.500_7), Fifo::new(true));
         c.set_beat_secs(0.05);
         c.set_gap(GapLen::Beats(1.5));
+        c.set_count_in(3, true);
+        c.start_count_in();
         render(&mut c, block, 72_000, |_, _| {})
     };
     let whole = run(BLOCK);
     for block in [1, 37, 4096] {
         assert!(run(block) == whole, "block {block}");
     }
-    // No click at any fade.
+    // Without clicks: no click at any fade (the count-in clicks would be found).
     let mut c = chain(&tone, (0.300_3, 0.500_7), Fifo::new(true));
     c.set_gap(GapLen::Seconds(0.1));
     let out = channel(&render(&mut c, BLOCK, 72_000, |_, _| {}), 2, 0);
@@ -126,6 +128,48 @@ fn beats_keep_time_across_the_gap() {
     }
 }
 
+/// SPEC-LOOP-012 AC3/AC5: the last click is one beat before A, at the start and before
+/// every pass, on the output timeline (A plays at the frame the chain stamps with it).
+/// The track's own clicks check it at 100%; R3 places them early above 100% (8 ms).
+#[test]
+fn count_in_ends_one_beat_before_a() {
+    let clicks = bpm_click_track(SR, 2.0, 240.0, 0, 0.8);
+    for speed in [1.0, 1.5] {
+        let mut c = chain(&clicks, (0.5, 1.5), warmed(RubberBandEngine::R3Finer));
+        c.source_mut().seek_loop_start();
+        c.set_speed(Speed::from_ratio(speed).value);
+        c.set_beat_secs(0.25);
+        c.set_count_in(4, true);
+        c.start_count_in();
+        let beat = 0.25 / speed;
+        let n = ((3.0 * (8.0 * beat) + 4.2 * beat) * f64::from(SR)) as usize;
+        let on = onsets(&channel(&render(&mut c, BLOCK, n, |_, _| {}), 2, 0), SR);
+        assert_eq!(on.len(), 3 * 8 + 4, "onsets at {speed}");
+        let lat = c.latency_frames() as f64 / f64::from(SR);
+        assert!(
+            (on[0] - lat).abs() <= 0.002,
+            "first click {} at {speed}",
+            on[0]
+        );
+        let (pass, rest) = (1.0 / speed, 4.0 * beat);
+        for p in 0..4 {
+            let a = lat + rest + p as f64 * (pass + rest);
+            for j in 0..4 {
+                let want = a - (4 - j) as f64 * beat;
+                let got = on[8 * p + j];
+                assert!(
+                    (got - want).abs() <= 0.002,
+                    "pass {p} click {j}: {got} at {speed}"
+                );
+            }
+            if speed == 1.0 && p < 3 {
+                // A is half a beat before the next track click.
+                assert!((on[8 * p + 4] - beat / 2.0 - a).abs() <= 0.002, "A {p}");
+            }
+        }
+    }
+}
+
 #[test]
 fn process_never_allocates_with_gap_and_count_in() {
     let tone = sine(SR, 2.0, 440.0, 0.5);
@@ -136,9 +180,14 @@ fn process_never_allocates_with_gap_and_count_in() {
     assert_no_alloc(|| {
         for i in 0..400 {
             match i {
-                0 => c.set_beat_secs(0.1),
+                0 => {
+                    c.set_beat_secs(0.1);
+                    c.set_count_in(4, true);
+                    c.start_count_in();
+                }
                 100 => c.set_gap(GapLen::Beats(3.0)),
                 200 => c.set_gap(GapLen::Seconds(0.2)),
+                300 => c.set_count_in(0, false),
                 _ => {}
             }
             c.process(&mut buf);
