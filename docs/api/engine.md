@@ -26,11 +26,18 @@ Re-exported from decode: `SongInfo`, `DecodeJob`, `DecodeError`, `DecodeErrorKin
 
 **Command:** `Load{path}`, `Unload`, `Play`, `Pause`, `Stop`, `TogglePlay`, `Seek{pos: Time}`,
 `Nudge{delta: f64}`, `SetSpeed(f64 ratio)`, `SetPitch{semitones, cents}`, `SetVolume(f32 dB)`,
-`SetQuality(Quality)`, `SetBypass(bool)`, `Shutdown`.
+`SetQuality(Quality)`, `SetBypass(bool)`, `SetLoop(Option<LoopRegion>)` (Some turns looping on,
+None clears A/B), `SetLooping(bool)`, `SetLoopCrossfade(f64 ms, clamped 5–20)`,
+`SetTempoGrid(Option<TempoGrid>)`, `PlayFromA` (needs a region; turns looping on), `PlayFromLastStart` (`SPEC-PLAY-011` AC3), `Shutdown`.
+Loop commands work in every state and echo `LoopChanged(LoopSettings{region, enabled,
+crossfade_ms, grid})` (`#[non_exhaustive]`). `SetLoop` is rejected with no song and none
+loading; it is clamped to the song (`Warning(Clamped)`); `None` also turns looping off. `Load`
+clears region and grid at once; loop commands sent while it loads are kept for the new song
+(fitted when it is ready) and dropped if the load fails.
 
 **Event:** `StateChanged(PlayState)`, `LoadStarted{path}`, `Loaded{info: SongInfo}`,
 `LoadProgress{frames, fraction: Option<f32>}`, `Decoded{duration}`, `Position{pos}`,
-`ParamsChanged(Params)`, `Xrun{count}`, `DeviceChanged`, `DeviceLost`,
+`ParamsChanged(Params)`, `LoopChanged(LoopSettings)`, `LoopWrapped{pass}`, `Xrun{count}`, `DeviceChanged`, `DeviceLost`,
 `Warning(EngineWarning::{Rejected{command, state}, Clamped(RangeWarning), LoadFailed(EngineError),
 Truncated{at: Time, error}})`,
 `Error(EngineError::{Decode(Arc<DecodeError>), Output(String), Thread(&str)})`.
@@ -38,7 +45,8 @@ Truncated{at: Time, error}})`,
 **Playback** (the seam, called only on the control thread): `attach(Pcm)` (on error the old
 song must stay attached and unchanged), `detach()`, `play()`,
 `pause()`, `seek(Time)`, `set_params(&Params)`, `position() -> Time`,
-`poll_event() -> Option<PlaybackEvent::{Xrun, DeviceChanged, DeviceLost, EndOfSong}>`,
+`poll_event() -> Option<PlaybackEvent::{Xrun, DeviceChanged, DeviceLost, EndOfSong, LoopWrapped{count}}>`,
+`set_loop(Option<LoopRegion>, crossfade_ms: f64)` (provided, default ignores it; `LoopWrapped` = wraps heard since the last report),
 `wants_poll() -> bool` (provided, default `false`: while true the control thread polls every
 10 ms even with no song, so device events are not late).
 
@@ -72,6 +80,9 @@ song must stay attached and unchanged), `detach()`, `play()`,
   that fails after the switch sends `Warning(Truncated{at})`; the decoded part stays playable
   and `duration` becomes `at`. (Symphonia rarely fails mid-file: cut or damaged files usually
   just decode shorter.)
+- `LoopWrapped{pass}` is sent as each wrap is heard; `pass` counts wraps since the loop started
+  (set or turned on from off, a seek, `PlayFromA`): the first is 1. A nudge (`SetLoop` on an
+  active loop) and pause/resume keep counting (`SPEC-LOOP-002` AC5).
 - Seek clamps to `[0, duration]` (`SPEC-PLAY-011` AC4); with the length unknown only the start
   clamps, never to what is decoded (the cursor waits for the decoder). `Stop` returns to where the last
   `Play` began (`SPEC-PLAY-010` AC2). `EndOfSong` while playing → `Paused`.
@@ -91,7 +102,8 @@ song must stay attached and unchanged), `detach()`, `play()`,
   into an `rtrb` ring, 512-frame blocks plus a `Mark{generation, src, step, end}` per block),
   the output callback (only copies, fades ≤ 5 ms, publishes the playhead), and
   `engine-audio-worker` (builds + warms stretchers, drops everything replaced).
-- `rt-critical`: `Dsp::step`, `Render::render`, `write_ring`, `CursorSource::read`,
+- `rt-critical`: `Dsp::step`, `Render::render`, `write_ring`, `CursorSource::{read, seek}`,
+  `LoopSource::{read, seek, set_loop, map}`,
   `StampCell::store`, `History::{push, stamp_at}` (in `src/audio/`). No-alloc test:
   `audio::rt_tests::dsp_step_and_callback_do_not_allocate` (play, seek, swap, speed/pitch/
   volume/bypass, pause, song end). The DSP thread's only syscall is its idle `park_timeout`
@@ -104,15 +116,21 @@ song must stay attached and unchanged), `detach()`, `play()`,
   (`Chain::new` allocates ≈ 1 MB, no warm-up), new generation; the callback fades out older
   generations and drops them; pause and seek mark the ring stale at once, so while a seek
   waits (coalesced) for a spare the output is silent and the position is the target. An
-  underrun fades the last frame out over 5 ms. The callback plays only the blocks queued
+  underrun fades the last frame out over 5 ms and is reported as `Xrun`. The callback plays only the blocks queued
   when it starts, so its output depends on the ring, not on thread timing. The DSP thread
-  keeps ≥ 50 ms and ≥ 2 periods queued (the granted period, raised by any larger callback;
+  keeps ≥ 50 ms and ≥ 2 periods queued (the granted period, or the largest callback of the last
+  0.5–1 s if larger: it decays, `SPEC-PLAY-020` AC3;
   ring sized for periods up to `MAX_PERIOD` = 8192 frames), and after a seek queues that
   much of the new chain behind the stale audio, so the switch happens in the same callback;
   a new chain too short to fill the callback waits for the next one.
   Fade-ins (play, resume, seek) start at the first frame of sound: the chain's 4 ms
   look-ahead silence (a hold mark) is not faded over. Pause = stop the
   callback consuming + seek to the heard position, so play resumes exactly there.
+- Loops: the chain's source is `LoopSource` (`looping.rs`): the dsp `LoopReader` plus 64
+  anchors `(frames read, song frame, wraps)`, one per jump, mapping `source_position()` back to
+  song frames (crossfade frames count toward B). A block is split at a jump (≤ 3 `Mark`s); the
+  stamp carries the wraps heard, reported per generation as `LoopWrapped`. Each new chain gets
+  the loop after its seek: a seek before B loops, one past B plays on.
 - Position: the callback stamps `{source_frame, step, run, callback_ns, playback_ns,
   generation, ended}` for the frame one output latency back (seqlock); the control thread
   extrapolates to `stream.now_ns()`, at most `run` frames. Until the newest generation is
@@ -134,4 +152,9 @@ song must stay attached and unchanged), `detach()`, `play()`,
 - No manual output offset (`SPEC-PLAY-012` AC2) and no drag-time `fast` mode (`SPEC-PLAY-040`
   AC2) yet.
 - Events are not throttled: decode progress is about one event per 65,536 frames.
-- No sessions, loops, markers or EQ yet (`apply_session` from the t3-a2 sketch is left out).
+- A loop change applies at the reader, ≈ 0.15–0.25 s ahead of the listener at 100%: a B
+  moved ahead within that wraps at the old place this pass, and after B is moved behind the
+  playhead up to ≈ 0.25 s past the new B can be heard before the wrap (`SPEC-LOOP-003` AC4).
+  Wraps of a chain older than the latest seek are not reported.
+  Pre-roll, gap, count-in: M2-07a2 (`// M2-07a2:` markers).
+- No sessions, markers or EQ yet (`apply_session` from the t3-a2 sketch is left out).

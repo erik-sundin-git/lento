@@ -7,7 +7,7 @@
 //! real-time thread, and must not block for long.
 
 use slowdown_decode::Pcm;
-use slowdown_types::Time;
+use slowdown_types::{LoopRegion, Time};
 
 use crate::{EngineError, Params};
 
@@ -28,6 +28,11 @@ pub enum PlaybackEvent {
     DeviceLost,
     /// Playback reached the end of the song with the loop off (`SPEC-PLAY-010` AC4).
     EndOfSong,
+    /// Loop wraps heard since the last report.
+    LoopWrapped {
+        /// How many, at least 1.
+        count: u32,
+    },
 }
 
 /// The audio side, as the control thread sees it.
@@ -57,6 +62,9 @@ pub trait Playback: Send + 'static {
     fn wants_poll(&self) -> bool {
         false
     }
+    /// Loop the playhead between A and B (`None`: no loop), with this wrap crossfade in
+    /// ms. A change applies from the next pass (`SPEC-LOOP-003` AC4). The default ignores it.
+    fn set_loop(&mut self, _region: Option<LoopRegion>, _crossfade_ms: f64) {}
 }
 
 /// A [`Playback`] with no audio: it only remembers the playhead. Used until M1-09b and for

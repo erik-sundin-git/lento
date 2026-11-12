@@ -20,9 +20,10 @@ use rtrb::{Consumer, Producer, PushError};
 use slowdown_audio_out::Timing;
 use slowdown_decode::{Cursor, Pcm, ReadStatus};
 use slowdown_dsp::stretch::RubberBand;
-use slowdown_dsp::{Chain, Source, SourceRead, SwapError};
-use slowdown_types::{Pitch, Speed};
+use slowdown_dsp::{Chain, SeekSource, Source, SourceRead, SwapError};
+use slowdown_types::{LoopRegion, Pitch, Speed};
 
+use super::looping::LoopSource;
 use super::position::{History, Segment, StampCell};
 use crate::Params;
 
@@ -39,9 +40,9 @@ pub(crate) const MAX_PERIOD: usize = 8192;
 /// Play, pause and seek fade over this long (`SPEC-PLAY-010` AC5: ≤ 10 ms).
 const FADE_SECS: f64 = 0.005;
 
-/// Reads the song for the chain. `rt-critical`.
+/// Reads the song for the chain, at this sample rate. `rt-critical`.
 #[derive(Debug)]
-pub(crate) struct CursorSource(pub Cursor);
+pub(crate) struct CursorSource(pub Cursor, pub f64);
 
 impl Source for CursorSource {
     fn read(&mut self, out: &mut [f32]) -> SourceRead {
@@ -55,15 +56,19 @@ impl Source for CursorSource {
     }
 }
 
-pub(crate) type LiveChain = Chain<CursorSource, RubberBand>;
+impl SeekSource for CursorSource {
+    fn seek(&mut self, frame: u64) {
+        self.0.seek(frame as f64 / self.1);
+    }
+}
+
+pub(crate) type LiveChain = Chain<LoopSource, RubberBand>;
 
 /// A chain playing from a seek target, built off the real-time threads.
 pub(crate) struct Live {
     pub chain: LiveChain,
     /// Its generation: every seek (and pause) starts a new one.
     pub generation: u32,
-    /// Source frame where its source starts.
-    pub start: f64,
     pub pcm: Pcm,
     pub ended: bool,
 }
@@ -72,7 +77,6 @@ impl std::fmt::Debug for Live {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Live")
             .field("generation", &self.generation)
-            .field("start", &self.start)
             .finish_non_exhaustive()
     }
 }
@@ -84,6 +88,9 @@ pub(crate) enum ToDsp {
     Chain(Box<Live>),
     /// Swap this pre-warmed stretcher into the current chain (a quality change).
     Swap(RubberBand),
+    /// Set the loop (`None`: off) and the wrap crossfade in ms.
+    Loop(Option<LoopRegion>, f64),
+    // M2-07a2: pre-roll, gap and count-in.
 }
 
 /// DSP thread → control thread, to be dropped off the real-time threads.
@@ -104,6 +111,8 @@ pub(crate) struct Mark {
     pub step: f64,
     /// The song's last block.
     pub end: bool,
+    /// Loop wraps in this chain before its first frame.
+    pub wraps: u32,
 }
 
 /// State shared by the control thread, the DSP thread and the callback: atomics only.
@@ -121,8 +130,11 @@ pub(crate) struct Shared {
     pub idle: AtomicU64,
     /// Counts the times the ring ran dry while audio was playing (for tests).
     pub underruns: AtomicU64,
-    /// The largest callback seen or granted, in frames: the DSP thread keeps twice this
-    /// queued (the callback only plays what is queued when it starts).
+    /// The granted period, and the largest callback of the last 0.5–1 s (written by the
+    /// callback only), in frames: the DSP thread keeps twice the larger queued (the
+    /// callback only plays what is queued when it starts). It decays, so one oversized
+    /// callback does not delay changes for the rest of the session (`SPEC-PLAY-020` AC3).
+    pub granted: AtomicU32,
     pub period: AtomicU32,
     pub stamp: StampCell,
 }
@@ -258,12 +270,13 @@ impl Dsp {
             discard(&mut self.trash, Trash::Stretcher(s));
         }
         let och = self.out_channels;
-        if live.ended || self.samples.slots() < BLOCK * och || self.marks.slots() < 2 {
+        if live.ended || self.samples.slots() < BLOCK * och || self.marks.slots() < 4 {
             return worked;
         }
         // Keep twice the largest callback queued (at least `min_queued`), counting only
         // this chain's frames while stale ones still wait to be dropped.
-        let period = self.shared.period.load(Ordering::Relaxed) as usize;
+        let period = self.shared.period.load(Ordering::Relaxed);
+        let period = period.max(self.shared.granted.load(Ordering::Relaxed)) as usize;
         let target = (2 * period).max(self.min_queued).min(self.capacity / 2);
         let queued = self.capacity - self.samples.slots() / och;
         if queued >= target && self.fresh >= target {
@@ -282,10 +295,13 @@ impl Dsp {
         // Output frame k of this block plays source frame p0 + (k - delay) * step.
         let src0 = p0 - delay * step;
         let mut end = r.ended;
-        // A real-time stretcher keeps going past the end: cut it there.
+        let src = live.chain.source_mut();
+        // A real-time stretcher keeps going past the end: cut it there (not across a wrap).
         if let (true, Some(len)) = (live.pcm.is_complete(), live.pcm.length()) {
-            let left = len as f64 - live.start - src0;
-            if step > 0.0 && left < frames as f64 * step {
+            let (song, _, jump) = src.map(src0);
+            let left = len as f64 - song;
+            let wraps = jump.is_some_and(|j| j < src0 + frames as f64 * step);
+            if step > 0.0 && !wraps && left < frames as f64 * step {
                 frames = (left / step).ceil().clamp(0.0, frames as f64) as usize;
                 end = true;
             }
@@ -299,21 +315,34 @@ impl Dsp {
         write_ring(&mut self.samples, &self.scratch, och, frames);
         self.fresh = self.fresh.saturating_add(frames);
         let generation = live.generation;
-        let mut push = |frames: usize, src: f64, step: f64, end: bool| {
+        let (song0, _, _) = src.map(0.0);
+        let mut push = |frames: usize, src: f64, step: f64, wraps: u32, end: bool| {
             let m = Mark {
                 generation,
                 frames: frames as u32,
-                src: live.start + src.max(0.0),
+                src: src.max(0.0),
                 step,
                 end,
+                wraps,
             };
             let _ = self.marks.push(m);
         };
         if hold > 0 {
-            push(hold, 0.0, 0.0, false);
+            push(hold, song0, 0.0, 0, false);
         }
-        if frames > hold || end {
-            push(frames - hold, src0 + hold as f64 * step, step, end);
+        // One mark per run without a jump (a loop wrap splits the block).
+        let mut k = hold;
+        while k < frames || end {
+            let read = src0 + k as f64 * step;
+            let (song, wraps, jump) = src.map(read);
+            let to = jump.filter(|_| step > 0.0);
+            let to = to.map_or(frames, |j| (((j - src0) / step).ceil() as usize).max(k + 1));
+            let to = to.min(frames);
+            push(to - k, song, step, wraps, end && to == frames);
+            if to == frames {
+                break;
+            }
+            k = to;
         }
         live.ended = end;
         true
@@ -329,6 +358,11 @@ impl Dsp {
                     self.fresh = 0;
                     if let Some(old) = self.live.replace(new) {
                         discard(&mut self.trash, Trash::Chain(old));
+                    }
+                }
+                ToDsp::Loop(region, ms) => {
+                    if let Some(live) = self.live.as_deref_mut() {
+                        live.chain.source_mut().set_loop(region, ms);
                     }
                 }
                 ToDsp::Swap(s) => match self.live.as_deref_mut() {
@@ -387,6 +421,7 @@ pub(crate) struct Render {
     history: History,
     /// The last source frame played and its generation: where silence holds.
     last: (u32, f64),
+    last_wraps: u32,
     /// The generation whose end was played (0: none).
     ended: u32,
     /// A newer chain was held back for lack of queued frames (an underrun), since the
@@ -394,6 +429,9 @@ pub(crate) struct Render {
     deferred: Option<u32>,
     /// The last frame written, for fading out when the ring runs dry mid-callback.
     tail: [f32; TAIL],
+    /// The largest callback of the previous and the current window, and frames into it.
+    peak: (u32, u32),
+    window: u64,
 }
 
 /// Output channels remembered in [`Render::tail`].
@@ -419,9 +457,12 @@ impl Render {
             counter: 0,
             history: History::default(),
             last: (0, 0.0),
+            last_wraps: 0,
             ended: 0,
             deferred: None,
             tail: [0.0; TAIL],
+            peak: (0, 0),
+            window: 0,
         }
     }
 
@@ -434,10 +475,14 @@ impl Render {
         if self.deferred.is_some_and(|f| f != flush) {
             self.deferred = None;
         }
-        let period = &self.shared.period;
-        if frames > period.load(Ordering::Relaxed) as usize {
-            period.store(frames as u32, Ordering::Relaxed);
+        // The largest callback over the last 0.5–1 s (two half-second windows).
+        self.peak.1 = self.peak.1.max(frames as u32);
+        self.window += frames as u64;
+        if self.window as f64 >= self.rate / 2.0 {
+            (self.peak, self.window) = ((self.peak.1, 0), 0);
         }
+        let period = self.peak.0.max(self.peak.1);
+        self.shared.period.store(period, Ordering::Relaxed);
         // Only the blocks already in the ring when the callback starts: one pushed while it
         // runs waits for the next callback, so what is played depends on the ring's state,
         // not on how the DSP thread is scheduled meanwhile (M1-14).
@@ -516,8 +561,10 @@ impl Render {
                 step: m.step,
                 generation: m.generation,
                 ended: false,
+                wraps: m.wraps,
             });
             self.last = (m.generation, src + n as f64 * m.step);
+            self.last_wraps = m.wraps;
             i += n;
             let used = used + n as u32;
             self.cur = Some((m, used));
@@ -605,6 +652,7 @@ impl Render {
             step: 0.0,
             generation,
             ended: generation != 0 && self.ended == generation,
+            wraps: self.last_wraps,
         });
     }
 
@@ -648,8 +696,8 @@ pub(crate) fn pipes(
     let target = ring_frames.max(2 * MAX_PERIOD);
     let blocks = (2 * target).div_ceil(BLOCK) + 2;
     let (samples_tx, samples_rx) = rtrb::RingBuffer::new(blocks * BLOCK * out_channels);
-    // Up to two marks per block (a hold and the rest).
-    let (marks_tx, marks_rx) = rtrb::RingBuffer::new(2 * blocks + 4);
+    // Up to three marks per block (a hold, and the rest split by a wrap).
+    let (marks_tx, marks_rx) = rtrb::RingBuffer::new(3 * blocks + 4);
     let (to_dsp, inbox) = rtrb::RingBuffer::new(INBOX);
     let (trash_tx, trash) = rtrb::RingBuffer::new(TRASH);
     let mut dsp = Dsp::new(
@@ -680,10 +728,10 @@ pub(crate) fn live(
     params: &Params,
     generation: u32,
 ) -> Box<Live> {
-    let mut cursor = Cursor::new(pcm.clone());
-    cursor.seek(at_secs);
-    let start = cursor.position() as f64;
-    let mut chain = Chain::new(CursorSource(cursor), stretcher);
+    let channels = usize::from(pcm.channels()).max(1);
+    let mut source = LoopSource::new(Cursor::new(pcm.clone()), pcm.sample_rate(), channels);
+    source.seek(pcm.frame_at(at_secs));
+    let mut chain = Chain::new(source, stretcher);
     chain.set_speed(params.speed);
     chain.set_pitch(params.pitch);
     chain.set_volume_db(params.volume_db);
@@ -691,7 +739,6 @@ pub(crate) fn live(
     Box::new(Live {
         chain,
         generation,
-        start,
         pcm: pcm.clone(),
         ended: false,
     })

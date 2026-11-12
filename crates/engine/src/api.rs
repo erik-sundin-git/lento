@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use slowdown_decode::{DecodeError, SongInfo};
-use slowdown_types::{Pitch, Quality, RangeWarning, Speed, Time};
+use slowdown_types::{LoopRegion, Pitch, Quality, RangeWarning, Speed, TempoGrid, Time};
 
 /// Where the player is. `Empty → Loading → Ready ⇄ Playing ⇄ Paused`, and `Error`
 /// when a song failed to load and none is playing.
@@ -74,6 +74,33 @@ impl Default for Params {
     }
 }
 
+/// The loop settings (`SPEC-LOOP-001`), echoed by [`Event::LoopChanged`]. Cleared (but
+/// for the crossfade) when a new song is loaded.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub struct LoopSettings {
+    /// A and B, kept while looping is off (AC4).
+    pub region: Option<LoopRegion>,
+    /// Looping on: playback that reaches B continues at A (AC5).
+    pub enabled: bool,
+    /// The wrap crossfade in ms, 5–20 (`SPEC-LOOP-002` AC1).
+    pub crossfade_ms: f64,
+    /// The song's beat grid, if set.
+    pub grid: Option<TempoGrid>,
+    // M2-07a2: pre-roll, gap and count-in settings go here.
+}
+
+impl Default for LoopSettings {
+    fn default() -> Self {
+        Self {
+            region: None,
+            enabled: false,
+            crossfade_ms: slowdown_dsp::loop_reader::LOOP_XFADE_MS,
+            grid: None,
+        }
+    }
+}
+
 /// Clamps a volume to `-inf..=0` dB; NaN gives 0 dB. Warns when the value changed.
 pub(crate) fn clamp_volume(db: f32) -> (f32, Option<RangeWarning>) {
     let used = if db.is_nan() { 0.0 } else { db.min(0.0) };
@@ -131,6 +158,21 @@ pub enum Command {
     SetQuality(Quality),
     /// Process bypass on or off.
     SetBypass(bool),
+    /// Set A and B (looping turns on), or clear them with `None` (`SPEC-LOOP-001`). While
+    /// a loop plays, a changed region applies from the next pass; a B now behind the
+    /// playhead wraps at once (`SPEC-LOOP-003` AC4).
+    SetLoop(Option<LoopRegion>),
+    /// Looping on or off, keeping A and B.
+    SetLooping(bool),
+    /// The wrap crossfade in ms, clamped to 5–20.
+    SetLoopCrossfade(f64),
+    /// The song's tempo grid, or `None`.
+    SetTempoGrid(Option<TempoGrid>),
+    // M2-07a2: SetPreRoll, SetGap, SetCountIn.
+    /// Seek to A and play. Needs a loop region.
+    PlayFromA,
+    /// Seek to where the last play began and play (`SPEC-PLAY-011` AC3).
+    PlayFromLastStart,
     /// Stop the engine threads. Later commands are ignored.
     Shutdown,
 }
@@ -152,6 +194,12 @@ impl Command {
             Command::SetVolume(_) => "set-volume",
             Command::SetQuality(_) => "set-quality",
             Command::SetBypass(_) => "set-bypass",
+            Command::SetLoop(_) => "set-loop",
+            Command::SetLooping(_) => "set-looping",
+            Command::SetLoopCrossfade(_) => "set-loop-crossfade",
+            Command::SetTempoGrid(_) => "set-tempo-grid",
+            Command::PlayFromA => "play-from-a",
+            Command::PlayFromLastStart => "play-from-last-start",
             Command::Shutdown => "shutdown",
         }
     }
@@ -194,7 +242,15 @@ pub enum Event {
     },
     /// The settings now in use, after clamping. Sent after every parameter command.
     ParamsChanged(Params),
-    /// The output had underruns.
+    /// The loop settings now in use. Sent after every loop command.
+    LoopChanged(LoopSettings),
+    /// Playback wrapped from B to A, as heard (`SPEC-LOOP-002` AC5).
+    LoopWrapped {
+        /// Wraps since the loop started (it was set, turned on, or a seek or play from A
+        /// began it): the first wrap is 1.
+        pass: u32,
+    },
+    /// The output had underruns (device xruns, or the render-ahead ring running dry).
     Xrun {
         /// How many, at least 1.
         count: u32,
