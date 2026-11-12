@@ -37,14 +37,17 @@ pub struct Global {
     /// Ignore and do not write the session
     #[arg(long, global = true)]
     pub no_session: bool,
-    /// Use this session file
+    /// Use this session: a store key or a session file path
     #[arg(
         long,
-        value_name = "PATH",
+        value_name = "KEY|PATH",
         global = true,
         conflicts_with = "no_session"
     )]
-    pub session: Option<PathBuf>,
+    pub session: Option<String>,
+    /// Reuse the session of an earlier version of the file (it changed since)
+    #[arg(long, global = true, conflicts_with = "no_session")]
+    pub relink: bool,
     /// Stretch quality
     #[arg(long, value_enum, global = true)]
     pub quality: Option<QualityArg>,
@@ -69,6 +72,13 @@ impl From<QualityArg> for Quality {
             QualityArg::Fast => Quality::Fast,
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum SnapArg {
+    Beat,
+    Bar,
+    Off,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -115,18 +125,30 @@ pub struct Processing {
     /// Loop A-B or @name
     #[arg(long = "loop", value_name = "A-B|@NAME")]
     pub loop_: Option<String>,
-    /// Seconds played before the loop start
-    #[arg(long, value_name = "SECONDS")]
-    pub pre_roll: Option<f64>,
-    /// Seconds of silence between loop repeats
-    #[arg(long, value_name = "SECONDS")]
-    pub gap: Option<f64>,
+    /// Time played before the loop start: SECONDS, Nb (beats) or Nbar
+    #[arg(long, value_name = "SECONDS|Nb|Nbar")]
+    pub pre_roll: Option<String>,
+    /// Silence between loop repeats: SECONDS, Nb (beats) or Nbar
+    #[arg(long, value_name = "SECONDS|Nb|Nbar")]
+    pub gap: Option<String>,
     /// Count-in beats before the loop
     #[arg(long, value_name = "BEATS")]
     pub count_in: Option<u32>,
-    /// Beats per loop, for the count-in
+    /// Loop length in beats, from a single --loop start (needs the tempo grid)
     #[arg(long, value_name = "N")]
     pub beats_per_loop: Option<u32>,
+    /// Tempo of the song in beats per minute
+    #[arg(long, value_name = "BPM")]
+    pub bpm: Option<f64>,
+    /// Time of the first beat of a bar
+    #[arg(long, value_name = "T")]
+    pub downbeat: Option<String>,
+    /// Beats in a bar (1-16)
+    #[arg(long, value_name = "N")]
+    pub beats_per_bar: Option<u8>,
+    /// Snap loops to the tempo grid
+    #[arg(long, value_enum, value_name = "UNIT")]
+    pub snap: Option<SnapArg>,
     /// Bypass all processing
     #[arg(long)]
     pub bypass: bool,
@@ -164,6 +186,9 @@ pub struct RenderArgs {
     /// Write the effective settings to the session
     #[arg(long)]
     pub save: bool,
+    /// Output name when -o is a directory or missing: {stem} {ext} {speed} {pitch} {marker} {loop} {n}
+    #[arg(long, value_name = "TEMPLATE")]
+    pub name_template: Option<String>,
     /// Print the effective settings and output name without rendering
     #[arg(long)]
     pub dry_run: bool,

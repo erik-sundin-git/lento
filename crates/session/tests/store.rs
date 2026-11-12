@@ -186,3 +186,19 @@ fn env_override_and_bad_keys() {
     let st = Store::new("/nonexistent");
     assert!(matches!(st.path_for("../x"), Err(SessionError::BadKey)));
 }
+
+#[test]
+fn peek_reports_corrupt_and_touches_nothing() {
+    let st = Store::new(tmp("peek"));
+    let p = st.path_for("abcdef").unwrap();
+    fs::create_dir_all(p.parent().unwrap()).unwrap();
+    assert_eq!(st.peek("abcdef").unwrap().status, Status::Fresh);
+    fs::write(&p, b"not json").unwrap();
+    let junk = p.with_file_name(".abcdef.1.0.tmp");
+    fs::write(&junk, b"x").unwrap();
+    let o = st.peek("abcdef").unwrap();
+    assert_eq!((o.status, o.session), (Status::Corrupt, Session::default()));
+    assert_eq!(fs::read(&p).unwrap(), b"not json");
+    assert!(junk.exists());
+    assert_eq!(fs::read_dir(p.parent().unwrap()).unwrap().count(), 2);
+}

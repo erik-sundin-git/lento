@@ -4,7 +4,9 @@
 mod args;
 mod exit;
 mod info;
+mod practice;
 mod render;
+mod sess;
 mod settings;
 mod signal;
 
