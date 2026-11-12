@@ -28,7 +28,7 @@ Re-exported from decode: `SongInfo`, `DecodeJob`, `DecodeError`, `DecodeErrorKin
 `Nudge{delta: f64}`, `SetSpeed(f64 ratio)`, `SetPitch{semitones, cents}`, `SetVolume(f32 dB)`,
 `SetQuality(Quality)`, `SetBypass(bool)`, `SetLoop(Option<LoopRegion>)` (Some turns looping on,
 None clears A/B), `SetLooping(bool)`, `SetLoopCrossfade(f64 ms, clamped 5–20)`,
-`SetTempoGrid(Option<TempoGrid>)`, `PlayFromA` (needs a region; turns looping on), `Shutdown`.
+`SetTempoGrid(Option<TempoGrid>)`, `PlayFromA` (needs a region; turns looping on), `PlayFromLastStart` (`SPEC-PLAY-011` AC3), `Shutdown`.
 Loop commands work in every state and echo `LoopChanged(LoopSettings{region, enabled,
 crossfade_ms, grid})` (`#[non_exhaustive]`). The caller builds `LoopRegion` with the song's
 duration (not re-clamped). A new song clears region and grid.
@@ -114,9 +114,10 @@ song must stay attached and unchanged), `detach()`, `play()`,
   (`Chain::new` allocates ≈ 1 MB, no warm-up), new generation; the callback fades out older
   generations and drops them; pause and seek mark the ring stale at once, so while a seek
   waits (coalesced) for a spare the output is silent and the position is the target. An
-  underrun fades the last frame out over 5 ms. The callback plays only the blocks queued
+  underrun fades the last frame out over 5 ms and is reported as `Xrun`. The callback plays only the blocks queued
   when it starts, so its output depends on the ring, not on thread timing. The DSP thread
-  keeps ≥ 50 ms and ≥ 2 periods queued (the granted period, raised by any larger callback;
+  keeps ≥ 50 ms and ≥ 2 periods queued (the granted period, or the largest callback of the last
+  0.5–1 s if larger: it decays, `SPEC-PLAY-020` AC3;
   ring sized for periods up to `MAX_PERIOD` = 8192 frames), and after a seek queues that
   much of the new chain behind the stale audio, so the switch happens in the same callback;
   a new chain too short to fill the callback waits for the next one.

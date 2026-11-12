@@ -200,6 +200,9 @@ impl<P: Playback> Control<P> {
                 self.set_loop(|l| l.enabled = true);
                 self.play_from(a);
             }
+            (Command::PlayFromLastStart, Ready | Playing | Paused) => {
+                self.play_from(self.last_start);
+            }
             (Command::SetLoop(r), _) => self.set_loop(|l| {
                 (l.region, l.enabled) = (*r, r.is_some() || l.enabled);
             }),
@@ -721,6 +724,14 @@ mod tests {
         r.c.command(Command::PlayFromA);
         assert_eq!(r.c.playback.position(), t(0.2));
         assert_eq!(passes(&mut r, 1), [1]);
+        r.c.command(Command::Seek { pos: t(0.5) });
+        r.c.command(Command::PlayFromLastStart);
+        assert_eq!(r.c.playback.position(), t(0.2), "the last start was A");
+        r.c.command(Command::Pause);
+        r.c.command(Command::Seek { pos: t(0.1) });
+        r.c.command(Command::PlayFromLastStart);
+        let now = (r.c.playback.position(), r.c.snap.state);
+        assert_eq!(now, (t(0.2), PlayState::Playing));
         r.c.command(Command::SetLoopCrossfade(50.0));
         let last = r.events.try_iter().last();
         assert!(matches!(last, Some(Event::LoopChanged(l)) if l.crossfade_ms == 20.0));

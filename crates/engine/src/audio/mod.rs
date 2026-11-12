@@ -106,8 +106,9 @@ struct Session<S: OutputStream> {
     end_sent: bool,
     /// The loop changed and the DSP thread has not been told yet.
     loop_dirty: bool,
-    /// Wraps already reported, for a generation.
+    /// Wraps already reported, for a generation; ring underruns already reported.
     wraps: (u32, u32),
+    underruns: u64,
     /// Stretchers retired by the chain (swaps completed), for tests.
     #[cfg_attr(not(test), allow(dead_code))]
     retired: usize,
@@ -190,11 +191,9 @@ where
                 got.sample_rate, got.channels
             )));
         }
-        // The ring keeps two of the granted periods queued (the callback raises it if
-        // it is ever asked for more).
-        shared
-            .period
-            .fetch_max(got.buffer_frames, Ordering::Relaxed);
+        // The ring keeps two of the granted periods queued (the callback raises it while
+        // it is asked for more).
+        shared.granted.store(got.buffer_frames, Ordering::Relaxed);
         let dsp = std::thread::Builder::new()
             .name("engine-dsp".into())
             .spawn(move || dsp.run())
@@ -220,6 +219,7 @@ where
             end_sent: false,
             loop_dirty: false,
             wraps: (0, 0),
+            underruns: 0,
             retired: 0,
         };
         // The stream runs (silent) for as long as the song is attached, so the callback
@@ -460,6 +460,13 @@ where
                     count: st.wraps - seen,
                 });
             }
+        }
+        // The render-ahead ring running dry is an xrun too.
+        let underruns = s.shared.underruns.load(Ordering::Relaxed);
+        if underruns > s.underruns {
+            let count = (underruns - s.underruns).min(u64::from(u32::MAX)) as u32;
+            s.underruns = underruns;
+            return Some(PlaybackEvent::Xrun { count });
         }
         while let Some(e) = s.stream.poll_event() {
             match e {

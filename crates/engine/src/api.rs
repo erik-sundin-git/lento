@@ -171,6 +171,8 @@ pub enum Command {
     // M2-07a2: SetPreRoll, SetGap, SetCountIn.
     /// Seek to A and play. Needs a loop region.
     PlayFromA,
+    /// Seek to where the last play began and play (`SPEC-PLAY-011` AC3).
+    PlayFromLastStart,
     /// Stop the engine threads. Later commands are ignored.
     Shutdown,
 }
@@ -197,6 +199,7 @@ impl Command {
             Command::SetLoopCrossfade(_) => "set-loop-crossfade",
             Command::SetTempoGrid(_) => "set-tempo-grid",
             Command::PlayFromA => "play-from-a",
+            Command::PlayFromLastStart => "play-from-last-start",
             Command::Shutdown => "shutdown",
         }
     }
@@ -247,7 +250,7 @@ pub enum Event {
         /// began it): the first wrap is 1.
         pass: u32,
     },
-    /// The output had underruns.
+    /// The output had underruns (device xruns, or the render-ahead ring running dry).
     Xrun {
         /// How many, at least 1.
         count: u32,

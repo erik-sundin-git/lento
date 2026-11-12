@@ -130,8 +130,11 @@ pub(crate) struct Shared {
     pub idle: AtomicU64,
     /// Counts the times the ring ran dry while audio was playing (for tests).
     pub underruns: AtomicU64,
-    /// The largest callback seen or granted, in frames: the DSP thread keeps twice this
-    /// queued (the callback only plays what is queued when it starts).
+    /// The granted period, and the largest callback of the last 0.5–1 s (written by the
+    /// callback only), in frames: the DSP thread keeps twice the larger queued (the
+    /// callback only plays what is queued when it starts). It decays, so one oversized
+    /// callback does not delay changes for the rest of the session (`SPEC-PLAY-020` AC3).
+    pub granted: AtomicU32,
     pub period: AtomicU32,
     pub stamp: StampCell,
 }
@@ -272,7 +275,8 @@ impl Dsp {
         }
         // Keep twice the largest callback queued (at least `min_queued`), counting only
         // this chain's frames while stale ones still wait to be dropped.
-        let period = self.shared.period.load(Ordering::Relaxed) as usize;
+        let period = self.shared.period.load(Ordering::Relaxed);
+        let period = period.max(self.shared.granted.load(Ordering::Relaxed)) as usize;
         let target = (2 * period).max(self.min_queued).min(self.capacity / 2);
         let queued = self.capacity - self.samples.slots() / och;
         if queued >= target && self.fresh >= target {
@@ -425,6 +429,9 @@ pub(crate) struct Render {
     deferred: Option<u32>,
     /// The last frame written, for fading out when the ring runs dry mid-callback.
     tail: [f32; TAIL],
+    /// The largest callback of the previous and the current window, and frames into it.
+    peak: (u32, u32),
+    window: u64,
 }
 
 /// Output channels remembered in [`Render::tail`].
@@ -454,6 +461,8 @@ impl Render {
             ended: 0,
             deferred: None,
             tail: [0.0; TAIL],
+            peak: (0, 0),
+            window: 0,
         }
     }
 
@@ -466,10 +475,14 @@ impl Render {
         if self.deferred.is_some_and(|f| f != flush) {
             self.deferred = None;
         }
-        let period = &self.shared.period;
-        if frames > period.load(Ordering::Relaxed) as usize {
-            period.store(frames as u32, Ordering::Relaxed);
+        // The largest callback over the last 0.5–1 s (two half-second windows).
+        self.peak.1 = self.peak.1.max(frames as u32);
+        self.window += frames as u64;
+        if self.window as f64 >= self.rate / 2.0 {
+            (self.peak, self.window) = ((self.peak.1, 0), 0);
         }
+        let period = self.peak.0.max(self.peak.1);
+        self.shared.period.store(period, Ordering::Relaxed);
         // Only the blocks already in the ring when the callback starts: one pushed while it
         // runs waits for the next callback, so what is played depends on the ring's state,
         // not on how the DSP thread is scheduled meanwhile (M1-14).
