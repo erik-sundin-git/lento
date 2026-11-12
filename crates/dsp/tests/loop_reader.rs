@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! M2-05a: the loop reader (SPEC-LOOP-001 AC5, SPEC-LOOP-002, SPEC-LOOP-003 AC4,
-//! SPEC-LOOP-031 AC4) through a real chain and stretcher.
+//! SPEC-LOOP-031 AC4) through a real chain and stretcher; M2-05a2: pre-roll (SPEC-LOOP-010).
 
 mod chain_util;
 
@@ -60,10 +60,12 @@ impl Source for Counted {
     }
 }
 
-/// Loop `ab` of `mono` through R3 at `speed` for `secs` of output: (left, latency). Also
-/// asserts that every pass hands the stretcher exactly B − A source frames.
-fn play(mono: &[f32], (a, b): (f64, f64), speed: f64, secs: f64) -> (Vec<f32>, usize) {
-    let r = reader(mono, a, b);
+/// Loop `ab` of `mono` through R3 at `speed` for `secs` of output, with `pre` s of pre-roll
+/// every pass: (left, latency). Also asserts that every pass hands the stretcher exactly
+/// B − A + pre-roll source frames.
+fn play(mono: &[f32], (a, b): (f64, f64), pre: f64, speed: f64, secs: f64) -> (Vec<f32>, usize) {
+    let mut r = reader(mono, a, b);
+    r.set_pre_roll(pre, true);
     let wraps = r.wrap_counter();
     let src = Counted(r, wraps, 0, Vec::with_capacity(1024));
     let mut chain = Chain::new(src, warmed(RubberBandEngine::R3Finer));
@@ -74,7 +76,7 @@ fn play(mono: &[f32], (a, b): (f64, f64), speed: f64, secs: f64) -> (Vec<f32>, u
         (secs * f64::from(SR)) as usize,
         |_, _| {},
     );
-    let pass = ((b * f64::from(SR)).round() - (a * f64::from(SR)).round()) as u64;
+    let pass = ((b * f64::from(SR)).round() - ((a - pre) * f64::from(SR)).round()) as u64;
     let at = &chain.source_mut().3;
     assert!(
         at.len() >= 2 && at.windows(2).all(|w| w[1] - w[0] == pass),
@@ -83,14 +85,15 @@ fn play(mono: &[f32], (a, b): (f64, f64), speed: f64, secs: f64) -> (Vec<f32>, u
     (channel(&out, 2, 0), chain.latency_frames())
 }
 
-/// SPEC-LOOP-002 AC2: no click at `wraps` seams of loop [a, b) of a 1 kHz sine.
-fn seams(a: f64, b: f64, wraps: usize) {
+/// SPEC-LOOP-002 AC2: no click at `wraps` seams of loop [a, b) of a 1 kHz sine, with `pre`
+/// s of pre-roll every pass.
+fn seams(a: f64, b: f64, wraps: usize, pre: f64) {
     let (tone, sr) = (sine(SR, b + 0.1, 1000.0, 0.5), f64::from(SR));
     for speed in [0.5, 1.0, 1.5] {
-        let secs = (b + (wraps + 1) as f64 * (b - a)) / speed;
-        let (out, lat) = play(&tone, (a, b), speed, secs);
+        let secs = (b + (wraps + 1) as f64 * (b - a + pre)) / speed;
+        let (out, lat) = play(&tone, (a, b), pre, speed, secs);
         let seam = lat + (b * sr / speed).round() as usize;
-        let period = ((b - a) * sr / speed).round() as usize;
+        let period = ((b - a + pre) * sr / speed).round() as usize;
         assert_no_seam_clicks(&out, SR, seam, period, wraps);
         assert_no_clicks(&out[4800..], SR);
     }
@@ -98,13 +101,18 @@ fn seams(a: f64, b: f64, wraps: usize) {
 
 #[test]
 fn no_seam_clicks_on_a_tone_at_50_100_150() {
-    seams(0.500_3, 0.900_7, 10); // A and B at non-zero phases
+    seams(0.500_3, 0.900_7, 10, 0.0); // A and B at non-zero phases
+}
+
+#[test]
+fn no_seam_clicks_with_pre_roll_every_pass() {
+    seams(0.500_3, 0.900_7, 4, 0.123_4);
 }
 
 #[test]
 #[ignore = "the full SPEC-LOOP-002 AC2 run (100 wraps of a 2 s loop) takes minutes"]
 fn no_seam_clicks_spec_length() {
-    seams(0.500_3, 2.500_7, 100);
+    seams(0.500_3, 2.500_7, 100, 0.0);
 }
 
 /// SPEC-LOOP-031 AC4 and SPEC-LOOP-002 AC4 on a 240 BPM click track (clicks every 0.25 s,
@@ -114,7 +122,7 @@ fn beats(passes: usize) {
     let (a, b) = (0.5, 1.5);
     for speed in [0.5, 1.0, 1.5] {
         let secs = (a + (passes as f64 + 0.1) * (b - a)) / speed;
-        let on = onsets(&play(&clicks, (a, b), speed, secs).0, SR);
+        let on = onsets(&play(&clicks, (a, b), 0.0, speed, secs).0, SR);
         assert_eq!(on.len(), 2 + 4 * passes, "onsets at {speed}");
         let (beat, want) = (0.25 / speed, (b - a) / speed);
         // Interval i (onset i to i + 1) crosses a wrap when onset i is the last click of a
@@ -186,6 +194,64 @@ fn chunking_never_changes_the_output() {
         let out = read(&mut reader(&tone, 0.100_3, 0.200_7), 48_000, chunk);
         assert!(out == whole, "chunk {chunk}");
     }
+    let pre = |r: &mut LoopReader<VecSource>| {
+        r.set_pre_roll(0.05, true);
+        r.seek_loop_start();
+    };
+    let mut r = reader(&tone, 0.100_3, 0.200_7);
+    pre(&mut r);
+    let whole = read(&mut r, 48_000, 48_000);
+    for chunk in [1, 7, 333] {
+        let mut r = reader(&tone, 0.100_3, 0.200_7);
+        pre(&mut r);
+        assert!(
+            read(&mut r, 48_000, chunk) == whole,
+            "pre-roll, chunk {chunk}"
+        );
+    }
+}
+
+#[test]
+fn pre_roll_starts_the_first_pass_or_every_pass_before_a() {
+    // A 4800, B 9600, pre-roll 2400: the first pass starts at 2400, then wraps to A.
+    let mut r = reader(&ramp(48_000), 0.1, 0.2);
+    let wraps = r.wrap_counter();
+    r.set_pre_roll(0.05, false);
+    assert_eq!(r.seek_loop_start(), Some(2400));
+    assert_eq!(take(&mut r, 1), 2400.0);
+    assert_eq!(take(&mut r, 9600 - 2401 + 1), 4800.0);
+    // Every pass: from the next wrap on, the 480-frame fade leads into 2400 and plays it.
+    r.set_pre_roll(0.05, true);
+    take(&mut r, 9120 - 4801);
+    let out = read(&mut r, 481, 481);
+    for (i, &y) in out[..480].iter().enumerate() {
+        let (g_in, g_out) = gains(i, 480);
+        let want = (9120 + i) as f32 * g_out + (1920 + i) as f32 * g_in;
+        assert!((y - want).abs() < 0.05, "frame {i}");
+    }
+    assert_eq!(out[480], 2400.0);
+    assert_eq!(take(&mut r, 9120 - 2401), 9119.0);
+    assert_eq!(take(&mut r, 481), 2400.0, "a pass is B - A + pre-roll");
+    assert_eq!(wraps.load(Ordering::Acquire), 3);
+    // Clamped at the song start: A 960 - 2400 starts at 0; the lead-in is silence.
+    let mut r = reader(&ramp(48_000), 0.02, 0.2);
+    r.set_pre_roll(0.05, true);
+    assert_eq!(r.seek_loop_start(), Some(0));
+    let out = read(&mut r, 9601, 9601);
+    assert_eq!(out[0], 0.0);
+    for i in 0..480 {
+        let want = (9120 + i) as f32 * gains(i, 480).1;
+        assert!((out[9120 + i] - want).abs() < 0.05, "frame {i}");
+    }
+    assert_eq!(out[9600], 0.0);
+    assert_eq!(read(&mut r, 2, 2)[1], 2.0);
+    // Range 0-10 s, NaN ignored; without a loop nothing moves.
+    r.set_pre_roll(f64::NAN, true);
+    r.set_pre_roll(99.0, true);
+    r.set_loop(region(20.0, 21.0));
+    assert_eq!(r.seek_loop_start(), Some(480_000));
+    r.set_loop(None);
+    assert_eq!(r.seek_loop_start(), None);
 }
 
 #[test]
@@ -281,11 +347,15 @@ fn process_never_allocates_through_wraps_and_loop_changes() {
     let (r1, r2) = (region(0.2, 0.4), region(0.25, 0.35));
     permit_alloc(|| chain.process(&mut buf)); // first call after build
     assert_no_alloc(|| {
-        for i in 0..400 {
+        for i in 0..500 {
             match i {
                 100 => chain.source_mut().set_loop(r1),
                 200 => chain.source_mut().set_loop(r2), // may put B behind the playhead
                 300 => chain.source_mut().set_crossfade_ms(20.0),
+                350 => {
+                    chain.source_mut().set_pre_roll(0.05, true);
+                    chain.source_mut().seek_loop_start();
+                }
                 _ => {}
             }
             chain.process(&mut buf);
