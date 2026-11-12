@@ -148,32 +148,37 @@ impl SessionCtx {
     }
 
     pub fn save(&self, s: &Session) -> Result<(), CliError> {
+        self.write(s)
+            .map_err(|e| CliError::Output(format!("cannot write the session: {e}")))
+    }
+
+    fn write(&self, s: &Session) -> Result<(), String> {
         match &self.target {
             Target::Song { store, song, key } => {
                 if self.corrupt {
-                    store.open(key).map_err(other)?; // sets the bad file aside
+                    store.open(key).map_err(|e| e.to_string())?; // sets the bad file aside
                 }
                 if let Some((old, new)) = &self.relink {
-                    store.relink(song, old, new).map_err(other)?;
+                    store.relink(song, old, new).map_err(|e| e.to_string())?;
                 }
-                store.save_for(song, key, s).map_err(other)?;
+                store.save_for(song, key, s).map_err(|e| e.to_string())?;
                 let _ = store.touch_recent(song, s.media.title.as_deref());
                 Ok(())
             }
             Target::Key { store, key } => {
                 if self.corrupt {
-                    store.open(key).map_err(other)?;
+                    store.open(key).map_err(|e| e.to_string())?;
                 }
-                store.save(key, s).map_err(other)
+                store.save(key, s).map_err(|e| e.to_string())
             }
             Target::File(path) => {
                 let tmp = path.with_extension("json.tmp");
-                let text = serde_json::to_string_pretty(s).map_err(other)?;
+                let text = serde_json::to_string_pretty(s).map_err(|e| e.to_string())?;
                 if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
-                    std::fs::create_dir_all(dir).map_err(other)?;
+                    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
                 }
-                std::fs::write(&tmp, text).map_err(other)?;
-                std::fs::rename(&tmp, path).map_err(other)
+                std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
+                std::fs::rename(&tmp, path).map_err(|e| e.to_string())
             }
         }
     }
@@ -196,6 +201,11 @@ pub fn record(s: &mut Session, eff: &Settings, bypass: bool, pr: &Practice) {
     s.playback.cents = eff.pitch.value.cents();
     s.playback.stretch_quality = Some(eff.quality.value.name().to_string());
     s.playback.bypass = bypass;
+    record_practice(s, pr);
+}
+
+/// The tempo grid, pre-roll, gap, count-in and loop part of `record`.
+pub fn record_practice(s: &mut Session, pr: &Practice) {
     if let Some(g) = &pr.grid {
         s.set_tempo_grid(&g.grid, g.snap.is_some());
         if let (Some(t), Some(u)) = (s.tempo.as_mut(), g.snap) {

@@ -7,6 +7,7 @@ mod info;
 mod practice;
 mod render;
 mod sess;
+mod session_cmd;
 mod settings;
 mod signal;
 
@@ -48,7 +49,7 @@ fn run(cli: &Cli, no_color: bool) -> Result<Exit, CliError> {
     let default_processing = args::Processing::default();
     let processing = match &cli.command {
         Command::Render(r) => &r.processing,
-        Command::Info(_) => &default_processing,
+        Command::Info(_) | Command::Session(_) => &default_processing,
     };
     let (layer, clamp_warnings) = settings::flag_layer(&cli.global, processing)?;
     let loaded = slowdown_config::load(&slowdown_config::Overrides {
@@ -67,16 +68,21 @@ fn run(cli: &Cli, no_color: bool) -> Result<Exit, CliError> {
         }
     }
     match &cli.command {
-        Command::Info(a) => run_info(&cli.global, a),
+        Command::Info(a) => run_info(&cli.global, &loaded.config, a),
+        Command::Session(c) => session_cmd::run(&cli.global, &loaded.config, c),
         Command::Render(r) => render::run(&cli.global, r, &loaded.config),
     }
 }
 
-fn run_info(g: &args::Global, a: &args::InfoArgs) -> Result<Exit, CliError> {
+fn run_info(
+    g: &args::Global,
+    cfg: &slowdown_config::Config,
+    a: &args::InfoArgs,
+) -> Result<Exit, CliError> {
     let mut entries = Vec::new(); // one per input, in order
     let mut first_err: Option<CliError> = None;
     for f in &a.files {
-        match info::read(f) {
+        match info::read(f, sess::SessionCtx::open(g, cfg, f).ok().flatten().as_ref()) {
             Ok(i) => entries.push(Ok(i)),
             Err(e) => {
                 eprintln!("slowdown: {e}");

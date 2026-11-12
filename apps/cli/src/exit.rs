@@ -48,12 +48,16 @@ pub enum CliError {
     Render(#[from] slowdown_render::RenderError),
     #[error("{0}")]
     Other(String),
+    /// A session (or other output) could not be written.
+    #[error("{0}")]
+    Output(String),
 }
 
 impl CliError {
     pub fn exit(&self) -> Exit {
         match self {
             CliError::Usage(_) => Exit::Usage,
+            CliError::Output(_) => Exit::Output,
             CliError::Decode(e) => match &e.kind {
                 ErrorKind::Io(io) if is_unreadable(io) => Exit::InputNotFound,
                 ErrorKind::Cancelled => Exit::Interrupted,
