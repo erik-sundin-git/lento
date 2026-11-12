@@ -4,6 +4,7 @@
 mod args;
 mod exit;
 mod info;
+mod play;
 mod practice;
 mod render;
 mod sess;
@@ -49,6 +50,7 @@ fn run(cli: &Cli, no_color: bool) -> Result<Exit, CliError> {
     let default_processing = args::Processing::default();
     let processing = match &cli.command {
         Command::Render(r) => &r.processing,
+        Command::Play(p) => &p.processing,
         Command::Info(_) | Command::Session(_) => &default_processing,
     };
     let (layer, clamp_warnings) = settings::flag_layer(&cli.global, processing)?;
@@ -71,6 +73,7 @@ fn run(cli: &Cli, no_color: bool) -> Result<Exit, CliError> {
         Command::Info(a) => run_info(&cli.global, &loaded.config, a),
         Command::Session(c) => session_cmd::run(&cli.global, &loaded.config, c),
         Command::Render(r) => render::run(&cli.global, r, &loaded.config),
+        Command::Play(p) => play::run(&cli.global, p, &loaded.config),
     }
 }
 
