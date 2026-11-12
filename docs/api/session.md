@@ -18,7 +18,8 @@ enum Lookup { Found{key}, RelinkCandidate{key, old_key}, Fresh{key} }  // key = 
 Store::save_for(&self, song, key, &Session)   // also sets id.fast_id/size, media.last_path; updates <dir>/index.json (canonical path -> key)
 Store::relink(&self, song, old_key, new_key)        // moves the session file, repoints index; AlreadyExists if target has one
 Store::{recent(), touch_recent(song, title), remove_recent(path), clear_recent()}  // <dir>/recent.json, newest first, max 20 (RECENT_MAX); Recent{path,title,opened,missing}
-enum Status { Loaded, Fresh, Recovered(PathBuf), ReadOnly }
+enum Status { Loaded, Fresh, Recovered(PathBuf), ReadOnly, Corrupt /*peek only*/ }
+Store::peek(&self, key) -> Result<Opened, _>   // read-only open: no corrupt-file rename, no temp cleanup; unparsable = Status::Corrupt
 pub fn session_dir_from_env(env: impl Fn(&str) -> Option<String>) -> Option<PathBuf>
 ```
 
@@ -43,7 +44,7 @@ Recalled { region: Clamped<LoopRegion>, speed: Option<f64>, beat_timed, pre_roll
 clear_active_loop(); rename_loop(id, name) -> Result<bool, ParseError>; delete_loop(id) -> bool
 add_marker(t, dur, label: Option<&str>) -> id; rename_marker; move_marker(id, t, dur); delete_marker; set_marker_color(id, Option<"#rrggbb">)
 next_marker(pos) / prev_marker(pos) -> Option<f64>; marker_number(1..=9) -> Option<f64>; Session::marker_to_types(&Marker)
-tempo_grid() -> Option<(Clamped<types::TempoGrid>, snap)>; set_tempo_grid(&types::TempoGrid, snap); clear_tempo_grid()
+tempo_grid() -> Option<(Clamped<types::TempoGrid>, snap)>; set_tempo_grid(&types::TempoGrid, snap) /* keeps TempoGrid.snap_unit: Option<String> "beat"|"bar", None = beat */; clear_tempo_grid()
 parse_color(&str) -> Option<u32>; format_color(u32) -> String   // top byte masked
 ```
 - New `Loop.beat_timed` field; the stored speed is `Loop.speed_override` (ratio). A beat-timed loop keeps its exact A/B when the grid changes.

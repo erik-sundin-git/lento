@@ -31,6 +31,10 @@ pub struct SessionCtx {
     /// A session was found on disk (a fresh default does not take part in precedence).
     pub existed: bool,
     pub warnings: Vec<String>,
+    /// `--relink`: (old key, new key), moved by `save` only.
+    relink: Option<(String, String)>,
+    /// The file on disk is unparsable; `save` sets it aside first.
+    corrupt: bool,
 }
 
 fn other(e: impl std::fmt::Display) -> CliError {
@@ -45,25 +49,26 @@ fn is_key(v: &str) -> bool {
 
 impl SessionCtx {
     /// `None` with `--no-session` (the store is never touched) or when `song` is not a file.
-    /// With `dry` nothing is written, not even a relink.
-    pub fn open(
-        g: &Global,
-        cfg: &Config,
-        song: &Path,
-        dry: bool,
-    ) -> Result<Option<Self>, CliError> {
+    /// Opening is read-only (`Store::peek`); a relink and a corrupt-file rename wait for `save`.
+    pub fn open(g: &Global, cfg: &Config, song: &Path) -> Result<Option<Self>, CliError> {
         if g.no_session {
             return Ok(None);
         }
         let store = Store::new(cfg.session_dir.clone());
         let mut warnings = Vec::new();
-        let (target, session, existed) = match g.session.as_deref() {
+        let mut relink = None;
+        let (target, session, existed, corrupt) = match g.session.as_deref() {
             Some(v) if is_key(v) && !Path::new(v).exists() => {
-                let o = store.open(v).map_err(other)?;
-                let existed = !matches!(o.status, Status::Fresh | Status::Recovered(_));
+                let o = store.peek(v).map_err(other)?;
+                let existed = !matches!(o.status, Status::Fresh | Status::Corrupt);
                 recovered(&o.status, &mut warnings);
                 let key = v.to_string();
-                (Target::Key { store, key }, o.session, existed)
+                (
+                    Target::Key { store, key },
+                    o.session,
+                    existed,
+                    o.status == Status::Corrupt,
+                )
             }
             Some(v) => {
                 let path = PathBuf::from(v);
@@ -74,7 +79,7 @@ impl SessionCtx {
                 } else {
                     Session::default()
                 };
-                (Target::File(path), s, found)
+                (Target::File(path), s, found, false)
             }
             None => {
                 if !song.is_file() {
@@ -84,11 +89,8 @@ impl SessionCtx {
                     Lookup::Found { key } => (key.clone(), Some(key)),
                     Lookup::Fresh { key } => (key, None),
                     Lookup::RelinkCandidate { key, old_key } if g.relink => {
-                        if !dry {
-                            store.relink(song, &old_key, &key).map_err(other)?;
-                        }
-                        let k = if dry { old_key } else { key.clone() };
-                        (key, Some(k))
+                        relink = Some((old_key.clone(), key.clone()));
+                        (key, Some(old_key))
                     }
                     Lookup::RelinkCandidate { key, .. } => {
                         warnings.push(format!(
@@ -100,17 +102,18 @@ impl SessionCtx {
                     }
                 };
                 let o = open_key
-                    .map(|k| store.open(&k).map_err(other))
+                    .map(|k| store.peek(&k).map_err(other))
                     .transpose()?;
-                let (session, existed) = match o {
+                let (session, existed, corrupt) = match o {
                     Some(o) => {
                         recovered(&o.status, &mut warnings);
-                        (o.session, !matches!(o.status, Status::Recovered(_)))
+                        let bad = o.status == Status::Corrupt;
+                        (o.session, !bad, bad)
                     }
-                    None => (Session::default(), false),
+                    None => (Session::default(), false, false),
                 };
                 let song = song.to_path_buf();
-                (Target::Song { store, song, key }, session, existed)
+                (Target::Song { store, song, key }, session, existed, corrupt)
             }
         };
         Ok(Some(SessionCtx {
@@ -118,6 +121,8 @@ impl SessionCtx {
             session,
             existed,
             warnings,
+            relink,
+            corrupt,
         }))
     }
 
@@ -145,11 +150,22 @@ impl SessionCtx {
     pub fn save(&self, s: &Session) -> Result<(), CliError> {
         match &self.target {
             Target::Song { store, song, key } => {
+                if self.corrupt {
+                    store.open(key).map_err(other)?; // sets the bad file aside
+                }
+                if let Some((old, new)) = &self.relink {
+                    store.relink(song, old, new).map_err(other)?;
+                }
                 store.save_for(song, key, s).map_err(other)?;
                 let _ = store.touch_recent(song, s.media.title.as_deref());
                 Ok(())
             }
-            Target::Key { store, key } => store.save(key, s).map_err(other),
+            Target::Key { store, key } => {
+                if self.corrupt {
+                    store.open(key).map_err(other)?;
+                }
+                store.save(key, s).map_err(other)
+            }
             Target::File(path) => {
                 let tmp = path.with_extension("json.tmp");
                 let text = serde_json::to_string_pretty(s).map_err(other)?;
@@ -164,11 +180,11 @@ impl SessionCtx {
 }
 
 fn recovered(status: &Status, warnings: &mut Vec<String>) {
-    if let Status::Recovered(p) = status {
-        warnings.push(format!(
-            "the session file was unreadable; moved to {} and starting fresh",
-            p.display()
-        ));
+    if *status == Status::Corrupt {
+        warnings.push(
+            "the session file is unreadable; it is ignored and set aside if the session is saved"
+                .into(),
+        );
     }
 }
 
@@ -183,7 +199,7 @@ pub fn record(s: &mut Session, eff: &Settings, bypass: bool, pr: &Practice) {
     if let Some(g) = &pr.grid {
         s.set_tempo_grid(&g.grid, g.snap.is_some());
         if let (Some(t), Some(u)) = (s.tempo.as_mut(), g.snap) {
-            t.extra.insert("snap_unit".into(), unit_name(u).into());
+            t.snap_unit = Some(unit_name(u).into());
         }
     }
     s.practice.pre_roll_s = pr.pre_roll_s;

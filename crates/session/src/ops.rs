@@ -297,12 +297,15 @@ impl Session {
 
     /// Store a grid; unknown fields of an existing grid are kept.
     pub fn set_tempo_grid(&mut self, g: &slowdown_types::TempoGrid, snap: bool) {
-        let extra = self.tempo.take().map(|t| t.extra).unwrap_or_default();
+        let old = self.tempo.take();
+        let snap_unit = old.as_ref().and_then(|t| t.snap_unit.clone());
+        let extra = old.map(|t| t.extra).unwrap_or_default();
         self.tempo = Some(TempoGrid {
             bpm: g.bpm(),
             downbeat_s: g.downbeat.secs(),
             beats_per_bar: g.beats_per_bar().into(),
             snap,
+            snap_unit,
             extra,
         });
     }

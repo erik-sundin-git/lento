@@ -38,7 +38,8 @@ sect!(/// A loop region (A/B in seconds); also used for the temporary loop.
 sect!(/// A marker.
     [Default] Marker { id: String, t: f64, label: String, color: Option<String> });
 sect!(/// Tempo grid and snap setting.
-    [] TempoGrid { bpm: f64, downbeat_s: f64, beats_per_bar: u32, snap: bool });
+    [] TempoGrid { bpm: f64, downbeat_s: f64, beats_per_bar: u32, snap: bool,
+               snap_unit: Option<String> });
 sect!(/// Pre-roll, gap and count-in settings.
     [Default] Practice { pre_roll_s: f64, gap_s: f64, count_in_beats: u32, every_pass: bool });
 sect!(/// Speed trainer settings.
@@ -65,6 +66,7 @@ impl Default for TempoGrid {
             downbeat_s: 0.0,
             beats_per_bar: 4,
             snap: false,
+            snap_unit: None,
             extra: Extra::new(),
         }
     }

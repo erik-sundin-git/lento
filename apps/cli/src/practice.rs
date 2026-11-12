@@ -127,12 +127,7 @@ pub fn parse_span(v: &str, flag: &str, grid: Option<&Grid>) -> Result<f64, CliEr
 }
 
 fn stored_unit(s: &Session) -> SnapUnit {
-    match s
-        .tempo
-        .as_ref()
-        .and_then(|t| t.extra.get("snap_unit"))
-        .and_then(serde_json::Value::as_str)
-    {
+    match s.tempo.as_ref().and_then(|t| t.snap_unit.as_deref()) {
         Some("bar") => SnapUnit::Bar,
         _ => SnapUnit::Beat,
     }
@@ -222,7 +217,10 @@ fn resolve_loop(
     match crate::render::split_range(v) {
         Ok((a, b)) => {
             let (a, b) = (time(a, ctx, warnings)?, time(b, ctx, warnings)?);
-            // M2-07a: with --beats-per-loop on an A-B loop the engine takes the beat count.
+            if p.beats_per_loop.is_some() {
+                // M2-07a: the engine will take the beat count; for now A-B decides.
+                warnings.push("--beats-per-loop is ignored for an A-B loop".into());
+            }
             Ok(match grid.and_then(|g| g.snap.map(|u| (g, u))) {
                 Some((g, unit)) => sel(g.grid.snap_loop(a, b, unit, dur), true, warnings),
                 None => sel(LoopRegion::new(a, b, dur), false, warnings),

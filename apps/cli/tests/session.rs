@@ -52,6 +52,24 @@ fn sine_wav(path: &Path, secs: u32) {
     std::fs::write(path, w).unwrap();
 }
 
+/// Every file under `dir` with its bytes, sorted: a store snapshot.
+fn tree(dir: &Path) -> Vec<(std::path::PathBuf, Vec<u8>)> {
+    let mut out = Vec::new();
+    let mut todo = vec![dir.to_path_buf()];
+    while let Some(d) = todo.pop() {
+        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                todo.push(p);
+            } else {
+                out.push((p.clone(), std::fs::read(&p).unwrap()));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
 struct Fixture {
     home: tempfile::TempDir,
     song: std::path::PathBuf,
@@ -128,7 +146,7 @@ fn spec_cli_004_ac1_save_round_trip_and_precedence() {
     assert_eq!((s.playback.speed, s.playback.pitch_semitones), (0.5, -2));
     let t = s.tempo.as_ref().unwrap();
     assert_eq!((t.bpm, t.beats_per_bar, t.snap), (90.0, 3, true));
-    assert_eq!(t.extra["snap_unit"], "bar");
+    assert_eq!(t.snap_unit.as_deref(), Some("bar"));
     let l = s.temp_loop.as_ref().unwrap();
     assert!(l.beat_timed && l.a < l.b, "snapped to whole bars: {l:?}");
     assert_eq!((l.a, l.b), (0.0, 4.0), "whole bars of 2 s");
@@ -265,7 +283,28 @@ fn spec_sess_001_ac4_changed_file_warns_and_relinks_only_with_the_flag() {
     let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
     assert_eq!(v["speed_percent"], 100.0, "old session not reused");
 
-    let o = f.run(&["--relink", "render", song, "-o", out.to_str().unwrap()]);
+    // --relink alone never writes the store (the old session is only read).
+    let before = tree(&f.home.path().join("sessions"));
+    let o = f.run(&[
+        "--relink",
+        "render",
+        song,
+        "-o",
+        out.to_str().unwrap(),
+        "-s",
+        "60%",
+    ]);
+    assert_eq!(code(&o), 0, "{}", err(&o));
+    assert_eq!(tree(&f.home.path().join("sessions")), before);
+    std::fs::remove_file(&out).unwrap();
+    let o = f.run(&[
+        "--relink",
+        "render",
+        song,
+        "-o",
+        out.to_str().unwrap(),
+        "--save",
+    ]);
     assert_eq!(code(&o), 0, "{}", err(&o));
     assert!(!err(&o).contains("warning"), "{}", err(&o));
     assert_eq!(f.session().playback.speed, 0.7, "moved to the new key");
@@ -311,4 +350,35 @@ fn loop_and_grid_flag_errors_exit_2() {
         ]);
         assert_eq!(code(&o), 2, "{extra:?}");
     }
+}
+
+#[test]
+fn bypass_comes_from_the_session_and_beats_per_loop_on_a_range_warns() {
+    let f = Fixture::new(4);
+    let (song, out) = (f.song.to_str().unwrap(), f.home.path().join("o.wav"));
+    let out = out.to_str().unwrap();
+    let o = f.run(&["render", song, "-o", out, "--bypass", "--save"]);
+    assert_eq!(code(&o), 0, "{}", err(&o));
+    assert!(f.session().playback.bypass);
+    assert_eq!(f.dry_json(&[])["bypass"], true, "read from the session");
+    // A later --save without --bypass keeps it.
+    let o = f.run(&["render", song, "-o", out, "-y", "-s", "90%", "--save"]);
+    assert_eq!(code(&o), 0, "{}", err(&o));
+    assert!(f.session().playback.bypass);
+    let o = f.run(&[
+        "render",
+        song,
+        "--dry-run",
+        "--loop",
+        "1-2",
+        "--beats-per-loop",
+        "4",
+        "--bpm",
+        "120",
+    ]);
+    assert!(
+        err(&o).contains("--beats-per-loop is ignored"),
+        "{}",
+        err(&o)
+    );
 }

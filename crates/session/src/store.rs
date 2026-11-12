@@ -45,6 +45,8 @@ pub enum Status {
     Recovered(PathBuf),
     /// The file has a newer major version: usable, but `save` refuses to overwrite it.
     ReadOnly,
+    /// Only from `peek`: the file is unparsable and was left untouched.
+    Corrupt,
 }
 
 #[derive(Debug)]
@@ -91,6 +93,21 @@ impl Store {
             return Err(SessionError::BadKey);
         }
         Ok(self.dir.join(&key[..2]).join(format!("{key}.json")))
+    }
+
+    /// Read-only `open`: parses the file but never renames a corrupt one or removes temps.
+    /// A corrupt file is reported as `Status::Corrupt` with default contents.
+    pub fn peek(&self, key: &str) -> Result<Opened, SessionError> {
+        let path = self.path_for(key)?;
+        let (session, status) = match read_opt(&path)? {
+            None => (Session::default(), Status::Fresh),
+            Some(b) => match parse(&b) {
+                Some((s, true)) => (s, Status::ReadOnly),
+                Some((s, false)) => (s, Status::Loaded),
+                None => (Session::default(), Status::Corrupt),
+            },
+        };
+        Ok(Opened { session, status })
     }
 
     pub fn open(&self, key: &str) -> Result<Opened, SessionError> {
