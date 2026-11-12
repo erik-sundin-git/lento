@@ -58,7 +58,11 @@ Commands:
 - Issue prompts name the exact spec IDs, ADR sections and files to read. Don't read whole folders (`docs/spec/`, `docs/research/`) unless told to.
 - Compare reference audio renders within tolerances, never bit for bit. Updating them needs `cargo xtask golden-update` and a PR label.
 - The human must approve changes to licences, dependencies, CI, this file, public engine API or ADRs, `docs/legal/` and `docs/spec/`, and release tags.
-- Out of scope: Spotify or any streaming or DRM integration, and mobile apps.
+- Out of scope: Spotify or any streaming or DRM integration.
+- Mobile (iOS/Android) is far off (PLAN.md M9): a paid app is planned and the desktop app stays free and GPL. Keep the door open, and build nothing for mobile now:
+  - Keep `types`, `dsp`, `session` and `engine` free of desktop-only assumptions.
+  - Keep the `Stretcher` trait able to run on Signalsmith Stretch (MIT) alone, the mobile engine. Rubber Band (GPL) stays desktop-only.
+  - Outside contributions need a signed CLA before they are merged, so the owner can license the code for app stores.
 
 ## Agent orchestration (token budget)
 - **Model per task.**

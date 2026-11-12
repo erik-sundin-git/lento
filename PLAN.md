@@ -138,6 +138,14 @@ Design and options: [`docs/research/stems.md`](docs/research/stems.md).
 - Ports to macOS (notarised DMG) and Windows (SignPath signing, MSI, winget).
 - A phone remote over the local network.
 
+### M9: Mobile apps (paid, far off; keep the door open only)
+- Owner decision (2026-11-12): the desktop app stays free and GPL. A paid iOS/Android app (about 15–20 USD) may come much later.
+- The stretch engine on mobile is **Signalsmith Stretch** (MIT) only. Rubber Band (GPL) is not used on mobile, so no commercial licence is needed.
+- App Store terms conflict with GPL, so the owner licenses their own code to the store builds separately. That needs:
+  - a CLA from every outside contributor, in place before the first outside contribution is merged;
+  - only permissive (or commercially licensed) dependencies in the mobile build.
+- Until then, nothing is built for mobile. Keep the core crates portable, and keep the `Stretcher` trait able to run on Signalsmith alone.
+
 ## 4. Repository layout
 
 ```
