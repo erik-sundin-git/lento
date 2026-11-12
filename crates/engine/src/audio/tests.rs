@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use slowdown_audio_out::{AudioOutput, Clock, ManualClock, NullOutput};
 use slowdown_decode::Pcm;
-use slowdown_types::Quality;
+use slowdown_types::{LoopRegion, Quality};
 
 use super::rt_tests::{LATENCY_MS, LOOKAHEAD_MS, MS, PERIOD_NS, key, params, song};
 use super::worker;
@@ -302,4 +302,98 @@ fn rapid_seeks_then_play_never_resume_old_audio() {
     assert!((5500.0..=5700.0).contains(&p1), "{p1}");
     r.run_to(now + 400.0);
     assert_near(r.pos_ms() - p1, 200.0, 1.0);
+}
+
+/// Wraps heard in `events`.
+fn wraps(events: &[PlaybackEvent]) -> u32 {
+    let n = events.iter().map(|e| match e {
+        PlaybackEvent::LoopWrapped { count } => *count,
+        _ => 0,
+    });
+    n.sum()
+}
+
+/// The loop [1.0 s, `b`) of the 10 s song.
+fn lp(b: f64) -> Option<LoopRegion> {
+    let t = Time::from_secs;
+    Some(LoopRegion::new(t(1.0), t(b), t(10.0)).value)
+}
+
+/// `SPEC-LOOP-001` AC5, `SPEC-LOOP-002` AC5: play from 0 into a loop [1.0, 1.5) s. The
+/// playhead stays inside and follows the folded timeline within 2 ms (away from the
+/// wrap, where it holds one callback); every wrap is reported once, as heard.
+#[test]
+fn loop_positions_and_wraps() {
+    let Some(pcm) = song() else { return };
+    for speed in [1.0, 0.7] {
+        let mut r = Rig::new(pcm.clone(), &params(speed * 100.0));
+        r.pb.set_loop(lp(1.5), 10.0);
+        r.run_to(10.0);
+        r.pb.play().unwrap();
+        let mut t = 10.0;
+        while t < 3200.0 {
+            t += 10.0;
+            r.run_to(t);
+            let e = expected_ms(t, 10.0, 0.0, speed);
+            let (pos, phase) = (r.pos_ms(), (e - 1000.0).rem_euclid(500.0));
+            if e >= 1000.0 {
+                assert!((999.0..1501.0).contains(&pos), "{speed}: {pos} ms at {t}");
+            }
+            if (100.0..1000.0).contains(&e) || e >= 1000.0 && phase > 25.0 * speed {
+                let want = if e < 1500.0 { e } else { 1000.0 + phase };
+                assert_near(pos, want, 2.0);
+            }
+        }
+        let want = ((expected_ms(t, 10.0, 0.0, speed) - 1000.0) / 500.0).floor() as u32;
+        assert_eq!(wraps(&r.events), want, "{speed}");
+    }
+}
+
+/// `SPEC-PLAY-011` with a loop: a seek inside loops; past B plays on; before A plays
+/// into the loop (`SPEC-LOOP-001` AC5).
+#[test]
+fn seeks_inside_and_outside_a_loop() {
+    let Some(pcm) = song() else { return };
+    let mut r = Rig::new(pcm, &params(100.0));
+    r.pb.set_loop(lp(1.5), 10.0);
+    r.pb.seek(Time::from_secs(1.2));
+    r.run_to(10.0);
+    r.pb.play().unwrap();
+    r.run_to(500.0);
+    assert_near(
+        r.pos_ms(),
+        expected_ms(500.0, 10.0, 1200.0, 1.0) - 500.0,
+        1.0,
+    );
+    let heard = |at: f64, now: f64| now - (next_callback_ms(at) + 5.0 + LATENCY_MS + LOOKAHEAD_MS);
+    for (at, from, now, fold) in [(500.0, 2000.0, 1100.0, 0.0), (1100.0, 500.0, 2400.0, 500.0)] {
+        r.pb.seek(Time::from_secs(from / 1e3));
+        r.settle();
+        let before = wraps(&r.events);
+        r.run_to(now);
+        assert_near(r.pos_ms(), from + heard(at, now) - fold, 1.0);
+        assert_eq!(wraps(&r.events) - before, u32::from(fold > 0.0));
+    }
+}
+
+/// `SPEC-LOOP-003` AC4: a B moved ahead applies to this pass; a B moved behind the
+/// playhead wraps at once.
+#[test]
+fn loop_changes_while_playing() {
+    let Some(pcm) = song() else { return };
+    let mut r = Rig::new(pcm, &params(100.0));
+    r.pb.set_loop(lp(1.5), 10.0);
+    r.pb.seek(Time::from_secs(1.0));
+    r.run_to(10.0);
+    r.pb.play().unwrap();
+    // The reader runs ahead of the listener by the ring and the stretcher's look-ahead.
+    r.run_to(200.0);
+    r.pb.set_loop(lp(1.8), 10.0);
+    r.run_to(800.0);
+    assert_near(r.pos_ms(), expected_ms(800.0, 10.0, 1000.0, 1.0), 1.0);
+    assert_eq!(wraps(&r.events), 0);
+    r.pb.set_loop(lp(1.3), 10.0);
+    r.run_to(1000.0);
+    assert!((1000.0..1300.0).contains(&r.pos_ms()), "{}", r.pos_ms());
+    assert_eq!(wraps(&r.events), 1);
 }

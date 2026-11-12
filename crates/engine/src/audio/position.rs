@@ -25,6 +25,8 @@ pub(crate) struct Stamp {
     pub generation: u32,
     /// True when the song's end has been heard.
     pub ended: bool,
+    /// Loop wraps heard in this generation.
+    pub wraps: u32,
 }
 
 impl Stamp {
@@ -50,7 +52,7 @@ impl StampCell {
         let seq = self.seq.load(r);
         self.seq.store(seq.wrapping_add(1), r);
         fence(Ordering::Release);
-        let flags = u64::from(s.generation) | (u64::from(s.ended) << 32);
+        let flags = u64::from(s.generation) | u64::from(s.ended) << 32 | u64::from(s.wraps) << 33;
         let values = [
             s.source_frame.to_bits(),
             s.step.to_bits(),
@@ -86,7 +88,8 @@ impl StampCell {
                 callback_ns: v[3],
                 playback_ns: v[4],
                 generation: v[5] as u32,
-                ended: v[5] >> 32 != 0,
+                ended: (v[5] >> 32) & 1 != 0,
+                wraps: (v[5] >> 33) as u32,
             });
         }
         None
@@ -105,6 +108,7 @@ pub(crate) struct Segment {
     pub generation: u32,
     /// Silence after the song's end.
     pub ended: bool,
+    pub wraps: u32,
 }
 
 impl Segment {
@@ -192,6 +196,7 @@ impl History {
             run: run.max(0.0),
             generation: seg.generation,
             ended: seg.ended,
+            wraps: seg.wraps,
             ..Stamp::default()
         })
     }
@@ -210,6 +215,7 @@ mod tests {
             step,
             generation,
             ended: false,
+            wraps: 0,
         }
     }
 
@@ -253,6 +259,7 @@ mod tests {
             playback_ns: 1_020_000_000,
             generation: 7,
             ended: true,
+            wraps: 5,
         };
         let c = StampCell::default();
         c.store(&s);

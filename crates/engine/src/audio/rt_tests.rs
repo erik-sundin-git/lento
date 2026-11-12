@@ -354,3 +354,46 @@ fn no_alloc_while_waiting_for_the_decoder_or_without_a_chain() {
     drop(job);
     let _ = std::fs::remove_file(&fifo);
 }
+
+/// Rule 3: looping does not allocate on the DSP step or in the callback: loop set, wraps
+/// (0.1 s passes), a B moved behind the playhead, the crossfade changed, the loop cleared.
+#[test]
+fn loop_commands_and_wraps_do_not_allocate() {
+    let Some(pcm) = song() else { return };
+    let p = params(70.0);
+    let mut t = Pipes::new(&p);
+    t.seek(rt::live(
+        &pcm,
+        0.9,
+        worker::build(key(Quality::Best)).unwrap(),
+        &p,
+        1,
+    ));
+    t.shared.playing.store(true, Ordering::Release);
+    let s = slowdown_types::Time::from_secs;
+    let lp = |b| Some(slowdown_types::LoopRegion::new(s(1.0), s(b), s(10.0)).value);
+    for _ in 0..4 {
+        t.callback();
+    }
+    let (_, allocs) = slowdown_testkit::rt::count_allocs(|| {
+        for i in 0..200 {
+            let m = match i {
+                0 => Some(ToDsp::Loop(lp(1.1), 10.0)),
+                100 => Some(ToDsp::Loop(lp(1.05), 5.0)),
+                150 => Some(ToDsp::Loop(None, 10.0)),
+                _ => None,
+            };
+            if let Some(m) = m {
+                assert!(t.p.to_dsp.push(m).is_ok());
+            }
+            t.callback();
+        }
+    });
+    assert_eq!(allocs, 0);
+    let st = t.stamp();
+    assert!(st.wraps > 20, "{} wraps", st.wraps);
+    assert!(
+        st.source_frame > 1.1 * f64::from(RATE),
+        "plays on after the loop is cleared"
+    );
+}

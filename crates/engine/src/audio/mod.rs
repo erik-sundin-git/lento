@@ -14,6 +14,7 @@
 //!   output latency back to its source frame, the control thread extrapolates from that
 //!   stamp to the stream clock's now (`SPEC-PLAY-012`).
 
+mod looping;
 mod position;
 mod rt;
 mod worker;
@@ -37,7 +38,7 @@ use slowdown_audio_out::{
 };
 use slowdown_decode::Pcm;
 use slowdown_dsp::stretch::{MAX_CHANNELS, RubberBand};
-use slowdown_types::Time;
+use slowdown_types::{LoopRegion, Time};
 
 use crate::{EngineError, Params, Playback, PlaybackEvent};
 use rt::{Shared, ToDsp, Trash};
@@ -67,6 +68,8 @@ pub struct AudioPlayback<O: AudioOutput> {
     in_flight: usize,
     /// Set when a build failed; no more are asked for this key.
     failed: Option<Key>,
+    /// The loop (`None`: off) and its crossfade in ms.
+    looping: (Option<LoopRegion>, f64),
     /// Declared last: dropped after the session, once its queue is drained.
     worker: Worker,
 }
@@ -101,6 +104,10 @@ struct Session<S: OutputStream> {
     swap_pending: bool,
     playing: bool,
     end_sent: bool,
+    /// The loop changed and the DSP thread has not been told yet.
+    loop_dirty: bool,
+    /// Wraps already reported, for a generation.
+    wraps: (u32, u32),
     /// Stretchers retired by the chain (swaps completed), for tests.
     #[cfg_attr(not(test), allow(dead_code))]
     retired: usize,
@@ -127,6 +134,7 @@ impl<O: AudioOutput> AudioPlayback<O> {
             spares: Vec::new(),
             in_flight: 0,
             failed: None,
+            looping: (None, slowdown_dsp::loop_reader::LOOP_XFADE_MS),
             worker,
         })
     }
@@ -210,6 +218,8 @@ where
             swap_pending: false,
             playing: false,
             end_sent: false,
+            loop_dirty: false,
+            wraps: (0, 0),
             retired: 0,
         };
         // The stream runs (silent) for as long as the song is attached, so the callback
@@ -247,6 +257,11 @@ where
             s.retired += usize::from(matches!(t, Trash::Stretcher(_)));
             self.worker.bury(t);
         }
+        if s.loop_dirty && s.generation != 0 {
+            let (region, ms) = self.looping;
+            s.loop_dirty = s.to_dsp.push(ToDsp::Loop(region, ms)).is_err();
+            unpark(s);
+        }
         if s.seek_pending {
             if let Some(st) = take_spare(&mut self.spares, key) {
                 self.send_chain(st);
@@ -268,7 +283,9 @@ where
             return;
         };
         let generation = s.generation.wrapping_add(1).max(1);
-        let live = rt::live(&s.pcm, s.target, stretcher, &self.params, generation);
+        let mut live = rt::live(&s.pcm, s.target, stretcher, &self.params, generation);
+        let (region, ms) = self.looping;
+        live.chain.source_mut().set_loop(region, ms);
         match s.to_dsp.push(ToDsp::Chain(live)) {
             Ok(()) => {
                 s.generation = generation;
@@ -431,6 +448,19 @@ where
             s.end_sent = true;
             return Some(PlaybackEvent::EndOfSong);
         }
+        if let Some(st) = s.shared.stamp.load(16).filter(|st| st.generation != 0) {
+            let seen = if s.wraps.0 == st.generation {
+                s.wraps.1
+            } else {
+                0
+            };
+            s.wraps = (st.generation, st.wraps.max(seen));
+            if st.wraps > seen {
+                return Some(PlaybackEvent::LoopWrapped {
+                    count: st.wraps - seen,
+                });
+            }
+        }
         while let Some(e) = s.stream.poll_event() {
             match e {
                 OutEvent::Xrun { count, .. } => return Some(PlaybackEvent::Xrun { count }),
@@ -446,5 +476,13 @@ where
 
     fn wants_poll(&self) -> bool {
         self.session.is_some() || self.in_flight > 0
+    }
+
+    fn set_loop(&mut self, region: Option<LoopRegion>, crossfade_ms: f64) {
+        self.looping = (region, crossfade_ms);
+        if let Some(s) = self.session.as_mut() {
+            s.loop_dirty = true;
+        }
+        self.service();
     }
 }

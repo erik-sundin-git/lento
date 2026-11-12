@@ -447,6 +447,8 @@ impl<P: Playback> Control<P> {
                 self.set_state(PlayState::Paused);
             }
             PlaybackEvent::EndOfSong => {}
+            // M2-07a: loop commands and `Event::LoopWrapped` (next PR).
+            PlaybackEvent::LoopWrapped { .. } => {}
         }
     }
 
