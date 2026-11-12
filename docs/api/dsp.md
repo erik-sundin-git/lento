@@ -57,6 +57,18 @@ fn plays_dry(&self) -> bool;                              // dry lane audible (b
 fn stretcher(&self) -> &S;  fn stretcher_mut(&mut self) -> &mut S;  fn source_mut(&mut self) -> &mut Src;
 ```
 
+## Public API (`slowdown_dsp::loop_reader`; `LoopReader`, `SeekSource` at the root)
+```rust
+pub const LOOP_XFADE_MS: f64 = 10.0;  pub const LOOP_XFADE_RANGE_MS: (f64, f64) = (5.0, 20.0);
+pub trait SeekSource: Source { fn seek(&mut self, frame: u64); }   // rt-critical
+pub struct LoopReader<R: SeekSource>;  impl Source;  LoopReader::new(inner: R, sample_rate: u32, channels: usize) -> Self  // allocates
+fn seek(&mut self, frame: u64);  fn set_loop(&mut self, Option<LoopRegion>);  fn set_crossfade_ms(&mut self, f64)  // rt-critical
+fn wrap_counter(&self) -> Arc<AtomicU64>;  fn position(&self) -> u64    // wraps so far (Release); song frame read next
+```
+- The chain's source: `Chain<LoopReader<_>, _>`, setters via `source_mut()`. Wrap: the X frames before B crossfade (equal power) with the X frames *leading into* A, then reading goes on at A; a pass is exactly B − A frames, A plays at full level. X = setting, ≤ loop/4. Never touches the stretcher.
+- `set_loop` applies at once to what is not yet read: the next wrap goes to the new A; a B behind the playhead (or within X) wraps at once if it was looping or headed for B; a loop wholly behind a playhead that had left the loop is not entered. `seek` arms it if before B; it cancels a crossfade under way, while `set_loop` (even `None`) lets it finish into the old A. A B moved to within X of the playhead lets up to X frames past the new B be heard.
+- `wraps` counts every wrap since `new` and is never reset by `set_loop`: the engine keeps a baseline to number passes from the loop start (SPEC-LOOP-002 AC5). The chain's `source_position()` counts frames read from the reader (monotonic across wraps), not song frames. Pre-roll (SPEC-LOOP-010) is M2-05a2.
+
 ## Public API (`slowdown_dsp::limiter`)
 ```rust
 pub const CEILING_DBFS: f32 = -1.0;  pub const LOOKAHEAD_MS: f64 = 4.0;  pub const RELEASE_MS: f64 = 100.0;
