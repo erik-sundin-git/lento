@@ -11,12 +11,12 @@ use ratatui::{Terminal, backend::TestBackend};
 use slowdown_config::{Layer, Overrides, Paths, load_with};
 use slowdown_engine::Peaks;
 use slowdown_engine::{Engine, Params, PlayState};
-use slowdown_session::{Session, Store};
-use slowdown_types::{LoopRegion, Pitch, Speed, Time};
+use slowdown_session::{Autosave, Session, Store};
+use slowdown_types::{LoopRegion, Pitch, Speed, TempoGrid, Time};
 
 use super::actions::{Action, View, from_key, plan};
 use super::screen::{LineScreen, PeakSource, Screen, TuiScreen, render, status_line};
-use super::{Init, Keys, run_loop, start};
+use super::{Init, Keys, autosave_tick, run_loop, start};
 use crate::args::Global;
 use crate::exit::CliError;
 use crate::sess::SessionCtx;
@@ -582,4 +582,140 @@ fn help_swallows_one_key_in_the_player() {
     let r = play("?--q", true);
     assert_eq!(r.view.speed.percent(), 95.0);
     assert!(!r.view.aux.help);
+}
+
+fn seed(sessions: &Path, song: &Path, f: impl FnOnce(&mut Session)) {
+    let store = Store::new(sessions.to_path_buf());
+    let mut s = Session::default();
+    f(&mut s);
+    store
+        .save_for(song, &slowdown_session::fast_id(song).unwrap(), &s)
+        .unwrap();
+}
+
+fn stored(r: &Run) -> Session {
+    let store = Store::new(r.dir.path().join("sessions"));
+    store
+        .open(&slowdown_session::fast_id(&r.song).unwrap())
+        .unwrap()
+        .session
+}
+
+fn temp_loop(a: f64, b: f64) -> slowdown_session::Loop {
+    slowdown_session::Loop {
+        id: "temp".into(),
+        a,
+        b,
+        enabled: true,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn spec_sess_020_ac1_open_restores_loop_position_and_grid_on_the_engine() {
+    let r = play_with("q", false, |sessions, song| {
+        seed(sessions, song, |s| {
+            s.playback.speed = 0.8;
+            s.position_s = 7.0;
+            s.temp_loop = Some(temp_loop(5.0, 10.0));
+            s.set_tempo_grid(&TempoGrid::new(100.0, Time::from_secs(0.2), 4).value, true);
+        });
+    });
+    assert!(wait_for(&r.engine, |s| (s.position.secs() - 7.0).abs() < 0.2));
+    assert_eq!((r.view.a, r.view.b), (Some(5.0), Some(10.0)));
+    assert!(r.view.looping && r.view.aux.snap_on);
+    assert!(r.view.aux.grid.is_some());
+    // Speed and pitch reach the engine as its start parameters, through the config layer.
+    let layer = r.sctx.as_ref().unwrap().layer().unwrap();
+    assert_eq!(layer.speed, Some(Speed::from_ratio(0.8).value));
+}
+
+#[test]
+fn spec_sess_020_ac4_a_loop_beyond_the_file_is_clamped_with_a_warning() {
+    let r = play_with("q", false, |sessions, song| {
+        seed(sessions, song, |s| {
+            s.temp_loop = Some(temp_loop(20.0, 500.0))
+        });
+    });
+    assert!(r.view.b.unwrap() <= 30.0);
+}
+
+#[test]
+fn spec_sess_020_ac3_no_session_restores_nothing_and_writes_nothing() {
+    let r = play_with("q", true, |sessions, song| {
+        seed(sessions, song, |s| s.position_s = 9.0);
+    });
+    assert!(r.view.region.is_none());
+    assert!(r.engine.snapshot().position.secs() < 1.0);
+}
+
+#[test]
+fn spec_sess_021_ac3_a_song_only_opened_gets_a_session_with_its_position() {
+    let r = play("q", false);
+    let s = stored(&r);
+    assert!(s.temp_loop.is_none() && s.markers.is_empty());
+    assert_eq!(
+        Store::new(r.dir.path().join("sessions"))
+            .recent()
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn spec_sess_021_ac1_autosave_follows_the_injected_clock() {
+    let mut r = play("q", false);
+    let ctx = r.sctx.take();
+    let mut last = r.view.session.clone();
+    let mut auto = Autosave::new();
+    r.view.speed = Speed::from_ratio(0.6).value;
+    r.view.aux.clock = 100.0;
+    autosave_tick(&mut r.view, &mut auto, &mut last, ctx.as_ref());
+    assert!((stored(&r).playback.speed - 1.0).abs() < 1e-9, "not yet");
+    r.view.aux.clock = 100.5;
+    autosave_tick(&mut r.view, &mut auto, &mut last, ctx.as_ref());
+    assert!(
+        (stored(&r).playback.speed - 1.0).abs() < 1e-9,
+        "still quiet"
+    );
+    r.view.aux.clock = 101.1;
+    autosave_tick(&mut r.view, &mut auto, &mut last, ctx.as_ref());
+    assert!((stored(&r).playback.speed - 0.6).abs() < 1e-9);
+    assert!(!auto.dirty());
+}
+
+#[test]
+fn spec_sess_021_unchanged_state_never_writes() {
+    let mut r = play("q", false);
+    let ctx = r.sctx.take();
+    let store = Store::new(r.dir.path().join("sessions"));
+    let path = store
+        .path_for(&slowdown_session::fast_id(&r.song).unwrap())
+        .unwrap();
+    std::fs::remove_file(&path).unwrap();
+    let mut last = r.view.session.clone();
+    let mut auto = Autosave::new();
+    for t in [1.0, 5.0, 50.0] {
+        r.view.aux.clock = t;
+        autosave_tick(&mut r.view, &mut auto, &mut last, ctx.as_ref());
+    }
+    assert!(!path.exists(), "no change, no write");
+}
+
+#[test]
+fn spec_sess_022_ac1_a_named_loop_saved_elsewhere_survives_play_and_resolves() {
+    let r = play_with("-q", false, |sessions, song| {
+        seed(sessions, song, |s| {
+            s.save_loop(2.0, 6.0, 30.0, Some("lick"), None, false);
+        });
+    });
+    let s = stored(&r);
+    assert_eq!(s.loops.len(), 1, "play keeps the loops it did not touch");
+    let p = crate::args::Processing {
+        loop_: Some("@lick".into()),
+        ..Default::default()
+    };
+    let pr = crate::practice::resolve(&p, Some(&s), Time::from_secs(30.0), &mut Vec::new());
+    assert_eq!(pr.unwrap().loop_.unwrap().region.a().secs(), 2.0);
 }

@@ -55,3 +55,10 @@ parse_color(&str) -> Option<u32>; format_color(u32) -> String   // top byte mask
 - Ids (`loopN`, `mN`) and default labels ("Loop N", "Marker N") use max suffix + 1 (only the id of the highest-numbered item can come back after deleting it).
 - `marker_to_types` turns a bad stored colour into `None`; `#RGB` is rejected on purpose; `set_marker_color` returns `ParseError`.
 - Recall AC3 (looping on, playhead to A, speed restore) is the caller's job.
+
+## Restore and autosave (M2-10, `restore.rs`, `autosave.rs`, pure, types only)
+```rust
+Session::restore(&self, duration: f64) -> Restore   // Restore { speed: Speed, pitch: Pitch, loop_: Option<RestoredLoop{region, enabled, beat_timed}>, grid: Option<TempoGrid>, snap, position_s, warnings: Vec<String> }
+Autosave::new(); .changed(now_s); .dirty(); .due(now_s); .saved()   // QUIET_S = 1.0 after the last change, MAX_WAIT_S = 5.0 after the first; caller passes the clock
+```
+- `restore` takes the temporary loop, else the active named loop; out-of-range loop, grid, speed, pitch or position are clamped with one warning each (SPEC-SESS-020 AC4). Each frontend maps `Restore` to its own engine commands; the CLI does it in `apps/cli/src/play/mod.rs` (`restore`, `autosave_tick`).
