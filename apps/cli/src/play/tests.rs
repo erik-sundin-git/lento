@@ -473,3 +473,87 @@ fn prompt_line_shows_in_the_status_line_and_the_frame() {
     let rows = screen_rows(&v, &Peaks::default(), 80, 24);
     assert!(rows[23].starts_with("A at: 1:0_"));
 }
+
+fn grid_view(bpm: f64) -> View {
+    let mut v = view();
+    v.pos = 12.3;
+    let g = slowdown_types::TempoGrid::new(bpm, Time::from_secs(0.0), 4).value;
+    v.set_grid(g);
+    v
+}
+
+#[test]
+fn snap_applies_to_set_a_and_b_but_not_typed_times() {
+    let mut v = grid_view(120.0); // beat 0.5 s, bar 2 s
+    plan(&mut v, Action::SetA);
+    assert_eq!(v.a, Some(12.5));
+    plan(&mut v, Action::ToggleSnap); // bar
+    plan(&mut v, Action::SetA);
+    assert_eq!(v.a, Some(12.0));
+    plan(&mut v, Action::ToggleSnap); // off
+    assert_eq!(v.session.tempo.as_ref().map(|t| t.snap), Some(false));
+    plan(&mut v, Action::SetA);
+    assert_eq!(v.a, Some(12.3));
+    plan(&mut v, Action::ToggleSnap); // beat again
+    v.pos = 20.1;
+    plan(&mut v, Action::SetB);
+    let r = v.region.unwrap();
+    assert_eq!((r.a().secs(), r.b().secs()), (12.5, 20.0));
+    // A typed time is exact even with snapping on.
+    plan(&mut v, Action::Prompt(super::actions::PromptKind::A));
+    for c in "12.3\n".chars() {
+        let code = if c == '\n' {
+            KeyCode::Enter
+        } else {
+            KeyCode::Char(c)
+        };
+        super::actions::prompt_key(&mut v, KeyEvent::new(code, KeyModifiers::NONE));
+    }
+    assert_eq!(v.region.unwrap().a().secs(), 12.3);
+}
+
+#[test]
+fn snap_needs_a_grid_and_a_loop_keeps_one_unit() {
+    let mut v = view();
+    plan(&mut v, Action::ToggleSnap);
+    assert!(v.msg.contains("no tempo grid"));
+    plan(&mut v, Action::SetDownbeat);
+    assert!(v.msg.contains("no tempo"));
+    let mut v = grid_view(120.0);
+    plan(&mut v, Action::SetA);
+    plan(&mut v, Action::SetB); // both snap to 12.5: stretched to one beat
+    let r = v.region.unwrap();
+    assert!((r.len_secs() - 0.5).abs() < 1e-9);
+}
+
+#[test]
+fn tap_tempo_converts_by_speed_and_downbeat_follows_the_playhead() {
+    let mut v = view();
+    v.speed = Speed::from_percent(50.0).value;
+    for i in 0..4 {
+        v.aux.clock = f64::from(i) * 0.5;
+        plan(&mut v, Action::Tap);
+    }
+    assert_eq!(v.aux.grid.unwrap().bpm(), 240.0);
+    v.pos = 3.25;
+    plan(&mut v, Action::SetDownbeat);
+    assert_eq!(v.aux.grid.unwrap().downbeat.secs(), 3.25);
+    assert_eq!(v.session.tempo.as_ref().map(|t| t.downbeat_s), Some(3.25));
+    v.aux.clock = 10.0; // a pause over 2 s starts a new series
+    plan(&mut v, Action::Tap);
+    assert!(v.msg.starts_with("tap 1"));
+}
+
+#[test]
+fn typed_bpm_is_saved_with_the_session_and_shown() {
+    let r = play("T90\nnq", false);
+    let key = slowdown_session::fast_id(&r.song).unwrap();
+    let s = Store::new(r.dir.path().join("sessions"))
+        .open(&key)
+        .unwrap()
+        .session;
+    let t = s.tempo.unwrap();
+    assert_eq!((t.bpm, t.snap_unit.as_deref()), (90.0, Some("bar")));
+    let rows = screen_rows(&r.view, &Peaks::default(), 80, 24);
+    assert!(rows[21].contains("90.0 bpm snap bar"));
+}

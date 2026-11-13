@@ -51,6 +51,13 @@ fn loop_text(v: &View) -> String {
     }
 }
 
+fn tempo_text(v: &View) -> String {
+    match v.aux.grid {
+        Some(g) => format!("{:.1} bpm snap {}", g.bpm(), super::actions::snap_text(v)),
+        None => "no tempo".into(),
+    }
+}
+
 fn pitch_text(v: &View) -> String {
     format!("{:+.2} st", f64::from(v.pitch.total_cents()) / 100.0)
 }
@@ -200,11 +207,12 @@ pub fn render(f: &mut Frame, title: &str, v: &View, peaks: &Peaks) {
     );
     // The trainer has no engine API yet (M2-07b), so its progress is left out for now.
     let text = format!(
-        "{} / {}\nspeed {:.1}%  pitch {}\n{}  cpu --",
+        "{} / {}\nspeed {:.1}%  pitch {}  {}\n{}  cpu --",
         fmt_time(v.pos),
         fmt_time(v.duration),
         v.speed.percent(),
         pitch_text(v),
+        tempo_text(v),
         loop_text(v),
     );
     f.render_widget(Paragraph::new(text), info);

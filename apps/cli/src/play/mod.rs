@@ -137,7 +137,9 @@ pub fn run_loop(
     wait_loaded(events)?;
     view.duration = engine.snapshot().duration.map_or(0.0, |d| d.secs());
     restore(engine, view, init);
+    let t0 = Instant::now();
     loop {
+        view.aux.clock = t0.elapsed().as_secs_f64();
         drain(events, view, Duration::ZERO)?;
         let snap = engine.snapshot();
         (view.state, view.pos) = (snap.state, snap.position.secs());
@@ -194,6 +196,9 @@ fn wait_loaded(events: Events) -> Result<(), CliError> {
 
 /// Restores the stored temporary loop, markers (they live in the session) and the start.
 fn restore(engine: &Engine, view: &mut View, init: &Init) {
+    if let Some(c) = view.load_grid() {
+        engine.send(c);
+    }
     let t = view.session.temp_loop.clone().filter(|l| l.b > l.a);
     if let Some(l) = t {
         let cmd = view.set_region(l.a, l.b);

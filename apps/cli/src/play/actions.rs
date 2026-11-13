@@ -5,7 +5,7 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use slowdown_engine::{Command, PlayState};
 use slowdown_session::Session;
-use slowdown_types::{LoopRegion, Pitch, Speed, Time, TimeRef};
+use slowdown_types::{LoopRegion, Pitch, SnapUnit, Speed, TempoGrid, Time, TimeRef, tap_tempo};
 
 use crate::practice::Ctx;
 
@@ -34,12 +34,18 @@ pub enum Action {
     PitchReset,
     /// Open the one-line prompt for a marker name, a typed A or B, or a go-to time.
     Prompt(PromptKind),
+    /// Tap tempo (SPEC-LOOP-030 AC2).
+    Tap,
+    SetDownbeat,
+    /// Beat, bar, off.
+    ToggleSnap,
     SaveSession,
     Quit,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum PromptKind {
+    Bpm,
     Marker,
     A,
     B,
@@ -55,6 +61,7 @@ pub struct Prompt {
 impl PromptKind {
     pub fn label(self) -> &'static str {
         match self {
+            Self::Bpm => "BPM",
             Self::Marker => "marker name",
             Self::A => "A at",
             Self::B => "B at",
@@ -106,6 +113,10 @@ pub fn from_key(k: KeyEvent) -> Option<Action> {
         KeyCode::Char('A') => Action::Prompt(PromptKind::A),
         KeyCode::Char('B') => Action::Prompt(PromptKind::B),
         KeyCode::Char('g') => Action::Prompt(PromptKind::Goto),
+        KeyCode::Char('t') => Action::Tap,
+        KeyCode::Char('T') => Action::Prompt(PromptKind::Bpm),
+        KeyCode::Char('d') => Action::SetDownbeat,
+        KeyCode::Char('n') => Action::ToggleSnap,
         KeyCode::Char('s') => Action::SaveSession,
         KeyCode::Char('q') => Action::Quit,
         _ => return None,
@@ -131,12 +142,32 @@ pub struct View {
 }
 
 /// Player state that is not the engine's: bookkeeping and the UI modes.
-#[derive(Default)]
 pub struct Aux {
     /// Speed and pitch commands sent whose `ParamsChanged` echo has not been read yet. The
     /// optimistic `View::speed`/`pitch` stay authoritative until it is zero.
     pub pending_params: u32,
     pub prompt: Option<Prompt>,
+    pub grid: Option<TempoGrid>,
+    /// Snapping of A and B to the grid (on by default once a grid exists, SPEC-LOOP-031).
+    pub snap_on: bool,
+    pub unit: SnapUnit,
+    /// Tap times in seconds (monotonic UI clock).
+    pub taps: Vec<f64>,
+    pub clock: f64,
+}
+
+impl Default for Aux {
+    fn default() -> Self {
+        Self {
+            pending_params: 0,
+            prompt: None,
+            grid: None,
+            snap_on: true,
+            unit: SnapUnit::Beat,
+            taps: Vec::new(),
+            clock: 0.0,
+        }
+    }
 }
 
 /// What `plan` asks the player to do besides sending commands.
@@ -161,7 +192,9 @@ impl View {
     }
 
     /// Sets A or B (`snap` applies the tempo grid; typed times are not snapped).
-    fn point(&mut self, is_a: bool, t: f64, _snap: bool) -> Vec<Command> {
+    fn point(&mut self, is_a: bool, t: f64, snap: bool) -> Vec<Command> {
+        let snapped = snap.then(|| self.snap_grid()).flatten();
+        let t = snapped.map_or(t, |(g, u)| g.snap(Time::from_secs(t), u).secs());
         let (me, other) = if is_a {
             (&mut self.a, self.b)
         } else {
@@ -169,6 +202,10 @@ impl View {
         };
         *me = Some(t);
         match other {
+            Some(o) if snapped.is_some() => {
+                let (p, q) = if is_a { (t, o) } else { (o, t) };
+                vec![self.snapped_region(p, q)]
+            }
             Some(o) if is_a => vec![self.set_region(t, o)],
             Some(o) => vec![self.set_region(o, t)],
             None => {
@@ -180,6 +217,71 @@ impl View {
                 vec![]
             }
         }
+    }
+
+    fn snap_grid(&self) -> Option<(TempoGrid, SnapUnit)> {
+        self.aux
+            .grid
+            .filter(|_| self.aux.snap_on)
+            .map(|g| (g, self.aux.unit))
+    }
+
+    /// A region of whole snap units, at least one (SPEC-LOOP-031 AC2).
+    fn snapped_region(&mut self, p: f64, q: f64) -> Command {
+        let Some((g, u)) = self.snap_grid() else {
+            return self.set_region(p, q);
+        };
+        let d = Time::from_secs(self.duration);
+        let r = g
+            .snap_loop(Time::from_secs(p), Time::from_secs(q), u, d)
+            .value;
+        self.set_region(r.a().secs(), r.b().secs())
+    }
+
+    /// Adopts a tempo grid: kept in the session, sent to the engine.
+    pub fn set_grid(&mut self, g: TempoGrid) -> Command {
+        self.aux.grid = Some(g);
+        self.store_grid();
+        Command::SetTempoGrid(Some(g))
+    }
+
+    fn store_grid(&mut self) {
+        let Some(g) = self.aux.grid else { return };
+        self.session.set_tempo_grid(&g, self.aux.snap_on);
+        if let Some(t) = self.session.tempo.as_mut() {
+            t.snap_unit = Some(
+                if self.aux.unit == SnapUnit::Bar {
+                    "bar"
+                } else {
+                    "beat"
+                }
+                .into(),
+            );
+        }
+    }
+
+    /// Reads the stored grid and snap setting (on open).
+    pub fn load_grid(&mut self) -> Option<Command> {
+        let (g, on) = self.session.tempo_grid()?;
+        self.aux.snap_on = on;
+        self.aux.unit = match self
+            .session
+            .tempo
+            .as_ref()
+            .and_then(|t| t.snap_unit.as_deref())
+        {
+            Some("bar") => SnapUnit::Bar,
+            _ => SnapUnit::Beat,
+        };
+        self.aux.grid = Some(g.value);
+        Some(Command::SetTempoGrid(Some(g.value)))
+    }
+
+    fn grid_with_bpm(&self, bpm: f64) -> TempoGrid {
+        let (d, bars) = self.aux.grid.map_or((Time::from_secs(0.0), 4), |g| {
+            (g.downbeat, g.beats_per_bar())
+        });
+        TempoGrid::new(bpm, d, bars).value
     }
 
     fn pitch_cmd(&self) -> Command {
@@ -269,12 +371,70 @@ pub fn plan(v: &mut View, action: Action) -> Plan {
             });
             vec![]
         }
+        Action::Tap => {
+            let c = v.aux.clock;
+            v.aux.taps.push(c);
+            v.aux.taps.drain(..v.aux.taps.len().saturating_sub(32));
+            match tap_tempo(&v.aux.taps, v.speed) {
+                Some(bpm) => {
+                    let g = v.grid_with_bpm(bpm);
+                    v.msg = format!("tempo {:.2} bpm", g.bpm());
+                    vec![v.set_grid(g)]
+                }
+                None => {
+                    let t = &v.aux.taps;
+                    let n = t
+                        .windows(2)
+                        .rev()
+                        .take_while(|w| w[1] - w[0] <= 2.0)
+                        .count()
+                        + 1;
+                    v.msg = format!("tap {n} (4 needed)");
+                    vec![]
+                }
+            }
+        }
+        Action::SetDownbeat => match v.aux.grid {
+            Some(mut g) => {
+                g.downbeat = Time::from_secs(v.pos);
+                v.msg = format!("downbeat at {}", super::fmt_time(v.pos));
+                vec![v.set_grid(g)]
+            }
+            None => {
+                v.msg = "no tempo: tap (t) or type (T) a BPM first".into();
+                vec![]
+            }
+        },
+        Action::ToggleSnap if v.aux.grid.is_none() => {
+            v.msg = "no tempo grid: snapping is off".into();
+            vec![]
+        }
+        Action::ToggleSnap => {
+            // Beat -> bar -> off -> beat.
+            match (v.aux.snap_on, v.aux.unit) {
+                (true, SnapUnit::Beat) => v.aux.unit = SnapUnit::Bar,
+                (true, _) => v.aux.snap_on = false,
+                (false, _) => (v.aux.snap_on, v.aux.unit) = (true, SnapUnit::Beat),
+            }
+            v.msg = format!("snap: {}", snap_text(v));
+            v.store_grid();
+            vec![]
+        }
         Action::SaveSession | Action::Quit => vec![],
     };
     Plan {
         commands,
         save: matches!(action, Action::SaveSession | Action::Quit),
         quit: action == Action::Quit,
+    }
+}
+
+/// `beat`, `bar` or `off`.
+pub fn snap_text(v: &View) -> &'static str {
+    match (v.aux.snap_on, v.aux.unit) {
+        (false, _) => "off",
+        (true, SnapUnit::Bar) => "bar",
+        (true, _) => "beat",
     }
 }
 
@@ -316,6 +476,19 @@ fn typed_time(v: &View, s: &str) -> Result<f64, String> {
 }
 
 fn commit(v: &mut View, p: Prompt) -> Vec<Command> {
+    if p.kind == PromptKind::Bpm {
+        return match p.buf.trim().parse::<f64>() {
+            Ok(b) if b.is_finite() && b > 0.0 => {
+                let g = v.grid_with_bpm(b);
+                v.msg = format!("tempo {:.2} bpm", g.bpm());
+                vec![v.set_grid(g)]
+            }
+            _ => {
+                v.msg = "bad BPM".into();
+                vec![]
+            }
+        };
+    }
     if p.kind == PromptKind::Marker {
         let name = p.buf.trim();
         v.session
