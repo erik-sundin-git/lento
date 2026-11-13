@@ -27,7 +27,8 @@ const CLICK_HZ: (f64, f64) = (1760.0, 880.0);
 const CLICK_AMP: f64 = 0.5;
 const CLICK_DECAY_MS: f64 = 4.0;
 const CLICK_MS: f64 = 25.0;
-const SEAMS: usize = 64;
+/// Depth of the seam queues (reader and gap stage).
+pub(crate) const SEAMS: usize = 64;
 
 /// Gap length: seconds of output (not scaled by speed), or beats of the beat length set
 /// with [`Chain::set_beat_secs`](crate::Chain::set_beat_secs).
@@ -157,10 +158,11 @@ impl Gap {
             let (counts, rest) = self.plan(&s, speed);
             let (at, p0) = (s.at as f64, stamps[0]);
             if p0 < at {
-                if rest == 0 {
-                    return k;
+                // Stop at the seam even without a gap, so the next cut pops it on time
+                // (else it is a slice late and skipped as stale, dropping its count-in).
+                if rest > 0 {
+                    self.ahead = Some(s);
                 }
-                self.ahead = Some(s);
                 return stamps.iter().position(|&p| p >= at).unwrap_or(k);
             }
             (self.head, self.queued) = ((self.head + 1) % SEAMS, self.queued - 1);

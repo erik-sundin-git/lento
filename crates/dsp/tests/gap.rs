@@ -300,3 +300,45 @@ fn every_wrap_gets_its_gap_through_a_swap() {
         assert!(w[1].0 - w[0].0 <= 3600 + 2, "a gap was dropped: {gaps:?}");
     }
 }
+
+/// A count-in that needs no gap (pre-roll at least as long as the count-in) still plays,
+/// for a mid-stream start seam and on every wrap at 150% with a 5 ms crossfade (fix
+/// from the round-2 review: the seam was popped a slice late and skipped as stale).
+#[test]
+fn a_count_in_inside_the_pre_roll_is_not_dropped() {
+    let mut clicks = bpm_click_track(SR, 2.0, 240.0, 0, 0.8); // 0.125 + 0.25 k
+    let a = 0.75;
+    clicks[..(a * f64::from(SR)) as usize].fill(0.0); // silent pre-roll
+    for (speed, every) in [(1.0, false), (1.5, true)] {
+        let mut c = chain(&clicks, (a, a + 1.0), warmed(RubberBandEngine::R3Finer));
+        c.source_mut().set_crossfade_ms(5.0);
+        c.set_speed(Speed::from_ratio(speed).value);
+        let mut out = Vec::new();
+        run_to(&mut c, &mut out, BLOCK, 21_637, |_, _| {}); // mid-block
+        c.source_mut().set_pre_roll(a, every); // A - pre-roll = 0: 0.75 s > 2 beats
+        c.set_beat_secs(0.25);
+        c.set_count_in(2, every);
+        c.source_mut().seek_loop_start();
+        c.start_count_in();
+        let passes = if every { 3 } else { 1 };
+        let end = 21_637 + (passes as f64 * (a + 1.0) / speed * f64::from(SR)) as usize;
+        run_to(&mut c, &mut out, BLOCK, end, |_, _| {});
+        let on = onsets(&channel(&out, 2, 0), SR);
+        let beat = 0.25 / speed;
+        // R3 plays transients up to 8 ms early above 100% (M2-05b3 calibrates it).
+        let early = if speed > 1.0 { 0.010 } else { 0.002 };
+        for p in 0..passes {
+            let (c0, c1, t0) = (on[6 * p], on[6 * p + 1], on[6 * p + 2]);
+            assert!(
+                (c1 - c0 - beat).abs() <= 0.002,
+                "pass {p} at {speed}: {on:?}"
+            );
+            // The first track click is 0.125 s (song time) after A.
+            let d = t0 - 0.125 / speed - c1 - beat;
+            assert!(
+                (-early..=0.002).contains(&d),
+                "pass {p} at {speed}: {d} {on:?}"
+            );
+        }
+    }
+}

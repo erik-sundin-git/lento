@@ -56,7 +56,7 @@ pub struct LoopReader<R> {
     xf_len: usize,
     /// Frames handed out so far, and wraps not yet taken (oldest first; full drops oldest).
     emitted: u64,
-    seams: [Seam; 64],
+    seams: [Seam; crate::gap::SEAMS],
     seams_head: usize,
     seams_len: usize,
 }
@@ -83,7 +83,7 @@ impl<R: SeekSource> LoopReader<R> {
             xf_at: 0,
             xf_len: 0,
             emitted: 0,
-            seams: [Seam::default(); 64],
+            seams: [Seam::default(); crate::gap::SEAMS],
             seams_head: 0,
             seams_len: 0,
         }
