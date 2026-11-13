@@ -18,7 +18,7 @@ impl Peaks {
         let out = (0..n)
             .map(|i| {
                 // Integer bounds so that the bins tile the signal exactly.
-                let (s, e) = (i * frames / n, (i + 1) * frames / n);
+                let (s, e) = (span(i, frames, n), span(i + 1, frames, n));
                 let mut mm = (f32::MAX, f32::MIN);
                 for &x in &interleaved[s * channels..e * channels] {
                     let x = if x.is_finite() { x } else { 0.0 };
@@ -52,14 +52,20 @@ impl Peaks {
         }
         let out = (0..width)
             .map(|i| {
-                let (s, e) = (i * n / width, ((i + 1) * n / width).max(i * n / width + 1));
-                self.bins[s..e.min(n)]
+                let s = span(i, n, width);
+                let e = span(i + 1, n, width).max(s + 1);
+                self.bins[s..e]
                     .iter()
                     .fold((f32::MAX, f32::MIN), |a, b| (a.0.min(b.0), a.1.max(b.1)))
             })
             .collect();
         Self { bins: out }
     }
+}
+
+/// `i * len / parts` without overflow on 32-bit targets (mobile).
+fn span(i: usize, len: usize, parts: usize) -> usize {
+    (i as u64 * len as u64 / parts as u64) as usize
 }
 
 #[cfg(test)]
