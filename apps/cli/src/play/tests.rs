@@ -9,12 +9,13 @@ use std::time::{Duration, Instant};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{Terminal, backend::TestBackend};
 use slowdown_config::{Layer, Overrides, Paths, load_with};
+use slowdown_engine::Peaks;
 use slowdown_engine::{Engine, Params, PlayState};
 use slowdown_session::{Session, Store};
-use slowdown_types::{Pitch, Speed};
+use slowdown_types::{LoopRegion, Pitch, Speed, Time};
 
 use super::actions::{Action, View, from_key, plan};
-use super::screen::{LineScreen, Screen, render, status_line};
+use super::screen::{LineScreen, PeakSource, Screen, TuiScreen, render, status_line};
 use super::{Init, Keys, run_loop, start};
 use crate::args::Global;
 use crate::exit::CliError;
@@ -293,15 +294,126 @@ fn status_line_and_minimal_frame() {
             .unwrap()
             .starts_with("\r\x1b[Kplaying")
     );
-    v.state = PlayState::Paused;
+}
+
+/// Draws at `w`x`h` and returns the rows of text.
+fn screen_rows(v: &View, peaks: &Peaks, w: u16, h: u16) -> Vec<String> {
+    let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
+    t.draw(|f| render(f, "song.wav", v, peaks)).unwrap();
+    let buf = t.backend().buffer().clone();
+    (0..h)
+        .map(|y| (0..w).map(|x| buf[(x, y)].symbol().to_owned()).collect())
+        .collect()
+}
+
+/// A 60 s song: quiet for the first half, loud in the second.
+fn two_level_peaks() -> Peaks {
+    let x: Vec<f32> = (0..6000)
+        .map(|i| if i < 3000 { 0.2 } else { 1.0 } * if i % 2 == 0 { 1.0 } else { -1.0 })
+        .collect();
+    Peaks::compute(&x, 1, 2048)
+}
+
+#[test]
+fn screen_80x24_shows_everything() {
+    let mut v = view();
     v.speed = Speed::from_percent(80.0).value;
-    let mut t = Terminal::new(TestBackend::new(40, 5)).unwrap();
-    t.draw(|f| render(f, "song.wav", &v)).unwrap();
-    insta::assert_snapshot!(t.backend(), @r#"
-"song.wav                                "
-"0:12.0 / 1:00.0  [paused]               "
-"speed 80.0%  pitch +0.00 st  no loop    "
-"                                        "
-"                                        "
-"#);
+    v.region = Some(
+        LoopRegion::new(
+            Time::from_secs(15.0),
+            Time::from_secs(45.0),
+            Time::from_secs(60.0),
+        )
+        .value,
+    );
+    v.looping = true;
+    v.msg = "hello".into();
+    v.session.add_marker(30.0, 60.0, None);
+    let rows = screen_rows(&v, &two_level_peaks(), 80, 24);
+    assert_eq!(rows.len(), 24);
+    assert!(rows[0].starts_with("song.wav  [paused]"));
+    // Brackets at 15 s and 45 s of 60 s over 80 columns.
+    assert_eq!(rows[1].find('['), Some(20));
+    assert_eq!(rows[1].find(']'), Some(59));
+    // Waveform: quiet half is shorter than the loud half; playhead (12 s) at column 16.
+    let wave = &rows[2..=18];
+    let height = |c: usize| {
+        wave.iter()
+            .filter(|r| r.chars().nth(c) != Some(' '))
+            .count()
+    };
+    assert!(
+        height(70) > height(30) + 8,
+        "{} vs {}",
+        height(70),
+        height(30)
+    );
+    assert_eq!(
+        wave.iter()
+            .filter(|r| r.chars().nth(16) == Some('│'))
+            .count(),
+        13
+    );
+    // Marker tick 1 at 30 s.
+    assert_eq!(rows[19].find('1'), Some(40));
+    assert!(rows[20].starts_with("0:12.0 / 1:00.0"));
+    assert!(rows[21].starts_with("speed 80.0%  pitch +0.00 st"));
+    assert!(rows[22].starts_with("loop 0:15.0-0:45.0 on"));
+    assert!(rows[22].contains("cpu"));
+    assert!(rows[23].starts_with("hello"));
+}
+
+#[test]
+fn screen_without_peaks_or_song_does_not_panic() {
+    let mut v = view();
+    v.duration = 0.0;
+    v.state = PlayState::Empty;
+    for (w, h) in [(80, 24), (40, 10), (20, 5), (1, 1)] {
+        screen_rows(&v, &Peaks::default(), w, h);
+    }
+    v.duration = 60.0;
+    v.pos = 99.0; // past the end
+    screen_rows(&v, &two_level_peaks(), 80, 24);
+}
+
+#[test]
+fn pending_a_point_shows_before_b() {
+    let mut v = view();
+    v.a = Some(30.0);
+    let rows = screen_rows(&v, &Peaks::default(), 80, 24);
+    assert_eq!(rows[1].find('['), Some(40));
+    assert_eq!(rows[1].find(']'), None);
+}
+
+#[test]
+fn keys_drive_the_full_screen_on_the_null_backend() {
+    let dir = tempfile::tempdir().unwrap();
+    let song = wav(dir.path(), 30);
+    let (engine, mut events) = start(Params::default()).unwrap();
+    let mut v = view();
+    v.duration = 0.0;
+    let init = Init {
+        path: song.clone(),
+        start: Some(10.0),
+        paused: true,
+    };
+    let term = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    let mut screen = TuiScreen::new(term, "song.wav".into(), PeakSource::open(&song));
+    // `m` adds a marker at the playhead (10 s of 30 s), then `q` quits.
+    run_loop(
+        &engine,
+        &mut events,
+        &mut Script::new("mq"),
+        &mut screen,
+        &mut v,
+        None,
+        &init,
+    )
+    .unwrap();
+    assert_eq!(v.session.markers.len(), 1);
+    let buf = screen.term.backend().buffer().clone();
+    let row = |y: u16| -> String { (0..80).map(|x| buf[(x, y)].symbol().to_owned()).collect() };
+    assert!(row(0).starts_with("song.wav  [stopped]"));
+    assert_eq!(row(19).find('1'), Some(26)); // 10 s of 30 s over 80 columns
+    assert!(row(20).starts_with("0:10.0 / 0:30.0"));
 }

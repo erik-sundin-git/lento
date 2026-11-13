@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Drawing: a minimal ratatui frame (the full layout is M2-09b), the `--no-tui` status
+//! Drawing: the ratatui player screen (SPEC-CLI-012 AC1), the `--no-tui` status
 //! line, and the terminal guard.
 
 use std::io::{self, Stdout, Write};
@@ -8,8 +8,15 @@ use crossterm::{
     execute,
     terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
 };
-use ratatui::{Frame, Terminal, backend::Backend, backend::CrosstermBackend, widgets::Paragraph};
-use slowdown_engine::PlayState;
+use ratatui::{
+    Frame, Terminal,
+    backend::{Backend, CrosstermBackend},
+    layout::{Constraint, Layout},
+    style::{Color, Modifier, Style},
+    text::{Line, Span},
+    widgets::Paragraph,
+};
+use slowdown_engine::{DecodeJob, Peaks, PlayState};
 
 use super::actions::View;
 use super::fmt_time;
@@ -66,39 +73,191 @@ pub fn status_line(v: &View) -> String {
     s
 }
 
-/// Draws the minimal frame: title, time, speed/pitch/loop, message.
-pub fn render(f: &mut Frame, title: &str, v: &View) {
+/// Bar glyphs, one eighth of a cell each.
+const BARS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
+
+/// Column of a time in a row of `w` cells.
+fn col_of(t: f64, dur: f64, w: usize) -> usize {
+    if dur <= 0.0 || w == 0 {
+        return 0;
+    }
+    ((t / dur).clamp(0.0, 1.0) * (w - 1) as f64).round() as usize
+}
+
+/// One line carrying `marks` (column, char); later marks win.
+fn mark_line(w: usize, marks: &[(usize, char)], style: Style) -> Line<'static> {
+    let mut cells = vec![' '; w];
+    for &(c, ch) in marks {
+        if let Some(x) = cells.get_mut(c) {
+            *x = ch;
+        }
+    }
+    Line::styled(cells.into_iter().collect::<String>(), style)
+}
+
+/// The waveform rows (bottom-aligned bars), the loop region tinted, the playhead highlighted.
+fn wave_lines(peaks: &Peaks, w: usize, h: usize, v: &View) -> Vec<Line<'static>> {
+    let cols = peaks.resample(w);
+    let levels = h * 8;
+    let amp: Vec<usize> = cols
+        .bins()
+        .iter()
+        .map(|&(lo, hi)| (lo.abs().max(hi.abs()).min(1.0) * levels as f32).ceil() as usize)
+        .collect();
+    let head = col_of(v.pos, v.duration, w);
+    let region = v.region.map(|r| {
+        (
+            col_of(r.a().secs(), v.duration, w),
+            col_of(r.b().secs(), v.duration, w),
+        )
+    });
+    (0..h)
+        .map(|row| {
+            let below = (h - 1 - row) * 8;
+            let spans: Vec<Span> = (0..w)
+                .map(|c| {
+                    let fill = amp.get(c).map_or(0, |a| a.saturating_sub(below).min(8));
+                    let mut st = Style::new();
+                    if region.is_some_and(|(a, b)| (a..=b).contains(&c)) {
+                        st = st.fg(Color::Cyan);
+                    }
+                    if c == head {
+                        st = Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD);
+                        if fill == 0 {
+                            return Span::styled("│", st);
+                        }
+                    }
+                    let ch = if fill == 0 { ' ' } else { BARS[fill - 1] };
+                    Span::styled(ch.to_string(), st)
+                })
+                .collect();
+            Line::from(spans)
+        })
+        .collect()
+}
+
+/// Draws the player screen: title, overview, status lines (80x24 is the target; it degrades
+/// down to about 40x10).
+pub fn render(f: &mut Frame, title: &str, v: &View, peaks: &Peaks) {
+    let area = f.area();
+    let w = usize::from(area.width);
+    let [head, bracket, wave, markers, info, msg] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Min(2),
+        Constraint::Length(1),
+        Constraint::Length(3),
+        Constraint::Length(1),
+    ])
+    .areas(area);
+    let bold = Style::new().add_modifier(Modifier::BOLD);
+    f.render_widget(
+        Line::from(vec![
+            Span::styled(title.to_owned(), bold),
+            Span::raw(format!("  [{}]", state_name(v.state))),
+        ]),
+        head,
+    );
+    let dur = v.duration;
+    let mut br = Vec::new();
+    if let Some(r) = v.region {
+        br.push((col_of(r.a().secs(), dur, w), '['));
+        br.push((col_of(r.b().secs(), dur, w), ']'));
+    } else {
+        br.extend(v.a.map(|a| (col_of(a, dur, w), '[')));
+        br.extend(v.b.map(|b| (col_of(b, dur, w), ']')));
+    }
+    f.render_widget(mark_line(w, &br, Style::new().fg(Color::Cyan)), bracket);
+    let lines = wave_lines(peaks, w, usize::from(wave.height), v);
+    f.render_widget(Paragraph::new(lines), wave);
+    // Marker ticks carry their number (time order, the digit that jumps to them), `^` beyond nine.
+    let mut times: Vec<f64> = v.session.markers.iter().map(|m| m.t).collect();
+    times.sort_by(f64::total_cmp);
+    let ticks: Vec<_> = times
+        .iter()
+        .enumerate()
+        .map(|(i, &t)| {
+            let ch = u32::try_from(i + 1)
+                .ok()
+                .and_then(|n| char::from_digit(n, 10))
+                .filter(|_| i < 9)
+                .unwrap_or('^');
+            (col_of(t, dur, w), ch)
+        })
+        .collect();
+    f.render_widget(
+        mark_line(w, &ticks, Style::new().fg(Color::Magenta)),
+        markers,
+    );
+    // The trainer has no engine API yet (M2-07b), so its progress is left out for now.
     let text = format!(
-        "{title}\n{} / {}  [{}]\nspeed {:.1}%  pitch {}  {}\n{}",
+        "{} / {}\nspeed {:.1}%  pitch {}\n{}  cpu --",
         fmt_time(v.pos),
         fmt_time(v.duration),
-        state_name(v.state),
         v.speed.percent(),
         pitch_text(v),
         loop_text(v),
-        v.msg
     );
-    f.render_widget(Paragraph::new(text), f.area());
+    f.render_widget(Paragraph::new(text), info);
+    f.render_widget(Line::raw(v.msg.clone()), msg);
+}
+
+/// Peaks of the song, computed once from our own decode when it finishes (the engine's copy
+/// is not exposed to front ends).
+pub struct PeakSource {
+    job: Option<DecodeJob>,
+    fine: Peaks,
+}
+
+impl PeakSource {
+    pub fn open(path: &std::path::Path) -> Self {
+        let job = slowdown_engine::start_decode(path).ok().map(|(_, j)| j);
+        Self {
+            job,
+            fine: Peaks::default(),
+        }
+    }
+
+    /// Polls the decode; once complete, computes the overview and drops the job.
+    pub fn poll(&mut self) -> &Peaks {
+        if let Some(j) = &self.job {
+            let pcm = j.pcm();
+            if pcm.is_complete() {
+                let ch = usize::from(pcm.channels());
+                self.fine = Peaks::compute(&pcm.to_interleaved(), ch, 2048);
+                self.job = None;
+            } else if pcm.is_stopped() {
+                self.job = None;
+            }
+        }
+        &self.fine
+    }
 }
 
 pub struct TuiScreen<B: Backend> {
-    term: Terminal<B>,
+    pub(super) term: Terminal<B>,
     title: String,
+    peaks: PeakSource,
+}
+
+impl<B: Backend> TuiScreen<B> {
+    pub fn new(term: Terminal<B>, title: String, peaks: PeakSource) -> Self {
+        Self { term, title, peaks }
+    }
 }
 
 impl TuiScreen<CrosstermBackend<Stdout>> {
-    pub fn stdout(title: String) -> io::Result<Self> {
-        Ok(Self {
-            term: Terminal::new(CrosstermBackend::new(io::stdout()))?,
-            title,
-        })
+    pub fn stdout(title: String, peaks: PeakSource) -> io::Result<Self> {
+        let term = Terminal::new(CrosstermBackend::new(io::stdout()))?;
+        Ok(Self::new(term, title, peaks))
     }
 }
 
 impl<B: Backend> Screen for TuiScreen<B> {
     fn draw(&mut self, v: &View) -> Result<(), CliError> {
+        let peaks = self.peaks.poll();
         self.term
-            .draw(|f| render(f, &self.title, v))
+            .draw(|f| render(f, &self.title, v, peaks))
             .map(|_| ())
             .map_err(term_err)
     }

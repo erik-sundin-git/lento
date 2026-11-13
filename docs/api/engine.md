@@ -20,7 +20,7 @@ Params { speed: Speed, pitch: Pitch, volume_db: f32 /* -inf..=0 */, quality: Qua
 
 `probe(path: &Path) -> Result<SongInfo, DecodeError>`: opens the file, reads its properties,
 decodes nothing. `start_decode(path) -> Result<(SongInfo, DecodeJob), DecodeError>`: opens the file and spawns a background decode (offline front ends; `DecodeJob::{pcm, cancel, is_finished, join}`).
-Re-exported from decode: `SongInfo`, `DecodeJob`, `DecodeError`, `DecodeErrorKind` (= `ErrorKind`).
+Re-exported: `Peaks` (from analysis, waveform overview for front ends). Re-exported from decode: `SongInfo`, `DecodeJob`, `DecodeError`, `DecodeErrorKind` (= `ErrorKind`).
 
 `Receiver` is `crossbeam_channel::Receiver` (unbounded).
 
