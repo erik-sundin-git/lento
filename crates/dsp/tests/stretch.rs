@@ -181,3 +181,39 @@ fn process_after_final_chunk_is_refused_until_reset() {
         assert_eq!(s.process(&[&block, &block], false), 100, "{engine:?}");
     }
 }
+
+/// M2-05b3: re-measures each R3 engine's onset bias (median audible-onset error of 50
+/// impulses at varied phases) and checks the table within 1 ms. Slow; run after a Rubber
+/// Band update: `cargo test --release -p slowdown-dsp --test stretch -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn onset_bias_table_matches_the_engines() {
+    let pos: Vec<usize> = (0..50).map(|k| 19_000 + k * (14_400 + 101)).collect();
+    let mut x = vec![0.0f32; 48_000 * 16];
+    for &p in &pos {
+        x[p] = 0.8;
+    }
+    let speeds = [0.2, 0.3, 0.4, 0.5, 0.6, 0.75, 0.9, 1.01, 1.25, 1.5, 2.0];
+    for engine in [RubberBandEngine::R3Finer, RubberBandEngine::R3Short] {
+        for (speed, cents) in speeds.map(|s| (s, 0.0)).into_iter().chain([(0.5, 500.0)]) {
+            let mut s = make(engine, ProcessMode::RealTime);
+            s.set_speed(speed);
+            s.set_pitch_cents(cents);
+            let out = run_realtime(&mut s, &[x.clone(), x.clone()], speed);
+            let on = slowdown_testkit::audible_onsets(&out[0], SR);
+            let mut err: Vec<f64> = pos
+                .iter()
+                .map(|&p| p as f64 / f64::from(SR) / speed)
+                .filter_map(|t| on.iter().find(|&&o| (o - t).abs() < 0.06).map(|o| o - t))
+                .collect();
+            err.sort_by(f64::total_cmp);
+            let (med, table) = (err[err.len() / 2], s.onset_bias());
+            println!(
+                "{engine:?} {speed} {cents}c: {:+.2} ms, table {:+.2} ms",
+                med * 1e3,
+                table * 1e3
+            );
+            assert!((med - table).abs() <= 0.001, "{engine:?} at {speed}");
+        }
+    }
+}

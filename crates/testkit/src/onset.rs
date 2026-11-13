@@ -78,6 +78,52 @@ pub fn onsets(x: &[f32], sr: u32) -> Vec<f64> {
     OnsetDetector::default().find(x, sr)
 }
 
+/// Level below a transient's peak at which [`audible_onsets`] times it, in dB.
+pub const AUDIBLE_ONSET_DB: f64 = -10.0;
+
+/// Onsets of mono `x` timed where the transient becomes audible, in seconds, ascending.
+///
+/// [`onsets`] times the first sample above a -60 dBFS floor, which over silence is the
+/// stretcher's low pre-ringing (up to 16 ms before the transient's energy at 50% speed
+/// with Rubber Band R3). Here each onset [`onsets`] finds is moved to the centre of the
+/// first 1 ms window (0.25 ms steps) whose energy is within [`AUDIBLE_ONSET_DB`] of the
+/// loudest window in the next 50 ms (up to the next onset): independent of level and
+/// of low pre-echo.
+pub fn audible_onsets(x: &[f32], sr: u32) -> Vec<f64> {
+    let ms = |v: f64| ((v * f64::from(sr) / 1000.0) as usize).max(1);
+    let (win, step, span) = (ms(1.0), ms(0.25), ms(50.0));
+    let coarse: Vec<usize> = onsets(x, sr)
+        .iter()
+        .map(|&t| (t * f64::from(sr)).round() as usize)
+        .collect();
+    let energy = |i: usize| {
+        x[i..(i + win).min(x.len())]
+            .iter()
+            .map(|&v| f64::from(v).powi(2))
+            .sum::<f64>()
+    };
+    coarse
+        .iter()
+        .enumerate()
+        .map(|(k, &o)| {
+            let lo = o.saturating_sub(win);
+            let hi = coarse
+                .get(k + 1)
+                .map_or(o + span, |&n| n.min(o + span))
+                .min(x.len());
+            let starts: Vec<usize> = (lo..hi.max(lo + 1)).step_by(step).collect();
+            let peak = starts.iter().map(|&i| energy(i)).fold(0.0, f64::max);
+            let level = peak * 10f64.powf(AUDIBLE_ONSET_DB / 10.0);
+            let i = starts
+                .iter()
+                .copied()
+                .find(|&i| energy(i) >= level)
+                .unwrap_or(o);
+            (i as f64 + win as f64 / 2.0) / f64::from(sr)
+        })
+        .collect()
+}
+
 /// Assert that `found` onsets match `expected` one to one, each within `tolerance` seconds.
 ///
 /// A different count (a missing or doubled transient) fails too.
@@ -142,6 +188,21 @@ mod tests {
         }
         let found = onsets(&x, sr);
         assert_onsets(&found, &[0.5], 0.002);
+    }
+
+    #[test]
+    fn audible_onset_skips_low_pre_ringing() {
+        // A 15 ms pre-ring at -50 dB under a click at 0.5 s (0.5 + 0.25 k).
+        let sr = 48_000;
+        let mut x = vec![0.0f32; sr as usize];
+        for (k, c) in [24_000, 36_000].into_iter().enumerate() {
+            for i in 0..720 {
+                x[c - 720 + i] = 0.002 * if i % 2 == 0 { 1.0 } else { -1.0 };
+            }
+            x[c] = 0.4 + 0.2 * k as f32;
+        }
+        assert_onsets(&onsets(&x, sr), &[0.485, 0.735], 0.001);
+        assert_onsets(&audible_onsets(&x, sr), &[0.5, 0.75], 0.0006);
     }
 
     #[test]

@@ -7,8 +7,10 @@
 //! `rt-critical` are then allocation-free, lock-free and never panic.
 
 mod ffi;
+mod onset;
 mod rubberband;
 
+pub use onset::onset_bias;
 pub use rubberband::{RubberBand, RubberBandEngine};
 
 use std::fmt;
@@ -104,6 +106,14 @@ pub trait Stretcher: Send {
 
     /// The applied pitch shift in cents. `rt-critical`.
     fn pitch_cents(&self) -> f64;
+
+    /// Where this engine plays a transient's audible onset relative to the output frame
+    /// stamped with it, in output seconds at the applied speed and pitch (negative:
+    /// early). The chain places count-in clicks with it. Engines measure a table and use
+    /// [`onset_bias`]. `rt-critical`: a pure function.
+    fn onset_bias(&self) -> f64 {
+        0.0
+    }
 
     /// Alignment values for real-time mode. `rt-critical`.
     fn latency(&self) -> Latency;

@@ -19,6 +19,7 @@ pub trait Stretcher: Send {
     fn set_speed(&mut self, speed: f64) -> f64;           // 1.0 = original; returns applied (clamped) value
     fn set_pitch_cents(&mut self, cents: f64) -> f64;
     fn speed(&self) -> f64;  fn pitch_cents(&self) -> f64;          // rt-critical
+    fn onset_bias(&self) -> f64 { 0.0 }   // output s a transient's audible onset plays after its stamp (<0 early); rt-critical, pure
     fn latency(&self) -> Latency;  fn samples_required(&self) -> usize;   // rt-critical
     fn study(&mut self, _input: &[&[f32]], _last: bool) {}
     fn set_expected_input_duration(&mut self, _frames: usize) {}
@@ -28,6 +29,7 @@ pub trait Stretcher: Send {
     fn reset(&mut self);
 }
 pub fn warm_up<S: Stretcher + ?Sized>(s: &mut S)
+pub fn onset_bias(table: &[(f64, f64)], speed: f64, cents: f64) -> f64   // (internal speed, ms) table -> s: table(speed/p)/p, p = 2^(cents/1200); held at the ends; rt-critical
 pub const LIVE_BLOCK: usize = 512;   // block grid of live playback and the default export
 pub fn build_live(sample_rate: u32, channels: usize, q: Quality) -> Result<RubberBand, StretchError>  // RealTime, LIVE_BLOCK, warmed; allocates
 ```
@@ -82,7 +84,7 @@ pub const MAX_GAP_SECS: f64 = 10.0;  pub const MAX_GAP_BEATS: f64 = 256.0;  pub 
 - Stage after the stretcher, before volume/limiter (SPEC-LOOP-011/012/032). `LoopReader` queues a `Seam` per wrap and per `seek_loop_start` (64 deep, like the chain's queue); the chain takes them after its reads and finds the seam in **output** time from the per-frame source stamps of the audible lane (so the stretcher's latency is accounted for). Fade gains are computed per frame from its stamp: fade-out over the wrap crossfade's length ending at the frame that plays `at`, the gap holds every lane (output silence; not counted as `starved`), then the fade-in runs over the crossfade itself (`at..resume`), so the next pass's first frame plays at full level exactly one gap later at any speed and crossfade setting. While a gap or count-in is set, the chain reads the source to `playhead + 2 × (block + 20 ms)` at each grid point, so a wrap is known before its fade starts (block-size independent).
 - **A wrapper `Source` must forward `take_seam`**, or gaps and count-ins are silently lost. Follow-up (M2-07a2): `render::driver::RangeSource` and `engine::audio::rt::CursorSource` are inner sources today; whatever wraps them in a `LoopReader` is fine, but a wrapper *around* a `LoopReader` must forward it.
 - Gap seconds are output time; beats are `n × beat_secs / speed`. Beat length is clamped to 0–10 s (0 turns gaps in beats and the count-in off); a gap is capped at 1 h. Count-in clicks (880 Hz, beat 1 at 1760 Hz, 25 ms, −6 dBFS peak) are generated in the stage: no EQ or pitch, but volume and limiter apply. The last click is one beat before the output frame that plays **A** (also with pre-roll every pass: the pre-roll plays under the last beats; owner decision 2026-11-12); the gap is lengthened to `max(gap, n beats − pre-roll)`. `start_count_in` arms a count-in for the next `seek_loop_start` seam: audio still in the stretcher from before the seek plays first (unfaded: the caller fades its seek), then the clicks.
-- R3 places transients early compared with the stamps (Rubber Band's own; offline studied mode shows the same): R3 finer −22/−10/0/−7/−8 ms at 50/75/100/125/150 %, R3 short −10 (doubled onsets)/−9/0/−15/−16 ms. The count-in follows the stamps; calibration is M2-05b3.
+- **Onset bias (M2-05b3).** The chain's stamps match each engine's own offline output (±0.1 ms): the bias is Rubber Band's. R3 plays a transient's energy early at low speed; the count-in is placed `Stretcher::onset_bias()` after the stamp of A (audible lane only: dry is 0), and the gap is lengthened by an early bias so the first click is never cut. "Audible onset" = `testkit::audible_onsets` (−10 dB of the transient's 1 ms peak). R3 finer −5.8/−0.4/−0.4 ms at 50/100/150 % (−30 at 20 %), R3 short −6.4/−1.4/−4.8 (−48 at 20 %; doubles transients below ~40 %; table to the first). The default `onsets` detector times −60 dBFS pre-ringing instead (R3 finer −22/−7/−6 ms, ±3–5 ms per transient), which is not the audible onset. Residual per pass ≤ 2 ms except R3 short at 50 % (per-transient spread ±2.7 ms; −2.2 ms seen). Tables in `stretch/onset.rs`; re-measure with the ignored `onset_bias_table_matches_the_engines` test (`tests/stretch.rs`). R2 is not calibrated (0). A new engine (Signalsmith) measures its own table the same way and returns it from `onset_bias`.
 - Settings apply from the next wrap; the speed is the chain's (1.0 while dry plays). `source_position()` holds during a gap; a render's output is longer by the gaps (M2-07a).
 
 ## Public API (`slowdown_dsp::limiter`)
