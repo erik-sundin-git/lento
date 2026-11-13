@@ -5,7 +5,9 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use slowdown_engine::{Command, PlayState};
 use slowdown_session::Session;
-use slowdown_types::{LoopRegion, Pitch, Speed, Time};
+use slowdown_types::{LoopRegion, Pitch, Speed, Time, TimeRef};
+
+use crate::practice::Ctx;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Action {
@@ -30,8 +32,35 @@ pub enum Action {
     /// Cents.
     PitchStep(i32),
     PitchReset,
+    /// Open the one-line prompt for a marker name, a typed A or B, or a go-to time.
+    Prompt(PromptKind),
     SaveSession,
     Quit,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PromptKind {
+    Marker,
+    A,
+    B,
+    Goto,
+}
+
+/// The text being typed on the prompt line.
+pub struct Prompt {
+    pub kind: PromptKind,
+    pub buf: String,
+}
+
+impl PromptKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Marker => "marker name",
+            Self::A => "A at",
+            Self::B => "B at",
+            Self::Goto => "go to",
+        }
+    }
 }
 
 /// Default key map (SPEC-GUI-020 where a terminal can deliver the key; SPEC-INPUT-011
@@ -73,6 +102,10 @@ pub fn from_key(k: KeyEvent) -> Option<Action> {
         KeyCode::Char('+') => Action::SpeedStep(1.0),
         KeyCode::Char('r') => Action::SpeedReset,
         KeyCode::Char('R') => Action::PitchReset,
+        KeyCode::Char('M') => Action::Prompt(PromptKind::Marker),
+        KeyCode::Char('A') => Action::Prompt(PromptKind::A),
+        KeyCode::Char('B') => Action::Prompt(PromptKind::B),
+        KeyCode::Char('g') => Action::Prompt(PromptKind::Goto),
         KeyCode::Char('s') => Action::SaveSession,
         KeyCode::Char('q') => Action::Quit,
         _ => return None,
@@ -103,6 +136,7 @@ pub struct Aux {
     /// Speed and pitch commands sent whose `ParamsChanged` echo has not been read yet. The
     /// optimistic `View::speed`/`pitch` stay authoritative until it is zero.
     pub pending_params: u32,
+    pub prompt: Option<Prompt>,
 }
 
 /// What `plan` asks the player to do besides sending commands.
@@ -124,6 +158,28 @@ impl View {
         (self.a, self.b) = (Some(r.a().secs()), Some(r.b().secs()));
         (self.region, self.looping) = (Some(r), true);
         Command::SetLoop(Some(r))
+    }
+
+    /// Sets A or B (`snap` applies the tempo grid; typed times are not snapped).
+    fn point(&mut self, is_a: bool, t: f64, _snap: bool) -> Vec<Command> {
+        let (me, other) = if is_a {
+            (&mut self.a, self.b)
+        } else {
+            (&mut self.b, self.a)
+        };
+        *me = Some(t);
+        match other {
+            Some(o) if is_a => vec![self.set_region(t, o)],
+            Some(o) => vec![self.set_region(o, t)],
+            None => {
+                self.msg = format!(
+                    "{} set; set {} to start the loop",
+                    if is_a { "A" } else { "B" },
+                    if is_a { "B" } else { "A" }
+                );
+                vec![]
+            }
+        }
     }
 
     fn pitch_cmd(&self) -> Command {
@@ -164,26 +220,8 @@ pub fn plan(v: &mut View, action: Action) -> Plan {
         Action::PlayFromLoopStart | Action::GoStart => seek(0.0),
         Action::GoEnd => seek(v.duration),
         Action::Seek(d) => seek(v.pos + d),
-        Action::SetA => {
-            v.a = Some(v.pos);
-            match v.b {
-                Some(b) => vec![v.set_region(v.pos, b)],
-                None => {
-                    v.msg = "A set; set B to start the loop".into();
-                    vec![]
-                }
-            }
-        }
-        Action::SetB => {
-            v.b = Some(v.pos);
-            match v.a {
-                Some(a) => vec![v.set_region(a, v.pos)],
-                None => {
-                    v.msg = "B set; set A to start the loop".into();
-                    vec![]
-                }
-            }
-        }
+        Action::SetA => v.point(true, v.pos, true),
+        Action::SetB => v.point(false, v.pos, true),
         Action::ToggleLoop if v.region.is_some() => {
             v.looping = !v.looping;
             vec![Command::SetLooping(v.looping)]
@@ -224,11 +262,79 @@ pub fn plan(v: &mut View, action: Action) -> Plan {
             v.aux.pending_params += 1;
             vec![v.pitch_cmd()]
         }
+        Action::Prompt(kind) => {
+            v.aux.prompt = Some(Prompt {
+                kind,
+                buf: String::new(),
+            });
+            vec![]
+        }
         Action::SaveSession | Action::Quit => vec![],
     };
     Plan {
         commands,
         save: matches!(action, Action::SaveSession | Action::Quit),
         quit: action == Action::Quit,
+    }
+}
+
+/// Feeds a key to the open prompt: text edits it, Enter commits, Esc cancels.
+pub fn prompt_key(v: &mut View, k: KeyEvent) -> Vec<Command> {
+    let Some(p) = v.aux.prompt.as_mut() else {
+        return vec![];
+    };
+    match k.code {
+        KeyCode::Esc => v.aux.prompt = None,
+        KeyCode::Char('c') if k.modifiers.contains(KeyModifiers::CONTROL) => v.aux.prompt = None,
+        KeyCode::Backspace => _ = p.buf.pop(),
+        KeyCode::Char(c) if !k.modifiers.contains(KeyModifiers::CONTROL) && p.buf.len() < 60 => {
+            p.buf.push(c);
+        }
+        KeyCode::Enter => {
+            let p = v.aux.prompt.take().unwrap_or(Prompt {
+                kind: PromptKind::Goto,
+                buf: String::new(),
+            });
+            return commit(v, p);
+        }
+        _ => {}
+    }
+    vec![]
+}
+
+/// A typed time (`83`, `1:23.5`, `a`, a marker name...) in source seconds.
+fn typed_time(v: &View, s: &str) -> Result<f64, String> {
+    let ctx = Ctx {
+        duration: Time::from_secs(v.duration),
+        session: Some(&v.session),
+    };
+    TimeRef::parse(s.trim())
+        .map_err(|e| e.to_string())?
+        .resolve(&ctx)
+        .map(|c| c.value.secs())
+        .map_err(|e| e.to_string())
+}
+
+fn commit(v: &mut View, p: Prompt) -> Vec<Command> {
+    if p.kind == PromptKind::Marker {
+        let name = p.buf.trim();
+        v.session
+            .add_marker(v.pos, v.duration, (!name.is_empty()).then_some(name));
+        v.msg = "marker added".into();
+        return vec![];
+    }
+    let t = match typed_time(v, &p.buf) {
+        Ok(t) => t,
+        Err(e) => {
+            v.msg = format!("bad time: {e}");
+            return vec![];
+        }
+    };
+    match p.kind {
+        PromptKind::A => v.point(true, t, false),
+        PromptKind::B => v.point(false, t, false),
+        _ => vec![Command::Seek {
+            pos: Time::from_secs(t),
+        }],
     }
 }

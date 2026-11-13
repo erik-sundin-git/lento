@@ -55,6 +55,14 @@ fn pitch_text(v: &View) -> String {
     format!("{:+.2} st", f64::from(v.pitch.total_cents()) / 100.0)
 }
 
+/// The message line: the prompt being typed, else the last message.
+fn msg_text(v: &View) -> String {
+    match &v.aux.prompt {
+        Some(p) => format!("{}: {}_", p.kind.label(), p.buf),
+        None => v.msg.clone(),
+    }
+}
+
 /// The single `--no-tui` status line.
 pub fn status_line(v: &View) -> String {
     let mut s = format!(
@@ -66,9 +74,10 @@ pub fn status_line(v: &View) -> String {
         pitch_text(v),
         loop_text(v)
     );
-    if !v.msg.is_empty() {
+    let m = msg_text(v);
+    if !m.is_empty() {
         s.push_str("  | ");
-        s.push_str(&v.msg);
+        s.push_str(&m);
     }
     s
 }
@@ -199,7 +208,7 @@ pub fn render(f: &mut Frame, title: &str, v: &View, peaks: &Peaks) {
         loop_text(v),
     );
     f.render_widget(Paragraph::new(text), info);
-    f.render_widget(Line::raw(v.msg.clone()), msg);
+    f.render_widget(Line::raw(msg_text(v)), msg);
 }
 
 /// Peaks of the song, computed once from our own decode when it finishes (the engine's copy

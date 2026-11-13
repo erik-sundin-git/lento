@@ -23,7 +23,7 @@ use crate::exit::{CliError, Exit};
 use crate::practice::Ctx;
 use crate::sess::SessionCtx;
 use crate::signal::INTERRUPTED;
-use actions::{View, from_key, plan};
+use actions::{View, from_key, plan, prompt_key};
 use screen::{LineScreen, PeakSource, Screen, TuiScreen};
 
 /// Poll interval for keys (30-50 ms keeps drawing smooth without a busy loop).
@@ -151,6 +151,12 @@ pub fn run_loop(
         let Some(key) = keys.next(TICK)? else {
             continue;
         };
+        if view.aux.prompt.is_some() {
+            for c in prompt_key(view, key) {
+                engine.send(c);
+            }
+            continue;
+        }
         let Some(action) = from_key(key) else {
             continue;
         };

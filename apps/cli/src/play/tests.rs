@@ -27,7 +27,12 @@ impl Script {
     fn new(keys: &str) -> Self {
         Script(
             keys.chars()
-                .map(|c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE))
+                .map(|c| match c {
+                    '\n' => KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+                    '\x1b' => KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
+                    '\x08' => KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE),
+                    _ => KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE),
+                })
                 .collect(),
         )
     }
@@ -438,4 +443,33 @@ fn a_late_echo_does_not_undo_keys_in_flight() {
     assert_eq!((v.speed.percent(), v.aux.pending_params), (90.0, 0));
     super::apply(echo(80.0), &mut v); // nothing pending: adopt the engine's value
     assert_eq!(v.speed.percent(), 80.0);
+}
+
+#[test]
+fn prompt_names_a_marker_and_cancels() {
+    let r = play("MVerse 1\n,\x1bM\x1bq", true);
+    assert_eq!(r.view.session.markers.len(), 1);
+    assert_eq!(r.view.session.markers[0].label, "Verse 1");
+    assert!(r.view.aux.prompt.is_none());
+}
+
+#[test]
+fn prompt_typed_times_set_a_b_and_go_to() {
+    let r = play("A0:05\nB10.5\nq", true);
+    let l = r.view.region.unwrap();
+    assert_eq!((l.a().secs(), l.b().secs()), (5.0, 10.5));
+    let r = play("g0:12\n\x08q", true);
+    assert!(wait_for(&r.engine, |s| (s.position.secs() - 12.0).abs() < 0.2));
+    let r = play("Agarbage\nq", true);
+    assert!(r.view.a.is_none() && r.view.aux.prompt.is_none());
+}
+
+#[test]
+fn prompt_line_shows_in_the_status_line_and_the_frame() {
+    let mut v = view();
+    plan(&mut v, Action::Prompt(super::actions::PromptKind::A));
+    v.aux.prompt.as_mut().unwrap().buf.push_str("1:0");
+    assert!(status_line(&v).ends_with("| A at: 1:0_"));
+    let rows = screen_rows(&v, &Peaks::default(), 80, 24);
+    assert!(rows[23].starts_with("A at: 1:0_"));
 }
