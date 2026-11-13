@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use crossterm::event::{self, Event as Term, KeyEvent, KeyEventKind};
 use slowdown_config::Config;
 use slowdown_engine::{Command, Engine, EngineConfig, EngineWarning, Event, Params, PlayState};
-use slowdown_session::Session;
+use slowdown_session::{Autosave, Session};
 use slowdown_types::{LoopRegion, Time, TimeRef};
 
 use crate::args::{Global, PlayArgs};
@@ -81,15 +81,19 @@ fn apply(ev: Event, view: &mut View) {
         // current, an earlier one would undo a key press that is still in flight.
         Event::ParamsChanged(p) => {
             view.aux.pending_params = view.aux.pending_params.saturating_sub(1);
+            view.aux.dirty = true;
             if view.aux.pending_params == 0 {
                 (view.speed, view.pitch) = (p.speed, p.pitch);
             }
         }
         Event::LoopChanged(l) => {
+            view.aux.dirty = true;
             (view.region, view.looping) = (l.region, l.enabled);
-            if l.region.is_none() {
-                (view.a, view.b) = (None, None);
-            }
+            // Echoes arrive in command order (a grid echo carries no region yet), so A and B
+            // follow the last one.
+            (view.a, view.b) = l
+                .region
+                .map_or((None, None), |r| (Some(r.a().secs()), Some(r.b().secs())));
         }
         Event::Warning(EngineWarning::Rejected { .. }) => {}
         Event::Warning(w) => view.msg = format!("{w:?}"),
@@ -138,11 +142,13 @@ pub fn run_loop(
     view.duration = engine.snapshot().duration.map_or(0.0, |d| d.secs());
     restore(engine, view, init);
     let t0 = Instant::now();
+    let mut auto = Autosave::new();
     loop {
         view.aux.clock = t0.elapsed().as_secs_f64();
         drain(events, view, Duration::ZERO)?;
         let snap = engine.snapshot();
         (view.state, view.pos) = (snap.state, snap.position.secs());
+        autosave_tick(view, &mut auto, sctx);
         screen.draw(view)?;
         let ended = !keys.interactive()
             && snap.state == PlayState::Paused
@@ -154,6 +160,7 @@ pub fn run_loop(
             continue;
         };
         view.aux.clock = t0.elapsed().as_secs_f64(); // taps are timed when the key arrives
+        (view.aux.dirty, view.aux.keyed) = (true, true);
         if std::mem::take(&mut view.aux.help) {
             continue; // any key closes the help
         }
@@ -198,19 +205,25 @@ fn wait_loaded(events: Events) -> Result<(), CliError> {
     Err(CliError::Other("load timed out".into()))
 }
 
-/// Restores the stored temporary loop, markers (they live in the session) and the start.
+/// Restores the loop, the grid and the playhead from the session (SPEC-SESS-020), through
+/// `Session::restore` so the GUI restores the same state. `--start` wins over the stored
+/// position.
 fn restore(engine: &Engine, view: &mut View, init: &Init) {
+    let r = view.session.restore(view.duration);
+    if !r.warnings.is_empty() {
+        view.msg = format!("session: {}", r.warnings.join("; "));
+    }
     if let Some(c) = view.load_grid() {
         engine.send(c);
     }
-    let t = view.session.temp_loop.clone().filter(|l| l.b > l.a);
-    if let Some(l) = t {
-        let cmd = view.set_region(l.a, l.b);
+    if let Some(l) = r.loop_ {
+        let cmd = view.set_region(l.region.a().secs(), l.region.b().secs());
         view.looping = l.enabled;
         engine.send(cmd);
         engine.send(Command::SetLooping(l.enabled));
     }
-    let start = init.start.unwrap_or(0.0);
+    view.aux.loop_base = Some((view.region, view.looping));
+    let start = init.start.unwrap_or(r.position_s);
     if start > 0.0 {
         engine.send(Command::Seek {
             pos: Time::from_secs(start),
@@ -221,24 +234,56 @@ fn restore(engine: &Engine, view: &mut View, init: &Init) {
     }
 }
 
-/// Writes speed, pitch, position and the loop into the session and saves it (no store with
-/// `--no-session`).
-fn save(view: &mut View, sctx: Option<&SessionCtx>) -> Result<(), CliError> {
-    let Some(ctx) = sctx else { return Ok(()) };
+/// Copies what the player owns into the session, except the position. The loop is written
+/// only when a key changed it, so a restored named loop or a stored temporary loop survives
+/// a session in which the player did not touch the loop.
+fn sync(view: &mut View) {
+    let cur = (view.region, view.looping);
+    let loop_changed = std::mem::take(&mut view.aux.keyed) && view.aux.loop_base != Some(cur);
     let s: &mut Session = &mut view.session;
     s.playback.speed = view.speed.ratio();
     s.playback.pitch_semitones = view.pitch.semitones();
     s.playback.cents = view.pitch.cents();
-    s.position_s = view.pos;
-    s.temp_loop = view.region.map(|r| {
-        let mut t = s.temp_loop.take().unwrap_or_default();
-        (t.a, t.b, t.enabled) = (r.a().secs(), r.b().secs(), view.looping);
-        if t.id.is_empty() {
-            t.id = "temp".into();
-        }
-        t
-    });
+    if loop_changed {
+        view.aux.loop_base = Some(cur);
+        s.temp_loop = view.region.map(|r| {
+            let mut t = s.temp_loop.take().unwrap_or_default();
+            (t.a, t.b, t.enabled) = (r.a().secs(), r.b().secs(), view.looping);
+            if t.id.is_empty() {
+                t.id = "temp".into();
+            }
+            t
+        });
+    }
+}
+
+/// Syncs, stores the position and saves (no store with `--no-session`).
+fn save(view: &mut View, sctx: Option<&SessionCtx>) -> Result<(), CliError> {
+    let Some(ctx) = sctx else { return Ok(()) };
+    sync(view);
+    view.session.position_s = view.pos;
     ctx.save(&view.session)
+}
+
+/// The automatic save (SPEC-SESS-021 AC1): a change (`view.aux.dirty`, set where keys and
+/// engine echoes are applied) starts the debounce, and the save runs once it is due. A failed
+/// save is a message and is retried after `MAX_WAIT_S`.
+fn autosave_tick(view: &mut View, auto: &mut Autosave, sctx: Option<&SessionCtx>) {
+    if sctx.is_none() {
+        return;
+    }
+    if std::mem::take(&mut view.aux.dirty) {
+        auto.changed(view.aux.clock);
+    }
+    if auto.due(view.aux.clock) {
+        match save(view, sctx) {
+            Ok(()) => auto.saved(),
+            Err(e) => {
+                auto.failed(view.aux.clock);
+                view.msg = format!("session not saved: {e}");
+            }
+        }
+    }
 }
 
 /// Entry point of `slowdown play`.

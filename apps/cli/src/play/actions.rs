@@ -160,6 +160,12 @@ pub struct Aux {
     pub clock: f64,
     /// The key help overlay is open; any key closes it.
     pub help: bool,
+    /// Something the session stores may have changed since the autosave last looked.
+    pub dirty: bool,
+    /// A key was pressed since the last `sync`: only then can the loop be the user's change.
+    pub keyed: bool,
+    /// The (region, looping) last written to, or restored from, the session.
+    pub loop_base: Option<(Option<LoopRegion>, bool)>,
 }
 
 impl Default for Aux {
@@ -173,6 +179,9 @@ impl Default for Aux {
             taps: Vec::new(),
             clock: 0.0,
             help: false,
+            dirty: false,
+            keyed: false,
+            loop_base: None,
         }
     }
 }
@@ -190,7 +199,12 @@ impl View {
         let (p, q, d) = (
             Time::from_secs(p),
             Time::from_secs(q),
-            Time::from_secs(self.duration),
+            // Unknown while the song loads: clamp nothing here, the engine fits it.
+            Time::from_secs(if self.duration > 0.0 {
+                self.duration
+            } else {
+                f64::MAX
+            }),
         );
         let r = LoopRegion::new(p, q, d).value;
         (self.a, self.b) = (Some(r.a().secs()), Some(r.b().secs()));
