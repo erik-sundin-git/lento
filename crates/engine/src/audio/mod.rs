@@ -39,7 +39,7 @@ use slowdown_audio_out::{
 };
 use slowdown_decode::Pcm;
 use slowdown_dsp::stretch::{MAX_CHANNELS, RubberBand};
-use slowdown_types::{LoopRegion, Time};
+use slowdown_types::{LoopRegion, Speed, Time};
 
 use crate::{EngineError, Params, Playback, PlaybackEvent, TrainerSettings};
 use rt::{Shared, ToDsp, Trash};
@@ -73,6 +73,9 @@ pub struct AudioPlayback<O: AudioOutput> {
     looping: (Option<LoopRegion>, f64),
     /// The trainer with its id and the passes heard (each new chain starts from them).
     trainer: (Option<TrainerSettings>, u32, u32),
+    /// The speed (tenths) when the trainer was last set: a step kept at a stop is
+    /// reported only while the engine still asks for it.
+    stop_speed: i32,
     /// Declared last: dropped after the session, once its queue is drained.
     worker: Worker,
 }
@@ -140,6 +143,7 @@ impl<O: AudioOutput> AudioPlayback<O> {
             failed: None,
             looping: (None, slowdown_dsp::loop_reader::LOOP_XFADE_MS),
             trainer: (None, 0, 0),
+            stop_speed: 0,
             worker,
         })
     }
@@ -293,6 +297,10 @@ where
         let (region, ms) = self.looping;
         live.chain.source_mut().set_loop(region, ms);
         let (t, id, base) = self.trainer;
+        if let Some(t) = t {
+            // At the speed reached, whatever the control side has heard so far.
+            live.chain.set_speed(t.speed_after(base));
+        }
         live.trainer = t.map(|settings| rt::Run {
             settings,
             base,
@@ -478,6 +486,11 @@ where
                 });
             }
         }
+        let held = s.shared.held.swap(0, Ordering::Acquire);
+        if held != 0 && self.trainer.0.is_none() && self.params.speed.tenths() == self.stop_speed {
+            let speed = Speed::from_tenths(held).value;
+            return Some(PlaybackEvent::TrainerStopped { speed });
+        }
         // The render-ahead ring running dry is an xrun too.
         let underruns = s.shared.underruns.load(Ordering::Relaxed);
         if underruns > s.underruns {
@@ -513,7 +526,11 @@ where
     fn set_trainer(&mut self, trainer: Option<TrainerSettings>) {
         let id = self.trainer.1.wrapping_add(1).max(1);
         self.trainer = (trainer, id, 0);
+        self.stop_speed = self.params.speed.tenths();
         if let Some(s) = &self.session {
+            s.shared
+                .stop_speed
+                .store(self.stop_speed, Ordering::Release);
             s.shared
                 .trainer
                 .store(trainer.map_or(0, |_| id), Ordering::Release);

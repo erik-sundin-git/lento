@@ -47,7 +47,7 @@ Truncated{at: Time, error}})`,
 **Playback** (the seam, called only on the control thread): `attach(Pcm)` (on error the old
 song must stay attached and unchanged), `detach()`, `play()`,
 `pause()`, `seek(Time)`, `set_params(&Params)`, `position() -> Time`,
-`poll_event() -> Option<PlaybackEvent::{Xrun, DeviceChanged, DeviceLost, EndOfSong, LoopWrapped{count}}>`,
+`poll_event() -> Option<PlaybackEvent::{Xrun, DeviceChanged, DeviceLost, EndOfSong, LoopWrapped{count}, TrainerStopped{speed}}>`,
 `set_loop(Option<LoopRegion>, crossfade_ms: f64)` (provided, default ignores it; `LoopWrapped` = wraps heard since the last report),
 `wants_poll() -> bool` (provided, default `false`: while true the control thread polls every
 10 ms even with no song, so device events are not late),
@@ -97,6 +97,10 @@ points (0.1–50), every: u32 passes (1–99)}` (`#[non_exhaustive]`, `::new(..)
   does `PlayFromA`. Its passes count wraps heard since the start (seeks do not reset them);
   after each, `ParamsChanged` if the speed stepped, then `Trainer`. `StopTrainer`, `SetSpeed`
   (AC7), `Load` and `Unload` stop it with `Trainer{running: false}`, keeping the speed.
+  A step already rendered but not yet heard is kept (no jump back mid-pass): the audio side
+  reports `PlaybackEvent::TrainerStopped{speed}` (only while no new speed was set), and the
+  engine adopts it with `ParamsChanged`. A seek during a run starts the new chain at
+  `speed_after(passes heard)`.
   While it runs, the audio side owns the speed: `set_params` speeds are ignored by the DSP.
 - Seek clamps to `[0, duration]` (`SPEC-PLAY-011` AC4); with the length unknown only the start
   clamps, never to what is decoded (the cursor waits for the decoder). `Stop` returns to where the last
@@ -181,7 +185,9 @@ points (0.1–50), every: u32 passes (1–99)}` (`#[non_exhaustive]`, `::new(..)
   heard, wraps applied}`; it is live while `Shared::trainer` holds its id. Fallbacks, not
   exact: while the dry lane plays (100%) the step is set when the playhead reaches A (≤ one
   block + the 15 ms crossfade late); for an engine swapped in mid-chain (quality change)
-  when the wrap is read (about one pad early). The chain's position clock learns the step
+  when the wrap is read (about one pad early). The input frame uses the start pad the chain
+  began with (R3: 2048 at 0 and +5 st; its delay does vary with pitch). Not handled: a wrap
+  inside the dry → stretch crossfade (`follow`) can blip (needs a dsp accessor). The chain's position clock learns the step
   ≤ one `process` call late (display only, ≈ 1 ms per 5-point step).
   Tested (`rt_tests::trainer_steps_*`, click track): wrap intervals and drift within R3's
   in-pass jitter + 2 ms at 50 → 75 %, 200 → 150 % and 100 wraps of 150 → 200 %. Not met

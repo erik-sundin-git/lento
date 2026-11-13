@@ -593,6 +593,11 @@ impl<P: Playback> Control<P> {
                     self.emit(Event::Trainer(t.progress(passes, true)));
                 }
             }
+            // A step rendered before the stop is kept (AC7): the settings follow it.
+            PlaybackEvent::TrainerStopped { speed } if self.trainer.is_none() => {
+                self.set_param(None, |p| p.speed = speed);
+            }
+            PlaybackEvent::TrainerStopped { .. } => {}
         }
     }
 
@@ -891,6 +896,12 @@ mod tests {
         );
         assert!(wraps(&mut r, 2).is_empty());
         assert_eq!(r.c.snap.params.speed, pct(90.0));
+        // A step the audio side kept at the stop is adopted, only once stopped.
+        r.c.playback_event(PlaybackEvent::TrainerStopped { speed: pct(95.0) });
+        assert_eq!(r.c.snap.params.speed, pct(95.0));
+        r.c.command(Command::StartTrainer(down));
+        r.c.playback_event(PlaybackEvent::TrainerStopped { speed: pct(50.0) });
+        assert_eq!(r.c.snap.params.speed, pct(80.0));
     }
 
     /// Review fixes: `SetLoop` needs a song (or one loading); a region past the song end is

@@ -22,6 +22,8 @@ pub(crate) struct Stepped {
     /// swapped in mid-chain).
     fed: u64,
     origin: Option<i64>,
+    /// The start pad when the chain began (the chain sets the pitch later).
+    pad: i64,
     /// The scheduled change: (input frame, speed ratio).
     at: Option<(u64, f64)>,
     fired: bool,
@@ -30,11 +32,12 @@ pub(crate) struct Stepped {
 impl Stepped {
     /// `chain_start`: the chain starts with this engine (it primes it at frame 0).
     pub(crate) fn new(inner: RubberBand, chain_start: bool) -> Self {
-        let origin = chain_start.then(|| -(inner.latency().start_pad as i64));
+        let pad = inner.latency().start_pad as i64;
         Self {
             inner,
             fed: 0,
-            origin,
+            origin: chain_start.then_some(-pad),
+            pad,
             at: None,
             fired: false,
         }
@@ -42,8 +45,7 @@ impl Stepped {
 
     /// The input frame where a speed change heard from read frame `w` on belongs.
     pub(crate) fn input_frame(&self, w: u64) -> Option<u64> {
-        let pad = self.inner.latency().start_pad as i64;
-        u64::try_from(w as i64 + pad / 2 - self.origin?).ok()
+        u64::try_from(w as i64 + self.pad / 2 - self.origin?).ok()
     }
 
     pub(crate) fn schedule(&mut self, at: Option<(u64, f64)>) {
@@ -141,6 +143,10 @@ mod tests {
         let pad = s.latency().start_pad as u64;
         let at = s.input_frame(700).unwrap();
         assert_eq!(at, 700 + pad + pad / 2);
+        // The chain's pitch is set after it is built: the frame keeps the pad it began with.
+        s.set_pitch_cents(500.0);
+        assert_eq!(s.input_frame(700), Some(at));
+        s.set_pitch_cents(0.0);
         s.schedule(Some((at, 0.75)));
         let (mut by_hand, mut late) = (build(key).unwrap(), build(key).unwrap());
         let run = |st: &mut dyn Stretcher, split: u64| {

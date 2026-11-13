@@ -141,6 +141,12 @@ pub(crate) struct Shared {
     bypass: AtomicBool,
     /// The running trainer's id (0: none); while it runs it owns the speed.
     pub trainer: AtomicU32,
+    /// The speed (tenths) the control side had when it stopped the trainer: while it
+    /// still asks for that, the chain keeps the speed the trainer left (stored before
+    /// `trainer` is cleared).
+    pub stop_speed: AtomicI32,
+    /// That kept speed in tenths, for the control side (0: none).
+    pub held: AtomicI32,
     /// Counts the DSP thread's idle waits (for tests: "it caught up").
     pub idle: AtomicU64,
     /// Counts the times the ring ran dry while audio was playing (for tests).
@@ -204,6 +210,8 @@ pub(crate) struct Dsp {
     scratch: Vec<f32>,
     out_channels: usize,
     applied: Option<(i32, i32, u32, bool)>,
+    /// The control side's speed at a trainer stop, while the chain keeps its own.
+    hold: Option<i32>,
     /// Every speed (by tenths from `Speed::MIN`) and pitch (by cents from `-MAX_CENTS`),
     /// built off the real-time thread, so the step never goes through the clamping
     /// constructors (their warning path formats strings).
@@ -236,6 +244,7 @@ impl Dsp {
             scratch: vec![0.0; BLOCK * in_channels],
             out_channels,
             applied: None,
+            hold: None,
             speeds: (Speed::MIN.tenths()..=Speed::MAX.tenths())
                 .map(|t| Speed::from_tenths(t).value)
                 .collect(),
@@ -266,9 +275,22 @@ impl Dsp {
             return worked;
         };
         let id = self.shared.trainer.load(Ordering::Acquire);
+        let held = live.chain.speed().tenths();
+        if id == 0 && live.trainer.take().is_some() {
+            // Stopped: keep a step already rendered, unless a new speed came with the stop.
+            let stop = self.shared.stop_speed.load(Ordering::Acquire);
+            if params.0 == stop {
+                self.hold = Some(stop);
+                if held != stop {
+                    self.shared.held.store(held, Ordering::Release);
+                }
+            }
+        }
         let training = live.trainer.is_some_and(|r| r.id == id && id != 0);
-        if training {
-            params.0 = live.chain.speed().tenths();
+        if training || self.hold == Some(params.0) {
+            params.0 = held;
+        } else {
+            self.hold = None;
         }
         if self.applied != Some(params) {
             let (speed, pitch, volume, bypass) = params;
@@ -314,6 +336,10 @@ impl Dsp {
                     .settings
                     .tenths_after(run.base.saturating_add(run.wraps));
                 live.chain.set_speed(speed_at(&self.speeds, t));
+            }
+            // Applied by the trainer: not set again from `params` (a second clock segment).
+            if let Some(a) = self.applied.as_mut() {
+                a.0 = live.chain.speed().tenths();
             }
         }
         let delay = live.chain.latency_frames() as f64;
@@ -386,6 +412,7 @@ impl Dsp {
             match m {
                 ToDsp::Chain(new) => {
                     self.applied = None;
+                    self.hold = None;
                     self.fresh = 0;
                     if let Some(old) = self.live.replace(new) {
                         discard(&mut self.trash, Trash::Chain(old));

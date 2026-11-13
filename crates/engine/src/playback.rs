@@ -7,7 +7,7 @@
 //! real-time thread, and must not block for long.
 
 use slowdown_decode::Pcm;
-use slowdown_types::{LoopRegion, Time};
+use slowdown_types::{LoopRegion, Speed, Time};
 
 use crate::{EngineError, Params, TrainerSettings};
 
@@ -26,6 +26,12 @@ pub enum PlaybackEvent {
     /// The output device is gone. The backend's watchdog and the host may both report the
     /// same loss; the engine handles repeats (M1 review follow-up).
     DeviceLost,
+    /// The trainer was stopped after the audio side had already applied a step not yet
+    /// heard; it keeps that speed (`SPEC-TRAIN-001` AC7), which the engine adopts.
+    TrainerStopped {
+        /// The speed kept.
+        speed: Speed,
+    },
     /// Playback reached the end of the song with the loop off (`SPEC-PLAY-010` AC4).
     EndOfSong,
     /// Loop wraps heard since the last report.

@@ -476,6 +476,17 @@ fn write_click_song() -> Pcm {
 /// step one block (512 frames) off moves the wrap interval by 5 ms at 50 → 65 %.
 /// Rule 3: the steps (scheduled, split, applied) do not allocate.
 fn trainer_clicks(pcm: &Pcm, (from, to, step): (f64, f64, f64), passes: usize, want: &[f64]) {
+    trainer_clicks_at(pcm, (from, to, step), passes, want, 0);
+}
+
+/// [`trainer_clicks`] with the pitch shifted by `cents`.
+fn trainer_clicks_at(
+    pcm: &Pcm,
+    (from, to, step): (f64, f64, f64),
+    passes: usize,
+    want: &[f64],
+    cents: i32,
+) {
     let settings = {
         let pct = |v: f64| Speed::from_percent(v).value;
         crate::TrainerSettings::new(pct(from), pct(to), step, 1)
@@ -488,7 +499,10 @@ fn trainer_clicks(pcm: &Pcm, (from, to, step): (f64, f64, f64), passes: usize, w
         let w = want.get(k).map_or(target, |w| w / 100.0);
         assert!((s - w).abs() < 1e-9, "pass {k}: {s} not {w}");
     }
-    let p = params(from);
+    let p = Params {
+        pitch: slowdown_types::Pitch::from_cents(cents).value,
+        ..params(from)
+    };
     let mut t = Pipes::new(&p);
     let mut live = rt::live(pcm, 0.5, worker::build(key(Quality::Best)).unwrap(), &p, 1);
     let s = slowdown_types::Time::from_secs;
@@ -549,6 +563,22 @@ fn trainer_steps_land_on_the_wraps_without_allocating() {
     let pcm = click_song();
     trainer_clicks(&pcm, (50.0, 75.0, 15.0), 4, &[50.0, 65.0, 75.0]);
     trainer_clicks(&pcm, (200.0, 150.0, 20.0), 5, &[200.0, 180.0, 160.0, 150.0]);
+}
+
+/// Review fix: the same with the pitch up 5 semitones (the step's input frame uses the
+/// start pad the chain began with; R3's pad is 2048 frames at 0 and +5 st, its delay is
+/// not). At 50 → 65 % +5 st the step lands ≈ one R3 hop early (wrap interval −5.3 ms):
+/// M2-07b3.
+#[test]
+fn trainer_steps_land_on_the_wraps_with_pitch() {
+    let pcm = click_song();
+    trainer_clicks_at(
+        &pcm,
+        (200.0, 150.0, 20.0),
+        5,
+        &[200.0, 180.0, 160.0, 150.0],
+        500,
+    );
 }
 
 /// The same over 100 wraps, the trainer stepping at every one (150 → 200 %). R3 places
