@@ -524,9 +524,27 @@ where
     }
 
     fn set_trainer(&mut self, trainer: Option<TrainerSettings>) {
+        self.change_trainer(trainer, self.params.speed.tenths());
+    }
+
+    fn cancel_trainer(&mut self) {
+        self.change_trainer(None, NO_STOP_SPEED);
+    }
+}
+
+/// A `stop_speed` no params match: the stop keeps no rendered step.
+const NO_STOP_SPEED: i32 = i32::MIN;
+
+impl<O> AudioPlayback<O>
+where
+    O: AudioOutput + Send + 'static,
+    O::Stream: 'static,
+{
+    /// Publishes `stop_speed` before the trainer id, so the DSP thread reads it with the stop.
+    fn change_trainer(&mut self, trainer: Option<TrainerSettings>, stop_speed: i32) {
         let id = self.trainer.1.wrapping_add(1).max(1);
         self.trainer = (trainer, id, 0);
-        self.stop_speed = self.params.speed.tenths();
+        self.stop_speed = stop_speed;
         if let Some(s) = &self.session {
             s.shared
                 .stop_speed

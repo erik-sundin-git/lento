@@ -52,7 +52,7 @@ song must stay attached and unchanged), `detach()`, `play()`,
 `wants_poll() -> bool` (provided, default `false`: while true the control thread polls every
 10 ms even with no song, so device events are not late),
 `set_trainer(Option<TrainerSettings>)` (provided, default ignores it: the speed then steps
-by `set_params` as wraps are heard; applies from the next seek on).
+by `set_params` as wraps are heard; applies from the next seek on); `cancel_trainer()` (provided: stop for an explicit speed that follows; a bare `set_trainer(None)` keeps a step already rendered and reports `TrainerStopped`, this drops it).
 
 **Trainer** (`SPEC-TRAIN-001`): `TrainerSettings{start: Speed, target: Speed, step: f64
 points (0.1–50), every: u32 passes (1–99)}` (`#[non_exhaustive]`, `::new(..)`, `Default` 60 →

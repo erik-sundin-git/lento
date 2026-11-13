@@ -75,6 +75,13 @@ pub trait Playback: Send + 'static {
     /// exactly at the wraps. The default ignores it: the speed then follows `set_params`,
     /// which the engine calls as each wrap is heard.
     fn set_trainer(&mut self, _trainer: Option<TrainerSettings>) {}
+
+    /// Stop the trainer for an explicit speed that follows with `set_params`: unlike
+    /// `set_trainer(None)`, a step already rendered is dropped, even when the new speed equals
+    /// the old one.
+    fn cancel_trainer(&mut self) {
+        self.set_trainer(None);
+    }
 }
 
 /// A [`Playback`] with no audio: it only remembers the playhead. Used until M1-09b and for

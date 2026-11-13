@@ -184,7 +184,7 @@ impl<P: Playback> Control<P> {
                 self.load_gen += 1;
                 self.drop_pending();
                 self.snap.loading = false;
-                self.stop_trainer();
+                self.stop_trainer(true);
                 self.unload();
                 self.set_state(PlayState::Empty);
             }
@@ -217,7 +217,7 @@ impl<P: Playback> Control<P> {
                 self.emit(Event::Trainer(t.progress(0, true)));
                 self.command(Command::PlayFromA);
             }
-            (Command::StopTrainer, _) => self.stop_trainer(),
+            (Command::StopTrainer, _) => self.stop_trainer(true),
             (Command::PlayFromLastStart, Ready | Playing | Paused) => {
                 self.play_from(self.last_start);
             }
@@ -241,7 +241,7 @@ impl<P: Playback> Control<P> {
                 self.seek(Time::from_secs(pos));
             }
             (Command::SetSpeed(r), _) => {
-                self.stop_trainer();
+                self.stop_trainer(false);
                 let c = Speed::from_ratio(*r);
                 self.set_param(c.warning, |p| p.speed = c.value);
             }
@@ -269,9 +269,14 @@ impl<P: Playback> Control<P> {
     }
 
     /// Stop the trainer, if running, keeping the speed (`SPEC-TRAIN-001` AC7).
-    fn stop_trainer(&mut self) {
+    /// `keep: false` (an explicit speed follows) drops a step already rendered.
+    fn stop_trainer(&mut self, keep: bool) {
         if let Some((t, passes)) = self.trainer.take() {
-            self.playback.set_trainer(None);
+            if keep {
+                self.playback.set_trainer(None);
+            } else {
+                self.playback.cancel_trainer();
+            }
             self.emit(Event::Trainer(t.progress(passes, false)));
         }
     }
@@ -383,7 +388,7 @@ impl<P: Playback> Control<P> {
         // The new song starts without the old one's loop; loop commands from now on are
         // for it (a front end restoring its session).
         self.snap.loading = false;
-        self.stop_trainer();
+        self.stop_trainer(true);
         self.clear_loop();
         self.snap.loading = true;
         self.emit(Event::LoadStarted { path: path.clone() });

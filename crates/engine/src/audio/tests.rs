@@ -470,6 +470,29 @@ fn stopping_the_trainer_keeps_a_rendered_step() {
     assert_near(rate(&mut r, 150.0), 0.6, 0.01);
 }
 
+/// Review round 2: an explicit speed equal to the old one, sent with the stop, wins over a
+/// step already rendered (only a bare stop keeps it).
+#[test]
+fn an_explicit_speed_with_the_stop_drops_a_rendered_step() {
+    if song().is_none() {
+        return;
+    }
+    let pct = |p| Speed::from_percent(p).value;
+    let (mut r, wrap) = trainer_rig(TrainerSettings::new(pct(50.0), pct(75.0), 25.0, 1));
+    r.run_to(wrap - 15.0);
+    r.pb.cancel_trainer();
+    r.pb.set_params(&params(50.0));
+    // Audio queued at 75% may still play: a speed change is heard within 250 ms
+    // (SPEC-PLAY-020 AC3). A kept step would stay at 75% for the whole pass.
+    r.run_to(wrap + 300.0);
+    assert_near(rate(&mut r, 150.0), 0.5, 0.01);
+    let kept = r
+        .events
+        .iter()
+        .any(|e| matches!(e, PlaybackEvent::TrainerStopped { .. }));
+    assert!(!kept, "nothing kept, nothing reported");
+}
+
 /// Review fix: a seek during a run starts the new chain at the speed reached, and its
 /// first wrap steps on from the passes heard (`speed_after(base + 1)`).
 #[test]
