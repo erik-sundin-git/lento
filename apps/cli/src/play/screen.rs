@@ -14,11 +14,11 @@ use ratatui::{
     layout::{Constraint, Layout},
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::Paragraph,
+    widgets::{Clear, Paragraph, Wrap},
 };
 use slowdown_engine::{DecodeJob, Peaks, PlayState};
 
-use super::actions::View;
+use super::actions::{HELP, View};
 use super::fmt_time;
 use crate::exit::CliError;
 
@@ -81,7 +81,11 @@ pub fn status_line(v: &View) -> String {
         pitch_text(v),
         loop_text(v)
     );
-    let m = msg_text(v);
+    let m = if v.aux.help {
+        "keys: see the full screen (without --no-tui) for ?".to_owned()
+    } else {
+        msg_text(v)
+    };
     if !m.is_empty() {
         s.push_str("  | ");
         s.push_str(&m);
@@ -217,6 +221,13 @@ pub fn render(f: &mut Frame, title: &str, v: &View, peaks: &Peaks) {
     );
     f.render_widget(Paragraph::new(text), info);
     f.render_widget(Line::raw(msg_text(v)), msg);
+    if v.aux.help {
+        f.render_widget(Clear, area);
+        f.render_widget(
+            Paragraph::new(HELP.join("\n")).wrap(Wrap { trim: false }),
+            area,
+        );
+    }
 }
 
 /// Peaks of the song, computed once from our own decode when it finishes (the engine's copy

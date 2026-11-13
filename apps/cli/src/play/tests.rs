@@ -557,3 +557,26 @@ fn typed_bpm_is_saved_with_the_session_and_shown() {
     let rows = screen_rows(&r.view, &Peaks::default(), 80, 24);
     assert!(rows[21].contains("90.0 bpm snap bar"));
 }
+
+#[test]
+fn help_overlay_opens_on_question_mark_and_any_key_closes_it() {
+    let mut v = view();
+    assert_eq!(
+        from_key(KeyEvent::new(KeyCode::Char('?'), KeyModifiers::SHIFT)),
+        Some(Action::Help)
+    );
+    plan(&mut v, Action::Help);
+    let rows = screen_rows(&v, &Peaks::default(), 80, 24);
+    assert!(rows[0].starts_with("space/PgDn play-pause"));
+    assert!(rows.iter().any(|r| r.contains("t tap tempo")));
+    assert!(rows.iter().any(|r| r.contains("Press any key to close")));
+    assert!(super::actions::HELP.iter().all(|l| l.len() <= 80));
+}
+
+#[test]
+fn help_swallows_one_key_in_the_player() {
+    // `?` opens it, `-` only closes it (speed unchanged), the next `-` slows down.
+    let r = play("?--q", true);
+    assert_eq!(r.view.speed.percent(), 95.0);
+    assert!(!r.view.aux.help);
+}

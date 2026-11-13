@@ -153,6 +153,9 @@ pub fn run_loop(
         let Some(key) = keys.next(TICK)? else {
             continue;
         };
+        if std::mem::take(&mut view.aux.help) {
+            continue; // any key closes the help
+        }
         if view.aux.prompt.is_some() {
             for c in prompt_key(view, key) {
                 engine.send(c);
