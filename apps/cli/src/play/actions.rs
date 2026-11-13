@@ -94,6 +94,15 @@ pub struct View {
     pub session: Session,
     /// Short message for the status area (SPEC-INPUT-001 AC2).
     pub msg: String,
+    pub aux: Aux,
+}
+
+/// Player state that is not the engine's: bookkeeping and the UI modes.
+#[derive(Default)]
+pub struct Aux {
+    /// Speed and pitch commands sent whose `ParamsChanged` echo has not been read yet. The
+    /// optimistic `View::speed`/`pitch` stay authoritative until it is zero.
+    pub pending_params: u32,
 }
 
 /// What `plan` asks the player to do besides sending commands.
@@ -197,18 +206,22 @@ pub fn plan(v: &mut View, action: Action) -> Plan {
         Action::GotoMarker(n) => v.marker_seek(v.session.marker_number(usize::from(n))),
         Action::SpeedStep(d) => {
             v.speed = Speed::from_percent(v.speed.percent() + d).value;
+            v.aux.pending_params += 1;
             vec![Command::SetSpeed(v.speed.ratio())]
         }
         Action::SpeedReset => {
             v.speed = Speed::NORMAL;
+            v.aux.pending_params += 1;
             vec![Command::SetSpeed(1.0)]
         }
         Action::PitchStep(c) => {
             v.pitch = Pitch::from_cents(v.pitch.total_cents() + c).value;
+            v.aux.pending_params += 1;
             vec![v.pitch_cmd()]
         }
         Action::PitchReset => {
             v.pitch = Pitch::ZERO;
+            v.aux.pending_params += 1;
             vec![v.pitch_cmd()]
         }
         Action::SaveSession | Action::Quit => vec![],

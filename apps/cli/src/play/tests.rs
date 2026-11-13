@@ -80,6 +80,7 @@ fn view() -> View {
         looping: false,
         session: Session::default(),
         msg: String::new(),
+        aux: Default::default(),
     }
 }
 
@@ -248,7 +249,7 @@ fn speed_and_pitch_steps_clamp() {
 
 #[test]
 fn quit_saves_the_session_and_no_session_does_not() {
-    let r = play("-m[]q", false);
+    let r = play("-=-m[]q", false);
     let ctx = r.sctx.unwrap();
     let key = slowdown_session::fast_id(&r.song).unwrap();
     let store = Store::new(r.dir.path().join("sessions"));
@@ -417,4 +418,24 @@ fn keys_drive_the_full_screen_on_the_null_backend() {
     assert_eq!(row(19).find('1'), Some(26)); // 10 s of 30 s over 80 columns
     assert!(row(20).contains("/ 0:30.0"));
     assert!(row(21).starts_with("speed 95.0%"));
+}
+
+#[test]
+fn a_late_echo_does_not_undo_keys_in_flight() {
+    use slowdown_engine::Event;
+    let mut v = view();
+    plan(&mut v, Action::SpeedStep(-5.0));
+    plan(&mut v, Action::SpeedStep(-5.0));
+    let echo = |pct| {
+        Event::ParamsChanged(Params {
+            speed: Speed::from_percent(pct).value,
+            ..Params::default()
+        })
+    };
+    super::apply(echo(95.0), &mut v); // the first echo: one command still pending
+    assert_eq!(v.speed.percent(), 90.0);
+    super::apply(echo(90.0), &mut v);
+    assert_eq!((v.speed.percent(), v.aux.pending_params), (90.0, 0));
+    super::apply(echo(80.0), &mut v); // nothing pending: adopt the engine's value
+    assert_eq!(v.speed.percent(), 80.0);
 }

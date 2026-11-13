@@ -77,7 +77,14 @@ pub struct Init {
 /// has even after a clamp or a rejected command.
 fn apply(ev: Event, view: &mut View) {
     match ev {
-        Event::ParamsChanged(p) => (view.speed, view.pitch) = (p.speed, p.pitch),
+        // Every speed or pitch command is echoed once; only the echo of the last one is
+        // current, an earlier one would undo a key press that is still in flight.
+        Event::ParamsChanged(p) => {
+            view.aux.pending_params = view.aux.pending_params.saturating_sub(1);
+            if view.aux.pending_params == 0 {
+                (view.speed, view.pitch) = (p.speed, p.pitch);
+            }
+        }
         Event::LoopChanged(l) => {
             (view.region, view.looping) = (l.region, l.enabled);
             if l.region.is_none() {
@@ -254,6 +261,7 @@ pub fn run(g: &Global, a: &PlayArgs, cfg: &Config) -> Result<Exit, CliError> {
         looping: false,
         session,
         msg: String::new(),
+        aux: actions::Aux::default(),
     };
     let start = a
         .start
