@@ -14,11 +14,11 @@ use ratatui::{
     layout::{Constraint, Layout},
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::Paragraph,
+    widgets::{Clear, Paragraph, Wrap},
 };
 use slowdown_engine::{DecodeJob, Peaks, PlayState};
 
-use super::actions::View;
+use super::actions::{HELP, View};
 use super::fmt_time;
 use crate::exit::CliError;
 
@@ -51,8 +51,23 @@ fn loop_text(v: &View) -> String {
     }
 }
 
+fn tempo_text(v: &View) -> String {
+    match v.aux.grid {
+        Some(g) => format!("{:.1} bpm snap {}", g.bpm(), super::actions::snap_text(v)),
+        None => "no tempo".into(),
+    }
+}
+
 fn pitch_text(v: &View) -> String {
     format!("{:+.2} st", f64::from(v.pitch.total_cents()) / 100.0)
+}
+
+/// The message line: the prompt being typed, else the last message.
+fn msg_text(v: &View) -> String {
+    match &v.aux.prompt {
+        Some(p) => format!("{}: {}_", p.kind.label(), p.buf),
+        None => v.msg.clone(),
+    }
 }
 
 /// The single `--no-tui` status line.
@@ -66,9 +81,14 @@ pub fn status_line(v: &View) -> String {
         pitch_text(v),
         loop_text(v)
     );
-    if !v.msg.is_empty() {
+    let m = if v.aux.help {
+        "keys: see the full screen (without --no-tui) for ?".to_owned()
+    } else {
+        msg_text(v)
+    };
+    if !m.is_empty() {
         s.push_str("  | ");
-        s.push_str(&v.msg);
+        s.push_str(&m);
     }
     s
 }
@@ -191,15 +211,23 @@ pub fn render(f: &mut Frame, title: &str, v: &View, peaks: &Peaks) {
     );
     // The trainer has no engine API yet (M2-07b), so its progress is left out for now.
     let text = format!(
-        "{} / {}\nspeed {:.1}%  pitch {}\n{}  cpu --",
+        "{} / {}\nspeed {:.1}%  pitch {}  {}\n{}  cpu --",
         fmt_time(v.pos),
         fmt_time(v.duration),
         v.speed.percent(),
         pitch_text(v),
+        tempo_text(v),
         loop_text(v),
     );
     f.render_widget(Paragraph::new(text), info);
-    f.render_widget(Line::raw(v.msg.clone()), msg);
+    f.render_widget(Line::raw(msg_text(v)), msg);
+    if v.aux.help {
+        f.render_widget(Clear, area);
+        f.render_widget(
+            Paragraph::new(HELP.join("\n")).wrap(Wrap { trim: false }),
+            area,
+        );
+    }
 }
 
 /// Peaks of the song, computed once from our own decode when it finishes (the engine's copy

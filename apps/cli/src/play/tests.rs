@@ -27,7 +27,12 @@ impl Script {
     fn new(keys: &str) -> Self {
         Script(
             keys.chars()
-                .map(|c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE))
+                .map(|c| match c {
+                    '\n' => KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+                    '\x1b' => KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
+                    '\x08' => KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE),
+                    _ => KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE),
+                })
                 .collect(),
         )
     }
@@ -80,6 +85,7 @@ fn view() -> View {
         looping: false,
         session: Session::default(),
         msg: String::new(),
+        aux: Default::default(),
     }
 }
 
@@ -248,7 +254,7 @@ fn speed_and_pitch_steps_clamp() {
 
 #[test]
 fn quit_saves_the_session_and_no_session_does_not() {
-    let r = play("-m[]q", false);
+    let r = play("-=-m[]q", false);
     let ctx = r.sctx.unwrap();
     let key = slowdown_session::fast_id(&r.song).unwrap();
     let store = Store::new(r.dir.path().join("sessions"));
@@ -417,4 +423,163 @@ fn keys_drive_the_full_screen_on_the_null_backend() {
     assert_eq!(row(19).find('1'), Some(26)); // 10 s of 30 s over 80 columns
     assert!(row(20).contains("/ 0:30.0"));
     assert!(row(21).starts_with("speed 95.0%"));
+}
+
+#[test]
+fn a_late_echo_does_not_undo_keys_in_flight() {
+    use slowdown_engine::Event;
+    let mut v = view();
+    plan(&mut v, Action::SpeedStep(-5.0));
+    plan(&mut v, Action::SpeedStep(-5.0));
+    let echo = |pct| {
+        Event::ParamsChanged(Params {
+            speed: Speed::from_percent(pct).value,
+            ..Params::default()
+        })
+    };
+    super::apply(echo(95.0), &mut v); // the first echo: one command still pending
+    assert_eq!(v.speed.percent(), 90.0);
+    super::apply(echo(90.0), &mut v);
+    assert_eq!((v.speed.percent(), v.aux.pending_params), (90.0, 0));
+    super::apply(echo(80.0), &mut v); // nothing pending: adopt the engine's value
+    assert_eq!(v.speed.percent(), 80.0);
+}
+
+#[test]
+fn prompt_names_a_marker_and_cancels() {
+    let r = play("MVerse 1\n,\x1bM\x1bq", true);
+    assert_eq!(r.view.session.markers.len(), 1);
+    assert_eq!(r.view.session.markers[0].label, "Verse 1");
+    assert!(r.view.aux.prompt.is_none());
+}
+
+#[test]
+fn prompt_typed_times_set_a_b_and_go_to() {
+    let r = play("{0:05\n}10.5\nq", true);
+    let l = r.view.region.unwrap();
+    assert_eq!((l.a().secs(), l.b().secs()), (5.0, 10.5));
+    let r = play("g0:13\x082\nq", true);
+    assert!(wait_for(&r.engine, |s| (s.position.secs() - 12.0).abs() < 0.2));
+    let r = play("{garbage\nq", true);
+    assert!(r.view.a.is_none() && r.view.aux.prompt.is_none());
+}
+
+#[test]
+fn prompt_line_shows_in_the_status_line_and_the_frame() {
+    let mut v = view();
+    plan(&mut v, Action::Prompt(super::actions::PromptKind::A));
+    v.aux.prompt.as_mut().unwrap().buf.push_str("1:0");
+    assert!(status_line(&v).ends_with("| A at: 1:0_"));
+    let rows = screen_rows(&v, &Peaks::default(), 80, 24);
+    assert!(rows[23].starts_with("A at: 1:0_"));
+}
+
+fn grid_view(bpm: f64) -> View {
+    let mut v = view();
+    v.pos = 12.3;
+    let g = slowdown_types::TempoGrid::new(bpm, Time::from_secs(0.0), 4).value;
+    v.set_grid(g);
+    v
+}
+
+#[test]
+fn snap_applies_to_set_a_and_b_but_not_typed_times() {
+    let mut v = grid_view(120.0); // beat 0.5 s, bar 2 s
+    plan(&mut v, Action::SetA);
+    assert_eq!(v.a, Some(12.5));
+    plan(&mut v, Action::ToggleSnap); // bar
+    plan(&mut v, Action::SetA);
+    assert_eq!(v.a, Some(12.0));
+    plan(&mut v, Action::ToggleSnap); // off
+    assert_eq!(v.session.tempo.as_ref().map(|t| t.snap), Some(false));
+    plan(&mut v, Action::SetA);
+    assert_eq!(v.a, Some(12.3));
+    plan(&mut v, Action::ToggleSnap); // beat again
+    v.pos = 20.1;
+    plan(&mut v, Action::SetB);
+    let r = v.region.unwrap();
+    assert_eq!((r.a().secs(), r.b().secs()), (12.5, 20.0));
+    // A typed time is exact even with snapping on.
+    plan(&mut v, Action::Prompt(super::actions::PromptKind::A));
+    for c in "12.3\n".chars() {
+        let code = if c == '\n' {
+            KeyCode::Enter
+        } else {
+            KeyCode::Char(c)
+        };
+        super::actions::prompt_key(&mut v, KeyEvent::new(code, KeyModifiers::NONE));
+    }
+    assert_eq!(v.region.unwrap().a().secs(), 12.3);
+}
+
+#[test]
+fn snap_needs_a_grid_and_a_loop_keeps_one_unit() {
+    let mut v = view();
+    plan(&mut v, Action::ToggleSnap);
+    assert!(v.msg.contains("no tempo grid"));
+    plan(&mut v, Action::SetDownbeat);
+    assert!(v.msg.contains("no tempo"));
+    let mut v = grid_view(120.0);
+    plan(&mut v, Action::SetA);
+    plan(&mut v, Action::SetB); // both snap to 12.5: stretched to one beat
+    let r = v.region.unwrap();
+    assert!((r.len_secs() - 0.5).abs() < 1e-9);
+}
+
+#[test]
+fn tap_tempo_converts_by_speed_and_downbeat_follows_the_playhead() {
+    let mut v = view();
+    v.speed = Speed::from_percent(50.0).value;
+    plan(&mut v, Action::Tap); // paused: ignored (SPEC-LOOP-030 AC2, "during playback")
+    assert!(v.aux.taps.is_empty() && v.msg.contains("while playing"));
+    v.state = slowdown_engine::PlayState::Playing;
+    for i in 0..4 {
+        v.aux.clock = f64::from(i) * 0.5;
+        plan(&mut v, Action::Tap);
+    }
+    assert_eq!(v.aux.grid.unwrap().bpm(), 240.0);
+    v.pos = 3.25;
+    plan(&mut v, Action::SetDownbeat);
+    assert_eq!(v.aux.grid.unwrap().downbeat.secs(), 3.25);
+    assert_eq!(v.session.tempo.as_ref().map(|t| t.downbeat_s), Some(3.25));
+    v.aux.clock = 10.0; // a pause over 2 s starts a new series
+    plan(&mut v, Action::Tap);
+    assert!(v.msg.starts_with("tap 1"));
+}
+
+#[test]
+fn typed_bpm_is_saved_with_the_session_and_shown() {
+    let r = play("P90\nnq", false);
+    let key = slowdown_session::fast_id(&r.song).unwrap();
+    let s = Store::new(r.dir.path().join("sessions"))
+        .open(&key)
+        .unwrap()
+        .session;
+    let t = s.tempo.unwrap();
+    assert_eq!((t.bpm, t.snap_unit.as_deref()), (90.0, Some("bar")));
+    let rows = screen_rows(&r.view, &Peaks::default(), 80, 24);
+    assert!(rows[21].contains("90.0 bpm snap bar"));
+}
+
+#[test]
+fn help_overlay_opens_on_question_mark_and_any_key_closes_it() {
+    let mut v = view();
+    assert_eq!(
+        from_key(KeyEvent::new(KeyCode::Char('?'), KeyModifiers::SHIFT)),
+        Some(Action::Help)
+    );
+    plan(&mut v, Action::Help);
+    let rows = screen_rows(&v, &Peaks::default(), 80, 24);
+    assert!(rows[0].starts_with("space/PgDn play-pause"));
+    assert!(rows.iter().any(|r| r.contains("p tap tempo")));
+    assert!(rows.iter().any(|r| r.contains("Press any key to close")));
+    assert!(super::actions::HELP.iter().all(|l| l.len() <= 80));
+}
+
+#[test]
+fn help_swallows_one_key_in_the_player() {
+    // `?` opens it, `-` only closes it (speed unchanged), the next `-` slows down.
+    let r = play("?--q", true);
+    assert_eq!(r.view.speed.percent(), 95.0);
+    assert!(!r.view.aux.help);
 }

@@ -23,7 +23,7 @@ use crate::exit::{CliError, Exit};
 use crate::practice::Ctx;
 use crate::sess::SessionCtx;
 use crate::signal::INTERRUPTED;
-use actions::{View, from_key, plan};
+use actions::{View, from_key, plan, prompt_key};
 use screen::{LineScreen, PeakSource, Screen, TuiScreen};
 
 /// Poll interval for keys (30-50 ms keeps drawing smooth without a busy loop).
@@ -77,7 +77,14 @@ pub struct Init {
 /// has even after a clamp or a rejected command.
 fn apply(ev: Event, view: &mut View) {
     match ev {
-        Event::ParamsChanged(p) => (view.speed, view.pitch) = (p.speed, p.pitch),
+        // Every speed or pitch command is echoed once; only the echo of the last one is
+        // current, an earlier one would undo a key press that is still in flight.
+        Event::ParamsChanged(p) => {
+            view.aux.pending_params = view.aux.pending_params.saturating_sub(1);
+            if view.aux.pending_params == 0 {
+                (view.speed, view.pitch) = (p.speed, p.pitch);
+            }
+        }
         Event::LoopChanged(l) => {
             (view.region, view.looping) = (l.region, l.enabled);
             if l.region.is_none() {
@@ -130,7 +137,9 @@ pub fn run_loop(
     wait_loaded(events)?;
     view.duration = engine.snapshot().duration.map_or(0.0, |d| d.secs());
     restore(engine, view, init);
+    let t0 = Instant::now();
     loop {
+        view.aux.clock = t0.elapsed().as_secs_f64();
         drain(events, view, Duration::ZERO)?;
         let snap = engine.snapshot();
         (view.state, view.pos) = (snap.state, snap.position.secs());
@@ -144,6 +153,16 @@ pub fn run_loop(
         let Some(key) = keys.next(TICK)? else {
             continue;
         };
+        view.aux.clock = t0.elapsed().as_secs_f64(); // taps are timed when the key arrives
+        if std::mem::take(&mut view.aux.help) {
+            continue; // any key closes the help
+        }
+        if view.aux.prompt.is_some() {
+            for c in prompt_key(view, key) {
+                engine.send(c);
+            }
+            continue;
+        }
         let Some(action) = from_key(key) else {
             continue;
         };
@@ -181,6 +200,9 @@ fn wait_loaded(events: Events) -> Result<(), CliError> {
 
 /// Restores the stored temporary loop, markers (they live in the session) and the start.
 fn restore(engine: &Engine, view: &mut View, init: &Init) {
+    if let Some(c) = view.load_grid() {
+        engine.send(c);
+    }
     let t = view.session.temp_loop.clone().filter(|l| l.b > l.a);
     if let Some(l) = t {
         let cmd = view.set_region(l.a, l.b);
@@ -254,6 +276,7 @@ pub fn run(g: &Global, a: &PlayArgs, cfg: &Config) -> Result<Exit, CliError> {
         looping: false,
         session,
         msg: String::new(),
+        aux: actions::Aux::default(),
     };
     let start = a
         .start
