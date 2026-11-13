@@ -22,8 +22,21 @@ impl Autosave {
 
     /// Something worth saving changed at `now`.
     pub fn changed(&mut self, now: f64) {
-        self.first.get_or_insert(now);
+        // A clock that steps back is treated as standing still.
+        let now = if self.first.is_some() {
+            now.max(self.last)
+        } else {
+            now
+        };
+        let first = self.first.get_or_insert(now);
+        *first = first.min(now);
         self.last = now;
+    }
+
+    /// A save failed at `now`: try again after `MAX_WAIT_S`, not on every tick.
+    pub fn failed(&mut self, now: f64) {
+        self.first = Some(now);
+        self.last = now + MAX_WAIT_S - QUIET_S;
     }
 
     /// Unsaved changes exist.
@@ -59,6 +72,24 @@ mod tests {
         assert!(a.due(11.5));
         a.saved();
         assert!(!a.dirty() && !a.due(99.0));
+    }
+
+    #[test]
+    fn a_backwards_clock_does_not_save_early_or_panic() {
+        let mut a = Autosave::new();
+        a.changed(100.0);
+        a.changed(50.0);
+        assert!(!a.due(50.5));
+        assert!(a.due(101.0));
+    }
+
+    #[test]
+    fn a_failed_save_retries_after_the_max_wait() {
+        let mut a = Autosave::new();
+        a.changed(10.0);
+        a.failed(11.0);
+        assert!(!a.due(12.0) && !a.due(15.9));
+        assert!(a.due(16.0));
     }
 
     #[test]

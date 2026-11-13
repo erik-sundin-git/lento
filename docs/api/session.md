@@ -62,3 +62,4 @@ Session::restore(&self, duration: f64) -> Restore   // Restore { speed: Speed, p
 Autosave::new(); .changed(now_s); .dirty(); .due(now_s); .saved()   // QUIET_S = 1.0 after the last change, MAX_WAIT_S = 5.0 after the first; caller passes the clock
 ```
 - `restore` takes the temporary loop, else the active named loop; out-of-range loop, grid, speed, pitch or position are clamped with one warning each (SPEC-SESS-020 AC4). Each frontend maps `Restore` to its own engine commands; the CLI does it in `apps/cli/src/play/mod.rs` (`restore`, `autosave_tick`).
+- Explicit CLI speed/pitch flags win over the stored session (config precedence); `Store::save` is synchronous file I/O, so a GUI should call it from a worker thread. `Autosave::failed(now)` schedules a retry after `MAX_WAIT_S`. An unknown duration (`<= 0` or NaN) clamps nothing in `restore`; a stored position within 0.5 s of the end restores as 0.

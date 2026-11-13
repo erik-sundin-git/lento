@@ -667,20 +667,20 @@ fn spec_sess_021_ac3_a_song_only_opened_gets_a_session_with_its_position() {
 fn spec_sess_021_ac1_autosave_follows_the_injected_clock() {
     let mut r = play("q", false);
     let ctx = r.sctx.take();
-    let mut last = r.view.session.clone();
     let mut auto = Autosave::new();
     r.view.speed = Speed::from_ratio(0.6).value;
+    r.view.aux.dirty = true;
     r.view.aux.clock = 100.0;
-    autosave_tick(&mut r.view, &mut auto, &mut last, ctx.as_ref());
+    autosave_tick(&mut r.view, &mut auto, ctx.as_ref());
     assert!((stored(&r).playback.speed - 1.0).abs() < 1e-9, "not yet");
     r.view.aux.clock = 100.5;
-    autosave_tick(&mut r.view, &mut auto, &mut last, ctx.as_ref());
+    autosave_tick(&mut r.view, &mut auto, ctx.as_ref());
     assert!(
         (stored(&r).playback.speed - 1.0).abs() < 1e-9,
         "still quiet"
     );
     r.view.aux.clock = 101.1;
-    autosave_tick(&mut r.view, &mut auto, &mut last, ctx.as_ref());
+    autosave_tick(&mut r.view, &mut auto, ctx.as_ref());
     assert!((stored(&r).playback.speed - 0.6).abs() < 1e-9);
     assert!(!auto.dirty());
 }
@@ -694,11 +694,11 @@ fn spec_sess_021_unchanged_state_never_writes() {
         .path_for(&slowdown_session::fast_id(&r.song).unwrap())
         .unwrap();
     std::fs::remove_file(&path).unwrap();
-    let mut last = r.view.session.clone();
     let mut auto = Autosave::new();
+    r.view.aux.dirty = false;
     for t in [1.0, 5.0, 50.0] {
         r.view.aux.clock = t;
-        autosave_tick(&mut r.view, &mut auto, &mut last, ctx.as_ref());
+        autosave_tick(&mut r.view, &mut auto, ctx.as_ref());
     }
     assert!(!path.exists(), "no change, no write");
 }
@@ -718,4 +718,61 @@ fn spec_sess_022_ac1_a_named_loop_saved_elsewhere_survives_play_and_resolves() {
     };
     let pr = crate::practice::resolve(&p, Some(&s), Time::from_secs(30.0), &mut Vec::new());
     assert_eq!(pr.unwrap().loop_.unwrap().region.a().secs(), 2.0);
+}
+
+#[test]
+fn a_restored_named_loop_stays_named_and_a_stored_temp_loop_survives() {
+    let r = play_with("q", false, |sessions, song| {
+        seed(sessions, song, |s| {
+            let id = s.save_loop(2.0, 6.0, 30.0, Some("lick"), None, false);
+            s.recall_loop(&id, 30.0);
+        });
+    });
+    let s = stored(&r);
+    assert!(s.temp_loop.is_none(), "no key touched the loop");
+    assert_eq!(s.active_loop.as_deref(), Some("loop1"));
+    let r = play_with("q", false, |sessions, song| {
+        seed(sessions, song, |s| s.temp_loop = Some(temp_loop(3.0, 4.0)));
+    });
+    assert!(stored(&r).temp_loop.is_some());
+}
+
+#[test]
+fn start_overrides_the_end_of_song_rule() {
+    let dir = tempfile::tempdir().unwrap();
+    let song = wav(dir.path(), 30);
+    let (engine, mut events) = start(Params::default()).unwrap();
+    engine.send(slowdown_engine::Command::Load { path: song.clone() });
+    super::wait_loaded(&mut events).unwrap();
+    let mut v = view();
+    v.duration = 30.0;
+    v.session.position_s = 29.9;
+    let init = Init {
+        path: song,
+        start: Some(5.0),
+        paused: true,
+    };
+    super::restore(&engine, &mut v, &init);
+    assert!(wait_for(&engine, |s| (s.position.secs() - 5.0).abs() < 0.2));
+}
+
+#[test]
+fn a_failed_autosave_is_a_message_and_retries_later() {
+    let mut r = play_with("q", false, |sessions, song| {
+        let store = Store::new(sessions.to_path_buf());
+        let path = store
+            .path_for(&slowdown_session::fast_id(song).unwrap())
+            .unwrap();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, r#"{"format":"slowdown-session","version":99}"#).unwrap();
+    });
+    let ctx = r.sctx.take();
+    let mut auto = Autosave::new();
+    r.view.aux.dirty = true;
+    r.view.aux.clock = 10.0;
+    autosave_tick(&mut r.view, &mut auto, ctx.as_ref());
+    r.view.aux.clock = 11.1;
+    autosave_tick(&mut r.view, &mut auto, ctx.as_ref());
+    assert!(r.view.msg.contains("not saved"));
+    assert!(auto.dirty(), "kept for a retry");
 }

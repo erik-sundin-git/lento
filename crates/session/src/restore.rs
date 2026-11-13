@@ -31,26 +31,33 @@ pub struct Restore {
     pub warnings: Vec<String>,
 }
 
+fn note(warnings: &mut Vec<String>, w: Option<slowdown_types::RangeWarning>) {
+    if let Some(w) = w {
+        warnings.push(w.to_string());
+    }
+}
+
+/// A stored position this close to the end (or beyond) restores as 0.
+const END_WINDOW_S: f64 = 0.5;
+
 impl Session {
     /// The state to restore for a song of `duration` seconds. The loop is the temporary loop
     /// if one is stored, else the active named loop. Out-of-range values are clamped with a
     /// warning, never an error.
     pub fn restore(&self, duration: f64) -> Restore {
         let mut warnings = Vec::new();
-        let mut note = |w: Option<slowdown_types::RangeWarning>| {
-            if let Some(w) = w {
-                warnings.push(w.to_string());
-            }
-        };
         let p = &self.playback;
         let speed = Speed::from_ratio(p.speed);
-        note(speed.warning);
+        note(&mut warnings, speed.warning);
         let cents = p
             .pitch_semitones
             .saturating_mul(100)
             .saturating_add(p.cents);
         let pitch = Pitch::from_cents(cents);
-        note(pitch.warning);
+        note(&mut warnings, pitch.warning);
+        // An unknown duration (not loaded yet) clamps nothing; non-finite values never pass.
+        let known = duration.is_finite() && duration > 0.0;
+        let dur = if known { duration } else { f64::MAX };
         let stored = self
             .temp_loop
             .as_ref()
@@ -59,37 +66,60 @@ impl Session {
                 let id = self.active_loop.as_deref()?;
                 self.loops.iter().find(|l| l.id == id && l.b > l.a)
             })
-            .map(|l| {
+            .and_then(|l| {
+                if !(l.a.is_finite() && l.b.is_finite()) {
+                    warnings.push("the stored loop is not valid; ignored".into());
+                    return None;
+                }
                 let r = LoopRegion::new(
                     Time::from_secs(l.a),
                     Time::from_secs(l.b),
-                    Time::from_secs(duration),
+                    Time::from_secs(dur),
                 );
-                note(r.warning);
-                RestoredLoop {
+                note(&mut warnings, r.warning);
+                Some(RestoredLoop {
                     region: r.value,
                     enabled: l.enabled,
                     beat_timed: l.beat_timed,
-                }
+                })
             });
-        let (grid, snap) = match self.tempo_grid() {
-            Some((g, snap)) => {
-                note(g.warning);
-                (Some(g.value), snap)
+        let (grid, snap) = match (self.tempo_grid(), self.tempo.as_ref()) {
+            (Some((g, snap)), Some(t)) => {
+                note(&mut warnings, g.warning);
+                let d = t.downbeat_s;
+                if d.is_finite() {
+                    let mut g = g.value;
+                    let used = d.clamp(0.0, dur);
+                    if used != d {
+                        warnings.push(format!(
+                            "grid downbeat {d:.1} s is outside the song; using {used:.1} s"
+                        ));
+                        g.downbeat = Time::from_secs(used);
+                    }
+                    (Some(g), snap)
+                } else {
+                    warnings.push("the stored tempo grid is not valid; ignored".into());
+                    (None, false)
+                }
             }
-            None => (None, false),
+            _ => (None, false),
         };
         let pos = if self.position_s.is_finite() {
-            self.position_s
+            self.position_s.max(0.0)
         } else {
             0.0
         };
-        let position_s = pos.clamp(0.0, duration.max(0.0));
-        if (position_s - pos).abs() > 1e-9 {
-            warnings.push(format!(
-                "position {pos:.1} s is outside the song; using {position_s:.1} s"
-            ));
-        }
+        // A song left at its very end starts over.
+        let position_s = if known && pos > duration - END_WINDOW_S {
+            if pos > duration {
+                warnings.push(format!(
+                    "position {pos:.1} s is outside the song; starting over"
+                ));
+            }
+            0.0
+        } else {
+            pos
+        };
         Restore {
             speed: speed.value,
             pitch: pitch.value,
@@ -157,9 +187,59 @@ mod tests {
             ..Default::default()
         });
         let r = s.restore(60.0);
-        assert_eq!(r.position_s, 60.0);
+        assert_eq!(r.position_s, 0.0);
         assert!(r.loop_.unwrap().region.b().secs() <= 60.0);
         assert!(r.warnings.len() >= 2, "{:?}", r.warnings);
+    }
+
+    #[test]
+    fn unknown_duration_keeps_the_stored_loop_and_position() {
+        let mut s = Session::default();
+        s.position_s = 40.0;
+        s.temp_loop = Some(crate::Loop {
+            a: 10.0,
+            b: 20.0,
+            enabled: true,
+            ..Default::default()
+        });
+        for d in [0.0, f64::NAN] {
+            let r = s.restore(d);
+            let l = r.loop_.unwrap();
+            assert_eq!((l.region.a().secs(), l.region.b().secs()), (10.0, 20.0));
+            assert_eq!(r.position_s, 40.0);
+            assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+        }
+    }
+
+    #[test]
+    fn a_bad_downbeat_is_clamped_or_the_grid_dropped() {
+        let mut s = Session::default();
+        s.set_tempo_grid(&TempoGrid::new(120.0, Time::from_secs(0.0), 4).value, true);
+        s.tempo.as_mut().unwrap().downbeat_s = 900.0;
+        let r = s.restore(60.0);
+        assert_eq!(r.grid.unwrap().downbeat.secs(), 60.0);
+        assert!(r.warnings.iter().any(|w| w.contains("downbeat")));
+        s.tempo.as_mut().unwrap().downbeat_s = f64::NAN;
+        let r = s.restore(60.0);
+        assert!(r.grid.is_none() && !r.snap && !r.warnings.is_empty());
+        s.tempo.as_mut().unwrap().downbeat_s = f64::INFINITY;
+        assert!(s.restore(0.0).grid.is_none());
+    }
+
+    #[test]
+    fn a_position_at_the_end_starts_over_and_nan_loops_are_ignored() {
+        let mut s = Session::default();
+        s.position_s = 59.8;
+        assert_eq!(s.restore(60.0).position_s, 0.0);
+        s.position_s = 59.0;
+        assert_eq!(s.restore(60.0).position_s, 59.0);
+        s.temp_loop = Some(crate::Loop {
+            a: 1.0,
+            b: f64::INFINITY,
+            ..Default::default()
+        });
+        let r = s.restore(0.0);
+        assert!(r.loop_.is_none() && !r.warnings.is_empty());
     }
 
     #[test]
