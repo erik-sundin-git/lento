@@ -153,6 +153,7 @@ pub fn run_loop(
         let Some(key) = keys.next(TICK)? else {
             continue;
         };
+        view.aux.clock = t0.elapsed().as_secs_f64(); // taps are timed when the key arrives
         if std::mem::take(&mut view.aux.help) {
             continue; // any key closes the help
         }

@@ -455,12 +455,12 @@ fn prompt_names_a_marker_and_cancels() {
 
 #[test]
 fn prompt_typed_times_set_a_b_and_go_to() {
-    let r = play("A0:05\nB10.5\nq", true);
+    let r = play("{0:05\n}10.5\nq", true);
     let l = r.view.region.unwrap();
     assert_eq!((l.a().secs(), l.b().secs()), (5.0, 10.5));
-    let r = play("g0:12\n\x08q", true);
+    let r = play("g0:13\x082\nq", true);
     assert!(wait_for(&r.engine, |s| (s.position.secs() - 12.0).abs() < 0.2));
-    let r = play("Agarbage\nq", true);
+    let r = play("{garbage\nq", true);
     assert!(r.view.a.is_none() && r.view.aux.prompt.is_none());
 }
 
@@ -530,6 +530,9 @@ fn snap_needs_a_grid_and_a_loop_keeps_one_unit() {
 fn tap_tempo_converts_by_speed_and_downbeat_follows_the_playhead() {
     let mut v = view();
     v.speed = Speed::from_percent(50.0).value;
+    plan(&mut v, Action::Tap); // paused: ignored (SPEC-LOOP-030 AC2, "during playback")
+    assert!(v.aux.taps.is_empty() && v.msg.contains("while playing"));
+    v.state = slowdown_engine::PlayState::Playing;
     for i in 0..4 {
         v.aux.clock = f64::from(i) * 0.5;
         plan(&mut v, Action::Tap);
@@ -546,7 +549,7 @@ fn tap_tempo_converts_by_speed_and_downbeat_follows_the_playhead() {
 
 #[test]
 fn typed_bpm_is_saved_with_the_session_and_shown() {
-    let r = play("T90\nnq", false);
+    let r = play("P90\nnq", false);
     let key = slowdown_session::fast_id(&r.song).unwrap();
     let s = Store::new(r.dir.path().join("sessions"))
         .open(&key)
@@ -568,7 +571,7 @@ fn help_overlay_opens_on_question_mark_and_any_key_closes_it() {
     plan(&mut v, Action::Help);
     let rows = screen_rows(&v, &Peaks::default(), 80, 24);
     assert!(rows[0].starts_with("space/PgDn play-pause"));
-    assert!(rows.iter().any(|r| r.contains("t tap tempo")));
+    assert!(rows.iter().any(|r| r.contains("p tap tempo")));
     assert!(rows.iter().any(|r| r.contains("Press any key to close")));
     assert!(super::actions::HELP.iter().all(|l| l.len() <= 80));
 }

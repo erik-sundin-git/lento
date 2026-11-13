@@ -111,11 +111,13 @@ pub fn from_key(k: KeyEvent) -> Option<Action> {
         KeyCode::Char('r') => Action::SpeedReset,
         KeyCode::Char('R') => Action::PitchReset,
         KeyCode::Char('M') => Action::Prompt(PromptKind::Marker),
-        KeyCode::Char('A') => Action::Prompt(PromptKind::A),
-        KeyCode::Char('B') => Action::Prompt(PromptKind::B),
+        KeyCode::Char('{') => Action::Prompt(PromptKind::A),
+        KeyCode::Char('}') => Action::Prompt(PromptKind::B),
         KeyCode::Char('g') => Action::Prompt(PromptKind::Goto),
-        KeyCode::Char('t') => Action::Tap,
-        KeyCode::Char('T') => Action::Prompt(PromptKind::Bpm),
+        // t/T, b/B, c/C and e/E stay free for the GUI map's trainer, bypass, count-in and EQ
+        // (SPEC-GUI-020; SPEC-CLI-012 AC2).
+        KeyCode::Char('p') => Action::Tap,
+        KeyCode::Char('P') => Action::Prompt(PromptKind::Bpm),
         KeyCode::Char('d') => Action::SetDownbeat,
         KeyCode::Char('n') => Action::ToggleSnap,
         KeyCode::Char('?') => Action::Help,
@@ -380,6 +382,10 @@ pub fn plan(v: &mut View, action: Action) -> Plan {
             v.aux.help = true;
             vec![]
         }
+        Action::Tap if v.state != PlayState::Playing => {
+            v.msg = "tap tempo while playing".into();
+            vec![]
+        }
         Action::Tap => {
             let c = v.aux.clock;
             v.aux.taps.push(c);
@@ -526,12 +532,12 @@ fn commit(v: &mut View, p: Prompt) -> Vec<Command> {
 pub const HELP: &[&str] = &[
     "space/PgDn play-pause  Enter/PgUp play from last start  Shift+Enter from A",
     "Home/End start/end   Left/Right seek 2 s   Shift+Left/Right 10 s",
-    "[ set A  ] set B  l loop on/off  0 clear loop  A/B type A or B  g go to time",
+    "[ set A  ] set B  l loop on/off  0 clear loop  { } type A or B  g go to time",
     "m add marker  M name a marker  , . previous/next marker  Alt+1..9 go to marker",
     "- = speed -/+5   _ + speed -/+1   r speed 100%   Alt+0 also resets speed",
     "Up/Down pitch +/-1 semitone   Shift+Up/Down 5 cents   R or Alt+Up reset pitch",
-    "t tap tempo   T type BPM   d downbeat at playhead   n snap beat/bar/off",
+    "p tap tempo (playing)  P type BPM  d downbeat at playhead   n snap beat/bar/off",
     "s save session   q or Ctrl+C quit and save   ? this help",
-    "In a prompt: Enter accepts, Esc cancels. Times: 83, 1:23.5, or a marker name.",
+    "Prompt: Enter accepts, Esc/Ctrl+C cancel. Times: 83, 1:23.5 or a marker name.",
     "Press any key to close.",
 ];
