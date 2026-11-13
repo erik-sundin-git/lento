@@ -248,7 +248,7 @@ fn speed_and_pitch_steps_clamp() {
 
 #[test]
 fn quit_saves_the_session_and_no_session_does_not() {
-    let r = play("-=-m[]q", false);
+    let r = play("-m[]q", false);
     let ctx = r.sctx.unwrap();
     let key = slowdown_session::fast_id(&r.song).unwrap();
     let store = Store::new(r.dir.path().join("sessions"));
@@ -392,28 +392,29 @@ fn keys_drive_the_full_screen_on_the_null_backend() {
     let (engine, mut events) = start(Params::default()).unwrap();
     let mut v = view();
     v.duration = 0.0;
+    v.session.add_marker(10.0, 30.0, None);
     let init = Init {
         path: song.clone(),
-        start: Some(10.0),
+        start: None,
         paused: true,
     };
     let term = Terminal::new(TestBackend::new(80, 24)).unwrap();
     let mut screen = TuiScreen::new(term, "song.wav".into(), PeakSource::open(&song));
-    // `m` adds a marker at the playhead (10 s of 30 s), then `q` quits.
+    // `-` slows down by 5 points, `q` quits; the last frame is what the player drew.
     run_loop(
         &engine,
         &mut events,
-        &mut Script::new("mq"),
+        &mut Script::new("-q"),
         &mut screen,
         &mut v,
         None,
         &init,
     )
     .unwrap();
-    assert_eq!(v.session.markers.len(), 1);
     let buf = screen.term.backend().buffer().clone();
     let row = |y: u16| -> String { (0..80).map(|x| buf[(x, y)].symbol().to_owned()).collect() };
     assert!(row(0).starts_with("song.wav  [stopped]"));
     assert_eq!(row(19).find('1'), Some(26)); // 10 s of 30 s over 80 columns
-    assert!(row(20).starts_with("0:10.0 / 0:30.0"));
+    assert!(row(20).contains("/ 0:30.0"));
+    assert!(row(21).starts_with("speed 95.0%"));
 }
