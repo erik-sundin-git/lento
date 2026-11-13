@@ -24,7 +24,7 @@ use crate::practice::Ctx;
 use crate::sess::SessionCtx;
 use crate::signal::INTERRUPTED;
 use actions::{View, from_key, plan};
-use screen::{LineScreen, Screen, TuiScreen};
+use screen::{LineScreen, PeakSource, Screen, TuiScreen};
 
 /// Poll interval for keys (30-50 ms keeps drawing smooth without a busy loop).
 const TICK: Duration = Duration::from_millis(40);
@@ -307,7 +307,8 @@ pub fn run(g: &Global, a: &PlayArgs, cfg: &Config) -> Result<Exit, CliError> {
         r
     } else {
         let _guard = screen::Guard::new(true).map_err(|e| CliError::Other(e.to_string()))?;
-        let mut screen = TuiScreen::stdout(title).map_err(|e| CliError::Other(e.to_string()))?;
+        let mut screen = TuiScreen::stdout(title, PeakSource::open(&a.input))
+            .map_err(|e| CliError::Other(e.to_string()))?;
         run_loop(
             &engine,
             &mut events,

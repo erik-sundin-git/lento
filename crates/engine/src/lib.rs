@@ -37,6 +37,7 @@ pub use api::{Command, EngineError, EngineWarning, Event, LoopSettings, Params, 
 pub use audio::AudioPlayback;
 pub use playback::{NoAudio, Playback, PlaybackEvent};
 pub use probe::{probe, start_decode};
+pub use slowdown_analysis::Peaks;
 pub use slowdown_decode::{DecodeError, DecodeJob, ErrorKind as DecodeErrorKind, SongInfo};
 pub use snapshot::PlayerSnapshot;
 

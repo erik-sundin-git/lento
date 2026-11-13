@@ -10,6 +10,7 @@ publish = false
 [dependencies]
 crossbeam-channel = "0.5"
 rtrb = "0.3"
+slowdown-analysis = { path = "../analysis" }
 slowdown-audio-out = { path = "../audio-out" }
 slowdown-decode = { path = "../decode" }
 slowdown-dsp = { path = "../dsp" }
