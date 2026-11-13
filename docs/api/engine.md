@@ -183,4 +183,9 @@ points (0.1–50), every: u32 passes (1–99)}` (`#[non_exhaustive]`, `::new(..)
   block + the 15 ms crossfade late); for an engine swapped in mid-chain (quality change)
   when the wrap is read (about one pad early). The chain's position clock learns the step
   ≤ one `process` call late (display only, ≈ 1 ms per 5-point step).
+  Tested (`rt_tests::trainer_steps_*`, click track): wrap intervals and drift within R3's
+  in-pass jitter + 2 ms at 50 → 75 %, 200 → 150 % and 100 wraps of 150 → 200 %. Not met
+  (follow-up): `SPEC-LOOP-031` AC4's ±2 ms with the trainer stepping at 100 % or 150 %:
+  +4.6 ms 100 → 130 % (dry fallback), +5.5 ms 150 → 120 % and +7.0 ms 120 → 100 % (the
+  step heard ≈ 30 ms of source early; the split-offset calibration does not hold there).
 - No sessions, markers or EQ yet (`apply_session` from the t3-a2 sketch is left out).

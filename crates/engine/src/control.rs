@@ -849,13 +849,15 @@ mod tests {
         r.c.command(Command::SetLoop(Some(
             LoopRegion::new(t(0.2), t(0.4), dur).value,
         )));
+        r.c.command(Command::SetLooping(false));
         r.c.command(Command::StartTrainer(ex));
         let now = (
             r.c.snap.params.speed,
             r.c.snap.state,
             r.c.playback.position(),
+            r.c.loops.enabled,
         );
-        assert_eq!(now, (pct(60.0), PlayState::Playing, t(0.2)));
+        assert_eq!(now, (pct(60.0), PlayState::Playing, t(0.2), true));
         let started = r
             .events
             .try_iter()

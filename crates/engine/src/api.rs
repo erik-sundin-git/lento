@@ -406,3 +406,38 @@ impl From<DecodeError> for EngineError {
         EngineError::Decode(Arc::new(e))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `SPEC-TRAIN-001` AC1 defaults and ranges, AC3 never past the target, AC4 down, AC6
+    /// progress.
+    #[test]
+    fn trainer_settings_step_towards_the_target() {
+        let pct = |p| Speed::from_percent(p).value;
+        let d = TrainerSettings::default();
+        assert_eq!(
+            (d.start, d.target, d.step, d.every),
+            (pct(60.0), pct(100.0), 5.0, 2)
+        );
+        let tenths = |t: &TrainerSettings, n| t.speed_after(n).tenths();
+        // A step of 0.01 is 0.1 points; 80 is 50; every 0 is 1, 200 is 99.
+        let tiny = TrainerSettings::new(pct(60.0), pct(100.0), 0.01, 0);
+        assert_eq!([tenths(&tiny, 1), tenths(&tiny, 2)], [601, 602]);
+        let huge = TrainerSettings::new(pct(30.0), pct(200.0), 80.0, 200);
+        assert_eq!([98, 99, 198].map(|n| tenths(&huge, n)), [300, 800, 1300]);
+        // 60 → 73 by 5: 65, 70, then 73 (not 75); down 80 → 71 by 4: 76, 72, 71.
+        let up = TrainerSettings::new(pct(60.0), pct(73.0), 5.0, 1);
+        assert_eq!([1, 2, 3, 50].map(|n| tenths(&up, n)), [650, 700, 730, 730]);
+        let down = TrainerSettings::new(pct(80.0), pct(71.0), 4.0, 1);
+        assert_eq!(
+            [1, 2, 3, 50].map(|n| tenths(&down, n)),
+            [760, 720, 710, 710]
+        );
+        let p = d.progress(3, true);
+        assert_eq!((p.speed, p.pass_in_step, p.progress), (pct(65.0), 2, 0.125));
+        assert_eq!(d.progress(u32::MAX, true).progress, 1.0);
+        assert_eq!(up.progress(0, true).progress, 0.0);
+    }
+}
