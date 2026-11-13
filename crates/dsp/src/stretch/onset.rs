@@ -32,7 +32,10 @@ pub(crate) const R3_FINER: &[(f64, f64)] = &[
 ];
 
 /// R3 short. Below about 40% it doubles transients; the bias is to the first of the two.
+/// Points below 0.2 are measured at +12 semitones (speed 0.2 and 0.25), 4.0 at -12.
 pub(crate) const R3_SHORT: &[(f64, f64)] = &[
+    (0.1, -83.6),
+    (0.125, -53.8),
     (0.2, -48.0),
     (0.25, -33.5),
     (0.3, -23.6),

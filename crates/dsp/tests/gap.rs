@@ -182,7 +182,8 @@ fn count_in_ends_one_beat_before_a() {
             assert!((on[0] - lat).abs() <= 0.002, "first click {}, {at}", on[0]);
             // R3 short spreads single transients by ±2.7 ms (p10-p90) at 50%: no fixed
             // calibration gets every pass within 2 ms there (measured: -2.2 to +1.3 ms).
-            let short = matches!(engine, RubberBandEngine::R3Short) && speed < 0.75;
+            // ±3 ms for R3 short below 100%: owner decision 2026-11-13.
+            let short = matches!(engine, RubberBandEngine::R3Short) && speed < 1.0;
             let tol = if short { 0.003 } else { 0.002 };
             for p in 0..3 {
                 let k = &on[g * p..g * p + 4];

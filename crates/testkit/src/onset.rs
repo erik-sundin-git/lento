@@ -88,7 +88,9 @@ pub const AUDIBLE_ONSET_DB: f64 = -10.0;
 /// with Rubber Band R3). Here each onset [`onsets`] finds is moved to the centre of the
 /// first 1 ms window (0.25 ms steps) whose energy is within [`AUDIBLE_ONSET_DB`] of the
 /// loudest window in the next 50 ms (up to the next onset): independent of level and
-/// of low pre-echo.
+/// of low pre-echo. Resolution 0.25 ms; the window centre reads an isolated impulse 0.25
+/// to 0.5 ms early (by its phase against the 0.25 ms grid), so compare onsets measured
+/// the same way rather than against exact sample times.
 pub fn audible_onsets(x: &[f32], sr: u32) -> Vec<f64> {
     let ms = |v: f64| ((v * f64::from(sr) / 1000.0) as usize).max(1);
     let (win, step, span) = (ms(1.0), ms(0.25), ms(50.0));

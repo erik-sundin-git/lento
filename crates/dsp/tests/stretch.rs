@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Acceptance tests for `dsp::stretch` (M1-03): pitch, pitch shift and duration.
 
+mod chain_util;
 mod common;
 
 use common::{cents, peak_freq, run_offline, run_realtime, sine};
@@ -195,7 +196,8 @@ fn onset_bias_table_matches_the_engines() {
     }
     let speeds = [0.2, 0.3, 0.4, 0.5, 0.6, 0.75, 0.9, 1.01, 1.25, 1.5, 2.0];
     for engine in [RubberBandEngine::R3Finer, RubberBandEngine::R3Short] {
-        for (speed, cents) in speeds.map(|s| (s, 0.0)).into_iter().chain([(0.5, 500.0)]) {
+        let pitched = [(0.5, 500.0), (0.25, 1200.0), (2.0, -1200.0)];
+        for (speed, cents) in speeds.map(|s| (s, 0.0)).into_iter().chain(pitched) {
             let mut s = make(engine, ProcessMode::RealTime);
             s.set_speed(speed);
             s.set_pitch_cents(cents);
@@ -206,6 +208,7 @@ fn onset_bias_table_matches_the_engines() {
                 .map(|&p| p as f64 / f64::from(SR) / speed)
                 .filter_map(|t| on.iter().find(|&&o| (o - t).abs() < 0.06).map(|o| o - t))
                 .collect();
+            assert!(!err.is_empty(), "{engine:?} at {speed}: no onsets found");
             err.sort_by(f64::total_cmp);
             let (med, table) = (err[err.len() / 2], s.onset_bias());
             println!(
@@ -214,6 +217,60 @@ fn onset_bias_table_matches_the_engines() {
                 table * 1e3
             );
             assert!((med - table).abs() <= 0.001, "{engine:?} at {speed}");
+        }
+    }
+}
+
+/// Lag in seconds of one impulse at `at` s through the chain (minus its latency) against
+/// the offline (studied) engine, at `speed` and `cents`: the best cross-correlation
+/// within ±1 ms over 40 ms around the transient.
+fn chain_vs_offline(engine: RubberBandEngine, speed: f64, cents: i32, at: f64) -> f64 {
+    use slowdown_testkit::{audible_onsets, signal};
+    let mut x = vec![0.0f32; 72_000];
+    x[(at * f64::from(SR)) as usize] = 0.8;
+    let src = chain_util::VecSource::new(signal::interleave(&[&x, &x]));
+    let mut c = slowdown_dsp::Chain::new(src, chain_util::warmed(engine));
+    c.set_speed(slowdown_types::Speed::from_ratio(speed).value);
+    c.set_pitch(slowdown_types::Pitch::from_cents(cents).value);
+    let n = (1.4 / speed * f64::from(SR)) as usize;
+    let out = chain_util::render(&mut c, chain_util::BLOCK, n, |_, _| {});
+    let live = &signal::channel(&out, 2, 0)[c.latency_frames()..];
+    let mut s = make(engine, ProcessMode::Offline);
+    s.set_speed(speed);
+    s.set_pitch_cents(f64::from(cents));
+    let off = &run_offline(&mut s, &[x.clone(), x])[0];
+    let on = *audible_onsets(off, SR).first().expect("an onset");
+    let from = (on * f64::from(SR)) as usize - 960;
+    let corr = |lag: i64| -> f64 {
+        (from..from + 1920)
+            .map(|i| f64::from(off[i]) * f64::from(live[(i as i64 + lag) as usize]))
+            .sum()
+    };
+    let best = (-48..=48).max_by(|&a, &b| corr(a).total_cmp(&corr(b)));
+    best.expect("lags") as f64 / f64::from(SR)
+}
+
+/// M2-05b3: the onset bias is the engine's, not the chain's: the chain's stamps (latency
+/// included) put a transient where the engine's own offline output has it, ±0.1 ms.
+#[test]
+fn chain_stamps_match_the_offline_engine() {
+    for engine in [RubberBandEngine::R3Finer, RubberBandEngine::R3Short] {
+        let lag = chain_vs_offline(engine, 0.5, 0, 0.6007);
+        assert!(lag.abs() <= 1e-4, "{engine:?}: {lag}");
+    }
+}
+
+/// The full sweep of the above (100% at +1 cent, else the chain plays dry).
+#[test]
+#[ignore]
+fn chain_stamps_match_the_offline_engine_sweep() {
+    for engine in [RubberBandEngine::R3Finer, RubberBandEngine::R3Short] {
+        for (speed, cents) in [(0.5, 0), (1.0, 1), (1.5, 0)] {
+            for at in [0.6, 0.6007, 0.6113, 0.7351] {
+                let lag = chain_vs_offline(engine, speed, cents, at);
+                println!("{engine:?} {speed} {at}: {:+.3} ms", lag * 1e3);
+                assert!(lag.abs() <= 1e-4, "{engine:?} {speed} {at}: {lag}");
+            }
         }
     }
 }

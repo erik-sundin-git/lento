@@ -141,6 +141,8 @@ impl Gap {
         };
         if counts {
             let pre = (s.a - s.resume) as f64 / speed;
+            // An early onset needs that much more room; a late one only moves the clicks
+            // later, which needs no extra gap.
             g = g.max(f64::from(self.count) * beat - pre - bias.min(0.0));
         }
         (
