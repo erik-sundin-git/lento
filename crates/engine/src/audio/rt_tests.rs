@@ -516,7 +516,7 @@ fn trainer_clicks(pcm: &Pcm, (from, to, step): (f64, f64, f64), passes: usize, w
     assert_eq!(allocs, 0);
     assert_eq!(t.shared.underruns.load(Ordering::Relaxed), 0);
     let on = slowdown_testkit::onset::onsets(&out, RATE);
-    assert!(on.len() >= 2 * passes + 1, "{on:?} from {from}");
+    assert!(on.len() > 2 * passes, "{on:?} from {from}");
     let want = |i: usize| match (speeds[i / 2], speeds[i / 2 + 1]) {
         (s, _) if i % 2 == 0 => 0.25 / s,
         (s, n) => 0.125 / s + 0.125 / n,
