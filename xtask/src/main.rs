@@ -44,9 +44,14 @@ fn root() -> PathBuf {
 /// Run a step quietly: on success print one line; on failure print only the relevant
 /// part of its output (keeps agent contexts small). `XTASK_VERBOSE=1` streams everything.
 fn run(args: &[&str]) -> Result<(), String> {
+    run_env(args, &[])
+}
+
+fn run_env(args: &[&str], env: &[(&str, std::ffi::OsString)]) -> Result<(), String> {
     let label = args.join(" ");
     let mut cmd = Command::new(args[0]);
     cmd.args(&args[1..]).current_dir(root());
+    cmd.envs(env.iter().map(|(k, v)| (k, v)));
     if std::env::var_os("XTASK_VERBOSE").is_some() {
         eprintln!("$ {label}");
         let status = cmd
@@ -123,7 +128,12 @@ fn check() -> Result<(), String> {
         "-D",
         "warnings",
     ])?;
-    run(&["cargo", "test", "--workspace"])?;
+    // GUI snapshots render in software Vulkan when the dev shell provides lavapipe.
+    let mut env = Vec::new();
+    if let Some(icd) = std::env::var_os("LAVAPIPE_ICD") {
+        env.push(("VK_DRIVER_FILES", icd));
+    }
+    run_env(&["cargo", "test", "--workspace"], &env)?;
     // cargo-deny --offline needs every target's crates in the local cache.
     run(&["cargo", "fetch", "--quiet"])?;
     run(&[
@@ -162,24 +172,31 @@ fn golden_update() -> Result<(), String> {
 
 /// Timing budgets: ignored tests, run in release, output shown (the figures matter).
 fn bench_check() -> Result<(), String> {
-    let status = Command::new("cargo")
-        .args([
-            "test",
-            "--release",
-            "-q",
-            "-p",
-            "slowdown-render",
-            "--test",
-            "budget",
-            "--",
-            "--ignored",
-            "--nocapture",
-            "--test-threads=1",
-        ])
-        .current_dir(root())
-        .status()
-        .map_err(|e| format!("failed to start cargo: {e}"))?;
-    if status.success() {
+    let mut ok = true;
+    for (pkg, test) in [
+        ("slowdown-render", "budget"),
+        ("slowdown-analysis", "pyramid"),
+    ] {
+        let status = Command::new("cargo")
+            .args([
+                "test",
+                "--release",
+                "-q",
+                "-p",
+                pkg,
+                "--test",
+                test,
+                "--",
+                "--ignored",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .current_dir(root())
+            .status()
+            .map_err(|e| format!("failed to start cargo: {e}"))?;
+        ok &= status.success();
+    }
+    if ok {
         Ok(())
     } else {
         Err("bench-check: a budget was missed".into())

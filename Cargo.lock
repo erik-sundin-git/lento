@@ -4226,6 +4226,7 @@ dependencies = [
  "egui",
  "egui_kittest",
  "rfd",
+ "slowdown-engine",
 ]
 
 [[package]]
