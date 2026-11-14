@@ -119,35 +119,61 @@ fn mark_line(w: usize, marks: &[(usize, char)], style: Style) -> Line<'static> {
     Line::styled(cells.into_iter().collect::<String>(), style)
 }
 
-const BAR: Color = Color::DarkGray;
+const BAR: Color = Color::Gray;
 const LOOP_BG: Color = Color::Indexed(24);
 /// Quietest level drawn, in dB below the song's peak.
 const FLOOR_DB: f32 = 40.0;
+/// Smallest dB range drawn, so a flat-loud song does not look like noise.
+const MIN_RANGE_DB: f32 = 12.0;
+
+/// Bar height (0..=`levels`) per column: the mean of the bin peaks in the column (so a loud
+/// passage and a quiet one differ even when both touch full scale now and then), in dB
+/// relative to the loudest column, stretched so the quietest column sits near the floor
+/// (at least a 12 dB, at most a 40 dB range). Silent columns are 0.
+fn column_levels(peaks: &Peaks, w: usize, levels: usize) -> Vec<usize> {
+    let bins = peaks.bins();
+    let n = bins.len();
+    if n == 0 || w == 0 {
+        return vec![0; w];
+    }
+    let mean: Vec<f32> = (0..w)
+        .map(|c| {
+            let (s, e) = (c * n / w, ((c + 1) * n / w).max(c * n / w + 1).min(n));
+            let sum: f32 = bins[s..e]
+                .iter()
+                .map(|&(lo, hi)| lo.abs().max(hi.abs()))
+                .sum();
+            sum / (e - s) as f32
+        })
+        .collect();
+    let top = mean.iter().copied().fold(0.0_f32, f32::max);
+    if top <= 0.0 {
+        return vec![0; w];
+    }
+    let db = |m: f32| 20.0 * (m / top).log10();
+    let quietest = mean
+        .iter()
+        .filter(|&&m| m > 0.0)
+        .map(|&m| db(m))
+        .fold(0.0_f32, f32::min);
+    let range = (-quietest).clamp(MIN_RANGE_DB, FLOOR_DB) * 1.1;
+    mean.iter()
+        .map(|&m| {
+            if m <= 0.0 {
+                return 0;
+            }
+            let x = ((db(m) + range) / range).clamp(0.0, 1.0);
+            ((x * levels as f32).ceil() as usize).max(1)
+        })
+        .collect()
+}
 
 /// The waveform rows (`h` odd: a centre line, bars mirrored above and below), amplitude in dB
 /// relative to the song's peak, the loop region on a background colour, the playhead a
 /// full-height line.
 fn wave_lines(peaks: &Peaks, w: usize, h: usize, v: &View) -> Vec<Line<'static>> {
-    let cols = peaks.resample(w);
-    let peak = peaks
-        .bins()
-        .iter()
-        .map(|&(lo, hi)| lo.abs().max(hi.abs()))
-        .fold(0.0_f32, f32::max);
+    let amp = column_levels(peaks, w, (h.saturating_sub(1) / 2) * 8);
     let half = h.saturating_sub(1) / 2;
-    let levels = half * 8;
-    let amp: Vec<usize> = cols
-        .bins()
-        .iter()
-        .map(|&(lo, hi)| {
-            let a = lo.abs().max(hi.abs());
-            if a <= 0.0 || peak <= 0.0 {
-                return 0;
-            }
-            let db = (20.0 * (a / peak).log10()).max(-FLOOR_DB);
-            (((db + FLOOR_DB) / FLOOR_DB) * levels as f32).ceil() as usize
-        })
-        .collect();
     let head = col_of(v.pos, v.duration, w);
     let region = v.region.map(|r| {
         (
@@ -166,7 +192,9 @@ fn wave_lines(peaks: &Peaks, w: usize, h: usize, v: &View) -> Vec<Line<'static>>
                         let st = Style::new().fg(Color::Yellow).bg(bg);
                         return Span::styled("│", st.add_modifier(Modifier::BOLD));
                     }
-                    let st = Style::new().fg(BAR).bg(bg);
+                    let st = Style::new()
+                        .fg(if in_loop { Color::Cyan } else { BAR })
+                        .bg(bg);
                     if row < half {
                         // Upper half: eighths filled from the bottom of the cell.
                         let fill = a.saturating_sub((half - 1 - row) * 8).min(8);
@@ -176,19 +204,14 @@ fn wave_lines(peaks: &Peaks, w: usize, h: usize, v: &View) -> Vec<Line<'static>>
                     if row == half {
                         return Span::styled("─", st);
                     }
-                    // Lower half: eighths filled from the top, drawn as the empty bottom
-                    // part in the background colour over a bar-coloured cell.
-                    match a.saturating_sub((row - half - 1) * 8).min(8) {
-                        0 => Span::styled(" ", st),
-                        8 => Span::styled("█", st),
-                        k => {
-                            let empty = if in_loop { LOOP_BG } else { Color::Black };
-                            Span::styled(
-                                BARS[8 - k - 1].to_string(),
-                                Style::new().fg(empty).bg(BAR),
-                            )
-                        }
-                    }
+                    // Lower half: filled from the top (upper-block glyphs: an eighth, a half, full).
+                    let ch = match a.saturating_sub((row - half - 1) * 8).min(8) {
+                        0 => ' ',
+                        1..=3 => '▔',
+                        4..=7 => '▀',
+                        _ => '█',
+                    };
+                    Span::styled(ch.to_string(), st)
                 })
                 .collect();
             Line::from(spans)
