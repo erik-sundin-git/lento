@@ -14,7 +14,9 @@ use std::time::{Duration, Instant};
 
 use crossterm::event::{self, Event as Term, KeyEvent, KeyEventKind};
 use slowdown_config::Config;
-use slowdown_engine::{Command, Engine, EngineConfig, EngineWarning, Event, Params, PlayState};
+use slowdown_engine::{
+    Command, Engine, EngineConfig, EngineError, EngineWarning, Event, Params, PlayState, Receiver,
+};
 use slowdown_session::{Autosave, Session};
 use slowdown_types::{LoopRegion, Time, TimeRef};
 
@@ -297,17 +299,16 @@ pub fn run(g: &Global, a: &PlayArgs, cfg: &Config) -> Result<Exit, CliError> {
             .for_each(|w| eprintln!("slowdown: warning: {w}"));
     }
     let eff = cfg.resolve(sctx.as_ref().and_then(SessionCtx::layer).as_ref());
-    if a.device.is_some() {
-        eprintln!("slowdown: warning: --device is not used yet (no audio output from the CLI)");
-    }
     let params = Params {
         speed: eff.speed.value,
         pitch: eff.pitch.value,
         quality: eff.quality.value,
         ..Params::default()
     };
-    // M2-07c: `Engine::live(config, a.device)` goes here; until then the CLI is silent.
-    let (engine, mut events) = start(params)?;
+    // `--device` beats `SLOWDOWN_DEVICE` and the config file.
+    let device = a.device.as_deref().or(eff.device.value.as_deref());
+    let (engine, mut events) =
+        wrap(Engine::live(EngineConfig::with_params(params), device).map_err(device_error)?);
     let session = sctx.as_ref().map(|c| c.session.clone()).unwrap_or_default();
     let mut view = View {
         state: PlayState::Empty,
@@ -418,11 +419,27 @@ fn reject_unsupported(a: &PlayArgs) -> Result<(), CliError> {
     Ok(())
 }
 
-/// Starts the engine and wraps its event receiver (a type the engine does not re-export).
+/// Starts a silent engine ([`Engine::new`], for tests) with its events wrapped as by [`wrap`].
+#[cfg(test)]
 pub fn start(params: Params) -> Result<(Engine, impl FnMut(Duration) -> Option<Event>), CliError> {
     let (engine, rx) = Engine::new(EngineConfig::with_params(params))
         .map_err(|e| CliError::Other(e.to_string()))?;
-    Ok((engine, move |t| rx.recv_timeout(t).ok()))
+    Ok(wrap((engine, rx)))
+}
+
+/// The event receiver as the `run_loop` event source: waits at most the given time.
+fn wrap(
+    (engine, rx): (Engine, Receiver<Event>),
+) -> (Engine, impl FnMut(Duration) -> Option<Event>) {
+    (engine, move |t| rx.recv_timeout(t).ok())
+}
+
+/// A failed live start: a missing or failing output device is exit 6.
+pub fn device_error(e: EngineError) -> CliError {
+    match e {
+        EngineError::Output(m) => CliError::Device(format!("audio output: {m}")),
+        e => CliError::Other(e.to_string()),
+    }
 }
 
 /// Used by tests and the line screen: `m:ss.t`.

@@ -18,7 +18,8 @@
 //!   ignored with [`EngineWarning::Rejected`].
 //!
 //! The audio side sits behind the [`Playback`] trait: [`AudioPlayback`] plays through an
-//! output stream with a render-ahead DSP thread; [`Engine::new`] uses [`NoAudio`] (silent).
+//! output stream with a render-ahead DSP thread; [`Engine::live`] plays through the system's
+//! audio output with it, [`Engine::new`] uses [`NoAudio`] (silent).
 
 mod api;
 mod audio;
@@ -31,7 +32,12 @@ mod snapshot;
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
-use crossbeam_channel::{Receiver, Sender};
+use crossbeam_channel::Sender;
+use slowdown_audio_out::{AudioOutput, CpalOutput};
+
+/// The event stream's receiving end (unbounded), so front ends need not depend on the
+/// channel crate.
+pub use crossbeam_channel::Receiver;
 
 pub use api::{
     Command, EngineError, EngineWarning, Event, LoopSettings, Params, PlayState, TrainerProgress,
@@ -78,6 +84,36 @@ impl Engine {
     /// event stream.
     pub fn new(cfg: EngineConfig) -> Result<(Engine, Receiver<Event>), EngineError> {
         Self::with_playback(cfg, NoAudio::default())
+    }
+
+    /// Start an engine that plays through the system's audio output (cpal: PipeWire, then
+    /// PulseAudio, then ALSA; ADR 0003) on `device`, a device id such as `alsa:default` or a
+    /// device's description, or on the default device with `None`.
+    ///
+    /// Fails with [`EngineError::Output`] if there is no output device, or none with that
+    /// name (the message lists those that exist). The stream itself opens when a song is
+    /// loaded, at the song's rate.
+    pub fn live(
+        cfg: EngineConfig,
+        device: Option<&str>,
+    ) -> Result<(Engine, Receiver<Event>), EngineError> {
+        Self::live_on(cfg, CpalOutput::default(), device)
+    }
+
+    /// [`Engine::live`] on any output backend.
+    fn live_on<O>(
+        cfg: EngineConfig,
+        mut output: O,
+        device: Option<&str>,
+    ) -> Result<(Engine, Receiver<Event>), EngineError>
+    where
+        O: AudioOutput + Send + 'static,
+        O::Stream: 'static,
+    {
+        output
+            .select_device(device)
+            .map_err(|e| EngineError::Output(e.to_string()))?;
+        Self::with_playback(cfg, AudioPlayback::new(output)?)
     }
 
     /// Start an engine that drives `playback`.
@@ -154,5 +190,53 @@ impl Drop for ControlThread {
         if let Some(h) = self.handle.take() {
             let _ = h.join();
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod live_tests {
+    use std::time::Duration;
+
+    use slowdown_audio_out::{ManualClock, NullOutput};
+
+    use super::*;
+
+    fn null(devices: &[&str]) -> NullOutput<ManualClock> {
+        NullOutput {
+            devices: devices.iter().map(|d| (*d).to_owned()).collect(),
+            ..NullOutput::new(Arc::default())
+        }
+    }
+
+    fn output_error(r: Result<(Engine, Receiver<Event>), EngineError>) -> String {
+        match r {
+            Err(EngineError::Output(m)) => m,
+            Err(e) => panic!("not an output error: {e}"),
+            Ok(_) => panic!("started without the device"),
+        }
+    }
+
+    #[test]
+    fn live_starts_on_the_default_or_a_named_device() {
+        for device in [None, Some("b")] {
+            let cfg = EngineConfig::default();
+            let (engine, rx) = Engine::live_on(cfg, null(&["a", "b"]), device).unwrap();
+            engine.send(Command::Shutdown);
+            // The control thread ends and the event stream disconnects.
+            while rx.recv_timeout(Duration::from_secs(5)).is_ok() {}
+            assert!(rx.try_recv().is_err());
+        }
+    }
+
+    #[test]
+    fn live_fails_clearly_without_the_device() {
+        let cfg = EngineConfig::default;
+        let m = output_error(Engine::live_on(cfg(), null(&[]), None));
+        assert_eq!(m, "no audio output device available");
+        let m = output_error(Engine::live_on(cfg(), null(&[]), Some("a")));
+        assert_eq!(m, "no audio output device available");
+        let m = output_error(Engine::live_on(cfg(), null(&["a", "b"]), Some("c")));
+        assert_eq!(m, "no audio output device named \"c\"; available: a, b");
     }
 }

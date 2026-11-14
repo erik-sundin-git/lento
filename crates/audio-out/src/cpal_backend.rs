@@ -39,10 +39,12 @@ impl HostKind {
     }
 }
 
-/// Real output through cpal. Opens the *default* device and lets the sound server route it.
+/// Real output through cpal. Opens the *default* device and lets the sound server route it,
+/// unless [`AudioOutput::select_device`] named one.
 #[derive(Clone, Debug)]
 pub struct CpalOutput {
     hosts: Vec<HostKind>,
+    device: Option<String>,
 }
 
 impl Default for CpalOutput {
@@ -59,24 +61,40 @@ impl Default for CpalOutput {
 impl CpalOutput {
     /// Try exactly these hosts, in this order.
     pub fn with_hosts(hosts: Vec<HostKind>) -> Self {
-        Self { hosts }
+        Self {
+            hosts,
+            device: None,
+        }
     }
 
-    /// Pick the first host with a default device that can run `req` as interleaved f32.
+    /// Our hosts that are compiled in and start, in order.
+    fn hosts(&self) -> impl Iterator<Item = (HostKind, cpal::Host)> + '_ {
+        let available = cpal::available_hosts();
+        self.hosts.iter().filter_map(move |&kind| {
+            let id = kind.id().filter(|id| available.contains(id))?;
+            Some((kind, cpal::host_from_id(id).ok()?))
+        })
+    }
+
+    /// The selected device on `host`: the default one, or the one with the selected name.
+    fn device(&self, host: &cpal::Host) -> Option<cpal::Device> {
+        match &self.device {
+            None => host.default_output_device(),
+            Some(name) => host
+                .output_devices()
+                .ok()?
+                .find(|d| device_name(d).as_deref() == Some(name) || d.to_string() == *name),
+        }
+    }
+
+    /// Pick the first host with the selected device that can run `req` as interleaved f32.
     fn select(
         &self,
         req: &OutputRequest,
     ) -> Result<(HostKind, cpal::Device, StreamConfig), OutputError> {
-        let available = cpal::available_hosts();
         let mut last = OutputError::NoDevice;
-        for &kind in &self.hosts {
-            let Some(id) = kind.id().filter(|id| available.contains(id)) else {
-                continue;
-            };
-            let Ok(host) = cpal::host_from_id(id) else {
-                continue;
-            };
-            let Some(dev) = host.default_output_device() else {
+        for (kind, host) in self.hosts() {
+            let Some(dev) = self.device(&host) else {
                 continue;
             };
             match stream_config(&dev, req) {
@@ -86,6 +104,11 @@ impl CpalOutput {
         }
         Err(last)
     }
+}
+
+/// A device's id, such as `alsa:default` or `pipewire:output_default`.
+fn device_name(d: &cpal::Device) -> Option<String> {
+    d.id().ok().map(|id| id.to_string())
 }
 
 fn backend(e: cpal::Error) -> OutputError {
@@ -204,7 +227,30 @@ impl OutputStream for CpalStream {
 impl AudioOutput for CpalOutput {
     type Stream = CpalStream;
 
-    /// Hosts are tried in order until one has a default device that supports the request.
+    /// A name matches a device's id (`alsa:default`) or its description.
+    fn select_device(&mut self, name: Option<&str>) -> Result<(), OutputError> {
+        let selected = Self {
+            hosts: self.hosts.clone(),
+            device: name.map(str::to_owned),
+        };
+        if selected.hosts().any(|(_, h)| selected.device(&h).is_some()) {
+            *self = selected;
+            return Ok(());
+        }
+        match name {
+            None => Err(OutputError::NoDevice),
+            Some(n) => Err(OutputError::UnknownDevice {
+                name: n.to_owned(),
+                available: self
+                    .hosts()
+                    .filter_map(|(_, h)| h.output_devices().ok())
+                    .flat_map(|ds| ds.filter_map(|d| device_name(&d)))
+                    .collect(),
+            }),
+        }
+    }
+
+    /// Hosts are tried in order until one has the selected device and it supports the request.
     /// Building the stream itself is not retried on another host.
     fn open(&self, req: OutputRequest, render: RenderFn) -> Result<CpalStream, OutputError> {
         let (host, dev, sc) = self.select(&req)?;
