@@ -172,24 +172,31 @@ fn golden_update() -> Result<(), String> {
 
 /// Timing budgets: ignored tests, run in release, output shown (the figures matter).
 fn bench_check() -> Result<(), String> {
-    let status = Command::new("cargo")
-        .args([
-            "test",
-            "--release",
-            "-q",
-            "-p",
-            "slowdown-render",
-            "--test",
-            "budget",
-            "--",
-            "--ignored",
-            "--nocapture",
-            "--test-threads=1",
-        ])
-        .current_dir(root())
-        .status()
-        .map_err(|e| format!("failed to start cargo: {e}"))?;
-    if status.success() {
+    let mut ok = true;
+    for (pkg, test) in [
+        ("slowdown-render", "budget"),
+        ("slowdown-analysis", "pyramid"),
+    ] {
+        let status = Command::new("cargo")
+            .args([
+                "test",
+                "--release",
+                "-q",
+                "-p",
+                pkg,
+                "--test",
+                test,
+                "--",
+                "--ignored",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .current_dir(root())
+            .status()
+            .map_err(|e| format!("failed to start cargo: {e}"))?;
+        ok &= status.success();
+    }
+    if ok {
         Ok(())
     } else {
         Err("bench-check: a budget was missed".into())
