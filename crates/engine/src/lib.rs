@@ -42,6 +42,7 @@ pub use playback::{NoAudio, Playback, PlaybackEvent};
 pub use probe::{probe, start_decode};
 pub use slowdown_analysis::Peaks;
 pub use slowdown_decode::{DecodeError, DecodeJob, ErrorKind as DecodeErrorKind, SongInfo};
+pub use slowdown_dsp::GapLen;
 pub use snapshot::PlayerSnapshot;
 
 use control::Control;

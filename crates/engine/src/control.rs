@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender, select};
 use slowdown_decode::{DecodeError, DecodeJob, ErrorKind, Pcm, Progress, SongInfo, Source};
+use slowdown_dsp::GapLen;
 use slowdown_types::{LoopRegion, Pitch, RangeWarning, Speed, Time};
 
 use crate::api::clamp_volume;
@@ -202,10 +203,11 @@ impl<P: Playback> Control<P> {
             (Command::PlayFromA, Ready | Playing | Paused)
                 if self.loops.region.is_some() && !self.snap.loading =>
             {
-                // M2-07a2: start at A − pre-roll, and count in.
-                let a = self.loops.region.map_or(Time::ZERO, |r| r.a());
+                // A − pre-roll (clamped by the seek), with the count-in if set.
+                let a = self.loops.region.map_or(0.0, |r| r.a().secs());
                 self.set_loop(|l| l.enabled = true);
-                self.play_from(a);
+                self.seek_to(Time::from_secs(a - self.loops.pre_roll), true);
+                self.play_here();
             }
             (Command::StartTrainer(t), Ready | Playing | Paused)
                 if self.loops.region.is_some() && !self.snap.loading =>
@@ -236,6 +238,27 @@ impl<P: Playback> Control<P> {
                 self.set_loop(|l| l.crossfade_ms = ms);
             }
             (Command::SetTempoGrid(g), _) => self.set_loop(|l| l.grid = *g),
+            (Command::SetPreRoll { secs, every_pass }, _) => {
+                let max = slowdown_dsp::loop_reader::MAX_PRE_ROLL_SECS;
+                let secs = self.clamped("pre-roll", *secs, max);
+                self.set_loop(|l| (l.pre_roll, l.pre_roll_every_pass) = (secs, *every_pass));
+            }
+            (Command::SetGap(g), _) => {
+                use slowdown_dsp::gap::{MAX_GAP_BEATS, MAX_GAP_SECS};
+                let g = g.map(|g| match g {
+                    GapLen::Seconds(v) => GapLen::Seconds(self.clamped("gap", v, MAX_GAP_SECS)),
+                    GapLen::Beats(v) => GapLen::Beats(self.clamped("gap beats", v, MAX_GAP_BEATS)),
+                });
+                self.set_loop(|l| l.gap = g);
+            }
+            (Command::SetCountIn { beats, every_pass }, _) => {
+                let max = slowdown_dsp::gap::MAX_COUNT_IN;
+                let n = (*beats).min(max);
+                if n != *beats {
+                    self.warn_clamped("count-in", beats.to_string(), n.to_string());
+                }
+                self.set_loop(|l| (l.count_in, l.count_in_every_pass) = (n, *every_pass));
+            }
             (Command::Nudge { delta }, Ready | Playing | Paused) => {
                 let pos = self.playback.position().secs() + delta;
                 self.seek(Time::from_secs(pos));
@@ -281,6 +304,24 @@ impl<P: Playback> Control<P> {
         }
     }
 
+    /// `v` clamped to `0..=max` (NaN: 0), with a warning if it changed.
+    fn clamped(&self, what: &'static str, v: f64, max: f64) -> f64 {
+        let c = if v.is_nan() { 0.0 } else { v.clamp(0.0, max) };
+        if c != v || v.is_nan() {
+            self.warn_clamped(what, v.to_string(), c.to_string());
+        }
+        c
+    }
+
+    fn warn_clamped(&self, what: &'static str, requested: String, used: String) {
+        let w = RangeWarning {
+            what,
+            requested,
+            used,
+        };
+        self.emit(Event::Warning(EngineWarning::Clamped(w)));
+    }
+
     /// Change the loop settings, tell the audio side and echo them. Passes count from 0
     /// again when the loop starts (it was off or had no region).
     fn set_loop(&mut self, f: impl FnOnce(&mut LoopSettings)) {
@@ -291,21 +332,17 @@ impl<P: Playback> Control<P> {
             self.passes = 0;
         }
         if !self.snap.loading {
-            self.playback
-                .set_loop(l.region.filter(|_| l.enabled), l.crossfade_ms);
+            self.playback.set_loop(&l);
         }
         self.emit(Event::LoopChanged(l));
     }
 
-    /// A loop and a grid belong to a song: clear them (keeping the crossfade).
+    /// A loop and a grid belong to a song: clear them (keeping the practice settings:
+    /// crossfade, pre-roll, gap, count-in).
     fn clear_loop(&mut self) {
         if self.loops.region.is_some() || self.loops.grid.is_some() {
-            let crossfade_ms = self.loops.crossfade_ms;
             self.set_loop(|l| {
-                *l = LoopSettings {
-                    crossfade_ms,
-                    ..LoopSettings::default()
-                }
+                (l.region, l.enabled, l.grid) = (None, false, None);
             });
         }
     }
@@ -333,6 +370,11 @@ impl<P: Playback> Control<P> {
     /// Seek to `pos` and play, or keep playing from there (`SPEC-PLAY-011` AC3).
     fn play_from(&mut self, pos: Time) {
         self.seek(pos);
+        self.play_here();
+    }
+
+    /// Play from the playhead just set, or keep playing from there.
+    fn play_here(&mut self) {
         match self.snap.state {
             PlayState::Playing => self.last_start = self.snap.position,
             _ => self.play(),
@@ -354,6 +396,11 @@ impl<P: Playback> Control<P> {
     /// unknown only the start clamps: a target not decoded yet waits for the decoder
     /// (M1-09a review), it is never clamped to what is decoded so far.
     fn seek(&mut self, pos: Time) {
+        self.seek_to(pos, false);
+    }
+
+    /// [`Control::seek`], as the loop start (pre-roll and count-in) if `loop_start`.
+    fn seek_to(&mut self, pos: Time, loop_start: bool) {
         let end = self.snap.duration.map_or(f64::INFINITY, Time::secs);
         let secs = pos.secs();
         let secs = if secs.is_nan() {
@@ -363,7 +410,11 @@ impl<P: Playback> Control<P> {
         };
         let pos = Time::from_secs(secs);
         self.passes = 0;
-        self.playback.seek(pos);
+        if loop_start {
+            self.playback.seek_loop_start(pos);
+        } else {
+            self.playback.seek(pos);
+        }
         self.snap.position = pos;
         self.emit_position();
     }
@@ -982,5 +1033,87 @@ mod tests {
         r.c.decoded(pcm);
         assert!(r.c.loops.region.unwrap().b() <= dur, "fitted once decoded");
         assert!(r.c.loops.enabled);
+    }
+
+    /// Pre-roll, gap and count-in commands are clamped with a warning and echoed
+    /// by `LoopChanged`; they survive a new `Load` (practice settings, unlike the region
+    /// and grid); `PlayFromA` starts at A − pre-roll, clamped to the song start.
+    #[test]
+    fn pre_roll_gap_and_count_in_commands() {
+        let Some(path) = slowdown_testkit::fixture("wav16") else {
+            return;
+        };
+        let mut r = rig();
+        r.load_now(path.clone());
+        let last = |r: &mut Rig| -> (usize, LoopSettings) {
+            let got: Vec<_> = r.events.try_iter().collect();
+            let warned = got
+                .iter()
+                .filter(|e| matches!(e, Event::Warning(EngineWarning::Clamped(_))))
+                .count();
+            match got.last() {
+                Some(Event::LoopChanged(l)) => (warned, *l),
+                other => panic!("no LoopChanged: {other:?}"),
+            }
+        };
+        r.c.command(Command::SetPreRoll {
+            secs: 12.0,
+            every_pass: true,
+        });
+        let (w, l) = last(&mut r);
+        assert_eq!((w, l.pre_roll, l.pre_roll_every_pass), (1, 10.0, true));
+        r.c.command(Command::SetGap(Some(GapLen::Seconds(-1.0))));
+        let (w, l) = last(&mut r);
+        assert_eq!((w, l.gap), (1, Some(GapLen::Seconds(0.0))));
+        r.c.command(Command::SetGap(Some(GapLen::Beats(300.0))));
+        assert_eq!(
+            last(&mut r),
+            (
+                1,
+                LoopSettings {
+                    gap: Some(GapLen::Beats(256.0)),
+                    ..l
+                }
+            )
+        );
+        r.c.command(Command::SetGap(Some(GapLen::Beats(2.0))));
+        assert_eq!(last(&mut r).0, 0);
+        r.c.command(Command::SetCountIn {
+            beats: 9,
+            every_pass: false,
+        });
+        let (w, l) = last(&mut r);
+        assert_eq!((w, l.count_in, l.count_in_every_pass), (1, 8, false));
+        r.c.command(Command::SetCountIn {
+            beats: 4,
+            every_pass: true,
+        });
+        assert_eq!(last(&mut r).0, 0);
+        // Play from A with A − pre-roll before the song start: from 0.
+        let (t, dur) = (Time::from_secs, r.c.snap.duration.unwrap());
+        r.c.command(Command::SetPreRoll {
+            secs: 0.1,
+            every_pass: false,
+        });
+        r.c.command(Command::SetLoop(Some(
+            LoopRegion::new(t(0.3), t(0.6), dur).value,
+        )));
+        r.c.command(Command::PlayFromA);
+        assert!((r.c.playback.position().secs() - 0.2).abs() < 1e-9);
+        r.c.command(Command::SetPreRoll {
+            secs: 1.0,
+            every_pass: false,
+        });
+        r.c.command(Command::PlayFromA);
+        assert_eq!(r.c.playback.position(), Time::ZERO);
+        // A new song keeps them; the region goes.
+        r.load_now(path);
+        let l = r.c.loops;
+        assert_eq!(l.region, None);
+        assert_eq!(
+            (l.pre_roll, l.gap, l.count_in),
+            (1.0, Some(GapLen::Beats(2.0)), 4)
+        );
+        assert!(l.count_in_every_pass);
     }
 }

@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use slowdown_decode::Cursor;
-use slowdown_dsp::{LoopReader, Source, SourceRead};
+use slowdown_dsp::{LoopReader, Seam, Source, SourceRead};
 use slowdown_types::LoopRegion;
 
 use super::rt::CursorSource;
@@ -23,6 +23,8 @@ pub(crate) struct LoopSource {
     rate: u32,
     /// The loop in song frames, as the reader has it.
     region: Option<(u64, u64)>,
+    /// Pre-roll frames, and whether each wrap goes to A − pre-roll.
+    pre: (u64, bool),
     read: u64,
     /// Song frame the next frame read continues from, without a jump.
     song: u64,
@@ -42,6 +44,7 @@ impl LoopSource {
             channels,
             rate,
             region: None,
+            pre: (0, false),
             read: 0,
             song: 0,
             wrapped: 0,
@@ -60,6 +63,23 @@ impl LoopSource {
         self.reader.set_loop(region);
         let f = |t: slowdown_types::Time| t.to_sample_pos(self.rate).0;
         self.region = region.map(|r| (f(r.a()), f(r.b())));
+    }
+
+    /// Pre-roll in song seconds (clamped to 0–10 s, NaN ignored, as the reader does).
+    pub(crate) fn set_pre_roll(&mut self, secs: f64, every_pass: bool) {
+        self.reader.set_pre_roll(secs, every_pass);
+        if !secs.is_nan() {
+            let max = slowdown_dsp::loop_reader::MAX_PRE_ROLL_SECS;
+            self.pre.0 = (secs.clamp(0.0, max) * f64::from(self.rate)).round() as u64;
+        }
+        self.pre.1 = every_pass;
+    }
+
+    /// Start the loop at A − pre-roll (`LoopReader::seek_loop_start`); `None` without one.
+    pub(crate) fn seek_loop_start(&mut self) -> Option<u64> {
+        let start = self.reader.seek_loop_start()?;
+        self.anchor(start);
+        Some(start)
     }
 
     fn anchor(&mut self, song: u64) {
@@ -115,10 +135,11 @@ impl Source for LoopSource {
             let p1 = self.reader.position();
             // After a wrap, reading went on at A once the crossfade frames (which carry
             // on toward B here) were out; else at p0 once a crossfade under way was out.
-            // M2-07a2: with pre-roll every pass, the reader goes on at A − pre-roll.
+            // With pre-roll every pass, at A − pre-roll.
             let wrapped = self.wraps.load(Ordering::Acquire) != w0;
-            let from = match (wrapped, self.region) {
-                (true, Some((a, _))) => a,
+            let from = match (wrapped, self.region, self.pre) {
+                (true, Some((a, _)), (pre, true)) => a.saturating_sub(pre),
+                (true, Some((a, _)), _) => a,
                 _ => p0,
             };
             self.wrapped = self.wrapped.wrapping_add(u32::from(wrapped));
@@ -139,5 +160,11 @@ impl Source for LoopSource {
         } else {
             last
         }
+    }
+
+    /// Forwarded, or the chain never sees the reader's wraps and loop starts (gaps and
+    /// count-ins would be lost).
+    fn take_seam(&mut self) -> Option<Seam> {
+        self.reader.take_seam()
     }
 }

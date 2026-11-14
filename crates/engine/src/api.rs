@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use slowdown_decode::{DecodeError, SongInfo};
+use slowdown_dsp::GapLen;
 use slowdown_types::{LoopRegion, Pitch, Quality, RangeWarning, Speed, TempoGrid, Time};
 
 /// Where the player is. `Empty → Loading → Ready ⇄ Playing ⇄ Paused`, and `Error`
@@ -74,8 +75,9 @@ impl Default for Params {
     }
 }
 
-/// The loop settings (`SPEC-LOOP-001`), echoed by [`Event::LoopChanged`]. Cleared (but
-/// for the crossfade) when a new song is loaded.
+/// The loop settings (`SPEC-LOOP-001`), echoed by [`Event::LoopChanged`]. A new song
+/// clears the region and the grid (they belong to a song); the crossfade, pre-roll, gap
+/// and count-in are practice settings and are kept.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub struct LoopSettings {
@@ -85,9 +87,20 @@ pub struct LoopSettings {
     pub enabled: bool,
     /// The wrap crossfade in ms, 5–20 (`SPEC-LOOP-002` AC1).
     pub crossfade_ms: f64,
-    /// The song's beat grid, if set.
+    /// The song's beat grid, if set: the beat length (60 / BPM) of gaps in beats and the
+    /// count-in, which are off without one.
     pub grid: Option<TempoGrid>,
-    // M2-07a2: pre-roll, gap and count-in settings go here.
+    /// Seconds of song played before A when playback starts at the loop, 0–10
+    /// (`SPEC-LOOP-010`).
+    pub pre_roll: f64,
+    /// Each wrap goes to A − pre-roll instead of A (`SPEC-LOOP-010` AC2).
+    pub pre_roll_every_pass: bool,
+    /// Silence between passes, if any (`SPEC-LOOP-011`, `SPEC-LOOP-032`).
+    pub gap: Option<GapLen>,
+    /// Count-in clicks before the loop, 0–8 (0: off) (`SPEC-LOOP-012`).
+    pub count_in: u8,
+    /// The count-in plays before every pass, inside the gap (`SPEC-LOOP-012` AC3).
+    pub count_in_every_pass: bool,
 }
 
 impl Default for LoopSettings {
@@ -97,6 +110,11 @@ impl Default for LoopSettings {
             enabled: false,
             crossfade_ms: slowdown_dsp::loop_reader::LOOP_XFADE_MS,
             grid: None,
+            pre_roll: 0.0,
+            pre_roll_every_pass: false,
+            gap: None,
+            count_in: 0,
+            count_in_every_pass: false,
         }
     }
 }
@@ -253,8 +271,27 @@ pub enum Command {
     SetLoopCrossfade(f64),
     /// The song's tempo grid, or `None`.
     SetTempoGrid(Option<TempoGrid>),
-    // M2-07a2: SetPreRoll, SetGap, SetCountIn.
-    /// Seek to A and play. Needs a loop region.
+    /// Pre-roll in seconds, clamped to 0–10; with `every_pass` each wrap goes to
+    /// A − pre-roll (`SPEC-LOOP-010`). Applies from the next loop start or wrap.
+    SetPreRoll {
+        /// Seconds of song before A.
+        secs: f64,
+        /// Also at every wrap.
+        every_pass: bool,
+    },
+    /// Silence between passes (`None`: none), in output seconds (0–10) or in beats of the
+    /// tempo grid (0–256), clamped (`SPEC-LOOP-011`, `SPEC-LOOP-032`). From the next wrap.
+    SetGap(Option<GapLen>),
+    /// Count-in beats, clamped to 0–8 (0: off), at each loop start and with `every_pass`
+    /// before every pass (`SPEC-LOOP-012`). Needs a tempo grid for its beat length.
+    SetCountIn {
+        /// Beats of clicks; the last is one beat before A.
+        beats: u8,
+        /// Also before every pass, inside the gap.
+        every_pass: bool,
+    },
+    /// Seek to A − pre-roll (clamped to the song start), count in if set, and play. Needs
+    /// a loop region; turns looping on.
     PlayFromA,
     /// Seek to where the last play began and play (`SPEC-PLAY-011` AC3).
     PlayFromLastStart,
@@ -288,6 +325,9 @@ impl Command {
             Command::SetLooping(_) => "set-looping",
             Command::SetLoopCrossfade(_) => "set-loop-crossfade",
             Command::SetTempoGrid(_) => "set-tempo-grid",
+            Command::SetPreRoll { .. } => "set-pre-roll",
+            Command::SetGap(_) => "set-gap",
+            Command::SetCountIn { .. } => "set-count-in",
             Command::PlayFromA => "play-from-a",
             Command::PlayFromLastStart => "play-from-last-start",
             Command::StartTrainer(_) => "start-trainer",

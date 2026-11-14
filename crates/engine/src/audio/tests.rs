@@ -10,7 +10,7 @@ use slowdown_audio_out::{AudioOutput, Clock, ManualClock, NullOutput};
 use slowdown_decode::Pcm;
 use slowdown_types::{LoopRegion, Quality, Speed};
 
-use super::rt_tests::{LATENCY_MS, LOOKAHEAD_MS, MS, PERIOD_NS, key, params, song};
+use super::rt_tests::{LATENCY_MS, LOOKAHEAD_MS, MS, PERIOD_NS, key, looped, params, song};
 use super::worker;
 use super::*;
 struct Rig {
@@ -327,7 +327,7 @@ fn loop_positions_and_wraps() {
     let Some(pcm) = song() else { return };
     for speed in [1.0, 0.7] {
         let mut r = Rig::new(pcm.clone(), &params(speed * 100.0));
-        r.pb.set_loop(lp(1.5), 10.0);
+        r.pb.set_loop(&looped(lp(1.5), 10.0));
         r.run_to(10.0);
         r.pb.play().unwrap();
         let mut t = 10.0;
@@ -355,7 +355,7 @@ fn loop_positions_and_wraps() {
 fn seeks_inside_and_outside_a_loop() {
     let Some(pcm) = song() else { return };
     let mut r = Rig::new(pcm, &params(100.0));
-    r.pb.set_loop(lp(1.5), 10.0);
+    r.pb.set_loop(&looped(lp(1.5), 10.0));
     r.pb.seek(Time::from_secs(1.2));
     r.run_to(10.0);
     r.pb.play().unwrap();
@@ -382,17 +382,17 @@ fn seeks_inside_and_outside_a_loop() {
 fn loop_changes_while_playing() {
     let Some(pcm) = song() else { return };
     let mut r = Rig::new(pcm, &params(100.0));
-    r.pb.set_loop(lp(1.5), 10.0);
+    r.pb.set_loop(&looped(lp(1.5), 10.0));
     r.pb.seek(Time::from_secs(1.0));
     r.run_to(10.0);
     r.pb.play().unwrap();
     // The reader runs ahead of the listener by the ring and the stretcher's look-ahead.
     r.run_to(200.0);
-    r.pb.set_loop(lp(1.8), 10.0);
+    r.pb.set_loop(&looped(lp(1.8), 10.0));
     r.run_to(800.0);
     assert_near(r.pos_ms(), expected_ms(800.0, 10.0, 1000.0, 1.0), 1.0);
     assert_eq!(wraps(&r.events), 0);
-    r.pb.set_loop(lp(1.3), 10.0);
+    r.pb.set_loop(&looped(lp(1.3), 10.0));
     r.run_to(1000.0);
     assert!((1000.0..1300.0).contains(&r.pos_ms()), "{}", r.pos_ms());
     assert_eq!(wraps(&r.events), 1);
@@ -404,7 +404,7 @@ fn loop_changes_while_playing() {
 fn wraps_from_before_a_seek_are_not_reported() {
     let Some(pcm) = song() else { return };
     let mut r = Rig::new(pcm, &params(100.0));
-    r.pb.set_loop(lp(1.5), 10.0);
+    r.pb.set_loop(&looped(lp(1.5), 10.0));
     r.pb.seek(Time::from_secs(1.0));
     r.run_to(10.0);
     r.pb.play().unwrap();
@@ -426,7 +426,7 @@ fn wraps_from_before_a_seek_are_not_reported() {
 fn trainer_rig(settings: TrainerSettings) -> (Rig, f64) {
     let pcm = song().unwrap();
     let mut r = Rig::new(pcm, &params(settings.start.ratio() * 100.0));
-    r.pb.set_loop(lp(1.5), 10.0);
+    r.pb.set_loop(&looped(lp(1.5), 10.0));
     r.pb.set_trainer(Some(settings));
     r.pb.seek(Time::from_secs(1.0));
     r.run_to(10.0);
@@ -512,4 +512,34 @@ fn a_seek_during_a_run_goes_on_from_the_passes_heard() {
     r.run_to(t + 550.0);
     assert_eq!(wraps(&r.events), 3);
     assert_near(rate(&mut r, 200.0), 0.8, 0.01);
+}
+
+/// M2-07a2: `seek_loop_start` reaches the new chain: at A − pre-roll (0.7 s) the count-in
+/// (2 beats at 120 BPM = 1 s) plays first, the playhead holding at the start, then the
+/// pre-roll plays into the loop.
+#[test]
+fn a_loop_start_counts_in_then_plays_the_pre_roll() {
+    let Some(pcm) = song() else { return };
+    let mut r = Rig::new(pcm, &params(100.0));
+    let grid = slowdown_types::TempoGrid::new(120.0, Time::ZERO, 4).value;
+    r.pb.set_loop(&crate::LoopSettings {
+        pre_roll: 0.3,
+        count_in: 2,
+        grid: Some(grid),
+        ..looped(lp(1.5), 10.0)
+    });
+    r.pb.seek_loop_start(Time::from_secs(0.7));
+    r.run_to(10.0);
+    r.pb.play().unwrap();
+    // The rest is the count-in (1 s) minus the 0.3 s pre-roll under its last beats.
+    for t in [300.0, 700.0] {
+        r.run_to(t);
+        assert_near(r.pos_ms(), 700.0, 1.0);
+    }
+    r.run_to(1200.0);
+    assert_near(
+        r.pos_ms(),
+        expected_ms(1200.0 - 700.0, 10.0, 700.0, 1.0),
+        2.0,
+    );
 }
