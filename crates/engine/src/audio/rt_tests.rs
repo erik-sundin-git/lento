@@ -477,9 +477,9 @@ fn write_click_song() -> Pcm {
 /// speed-dependent distance from the ideal below 100 % (`stepped.rs`), which a step
 /// shows once. The clicks' drift from the start stays within 2 × that jitter + 4 ms: a
 /// step on the wrong pass or past the target moves every later click by ≥ 11 ms for
-/// 5-point steps; the bound is capped at 8 ms. A step one block (512 frames) off moves the wrap interval by 5 ms at
-/// 50 → 65 %; the cap keeps that visible in the 100-wrap test. Rule 3: the steps
-/// (scheduled, split, applied) do not allocate.
+/// 5-point steps; the bound is capped at 8 ms. A step one block (512 frames) off moves
+/// the wrap interval by 5 ms at 50 → 65 %; the cap keeps that visible in the 100-wrap
+/// test. Rule 3: the steps (scheduled, split, applied) do not allocate.
 fn trainer_clicks(pcm: &Pcm, (from, to, step): (f64, f64, f64), passes: usize, want: &[f64]) {
     trainer_clicks_at(pcm, (from, to, step), passes, want, 0);
 }
@@ -703,7 +703,101 @@ fn stopping_the_trainer_in_the_dry_lead_keeps_100_percent() {
     dropped_in_the_dry_lead(false);
 }
 
+/// The loop cleared in the dry lead: the reader is already past B here, so the wrap is
+/// heard and its step rendered; the engine and the chain agree either way.
 #[test]
-fn clearing_the_loop_in_the_dry_lead_keeps_100_percent() {
+fn clearing_the_loop_in_the_dry_lead_keeps_chain_and_engine_agreed() {
     dropped_in_the_dry_lead(true);
+}
+
+/// A chain at 100 % (dry), looped over [0.5, 1.0) with the trainer on (100 → 130 %), and
+/// played until the reader has read the first wrap (`read_wrap`) but the playhead is
+/// still before it, or for one callback. Returns the pipes, the wrap's read frame and
+/// the trainer's speed table.
+fn dry_before_the_wrap(read_wrap: bool) -> (Pipes, u64, Vec<Speed>) {
+    let pcm = click_song();
+    let p = params(100.0);
+    let mut t = Pipes::new(&p);
+    let mut live = rt::live(&pcm, 0.5, worker::build(key(Quality::Best)).unwrap(), &p, 1);
+    let s = slowdown_types::Time::from_secs;
+    let region = slowdown_types::LoopRegion::new(s(0.5), s(1.0), s(1.5)).value;
+    live.chain.source_mut().set_loop(Some(region), 10.0);
+    t.seek(live);
+    t.shared.playing.store(true, Ordering::Release);
+    let mut n = 0;
+    let read = |t: &mut Pipes| {
+        let src = t.p.dsp.live_mut().map(|l| l.chain.source_mut());
+        src.and_then(|s| s.wrap_read(1).filter(|_| s.wrapped() >= 1))
+    };
+    t.callback();
+    while read_wrap && read(&mut t).is_none() {
+        if !t.p.dsp.step() {
+            t.render();
+        }
+        n += 1;
+        assert!(n < 2000, "no wrap read");
+    }
+    let l = t.p.dsp.live_mut().unwrap();
+    let w = l.chain.source_mut().wrap_read(1).unwrap();
+    assert_eq!(l.chain.source_mut().wrapped(), u32::from(read_wrap));
+    assert!(
+        l.chain.source_position() < w as f64,
+        "the playhead is before the wrap"
+    );
+    assert!(l.chain.plays_dry());
+    let pct = |v: f64| Speed::from_percent(v).value;
+    l.trainer = Some(rt::Run {
+        settings: crate::TrainerSettings::new(pct(100.0), pct(130.0), 30.0, 1),
+        base: 0,
+        id: 1,
+        wraps: 0,
+    });
+    t.shared.trainer.store(1, Ordering::Release);
+    let speeds = (Speed::MIN.tenths()..=Speed::MAX.tenths())
+        .map(|t| Speed::from_tenths(t).value)
+        .collect();
+    (t, w, speeds)
+}
+
+/// Review fix (M2-07b3): `drop_schedule` itself. The chain asked for 130 % ahead of the
+/// wrap (`early` = 100 %), then the loop is cleared while the trainer runs: the next step
+/// puts the chain back to 100 %, the engine stays at 1.0×, nothing is pending.
+#[test]
+fn clearing_the_loop_drops_an_early_request() {
+    let (mut t, _, _) = dry_before_the_wrap(false);
+    let pct = |v: f64| Speed::from_percent(v).value;
+    let l = t.p.dsp.live_mut().unwrap();
+    l.early = Some(pct(100.0));
+    l.chain.set_speed(pct(130.0));
+    assert!(t.p.to_dsp.push(ToDsp::Loop(None, 10.0)).is_ok());
+    // Room in the ring, so the step renders (and trains) at once.
+    t.render();
+    let (_, allocs) = slowdown_testkit::rt::count_allocs(|| {
+        assert!(t.p.dsp.step());
+    });
+    assert_eq!(allocs, 0);
+    let l = t.p.dsp.live().unwrap();
+    let engine = slowdown_dsp::stretch::Stretcher::speed(l.chain.stretcher());
+    assert_eq!(l.chain.speed(), pct(100.0));
+    assert_eq!(
+        (engine, l.early, l.chain.stretcher().pending()),
+        (1.0, None, false)
+    );
+}
+
+/// Review fix (M2-07b3): a chain still dry at the next `train` call after the early
+/// request, with the reader already past B, waits for the playhead to reach the wrap
+/// instead of using the wrap up through the fallback well before it.
+#[test]
+fn a_chain_still_dry_waits_for_the_wrap() {
+    let (mut t, w, speeds) = dry_before_the_wrap(true);
+    let pct = |v: f64| Speed::from_percent(v).value;
+    let l = t.p.dsp.live_mut().unwrap();
+    l.early = Some(pct(100.0));
+    l.chain.set_speed(pct(130.0));
+    assert!(l.chain.plays_dry());
+    rt::train(l, true, &speeds);
+    assert!(l.chain.source_position() < w as f64);
+    assert_eq!(l.trainer.unwrap().wraps, 0, "the wrap is not used up early");
+    assert_eq!(l.early, Some(pct(100.0)));
 }

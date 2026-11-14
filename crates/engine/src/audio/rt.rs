@@ -229,6 +229,11 @@ impl Dsp {
         self.live.as_deref()
     }
 
+    #[cfg(test)]
+    pub(super) fn live_mut(&mut self) -> Option<&mut Live> {
+        self.live.as_deref_mut()
+    }
+
     /// Allocates; call off the real-time thread.
     pub(crate) fn new(
         shared: Arc<Shared>,
@@ -470,10 +475,10 @@ fn speed_at(speeds: &[Speed], tenths: i32) -> Speed {
 /// settings (100 %, bypass off), the chain is asked for the new speed two pads ahead of
 /// the wrap instead, so its dry → engine crossfade (one grid cell plus 15 ms) is over at
 /// the wrap; the split is scheduled once the chain has left dry, and `Stepped::set_speed`
-/// holds the speed back for it. Fallbacks, set on the chain when the wrap is read:
-/// bypass, a chain still dry at the wrap, and an engine swapped in mid-chain (no input
-/// origin). `rt-critical`.
-fn train(live: &mut Live, training: bool, speeds: &[Speed]) {
+/// holds the speed back for it. Fallbacks, set on the chain: bypass and a chain still
+/// dry at the wrap once the playhead reaches it, an engine swapped in mid-chain (no input
+/// origin) when the wrap is read. `rt-critical`.
+pub(super) fn train(live: &mut Live, training: bool, speeds: &[Speed]) {
     let run = live.trainer.as_mut().filter(|_| training);
     let next = run.as_ref().map_or(0, |r| r.wraps + 1);
     let Some((run, w)) = run.zip(live.chain.source_mut().wrap_read(next)) else {
@@ -495,6 +500,9 @@ fn train(live: &mut Live, training: bool, speeds: &[Speed]) {
             live.early = Some(current);
             chain.set_speed(speed);
         }
+        // Still dry before the wrap (the reader is past B already): wait, so a chain
+        // leaving dry after an early request can still schedule the exact split.
+        Some(_) if pos < w as f64 => st.schedule(None),
         _ => {
             st.schedule(None);
             if chain.source_mut().wrapped() >= next {
