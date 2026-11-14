@@ -40,8 +40,30 @@ sect!(/// A marker.
 sect!(/// Tempo grid and snap setting.
     [] TempoGrid { bpm: f64, downbeat_s: f64, beats_per_bar: u32, snap: bool,
                snap_unit: Option<String> });
-sect!(/// Pre-roll, gap and count-in settings.
-    [Default] Practice { pre_roll_s: f64, gap_s: f64, count_in_beats: u32, every_pass: bool });
+sect!(/// Pre-roll, gap and count-in settings. `gap_s` is always the gap in seconds. A gap set in
+    /// beats also has `gap_unit` = "beats" and the count in `gap_beats`; without them (old files)
+    /// the gap is in seconds.
+    [Default] Practice { pre_roll_s: f64, gap_s: f64, count_in_beats: u32, every_pass: bool,
+               gap_unit: Option<String>, gap_beats: Option<f64> });
+
+impl Practice {
+    /// The gap's beat count when it was set in beats, else `None` (seconds).
+    pub fn gap_in_beats(&self) -> Option<f64> {
+        (self.gap_unit.as_deref() == Some("beats"))
+            .then_some(self.gap_beats)
+            .flatten()
+            .filter(|b| b.is_finite() && *b >= 0.0)
+    }
+
+    /// Stores a gap in seconds (`beats` = None) or in beats (with the seconds at that beat).
+    pub fn set_gap(&mut self, secs: f64, beats: Option<f64>) {
+        self.gap_s = secs;
+        (self.gap_unit, self.gap_beats) = match beats {
+            Some(b) => (Some("beats".into()), Some(b)),
+            None => (None, None),
+        };
+    }
+}
 sect!(/// Speed trainer settings.
     [Default] Trainer { enabled: bool, start_speed: f64, end_speed: f64, step: f64, repeats: u32 });
 
