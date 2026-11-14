@@ -190,7 +190,7 @@ fn a_and_b_set_the_loop() {
     assert!(p.commands.is_empty());
     v.pos = 8.0;
     let p = plan(&mut v, Action::SetB);
-    assert_eq!(p.commands.len(), 1);
+    assert_eq!(p.commands.len(), 2, "SetLoop, then a seek to A");
     let r = v.region.unwrap();
     assert_eq!((r.a().secs(), r.b().secs()), (3.0, 8.0));
     assert!(v.looping);
@@ -1269,4 +1269,74 @@ fn a_saved_loop_survives_a_reopen_and_recalls_by_slot() {
     assert_eq!((r2.view.a, r2.view.b), (Some(2.0), Some(6.0)));
     assert_eq!(stored(&r2).loops[0].name, "Loop 1");
     assert!(r2.view.session.active_loop.is_some());
+}
+
+// ---- M2-17: a loop set at the playhead loops ----
+
+fn jump(v: &mut View, k: char) -> Option<slowdown_engine::Command> {
+    let c = plan(v, key(k)).commands;
+    assert!(matches!(c[0], slowdown_engine::Command::SetLoop(Some(_))));
+    c.get(1).cloned()
+}
+
+#[test]
+fn closing_the_loop_at_the_playhead_goes_to_a() {
+    use slowdown_engine::Command;
+    let mut v = view();
+    v.state = PlayState::Playing;
+    v.pos = 5.0;
+    plan(&mut v, key('[')); // A = 5
+    v.pos = 20.0;
+    assert_eq!(jump(&mut v, ']'), Some(Command::PlayFromA));
+    // Paused: a seek to A.
+    let mut v = view();
+    v.pos = 5.0;
+    plan(&mut v, key('['));
+    v.pos = 20.0;
+    assert_eq!(
+        jump(&mut v, ']'),
+        Some(Command::Seek {
+            pos: Time::from_secs(5.0)
+        })
+    );
+}
+
+#[test]
+fn a_after_b_swaps_and_goes_to_a_and_before_b_needs_no_jump() {
+    use slowdown_engine::Command;
+    let mut v = view();
+    v.state = PlayState::Playing;
+    v.pos = 10.0;
+    plan(&mut v, key(']')); // B = 10
+    v.pos = 30.0;
+    assert_eq!(jump(&mut v, '['), Some(Command::PlayFromA));
+    let r = v.region.unwrap();
+    assert_eq!((r.a().secs(), r.b().secs()), (10.0, 30.0));
+    let mut v = view();
+    v.state = PlayState::Playing;
+    v.pos = 30.0;
+    plan(&mut v, key(']'));
+    v.pos = 10.0;
+    assert_eq!(jump(&mut v, '['), None, "the playhead is inside [A, B)");
+}
+
+#[test]
+fn a_typed_b_never_jumps() {
+    let mut v = view();
+    v.state = PlayState::Playing;
+    v.pos = 40.0;
+    typed(&mut v, '{', "5");
+    let c = typed(&mut v, '}', "20");
+    assert_eq!(c.len(), 1, "{c:?}");
+}
+
+#[test]
+fn snapped_b_at_or_before_the_playhead_goes_to_a() {
+    use slowdown_engine::Command;
+    let mut v = grid_view(120.0); // beat 0.5 s
+    v.state = PlayState::Playing;
+    v.pos = 4.1;
+    plan(&mut v, key('[')); // A = 4.0
+    v.pos = 20.2; // B snaps to 20.0, behind the playhead
+    assert_eq!(jump(&mut v, ']'), Some(Command::PlayFromA));
 }

@@ -275,6 +275,23 @@ impl View {
         Command::SetLoop(Some(r))
     }
 
+    /// `[` / `]`: sets the point at the playhead; when that makes a loop the playhead is
+    /// outside of, go to A at once (typed times do not, SPEC-LOOP-001 AC5).
+    fn point_at_playhead(&mut self, is_a: bool) -> Vec<Command> {
+        let mut cmds = self.point(is_a, self.pos, true);
+        if let Some(r) = self.region.filter(|_| !cmds.is_empty()) {
+            let (a, b) = (r.a().secs(), r.b().secs());
+            if self.pos < a || self.pos >= b {
+                cmds.push(if self.state == PlayState::Playing {
+                    Command::PlayFromA
+                } else {
+                    Command::Seek { pos: r.a() }
+                });
+            }
+        }
+        cmds
+    }
+
     /// Sets A or B (`snap` applies the tempo grid; typed times are not snapped).
     fn point(&mut self, is_a: bool, t: f64, snap: bool) -> Vec<Command> {
         let snapped = snap.then(|| self.snap_grid()).flatten();
@@ -443,8 +460,8 @@ pub fn plan(v: &mut View, action: Action) -> Plan {
             v.edit_marker_key(kind);
             vec![]
         }
-        Action::SetA => v.point(true, v.pos, true),
-        Action::SetB => v.point(false, v.pos, true),
+        Action::SetA => v.point_at_playhead(true),
+        Action::SetB => v.point_at_playhead(false),
         Action::ToggleLoop if v.region.is_some() => {
             v.looping = !v.looping;
             vec![Command::SetLooping(v.looping)]
