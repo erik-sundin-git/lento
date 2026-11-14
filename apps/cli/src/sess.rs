@@ -213,7 +213,7 @@ pub fn record_practice(s: &mut Session, pr: &Practice) {
         }
     }
     s.practice.pre_roll_s = pr.pre_roll_s;
-    s.practice.gap_s = pr.gap_s;
+    s.practice.set_gap(pr.gap_s, pr.gap_beats);
     s.practice.count_in_beats = pr.count_in;
     s.practice.every_pass = pr.every_pass;
     if let Some(l) = &pr.loop_ {

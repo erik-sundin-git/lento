@@ -24,6 +24,7 @@ pub fn session_dir_from_env(env: impl Fn(&str) -> Option<String>) -> Option<Path
 ```
 
 ## Invariants and gotchas
+- `Practice.gap_s` is always seconds; a beat gap also stores `gap_unit: "beats"` + `gap_beats` (additive, no version bump; absent = seconds). `Practice::{gap_in_beats() -> Option<f64>, set_gap(secs, beats: Option<f64>)}`.
 - Times are seconds of the original song. Every struct has `#[serde(flatten)] extra`, so unknown fields round-trip.
 - Dir: `SLOWDOWN_SESSION_DIR`, else `$XDG_DATA_HOME/slowdown/sessions` (absolute, non-empty only), else `~/.local/share/slowdown/sessions`. Tests pass a temp dir to `Store::new`.
 - `save` stamps `updated` (RFC 3339 UTC), writes a unique `.<key>.<pid>.<n>.tmp`, `sync_all`, renames, and removes the temp on error. `open` deletes this key's temps older than 1 h.
