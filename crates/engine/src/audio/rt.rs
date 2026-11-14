@@ -287,6 +287,10 @@ impl Dsp {
             }
         }
         let training = live.trainer.is_some_and(|r| r.id == id && id != 0);
+        if !training {
+            // Before the speed below is applied: `Stepped` holds a scheduled speed back.
+            live.chain.stretcher_mut().schedule(None);
+        }
         if training || self.hold == Some(params.0) {
             params.0 = held;
         } else {
@@ -448,9 +452,12 @@ fn speed_at(speeds: &[Speed], tenths: i32) -> Speed {
 }
 
 /// Schedule the trainer's step for the next wrap (`SPEC-TRAIN-001` AC3) on the engine,
-/// at the input frame where it is heard from A on. While the dry lane plays (100%) or
-/// for an engine swapped in mid-chain, set it on the chain at the wrap instead: when
-/// the playhead reaches it, or when it is read. `rt-critical`.
+/// at the input frame where it is heard from A on. While the dry lane plays (100%) the
+/// engine follows it at 1.0× and gets the split all the same; the chain is asked for the
+/// new speed two pads ahead of the wrap, so its dry → engine crossfade (one grid cell plus
+/// 15 ms) is over when the split fires, and `Stepped::set_speed` holds the speed back
+/// for the split. For an engine swapped in mid-chain (no input origin), set it on the
+/// chain when the wrap is read instead. `rt-critical`.
 fn train(live: &mut Live, training: bool, speeds: &[Speed]) {
     let chain = &mut live.chain;
     let run = live.trainer.as_mut().filter(|_| training);
@@ -463,18 +470,19 @@ fn train(live: &mut Live, training: bool, speeds: &[Speed]) {
         speeds,
         run.settings.tenths_after(run.base.saturating_add(next)),
     );
-    let dry = chain.plays_dry();
+    let (dry, pos) = (chain.plays_dry(), chain.source_position());
     let st = chain.stretcher_mut();
-    match st.input_frame(w).filter(|_| !dry) {
-        Some(at) => st.schedule(Some((at, speed.ratio()))),
+    match st.input_frame(w) {
+        Some(at) => {
+            st.schedule(Some((at, speed.ratio())));
+            let lead = 2 * st.pad();
+            if dry && speed != chain.speed() && pos + lead as f64 >= w as f64 {
+                chain.set_speed(speed);
+            }
+        }
         None => {
             st.schedule(None);
-            let due = if dry {
-                chain.source_position() >= w as f64
-            } else {
-                chain.source_mut().wrapped() >= next
-            };
-            if due {
+            if chain.source_mut().wrapped() >= next {
                 chain.set_speed(speed);
                 run.wraps = next;
             }

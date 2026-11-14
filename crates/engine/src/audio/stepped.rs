@@ -2,14 +2,20 @@
 //! The live stretcher, with one speed change scheduled at an exact input frame, so the
 //! trainer's step lands on the loop wrap (`SPEC-TRAIN-001` AC3) without a stretcher reset.
 //!
-//! The chain feeds its engine whole blocks from source frame −pad on. R3 times clicks as
-//! if a speed change were heard half a start pad behind the engine's input (measured
-//! with the click test in `rt_tests`, at 50 → 75% and 150 → 200%; one pad was 10–16 ms
-//! late, the chain's clock assumes one pad). So a step at read frame W belongs at input
-//! frame W + 1.5 × pad: [`Stepped::process`] splits the block there. R3 itself applies a
-//! ratio at its next analysis hop (a change anywhere within ±256 input frames of a 48 kHz
-//! split gave the same output), so that is the resolution. Every method is `rt-critical`
-//! (after the engine's warm-up).
+//! R3 analyses a frame once it holds a whole window (2 × start pad) of input past the
+//! frame's start, and a ratio set between two `process` calls applies from the next frame
+//! analysed on: the input→output map kinks at that frame's centre, one pad behind the
+//! newest input (the `StretchCalculator` checkpoints there). The chain feeds its engine
+//! from source frame −pad, so a step heard from read frame W on belongs at input frame
+//! W + 2 × pad: [`Stepped::process`] splits the block there. Measured on click tracks
+//! (`rt_tests::trainer_steps_*`, click peaks): wrap intervals within ±1.1 ms from 100 %
+//! and 150 %, where the old "1.5 × pad" left +2.7 to +13.7 ms. What is left is R3's
+//! transient placement: at a given speed it puts click peaks a fixed distance from the
+//! ideal (≈ −270 frames at 50 %, −140 at 65 %, −64 at 75 %, 0 at 100 % and 150 %, +18 at
+//! 120–130 %, +15 at 200 %, 48 kHz), so a step shifts the first click after the wrap by
+//! the difference: ≈ +2.7 ms at 50 → 65 %, under 0.5 ms for the default 5-point steps and
+//! for every step at or above 100 %. Every method is `rt-critical` (after the engine's
+//! warm-up).
 
 use slowdown_dsp::stretch::{
     Latency, MAX_CHANNELS, RubberBand, StretchConfig, StretchError, Stretcher,
@@ -45,7 +51,12 @@ impl Stepped {
 
     /// The input frame where a speed change heard from read frame `w` on belongs.
     pub(crate) fn input_frame(&self, w: u64) -> Option<u64> {
-        u64::try_from(w as i64 + self.pad / 2 - self.origin?).ok()
+        u64::try_from(w as i64 + self.pad - self.origin?).ok()
+    }
+
+    /// The start pad the chain began with (frames).
+    pub(crate) fn pad(&self) -> u64 {
+        self.pad as u64
     }
 
     pub(crate) fn schedule(&mut self, at: Option<(u64, f64)>) {
@@ -82,6 +93,11 @@ impl Stretcher for Stepped {
         self.inner.live_changes_rt_safe()
     }
     fn set_speed(&mut self, speed: f64) -> f64 {
+        // The scheduled speed waits for its split: the chain asks for it early when it
+        // leaves the dry lane ahead of the wrap (`rt::train`).
+        if self.at.is_some_and(|(_, s)| s == speed) {
+            return self.inner.speed();
+        }
         self.inner.set_speed(speed)
     }
     fn set_pitch_cents(&mut self, cents: f64) -> f64 {
@@ -142,12 +158,17 @@ mod tests {
         let mut s = Stepped::new(build(key).unwrap(), true);
         let pad = s.latency().start_pad as u64;
         let at = s.input_frame(700).unwrap();
-        assert_eq!(at, 700 + pad + pad / 2);
+        assert_eq!(at, 700 + 2 * pad);
         // The chain's pitch is set after it is built: the frame keeps the pad it began with.
         s.set_pitch_cents(500.0);
         assert_eq!(s.input_frame(700), Some(at));
         s.set_pitch_cents(0.0);
         s.schedule(Some((at, 0.75)));
+        // The scheduled speed is held back for the split; any other applies at once.
+        assert_eq!(s.set_speed(0.75), 1.0);
+        assert_eq!(s.speed(), 1.0);
+        assert_eq!(s.set_speed(0.9), 0.9);
+        s.set_speed(1.0);
         let (mut by_hand, mut late) = (build(key).unwrap(), build(key).unwrap());
         let run = |st: &mut dyn Stretcher, split: u64| {
             let mut out = vec![];
