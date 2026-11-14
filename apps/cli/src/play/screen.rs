@@ -16,11 +16,11 @@ use ratatui::{
     text::{Line, Span},
     widgets::{Clear, Paragraph},
 };
-use slowdown_engine::{DecodeJob, Peaks, PlayState};
+use slowdown_engine::{Engine, Pcm, PlayState};
 
 use super::fmt_time;
 use crate::exit::CliError;
-use slowdown_control::{HELP, HelpRow, View};
+use slowdown_control::{HELP, HelpRow, View, WaveSource};
 
 pub trait Screen {
     fn draw(&mut self, v: &View) -> Result<(), CliError>;
@@ -135,8 +135,7 @@ const MIN_RANGE_DB: f32 = 12.0;
 /// passage and a quiet one differ even when both touch full scale now and then), in dB
 /// relative to the loudest column, stretched so the quietest column sits near the floor
 /// (at least a 12 dB, at most a 40 dB range). Silent columns are 0.
-fn column_levels(peaks: &Peaks, w: usize, levels: usize) -> Vec<usize> {
-    let bins = peaks.bins();
+fn column_levels(bins: &[(f32, f32)], w: usize, levels: usize) -> Vec<usize> {
     let n = bins.len();
     if n == 0 || w == 0 {
         return vec![0; w];
@@ -176,7 +175,7 @@ fn column_levels(peaks: &Peaks, w: usize, levels: usize) -> Vec<usize> {
 /// The waveform rows (`h` odd: a centre line, bars mirrored above and below), amplitude in dB
 /// relative to the song's peak, the loop region on a background colour, the playhead a
 /// full-height line.
-fn wave_lines(peaks: &Peaks, w: usize, h: usize, v: &View) -> Vec<Line<'static>> {
+fn wave_lines(peaks: &[(f32, f32)], w: usize, h: usize, v: &View) -> Vec<Line<'static>> {
     let amp = column_levels(peaks, w, (h.saturating_sub(1) / 2) * 8);
     let half = h.saturating_sub(1) / 2;
     let head = col_of(v.pos, v.duration, w);
@@ -282,7 +281,7 @@ fn render_help(f: &mut Frame, v: &View, area: Rect) {
 
 /// Draws the player screen: title, overview, status lines (80x24 is the target; it degrades
 /// down to about 40x10).
-pub fn render(f: &mut Frame, title: &str, v: &View, peaks: &Peaks) {
+pub fn render(f: &mut Frame, title: &str, v: &View, peaks: &[(f32, f32)]) {
     let area = f.area();
     let w = usize::from(area.width);
     // The waveform is at most 7 rows (odd: a centre line); the spare rows stay blank.
@@ -360,44 +359,43 @@ pub fn render(f: &mut Frame, title: &str, v: &View, peaks: &Peaks) {
     }
 }
 
-/// Peaks of the song, computed once from our own decode when it finishes (the engine's copy
-/// is not exposed to front ends). The copy and the compute run on a helper thread, so a long
-/// song never stalls the UI loop.
+/// Overview bins of the engine's current song, from the shared waveform pyramid
+/// (`control::WaveSource`): it fills in while the song decodes, with no second decode.
 pub struct PeakSource {
-    job: Option<DecodeJob>,
-    rx: Option<std::sync::mpsc::Receiver<Peaks>>,
-    fine: Peaks,
+    engine: Engine,
+    wave: WaveSource,
+    /// Frames in the pyramid and song length when `bins` was computed.
+    valid: Option<(u64, u64)>,
+    bins: Vec<(f32, f32)>,
 }
 
+/// Overview resolution; `column_levels` averages it down to the terminal width.
+const BINS: usize = 2048;
+
 impl PeakSource {
-    pub fn open(path: &std::path::Path) -> Self {
-        let job = slowdown_engine::start_decode(path).ok().map(|(_, j)| j);
+    pub fn new(engine: &Engine) -> Self {
         Self {
-            job,
-            rx: None,
-            fine: Peaks::default(),
+            engine: engine.clone(),
+            wave: WaveSource::new(),
+            valid: None,
+            bins: Vec::new(),
         }
     }
 
-    /// Polls the decode; once it is complete, hands it to a thread that computes the
-    /// overview, and picks the result up on a later poll. A failed decode stays blank.
-    pub fn poll(&mut self) -> &Peaks {
-        if self.job.as_ref().is_some_and(DecodeJob::is_finished)
-            && let Some(job) = self.job.take()
-        {
-            let (tx, rx) = std::sync::mpsc::channel();
-            std::thread::spawn(move || {
-                if let Ok(pcm) = job.join() {
-                    let ch = usize::from(pcm.channels());
-                    let _ = tx.send(Peaks::compute(&pcm.to_interleaved(), ch, 2048));
-                }
-            });
-            self.rx = Some(rx);
+    /// Follows the current song and recomputes the bins when the pyramid has grown.
+    pub fn poll(&mut self) -> &[(f32, f32)] {
+        self.wave.sync(&self.engine);
+        let pcm = self.wave.pcm();
+        // The whole song: the container's length while decoding, exact once decoded.
+        let len = pcm.map_or(0, |p| p.length().unwrap_or_else(|| p.frames_ready()));
+        let rate = pcm.map_or(1, Pcm::sample_rate);
+        let now = (self.wave.valid_frames(), len);
+        if self.valid != Some(now) {
+            self.valid = Some(now);
+            let secs = len as f64 / f64::from(rate);
+            self.wave.columns(0.0..secs, BINS, &mut self.bins);
         }
-        if let Some(p) = self.rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
-            (self.fine, self.rx) = (p, None);
-        }
-        &self.fine
+        &self.bins
     }
 }
 

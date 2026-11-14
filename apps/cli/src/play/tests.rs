@@ -321,7 +321,7 @@ fn status_line_and_minimal_frame() {
 /// Draws at `w`x`h` and returns the rows of text.
 fn screen_rows(v: &View, peaks: &Peaks, w: u16, h: u16) -> Vec<String> {
     let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
-    t.draw(|f| render(f, "song.wav", v, peaks)).unwrap();
+    t.draw(|f| render(f, "song.wav", v, peaks.bins())).unwrap();
     let buf = t.backend().buffer().clone();
     (0..h)
         .map(|y| (0..w).map(|x| buf[(x, y)].symbol().to_owned()).collect())
@@ -412,7 +412,7 @@ fn keys_drive_the_full_screen_on_the_null_backend() {
         loop_name: None,
     };
     let term = Terminal::new(TestBackend::new(80, 24)).unwrap();
-    let mut screen = TuiScreen::new(term, "song.wav".into(), PeakSource::open(&song));
+    let mut screen = TuiScreen::new(term, "song.wav".into(), PeakSource::new(&engine));
     // `-` slows down by 5 points, `q` quits; the last frame is what the player drew.
     run_loop(
         &engine,
@@ -585,7 +585,7 @@ fn help_overlay_opens_on_question_mark_and_any_key_closes_it() {
 /// The cell grid of a drawn screen.
 fn screen_buf(v: &View, peaks: &Peaks, w: u16, h: u16) -> ratatui::buffer::Buffer {
     let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
-    t.draw(|f| render(f, "song.wav", v, peaks)).unwrap();
+    t.draw(|f| render(f, "song.wav", v, peaks.bins())).unwrap();
     t.backend().buffer().clone()
 }
 
@@ -1764,4 +1764,23 @@ fn o_moves_the_loop_by_beats_bars_or_seconds() {
     assert!(v.msg.contains("no tempo") && region(&v) == (10.0, 14.0));
     typed(&mut v, 'o', "-2s");
     assert_eq!(region(&v), (8.0, 12.0));
+}
+
+/// The overview comes from the engine's own song (no second decode) and covers it all.
+#[test]
+fn peak_source_follows_the_engine_song() {
+    let dir = tempfile::tempdir().unwrap();
+    let song = wav(dir.path(), 30);
+    let (engine, mut events) = start(Params::default()).unwrap();
+    let mut peaks = PeakSource::new(&engine);
+    assert!(peaks.poll().is_empty());
+    engine.send(slowdown_engine::Command::Load { path: song });
+    super::wait_loaded(&mut events).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    // Every bin spans more than one 80-frame sawtooth period once it covers the song.
+    let full = |b: &[(f32, f32)]| b.len() == 2048 && b.iter().all(|&(l, h)| l < -0.1 && h > 0.1);
+    while !full(peaks.poll()) {
+        assert!(Instant::now() < deadline, "overview never covered the song");
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
