@@ -109,7 +109,7 @@ mod hook {
         size: usize,
     ) -> c_int {
         note();
-        if !align.is_power_of_two() || align % size_of::<usize>() != 0 {
+        if !align.is_power_of_two() || !align.is_multiple_of(size_of::<usize>()) {
             return 22; // EINVAL
         }
         let p = unsafe { __libc_memalign(align, size) };

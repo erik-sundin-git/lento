@@ -157,7 +157,7 @@ fn bypass_toggles_keep_the_playhead() {
 fn level_range(x: &[f32], from: usize) -> (f64, f64, f64, f64) {
     let (peak_ref, rms_ref) = (20.0 * 0.5f64.log10(), rms_dbfs(&[0.5, -0.5]) - 3.0103);
     let (mut p, mut r) = ((f64::MAX, f64::MIN), (f64::MAX, f64::MIN));
-    for w in x[from..].chunks_exact(480) {
+    for w in x[from..].as_chunks::<480>().0 {
         let pk = 20.0 * f64::from(w.iter().fold(0.0f32, |m, v| m.max(v.abs()))).log10() - peak_ref;
         let rm = rms_dbfs(w) - rms_ref;
         p = (p.0.min(pk), p.1.max(pk));

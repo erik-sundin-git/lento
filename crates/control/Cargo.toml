@@ -1,0 +1,13 @@
+[package]
+name = "slowdown-control"
+description = "Toolkit-free actions, planner, viewport and session wiring shared by the frontends"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+
+[lints]
+workspace = true

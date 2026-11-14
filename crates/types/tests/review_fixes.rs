@@ -152,11 +152,10 @@ proptest! {
         if let Ok(c) = Pitch::parse(&s) {
             prop_assert!(c.value.total_cents().abs() <= 1250);
         }
-        if let Ok(r) = TimeRef::parse(&s) {
-            if let Ok(t) = r.resolve(&Song) {
+        if let Ok(r) = TimeRef::parse(&s)
+            && let Ok(t) = r.resolve(&Song) {
                 prop_assert!((0.0..=300.0).contains(&t.value.secs()));
             }
-        }
     }
 
     /// No parser panics on arbitrary text.

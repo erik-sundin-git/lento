@@ -581,11 +581,11 @@ impl<S: Stretcher> Lane<S> {
             }
             for _ in 0..got {
                 self.clock.step();
-                if let Some((end, start)) = self.junction {
-                    if self.clock.pos >= end {
-                        self.clock.pos = start + (self.clock.pos - end);
-                        self.junction = None;
-                    }
+                if let Some((end, start)) = self.junction
+                    && self.clock.pos >= end
+                {
+                    self.clock.pos = start + (self.clock.pos - end);
+                    self.junction = None;
                 }
             }
         }

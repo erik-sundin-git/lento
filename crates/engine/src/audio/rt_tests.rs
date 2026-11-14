@@ -201,10 +201,10 @@ fn dsp_step_and_callback_do_not_allocate() {
             }
             t.callback();
             // The swapped-out stretcher is retired once the crossfade has ended.
-            if let (Some(n), None) = (swap_at, primed) {
-                if t.p.trash.slots() > n {
-                    primed = Some(i - 60);
-                }
+            if let (Some(n), None) = (swap_at, primed)
+                && t.p.trash.slots() > n
+            {
+                primed = Some(i - 60);
             }
         }
     });
@@ -553,7 +553,7 @@ fn trainer_clicks_at(
     let on = click_times(&out);
     assert!(on.len() > 2 * passes, "{on:?} from {from}");
     let want = |i: usize| match (speeds[i / 2], speeds[i / 2 + 1]) {
-        (s, _) if i % 2 == 0 => 0.25 / s,
+        (s, _) if i.is_multiple_of(2) => 0.25 / s,
         (s, n) => 0.125 / s + 0.125 / n + gap,
     };
     let signed: Vec<f64> = (0..2 * passes)

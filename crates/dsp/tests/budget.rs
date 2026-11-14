@@ -109,10 +109,10 @@ fn switches_stay_within_twice_the_steady_work() {
         let mut spare = Some(Counted(instance(cfg(), RubberBandEngine::R3Short, 1.0)));
         let work = work_per_call(&mut chain, cfg().sample_rate, 7.0, |c, t| {
             c.set_bypass((2.0..3.5).contains(&t));
-            if t >= 5.0 {
-                if let Some(s) = spare.take() {
-                    assert!(c.swap_stretcher(s).is_ok());
-                }
+            if t >= 5.0
+                && let Some(s) = spare.take()
+            {
+                assert!(c.swap_stretcher(s).is_ok());
             }
         });
         assert!(
@@ -148,10 +148,10 @@ fn history_suffices_at_192_khz() {
         let mut spare = Some(instance(cfg, engine, 0.2));
         let work = work_per_call(&mut chain, cfg.sample_rate, 8.0, |c, t| {
             c.set_bypass((2.0..4.0).contains(&t));
-            if t >= 5.0 {
-                if let Some(s) = spare.take() {
-                    assert!(c.swap_stretcher(s).is_ok());
-                }
+            if t >= 5.0
+                && let Some(s) = spare.take()
+            {
+                assert!(c.swap_stretcher(s).is_ok());
             }
         });
         assert!(!chain.plays_dry(), "{engine:?}: left bypass");

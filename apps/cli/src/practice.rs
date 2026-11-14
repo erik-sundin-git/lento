@@ -233,19 +233,19 @@ fn resolve_loop(
     warnings: &mut Vec<String>,
 ) -> Result<LoopSel, CliError> {
     let dur = ctx.duration;
-    if let Some(name) = v.strip_prefix('@').filter(|n| !n.contains("..")) {
-        if let Some(l) = s.loops.iter().find(|l| l.name == name) {
-            let r = s.clone().recall_loop(&l.id, dur.secs());
-            let r = r.ok_or_else(|| usage(format!("cannot recall the loop {name:?}")))?;
-            warnings.extend(r.region.warning.map(|w| w.to_string()));
-            return Ok(LoopSel {
-                region: r.region.value,
-                beat_timed: r.beat_timed,
-                name: Some(name.to_string()),
-                speed: r.speed,
-                beats: None,
-            });
-        }
+    if let Some(name) = v.strip_prefix('@').filter(|n| !n.contains(".."))
+        && let Some(l) = s.loops.iter().find(|l| l.name == name)
+    {
+        let r = s.clone().recall_loop(&l.id, dur.secs());
+        let r = r.ok_or_else(|| usage(format!("cannot recall the loop {name:?}")))?;
+        warnings.extend(r.region.warning.map(|w| w.to_string()));
+        return Ok(LoopSel {
+            region: r.region.value,
+            beat_timed: r.beat_timed,
+            name: Some(name.to_string()),
+            speed: r.speed,
+            beats: None,
+        });
     }
     let sel = |c: Clamped<LoopRegion>, beat_timed, warnings: &mut Vec<String>| {
         warnings.extend(c.warning.map(|w| w.to_string()));
