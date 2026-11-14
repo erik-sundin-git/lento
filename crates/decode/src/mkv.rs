@@ -77,6 +77,11 @@ pub(crate) fn end_padding_ns(path: &Path, track: u32) -> Option<i64> {
                 }
             }
             _ => {
+                // An element past the end of the file is malformed. Checked here because
+                // lseek past the end succeeds on some filesystems (tmpfs) and fails on others.
+                if size? > len.saturating_sub(pos) {
+                    return None;
+                }
                 r.seek_relative(i64::try_from(size?).ok()?).ok()?;
             }
         }
