@@ -1,0 +1,209 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The eframe app: window regions of SPEC-GUI-001 and the engine event pump.
+
+use std::path::PathBuf;
+use std::sync::mpsc;
+
+use slowdown_engine::{Command, Engine, EngineConfig, Event, PlayState, Receiver};
+
+use crate::theme::{self, Theme, ThemeChoice};
+
+pub struct App {
+    engine: Engine,
+    events: mpsc::Receiver<Event>,
+    theme: ThemeChoice,
+    /// The theme last applied to the context; visuals are only rebuilt when it changes.
+    applied: Option<Theme>,
+    scale: f32,
+    title: Option<String>,
+    play_state: PlayState,
+    status: String,
+    picked: mpsc::Receiver<PathBuf>,
+    picker: mpsc::Sender<PathBuf>,
+}
+
+impl std::fmt::Debug for App {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("App")
+            .field("title", &self.title)
+            .field("play_state", &self.play_state)
+            .finish_non_exhaustive()
+    }
+}
+
+impl App {
+    /// `events` is the engine's receiver. A forwarder thread wakes `ctx` for each event, so
+    /// an idle window never repaints on its own. `startup` is a status message (for
+    /// example "no audio device"); `file` is loaded at once.
+    pub fn new(
+        ctx: &egui::Context,
+        engine: Engine,
+        events: Receiver<Event>,
+        startup: Option<String>,
+        file: Option<PathBuf>,
+    ) -> Self {
+        let (tx, rx) = mpsc::channel();
+        let wake = ctx.clone();
+        std::thread::spawn(move || {
+            while let Ok(ev) = events.recv() {
+                if tx.send(ev).is_err() {
+                    break;
+                }
+                wake.request_repaint();
+            }
+        });
+        let (picker, picked) = mpsc::channel();
+        if let Some(path) = file {
+            engine.send(Command::Load { path });
+        }
+        Self {
+            engine,
+            events: rx,
+            theme: ThemeChoice::default(),
+            applied: None,
+            scale: 1.0,
+            title: None,
+            play_state: PlayState::Empty,
+            status: startup.unwrap_or_default(),
+            picked,
+            picker,
+        }
+    }
+
+    pub fn set_theme(&mut self, choice: ThemeChoice) {
+        self.theme = choice;
+    }
+
+    pub fn set_scale(&mut self, scale: f32) {
+        self.scale = theme::clamp_scale(scale);
+    }
+
+    /// The song title shown in the header, if a song is loaded.
+    pub fn title(&self) -> Option<&str> {
+        self.title.as_deref()
+    }
+
+    pub fn play_state(&self) -> PlayState {
+        self.play_state
+    }
+
+    /// Drains the engine's events; true when anything arrived.
+    pub fn pump(&mut self) -> bool {
+        let mut any = false;
+        while let Ok(ev) = self.events.try_recv() {
+            any = true;
+            match ev {
+                Event::Loaded { info } => {
+                    self.title = Some(info.title.clone().unwrap_or_else(|| {
+                        info.path
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_default()
+                    }));
+                    self.status.clear();
+                }
+                Event::StateChanged(s) => self.play_state = s,
+                Event::Warning(w) => self.status = format!("{w:?}"),
+                Event::Error(e) => self.status = e.to_string(),
+                Event::DeviceLost => self.status = "Audio device lost".into(),
+                _ => {}
+            }
+        }
+        any
+    }
+
+    fn open_dialog(&self) {
+        let tx = self.picker.clone();
+        std::thread::spawn(move || {
+            if let Some(p) = rfd::FileDialog::new().pick_file() {
+                let _ = tx.send(p);
+            }
+        });
+    }
+
+    /// The six regions of SPEC-GUI-001, top to bottom. Empty apart from the header.
+    fn regions(&mut self, ui: &mut egui::Ui) {
+        egui::Panel::top("header").show(ui, |ui| {
+            ui.horizontal(|ui| {
+                if theme::primary_button(ui, "Open").clicked() {
+                    self.open_dialog();
+                }
+                ui.heading(self.title.as_deref().unwrap_or("No song"));
+            });
+        });
+        egui::Panel::top("overview")
+            .exact_size(64.0)
+            .show(ui, |_| {});
+        egui::Panel::bottom("status").show(ui, |ui| {
+            ui.weak(&self.status);
+        });
+        egui::Panel::bottom("practice")
+            .exact_size(64.0)
+            .show(ui, |_| {});
+        egui::Panel::bottom("transport")
+            .exact_size(64.0)
+            .show(ui, |_| {});
+        egui::CentralPanel::default().show(ui, |_| {});
+    }
+}
+
+impl eframe::App for App {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.show(ui);
+    }
+}
+
+impl App {
+    /// One frame: pump events, apply theme and scale, draw the regions.
+    pub fn show(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        self.pump();
+        let theme = self.theme.resolve(ctx.system_theme());
+        if self.applied != Some(theme) {
+            theme.apply(&ctx);
+            self.applied = Some(theme);
+        }
+        if ctx.zoom_factor() != self.scale {
+            ctx.set_zoom_factor(self.scale);
+        }
+        while let Ok(path) = self.picked.try_recv() {
+            self.engine.send(Command::Load { path });
+        }
+        if let Some(path) =
+            ctx.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf()))
+        {
+            self.engine.send(Command::Load { path });
+        }
+        self.regions(ui);
+    }
+}
+
+/// Opens the window. Falls back to the null engine (no sound) when no audio device opens.
+pub fn run(file: Option<PathBuf>) -> eframe::Result {
+    let opts = eframe::NativeOptions {
+        renderer: eframe::Renderer::Wgpu,
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([1280.0, 720.0])
+            .with_title("slowdown"),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "slowdown",
+        opts,
+        Box::new(move |cc| {
+            let cfg = EngineConfig::default();
+            let (engine, rx, startup) = match Engine::live(cfg.clone(), None) {
+                Ok((e, r)) => (e, r, None),
+                Err(err) => {
+                    let (e, r) = Engine::new(cfg)?;
+                    (
+                        e,
+                        r,
+                        Some(format!("No audio device ({err}); playing silently")),
+                    )
+                }
+            };
+            Ok(Box::new(App::new(&cc.egui_ctx, engine, rx, startup, file)))
+        }),
+    )
+}
