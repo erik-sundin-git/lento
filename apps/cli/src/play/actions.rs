@@ -115,6 +115,7 @@ pub fn from_key(k: KeyEvent) -> Option<Action> {
         KeyCode::Char(' ') | KeyCode::PageDown => Action::TogglePlay,
         KeyCode::PageUp => Action::PlayFromLastStart,
         KeyCode::Enter if shift => Action::PlayFromLoopStart,
+        KeyCode::Char('a') => Action::PlayFromLoopStart,
         KeyCode::Enter => Action::PlayFromLastStart,
         KeyCode::Home => Action::GoStart,
         KeyCode::End => Action::GoEnd,
@@ -671,6 +672,7 @@ pub const HELP: &[(&str, &[HelpRow])] = &[
         &[
             ("space/PgDn", "play-pause"),
             ("Enter/PgUp", "play from last start"),
+            ("a", "play from A, count-in"),
             ("Shift+Enter", "play from A"),
             ("Home/End", "start/end"),
             ("Left/Right", "seek 2 s"),

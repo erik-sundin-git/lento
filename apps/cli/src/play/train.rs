@@ -250,7 +250,10 @@ impl View {
         self.msg = if p.count_in == 0 && p.pre_roll == 0.0 {
             "count-in and pre-roll off (C: back on)".into()
         } else {
-            format!("count-in {}, pre-roll {:.1}s on", p.count_in, p.pre_roll)
+            format!(
+                "count-in {}, pre-roll {:.1}s on (a: play from A)",
+                p.count_in, p.pre_roll
+            )
         };
         if self.aux.pr.count_in > 0 && self.engine_grid().is_none() {
             self.msg += "  (count-in needs a tempo: P, or c: beats 8)";

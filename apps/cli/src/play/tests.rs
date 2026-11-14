@@ -1124,7 +1124,7 @@ fn count_key_says_what_it_did_and_the_prompt_opens_filled_in() {
     plan(&mut v, Action::ToggleCount);
     assert_eq!(v.msg, "count-in and pre-roll off (C: back on)");
     plan(&mut v, Action::ToggleCount);
-    assert_eq!(v.msg, "count-in 4, pre-roll 1.5s on");
+    assert_eq!(v.msg, "count-in 4, pre-roll 1.5s on (a: play from A)");
     plan(&mut v, key('c'));
     assert_eq!(
         v.aux.prompt.as_ref().unwrap().buf,
@@ -1134,6 +1134,18 @@ fn count_key_says_what_it_did_and_the_prompt_opens_filled_in() {
     let c = super::actions::prompt_key(&mut v, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     assert_eq!(c.len(), 3);
     assert_eq!((v.aux.pr.pre_roll, v.aux.pr.count_in), (1.5, 4));
+}
+
+/// `a` plays from A (count-in and pre-roll apply); terminals rarely deliver Shift+Enter.
+#[test]
+fn a_plays_from_a() {
+    use slowdown_engine::Command;
+    let mut v = view();
+    assert_eq!(key('a'), Action::PlayFromLoopStart);
+    v.set_region(10.0, 15.0);
+    v.looping = false;
+    assert_eq!(plan(&mut v, key('a')).commands, vec![Command::PlayFromA]);
+    assert!(v.looping);
 }
 
 // ---- M2-15: loop and marker keys ----
