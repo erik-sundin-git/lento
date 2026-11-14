@@ -143,6 +143,7 @@ fn play_with(keys: &str, no_session: bool, prep: impl FnOnce(&Path, &Path)) -> R
     let mut v = view();
     v.session = sctx.as_ref().map(|c| c.session.clone()).unwrap_or_default();
     let init = Init {
+        offset_ms: 0,
         path: song.clone(),
         start: None,
         paused: true,
@@ -405,6 +406,7 @@ fn keys_drive_the_full_screen_on_the_null_backend() {
     v.duration = 0.0;
     v.session.add_marker(10.0, 30.0, None);
     let init = Init {
+        offset_ms: 0,
         path: song.clone(),
         start: None,
         paused: true,
@@ -842,6 +844,7 @@ fn start_overrides_the_end_of_song_rule() {
     v.duration = 30.0;
     v.session.position_s = 29.9;
     let init = Init {
+        offset_ms: 0,
         path: song,
         start: Some(5.0),
         paused: true,
@@ -1660,6 +1663,7 @@ fn the_trace_records_keys_actions_and_the_view() {
     let mut v = view();
     v.aux.trace = Some(std::fs::File::create(&path).unwrap());
     let init = Init {
+        offset_ms: 0,
         path: wav(dir.path(), 30),
         start: None,
         paused: true,

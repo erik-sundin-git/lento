@@ -279,3 +279,26 @@ fn out_of_range_file_value_clamped() {
     assert_eq!(warnings.len(), 1);
     assert!(warnings[0].to_string().contains("defaults.speed"));
 }
+
+/// SPEC-PLAY-012 AC2: `[gui] playhead_offset_ms` defaults to 0, is read from the file and is
+/// clamped to -500..=500 with a warning; a non-number is a warning and leaves the default.
+#[test]
+fn spec_play_012_ac2_playhead_offset_key() {
+    let (_dir, paths) = home("playhead-offset");
+    let (cfg, _) = load(Some(&paths), &[], &Overrides::default()).unwrap();
+    assert_eq!(cfg.playhead_offset_ms(), 0);
+    for (text, want, warned) in [
+        ("120", 120, false),
+        ("-9000", -500, true),
+        ("\"x\"", 0, true),
+    ] {
+        fs::write(
+            &paths.config_file,
+            format!("[gui]\nplayhead_offset_ms = {text}\n"),
+        )
+        .unwrap();
+        let (cfg, warnings) = load(Some(&paths), &[], &Overrides::default()).unwrap();
+        assert_eq!(cfg.playhead_offset_ms(), want, "{text}");
+        assert_eq!(!warnings.is_empty(), warned, "{text}: {warnings:?}");
+    }
+}

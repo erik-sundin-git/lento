@@ -8,12 +8,14 @@
 pub mod actions;
 pub mod key;
 pub mod loopkeys;
+pub mod playhead;
 pub mod practice;
 pub mod train;
 
 pub use actions::{Action, Aux, HELP, HelpRow, Plan, Prompt, PromptKind, View, plan, snap_text};
 pub use key::{Code, Key, Mods, prompt_key, tui_map};
 pub use loopkeys::Sel;
+pub use playhead::PlayheadEstimator;
 pub use practice::{Ctx, Grid};
 
 /// `m:ss.t`.

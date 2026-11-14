@@ -4175,8 +4175,10 @@ name = "slowdown-control"
 version = "0.0.1"
 dependencies = [
  "serde_json",
+ "slowdown-audio-out",
  "slowdown-engine",
  "slowdown-session",
+ "slowdown-testkit",
  "slowdown-types",
 ]
 

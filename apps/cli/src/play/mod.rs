@@ -28,7 +28,7 @@ use crate::signal::INTERRUPTED;
 use keys::{from_key, prompt_key};
 use screen::{LineScreen, PeakSource, Screen, TuiScreen};
 use slowdown_control::practice::Ctx;
-use slowdown_control::{View, plan};
+use slowdown_control::{PlayheadEstimator, View, plan};
 
 /// Poll interval for keys (30-50 ms keeps drawing smooth without a busy loop).
 const TICK: Duration = Duration::from_millis(40);
@@ -84,6 +84,8 @@ pub struct Init {
     pub flags: slowdown_control::train::Flags,
     /// `--loop @name`: the saved loop to recall on open.
     pub loop_name: Option<String>,
+    /// `[gui] playhead_offset_ms`: the manual output offset (`SPEC-PLAY-012` AC2).
+    pub offset_ms: i32,
 }
 
 /// Applies the engine's own view of speed, pitch and loop, so what is saved is what the engine
@@ -163,13 +165,27 @@ pub fn run_loop(
     view.duration = engine.snapshot().duration.map_or(0.0, |d| d.secs());
     restore(engine, view, init);
     let t0 = Instant::now();
+    let mut head = PlayheadEstimator::new(t0);
+    head.set_offset_ms(init.offset_ms);
     let mut auto = Autosave::new();
     loop {
         view.aux.clock = t0.elapsed().as_secs_f64();
         drain(events, view, Duration::ZERO)?;
         let snap = engine.snapshot();
         view.state = snap.state;
-        view.take_pos(snap.position.secs());
+        let region = view
+            .region
+            .filter(|_| view.looping)
+            .map(|r| (r.a().secs(), r.b().secs()));
+        let now = Instant::now();
+        head.feed(
+            snap.position.secs(),
+            snap.state,
+            snap.params.speed.ratio(),
+            region,
+            now,
+        );
+        view.take_pos(head.at(now));
         autosave_tick(view, &mut auto, sctx);
         screen.draw(view)?;
         let ended = !keys.interactive()
@@ -467,6 +483,7 @@ pub fn run(g: &Global, a: &PlayArgs, cfg: &Config) -> Result<Exit, CliError> {
         path: a.input.clone(),
         start,
         paused: a.paused,
+        offset_ms: cfg.playhead_offset_ms(),
         flags: slowdown_control::train::Flags {
             pre_roll: p.pre_roll.clone(),
             gap: p.gap.clone(),

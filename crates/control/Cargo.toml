@@ -13,5 +13,9 @@ slowdown-engine = { path = "../engine" }
 slowdown-session = { path = "../session" }
 slowdown-types = { path = "../types" }
 
+[dev-dependencies]
+slowdown-audio-out = { path = "../audio-out" }
+slowdown-testkit = { path = "../testkit" }
+
 [lints]
 workspace = true

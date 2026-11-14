@@ -91,6 +91,14 @@ pub struct Render {
     pub dither: Option<String>,
 }
 
+/// The `[gui]` section.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Gui {
+    /// `playhead_offset_ms`: manual output offset for the drawn playhead, -500..=500
+    /// (`SPEC-PLAY-012` AC2). Out-of-range values are clamped with a warning.
+    pub playhead_offset_ms: Option<i32>,
+}
+
 /// The loaded configuration, with each settings layer kept apart.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
@@ -102,6 +110,8 @@ pub struct Config {
     pub flags: Layer,
     /// `[render]`.
     pub render: Render,
+    /// The `[gui]` section.
+    pub gui: Gui,
     /// `[keys]`: action name to key, used from v1.
     pub keys: BTreeMap<String, String>,
     /// `[eq.presets.NAME]` tables, used from v1.
@@ -115,6 +125,11 @@ pub struct Config {
 }
 
 impl Config {
+    /// The playhead output offset in ms (`[gui] playhead_offset_ms`), 0 when unset.
+    pub fn playhead_offset_ms(&self) -> i32 {
+        self.gui.playhead_offset_ms.unwrap_or(0)
+    }
+
     /// Combines the layers: flag > env > `session` > file > built-in default.
     pub fn resolve(&self, session: Option<&Layer>) -> Settings {
         let none = Layer::default();
@@ -238,6 +253,7 @@ pub fn load_with(
         },
         flags: flags.flags.clone(),
         render: Render::default(),
+        gui: Gui::default(),
         keys: BTreeMap::new(),
         eq_presets: BTreeMap::new(),
         session_dir: session_dir.ok_or(ConfigError::NoHome)?,

@@ -8,8 +8,9 @@ pub struct Layer { pub speed: Option<Speed>, pub pitch: Option<Pitch>, pub quali
 pub enum Source { Default, File, Session, Env, Flag }
 pub struct Setting<T> { pub value: T, pub source: Source }
 pub struct Settings { pub speed: Setting<Speed>, pub pitch: Setting<Pitch>, pub quality: Setting<Quality>, pub device: Setting<Option<String>> }
+pub struct Gui { pub playhead_offset_ms: Option<i32> }   // `[gui]`; clamped to -500..=500 (warning); Config::playhead_offset_ms() -> i32 (0 if unset)
 pub struct Render { pub bits: Option<String>, pub dither: Option<String> }   // unchecked strings: "16"|"24"|"32f", "tpdf"|"none"
-pub struct Config { pub file: Layer, pub env: Layer, pub flags: Layer, pub render: Render,
+pub struct Config { pub file: Layer, pub env: Layer, pub flags: Layer, pub render: Render, pub gui: Gui,
     pub keys: BTreeMap<String,String>, pub eq_presets: BTreeMap<String, toml::Table>,
     pub session_dir: PathBuf, pub log: Option<String>, pub source: Option<PathBuf> }
 Config::resolve(&self, session: Option<&Layer>) -> Settings
@@ -26,6 +27,7 @@ pub fn load_with(flags: &Overrides, paths: Option<&Paths>, env: impl Fn(&str) ->
 - Env keys read: `SLOWDOWN_DEVICE`, `SLOWDOWN_SESSION_DIR`, `SLOWDOWN_LOG`, `SLOWDOWN_CONFIG`; empty values count as unset. Only `device` comes from env as a settings-layer value.
 - Config file: `--config` > `SLOWDOWN_CONFIG` > default path. A missing default file is fine; a missing explicitly named file is an error.
 - Bad or unknown keys never fail loading: they become `Warning`s (bad value -> key unset, lower layer/default applies).
+- `[gui] playhead_offset_ms` is file-only (no env or flag layer); a non-integer is a warning and leaves it unset.
 - Device `None` means system default.
 
 ## Gotchas
