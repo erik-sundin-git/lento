@@ -3,16 +3,15 @@
 //! (SPEC-CLI-004 AC1, SPEC-LOOP-030). The grid math lives in `slowdown_types`.
 
 use slowdown_session::Session;
-use slowdown_types::{Clamped, LoopRegion, SnapUnit, TempoGrid, Time, TimeContext, TimeRef};
+use slowdown_types::{Clamped, LoopRegion, SnapUnit, TempoGrid, Time, TimeRef};
 
 use crate::args::{Processing, SnapArg};
 use crate::exit::CliError;
+pub use slowdown_control::practice::{Ctx, Grid, marker_before, unit_name};
 
-/// Tempo grid plus the snap unit (`None` = snapping off).
-#[derive(Debug, Clone, Copy)]
-pub struct Grid {
-    pub grid: TempoGrid,
-    pub snap: Option<SnapUnit>,
+/// `parse_span` with a usage error for the flag.
+pub fn parse_span(v: &str, flag: &str, grid: Option<&Grid>) -> Result<f64, CliError> {
+    slowdown_control::practice::parse_span(v, flag, grid).map_err(CliError::Usage)
 }
 
 #[derive(Debug, Clone)]
@@ -53,25 +52,6 @@ impl Practice {
             })
         };
         self.grid.map(|g| g.grid.beat_len()).or_else(by_loop)
-    }
-}
-
-/// Resolves `@name` and `@3` against the session's markers.
-pub struct Ctx<'a> {
-    pub duration: Time,
-    pub session: Option<&'a Session>,
-}
-
-impl TimeContext for Ctx<'_> {
-    fn duration(&self) -> Time {
-        self.duration
-    }
-    fn named(&self, name: &str) -> Option<Time> {
-        let m = self.session?.markers.iter().find(|m| m.label == name)?;
-        Some(Time::from_secs(m.t))
-    }
-    fn marker(&self, number: usize) -> Option<Time> {
-        self.session?.marker_number(number).map(Time::from_secs)
     }
 }
 
@@ -136,46 +116,10 @@ pub fn resolve(
     Ok(pr)
 }
 
-/// `SECONDS`, `Nb` (beats) or `Nbar`; beats and bars need a tempo grid.
-pub fn parse_span(v: &str, flag: &str, grid: Option<&Grid>) -> Result<f64, CliError> {
-    let v = v.trim();
-    let (num, unit) = match v.strip_suffix("bar") {
-        Some(n) => (n, Some(SnapUnit::Bar)),
-        None => match v.strip_suffix('b') {
-            Some(n) => (n, Some(SnapUnit::Beat)),
-            None => (v, None),
-        },
-    };
-    let n: f64 = num
-        .trim()
-        .parse()
-        .ok()
-        .filter(|n: &f64| n.is_finite() && *n >= 0.0)
-        .ok_or_else(|| usage(format!("bad {flag} {v:?}: use SECONDS, Nb or Nbar")))?;
-    let Some(unit) = unit else { return Ok(n) };
-    let g = grid.ok_or_else(|| {
-        usage(format!(
-            "{flag} {v:?} needs a tempo (--bpm or a stored grid)"
-        ))
-    })?;
-    let beats = match unit {
-        SnapUnit::Beat => n,
-        SnapUnit::Bar => n * f64::from(g.grid.beats_per_bar()),
-    };
-    Ok(beats * g.grid.beat_len())
-}
-
 fn stored_unit(s: &Session) -> SnapUnit {
     match s.tempo.as_ref().and_then(|t| t.snap_unit.as_deref()) {
         Some("bar") => SnapUnit::Bar,
         _ => SnapUnit::Beat,
-    }
-}
-
-pub fn unit_name(u: SnapUnit) -> &'static str {
-    match u {
-        SnapUnit::Beat => "beat",
-        SnapUnit::Bar => "bar",
     }
 }
 
@@ -283,15 +227,6 @@ fn resolve_loop(
             ))
         }
     }
-}
-
-/// The label of the last marker at or before `t` (for the `{marker}` name field).
-pub fn marker_before(s: &Session, t: f64) -> Option<String> {
-    s.markers
-        .iter()
-        .filter(|m| m.t <= t)
-        .max_by(|a, b| a.t.total_cmp(&b.t))
-        .map(|m| m.label.clone())
 }
 
 #[cfg(test)]

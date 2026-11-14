@@ -14,12 +14,13 @@ use slowdown_engine::{Engine, Params, PlayState};
 use slowdown_session::{Autosave, Session, Store};
 use slowdown_types::{LoopRegion, Pitch, Speed, TempoGrid, Time};
 
-use super::actions::{Action, PromptKind, View, from_key, plan};
+use super::keys::from_key;
 use super::screen::{LineScreen, PeakSource, Screen, TuiScreen, render, status_line};
 use super::{Init, Keys, autosave_tick, run_loop, start};
 use crate::args::Global;
 use crate::exit::CliError;
 use crate::sess::SessionCtx;
+use slowdown_control::{Action, PromptKind, View, plan};
 
 struct Script(VecDeque<KeyEvent>);
 
@@ -146,6 +147,7 @@ fn play_with(keys: &str, no_session: bool, prep: impl FnOnce(&Path, &Path)) -> R
         start: None,
         paused: true,
         flags: Default::default(),
+        loop_name: None,
     };
     let mut screen = LineScreen::new(Vec::new());
     let mut script = Script::new(keys);
@@ -225,8 +227,8 @@ fn keys_markers_and_pedals() {
     let none = KeyModifiers::NONE;
     assert_eq!(k(KeyCode::PageDown, none), Some(Action::TogglePlay));
     assert_eq!(k(KeyCode::PageUp, none), Some(Action::PlayFromLastStart));
-    // Plain 1-9 are unbound (no saved loops in the player); `b` is not ours; Alt+n is marker n.
-    assert_eq!(k(KeyCode::Char('1'), none), None);
+    // Plain 1-9 recall a loop slot (M3-16); `b` is not ours; Alt+n is marker n.
+    assert_eq!(k(KeyCode::Char('1'), none), Some(Action::RecallSlot(1)));
     assert_eq!(k(KeyCode::Char('b'), none), None);
     assert_eq!(
         k(KeyCode::Char('3'), KeyModifiers::CONTROL),
@@ -407,6 +409,7 @@ fn keys_drive_the_full_screen_on_the_null_backend() {
         start: None,
         paused: true,
         flags: Default::default(),
+        loop_name: None,
     };
     let term = Terminal::new(TestBackend::new(80, 24)).unwrap();
     let mut screen = TuiScreen::new(term, "song.wav".into(), PeakSource::open(&song));
@@ -471,7 +474,7 @@ fn prompt_typed_times_set_a_b_and_go_to() {
 #[test]
 fn prompt_line_shows_in_the_status_line_and_the_frame() {
     let mut v = view();
-    plan(&mut v, Action::Prompt(super::actions::PromptKind::A));
+    plan(&mut v, Action::Prompt(PromptKind::A));
     v.aux.prompt.as_mut().unwrap().buf.push_str("1:0");
     assert!(status_line(&v).ends_with("| A at: 1:0_"));
     let rows = screen_rows(&v, &Peaks::default(), 80, 24);
@@ -504,14 +507,14 @@ fn snap_applies_to_set_a_and_b_but_not_typed_times() {
     let r = v.region.unwrap();
     assert_eq!((r.a().secs(), r.b().secs()), (12.5, 20.0));
     // A typed time is exact even with snapping on.
-    plan(&mut v, Action::Prompt(super::actions::PromptKind::A));
+    plan(&mut v, Action::Prompt(PromptKind::A));
     for c in "12.3\n".chars() {
         let code = if c == '\n' {
             KeyCode::Enter
         } else {
             KeyCode::Char(c)
         };
-        super::actions::prompt_key(&mut v, KeyEvent::new(code, KeyModifiers::NONE));
+        super::keys::prompt_key(&mut v, KeyEvent::new(code, KeyModifiers::NONE));
     }
     assert_eq!(v.region.unwrap().a().secs(), 12.3);
 }
@@ -645,7 +648,7 @@ fn help_lists_one_key_per_row_and_scrolls_when_small() {
         v.aux.help_scroll = scroll;
         seen.extend(screen_rows(&v, &Peaks::default(), 80, 24));
     }
-    for (_, group) in super::actions::HELP {
+    for (_, group) in slowdown_control::HELP {
         for (key, action) in group.iter().filter(|r| !r.0.is_empty()) {
             let row = seen
                 .iter()
@@ -843,6 +846,7 @@ fn start_overrides_the_end_of_song_rule() {
         start: Some(5.0),
         paused: true,
         flags: Default::default(),
+        loop_name: None,
     };
     super::restore(&engine, &mut v, &init);
     assert!(wait_for(&engine, |s| (s.position.secs() - 5.0).abs() < 0.2));
@@ -900,7 +904,7 @@ fn copy_tree(from: &Path, to: &Path) {
 
 /// Types `text` and Enter into the prompt a key opened.
 fn typed(v: &mut View, key: char, text: &str) -> Vec<slowdown_engine::Command> {
-    use super::actions::prompt_key;
+    use super::keys::prompt_key;
     plan(
         v,
         from_key(KeyEvent::new(KeyCode::Char(key), KeyModifiers::NONE)).unwrap(),
@@ -1019,10 +1023,10 @@ fn beats_per_loop_gives_the_engine_a_beat_without_a_grid() {
         (s.practice.gap_s, s.practice.gap_in_beats()),
         (0.5, Some(2.0))
     );
-    let back = super::train::Pr::from_session(&s);
+    let back = slowdown_control::train::Pr::from_session(&s);
     assert_eq!(
         (back.beats_per_loop, back.gap),
-        (Some(8), super::train::Gap::Beats(2.0))
+        (Some(8), slowdown_control::train::Gap::Beats(2.0))
     );
     // A real grid is used when "beats per loop" is off.
     typed(&mut v, 'c', "beats off");
@@ -1030,42 +1034,90 @@ fn beats_per_loop_gives_the_engine_a_beat_without_a_grid() {
 }
 
 #[test]
+fn trainer_keys_start_stop_and_need_a_loop() {
+    use slowdown_engine::{Command, TrainerSettings};
+    let mut v = view();
+    let p = plan(&mut v, Action::ToggleTrainer);
+    assert!(p.commands.is_empty() && v.msg.contains("needs a loop"));
+    let mut v = looped_view();
+    v.looping = false;
+    let p = plan(&mut v, Action::ToggleTrainer);
+    assert_eq!(
+        p.commands,
+        vec![Command::StartTrainer(TrainerSettings::default())]
+    );
+    assert!(v.looping);
+}
+
+#[test]
+fn trainer_settings_prompt_and_bad_input() {
+    let mut v = looped_view();
+    assert!(typed(&mut v, 't', "70% 90 10 3").is_empty());
+    let t = v.aux.pr.trainer;
+    assert_eq!(
+        (t.start.percent(), t.target.percent(), t.step, t.every),
+        (70.0, 90.0, 10.0, 3)
+    );
+    assert!(v.msg.contains("70 to 90"));
+    typed(&mut v, 't', "fast");
+    assert_eq!(v.aux.pr.trainer, t, "bad input changes nothing");
+    typed(&mut v, 't', "60 100 99 500"); // clamped to 50 points and 99 passes
+    assert_eq!((v.aux.pr.trainer.step, v.aux.pr.trainer.every), (50.0, 99));
+}
+
+#[test]
 fn practice_flags_override_the_session_and_bad_spans_are_usage() {
-    use super::train::{Flags, check_span};
+    use slowdown_control::train::{Flags, check_span};
     let mut v = looped_view();
     v.session.practice.gap_s = 3.0;
     v.session.practice.count_in_beats = 2;
-    v.aux.pr = super::train::Pr::from_session(&v.session);
+    v.aux.pr = slowdown_control::train::Pr::from_session(&v.session);
     let f = Flags {
         gap: Some("1".into()),
         beats_per_loop: Some(4),
         count_in: Some(5),
+        trainer_target: Some(80.0),
+        trainer_every: Some(3),
         ..Default::default()
     };
     v.apply_flags(&f).unwrap();
-    assert_eq!(v.aux.pr.gap, super::train::Gap::Secs(1.0));
+    assert_eq!(
+        (v.aux.pr.trainer.target.percent(), v.aux.pr.trainer.every),
+        (80.0, 3)
+    );
+    assert_eq!(v.aux.pr.gap, slowdown_control::train::Gap::Secs(1.0));
     assert_eq!((v.aux.pr.count_in, v.aux.pr.beats_per_loop), (5, Some(4)));
     assert!(check_span("1.5", "--gap").is_ok() && check_span("2bar", "--gap").is_ok());
     assert!(check_span("soon", "--gap").is_err() && check_span("-1", "--pre-roll").is_err());
 }
 
 #[test]
-fn the_screen_shows_practice_settings() {
+fn the_screen_shows_trainer_and_practice_settings() {
     let mut v = view();
     typed(&mut v, 'c', "pre 1.5 gap 2 count 4");
     let rows = screen_rows(&v, &Peaks::default(), 80, 24).join("\n");
-    assert!(!rows.contains("trainer"), "{rows}");
+    assert!(rows.contains("trainer off: 60 to 100%"), "{rows}");
     assert!(rows.contains("pre 1.5s  gap 2.0s  count 4"), "{rows}");
 }
 
 /// M2-11 end-to-end, with the practice settings set by keys: open, grid, beat-timed loop,
-/// marker, pre-roll/gap/count-in, quit; reopen on the same store and find everything again.
+/// marker, pre-roll/gap/count-in, trainer 60 -> 80 %, a saved loop, quit; reopen on the same
+/// store and find everything again. The trainer's own stepping is covered by the engine's
+/// manual-clock tests (`trainer_rig`); a silent engine has no passes.
 #[test]
 fn m2_11_end_to_end_scenario_is_restored_on_reopen() {
     let clear = "\x08".repeat(60); // the `c` prompt opens filled in
-    let keys = format!("P120\n{{2\n}}6\nmc{clear}pre 1.5 gap 2 count 4 every on\nq");
+    let keys =
+        format!("P120\n{{2\n}}6\nmt60 80 10 2\nc{clear}pre 1.5 gap 2 count 4 every on\nST```q");
     let r = play(&keys, false);
     assert_eq!((r.view.a, r.view.b), (Some(2.0), Some(6.0)));
+    // The trainer started: its echo is on the screen (SPEC-CLI-012 AC1, SPEC-TRAIN-001 AC6).
+    assert!(r.view.aux.pr.running(), "trainer progress arrived");
+    assert!(wait_for(&r.engine, |p| (p.params.speed.ratio() - 0.6)
+        .abs()
+        < 1e-3));
+    let rows = screen_rows(&r.view, &Peaks::default(), 80, 24).join("\n");
+    assert!(rows.contains("trainer 60.0%  pass 1/2"), "{rows}");
     let (sessions, saved_marks) = (r.dir.path().join("sessions"), r.view.session.markers.len());
     assert_eq!(saved_marks, 1);
     drop(r.engine);
@@ -1076,15 +1128,25 @@ fn m2_11_end_to_end_scenario_is_restored_on_reopen() {
     assert_eq!((r2.view.a, r2.view.b), (Some(2.0), Some(6.0)));
     assert!(r2.view.looping);
     assert_eq!(r2.view.aux.grid.map(|g| g.bpm()), Some(120.0));
+    let l = s2.loops.iter().find(|l| l.a == 2.0).unwrap();
+    assert!(l.beat_timed && (l.a, l.b) == (2.0, 6.0) && l.speed_override == Some(1.0));
     assert_eq!(s2.markers.len(), 1);
     assert_eq!((s2.practice.pre_roll_s, s2.practice.gap_s), (1.5, 2.0));
     assert_eq!(
         (s2.practice.count_in_beats, s2.practice.every_pass),
         (4, true)
     );
+    let t = &s2.trainer;
+    assert!((t.start_speed, t.end_speed, t.step, t.repeats) == (0.6, 0.8, 10.0, 2));
+    // ... and the player has them again, ready to use (the trainer waits for `T`).
     let pr = &r2.view.aux.pr;
     assert_eq!((pr.pre_roll, pr.count_in, pr.every_pass), (1.5, 4, true));
-    assert_eq!(pr.gap, super::train::Gap::Secs(2.0));
+    assert_eq!(pr.gap, slowdown_control::train::Gap::Secs(2.0));
+    assert_eq!(
+        (pr.trainer.start.percent(), pr.trainer.target.percent()),
+        (60.0, 80.0)
+    );
+    assert_eq!((pr.trainer.step, pr.trainer.every), (10.0, 2));
 }
 
 // ---- M2-19: speed keys and the count-in key ----
@@ -1107,17 +1169,20 @@ fn speed_keys_step_and_name_the_step() {
 }
 
 #[test]
-fn removed_keys_do_nothing() {
-    for c in ['S', 'T', 't', '1', '9'] {
-        assert_eq!(
-            from_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE)),
-            None
-        );
-    }
-    assert_eq!(
-        from_key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::CONTROL)),
-        None
-    );
+fn saved_loop_and_trainer_keys_are_bound() {
+    let k = |c, m| from_key(KeyEvent::new(KeyCode::Char(c), m));
+    let none = KeyModifiers::NONE;
+    assert_eq!(k('S', none), Some(Action::SaveLoop));
+    assert_eq!(k('l', KeyModifiers::CONTROL), Some(Action::SaveLoop));
+    assert_eq!(k('9', none), Some(Action::RecallSlot(9)));
+    assert_eq!(k('T', none), Some(Action::ToggleTrainer));
+    assert_eq!(k('t', none), Some(Action::Prompt(PromptKind::Trainer)));
+    // `<` `>` stay the speed steps; the saved loops step with `;` and `'`.
+    assert_eq!(k(';', none), Some(Action::StepLoop(false)));
+    assert_eq!(k('\'', none), Some(Action::StepLoop(true)));
+    assert_eq!(k('>', none), Some(Action::SpeedStep(1.0)));
+    assert_eq!(k('W', none), Some(Action::RenameLoop));
+    assert_eq!(k('X', none), Some(Action::DeleteLoop));
 }
 
 #[test]
@@ -1134,7 +1199,7 @@ fn count_key_says_what_it_did_and_the_prompt_opens_filled_in() {
         "pre 1.5 gap 1b count 4 every off"
     );
     // Enter keeps the values.
-    let c = super::actions::prompt_key(&mut v, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    let c = super::keys::prompt_key(&mut v, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     assert_eq!(c.len(), 3);
     assert_eq!((v.aux.pr.pre_roll, v.aux.pr.count_in), (1.5, 4));
 }
@@ -1166,6 +1231,106 @@ fn region(v: &View) -> (f64, f64) {
     (r.a().secs(), r.b().secs())
 }
 
+fn ctrl_l() -> Action {
+    ctrl(KeyCode::Char('l'))
+}
+
+#[test]
+fn save_loop_recall_slots_and_step_through_loops() {
+    use slowdown_engine::Command;
+    let mut v = view();
+    plan(&mut v, ctrl_l());
+    assert!(v.msg.contains("no loop"), "{}", v.msg);
+    v.speed = Speed::from_percent(70.0).value;
+    v.set_region(10.0, 15.0);
+    plan(&mut v, key('S'));
+    assert_eq!(v.msg, "saved \"Loop 1\" in slot 1");
+    v.speed = Speed::NORMAL;
+    v.set_region(20.0, 25.0);
+    plan(&mut v, ctrl_l());
+    assert_eq!(v.session.loops.len(), 2);
+    assert_eq!(v.session.loops[0].speed_override, Some(0.7));
+    // Slot 1: A and B, looping on, the stored speed, the playhead at A (paused: a seek).
+    v.looping = false;
+    let p = plan(&mut v, key('1'));
+    assert_eq!(region(&v), (10.0, 15.0));
+    assert!(v.looping && v.speed.percent() == 70.0);
+    assert!(p.commands.contains(&Command::SetSpeed(0.7)));
+    assert_eq!(
+        p.commands.last(),
+        Some(&Command::Seek {
+            pos: Time::from_secs(10.0)
+        })
+    );
+    v.state = PlayState::Playing;
+    assert_eq!(
+        plan(&mut v, key('2')).commands.last(),
+        Some(&Command::PlayFromA)
+    );
+    assert_eq!(region(&v), (20.0, 25.0));
+    assert!(plan(&mut v, key('5')).commands.is_empty() && v.msg.contains("no loop in slot 5"));
+    // Next / previous in time order, wrapping.
+    plan(&mut v, key('\''));
+    assert_eq!(region(&v), (10.0, 15.0));
+    plan(&mut v, key(';'));
+    assert_eq!(region(&v), (20.0, 25.0));
+    // `0` clears the loop and the active saved loop (SPEC-LOOP-020 AC2): X then deletes nothing.
+    plan(&mut v, key('0'));
+    assert!(v.session.active_loop.is_none());
+    plan(&mut v, key('X'));
+    assert_eq!(v.session.loops.len(), 2);
+    let mut empty = view();
+    assert!(
+        plan(&mut empty, key('\'')).commands.is_empty() && empty.msg.contains("no saved loops")
+    );
+}
+
+/// Keys through the whole player: save a loop, quit, reopen, recall it by its slot.
+#[test]
+fn a_saved_loop_survives_a_reopen_and_recalls_by_slot() {
+    let r = play("{2\n}6\nS0q", false);
+    assert_eq!(stored(&r).loops.len(), 1);
+    let sessions = r.dir.path().join("sessions");
+    drop(r.engine);
+    let r2 = play_with("1q", false, |dst, _| copy_tree(&sessions, dst));
+    assert_eq!((r2.view.a, r2.view.b), (Some(2.0), Some(6.0)));
+    assert_eq!(stored(&r2).loops[0].name, "Loop 1");
+    assert!(r2.view.session.active_loop.is_some());
+}
+
+#[test]
+fn rename_and_delete_the_active_saved_loop() {
+    let mut v = view();
+    plan(&mut v, key('W'));
+    assert!(v.msg.contains("no saved loop"), "{}", v.msg);
+    v.set_region(10.0, 15.0);
+    plan(&mut v, key('S'));
+    // W opens the prompt filled in with the name; typing replaces it (SPEC-LOOP-020 AC5).
+    plan(&mut v, key('W'));
+    assert_eq!(v.aux.prompt.as_ref().unwrap().buf, "Loop 1");
+    typed(&mut v, 'W', "verse");
+    assert_eq!(v.session.loops[0].name, "verse");
+    assert_eq!(v.msg, "loop renamed \"verse\"");
+    // The temporary loop is untouched by deleting the saved one.
+    plan(&mut v, key('X'));
+    assert!(v.session.loops.is_empty() && v.session.active_loop.is_none());
+    assert_eq!(region(&v), (10.0, 15.0));
+    plan(&mut v, key('X'));
+    assert!(v.msg.contains("no saved loop"), "{}", v.msg);
+}
+
+#[test]
+fn loop_at_name_recalls_on_open() {
+    let mut v = view();
+    v.duration = 60.0;
+    v.session
+        .save_loop(5.0, 9.0, 60.0, Some("lick"), Some(0.8), false);
+    let c = v.recall_named("lick");
+    assert_eq!(region(&v), (5.0, 9.0));
+    assert!(v.looping && c.contains(&slowdown_engine::Command::SetSpeed(0.8)));
+    assert!(v.recall_named("nope").is_empty() && v.msg.contains("no saved loop"));
+}
+
 #[test]
 fn tab_selects_and_arrows_nudge_with_the_spec_steps() {
     let mut v = view();
@@ -1191,7 +1356,7 @@ fn tab_selects_and_arrows_nudge_with_the_spec_steps() {
     plan(&mut v, Action::Seek(10.0));
     assert!((region(&v).1 - region(&v).0 - len).abs() < 1e-9);
     plan(&mut v, Action::CycleSel); // no grid: back to none
-    assert_eq!(v.aux.sel, super::loopkeys::Sel::None);
+    assert_eq!(v.aux.sel, slowdown_control::Sel::None);
     // Limits (AC3): A stops at 0.
     v.set_region(0.02, 5.0);
     plan(&mut v, Action::CycleSel);
@@ -1211,7 +1376,7 @@ fn with_a_grid_a_nudge_moves_one_snap_unit_and_the_downbeat_uses_ms_steps() {
     plan(&mut v, Action::CycleSel);
     plan(&mut v, Action::CycleSel);
     plan(&mut v, Action::CycleSel); // downbeat
-    assert_eq!(v.aux.sel, super::loopkeys::Sel::Downbeat);
+    assert_eq!(v.aux.sel, slowdown_control::Sel::Downbeat);
     plan(&mut v, Action::Seek(10.0));
     assert!((v.aux.grid.unwrap().downbeat.secs() - 0.1).abs() < 1e-9);
     assert!(
@@ -1499,6 +1664,7 @@ fn the_trace_records_keys_actions_and_the_view() {
         start: None,
         paused: true,
         flags: Default::default(),
+        loop_name: None,
     };
     run_loop(
         &engine,

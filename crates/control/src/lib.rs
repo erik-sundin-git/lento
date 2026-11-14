@@ -2,4 +2,25 @@
 
 //! Toolkit-free control layer shared by `slowdown-gui` and the terminal player (ADR 0006).
 //!
-//! Empty until M3-03 moves the action set out of `apps/cli/src/play/`.
+//! Actions, the view state, the planner (`plan`: action -> engine commands), the loop-key
+//! rules, the key help and the practice helpers. No UI toolkit here.
+
+pub mod actions;
+pub mod key;
+pub mod loopkeys;
+pub mod practice;
+pub mod train;
+
+pub use actions::{Action, Aux, HELP, HelpRow, Plan, Prompt, PromptKind, View, plan, snap_text};
+pub use key::{Code, Key, Mods, prompt_key, tui_map};
+pub use loopkeys::Sel;
+pub use practice::{Ctx, Grid};
+
+/// `m:ss.t`.
+pub fn fmt_time(secs: f64) -> String {
+    let t = (secs.max(0.0) * 10.0).round() as u64;
+    format!("{}:{:02}.{}", t / 600, t / 10 % 60, t % 10)
+}
+
+#[cfg(test)]
+mod key_tests;
