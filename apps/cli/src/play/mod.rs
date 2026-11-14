@@ -3,12 +3,11 @@
 //! line, and the session on open and on quit. Key reading and drawing stay on this (the UI)
 //! thread; engine events are drained without blocking.
 
-pub mod actions;
-pub mod loopkeys;
+mod keys;
+pub use slowdown_control::fmt_time;
 mod screen;
 #[cfg(test)]
 mod tests;
-pub mod train;
 
 use std::io::{IsTerminal, Write};
 use std::sync::atomic::Ordering;
@@ -24,11 +23,12 @@ use slowdown_types::{LoopRegion, Time, TimeRef};
 
 use crate::args::{Global, PlayArgs};
 use crate::exit::{CliError, Exit};
-use crate::practice::Ctx;
 use crate::sess::SessionCtx;
 use crate::signal::INTERRUPTED;
-use actions::{View, from_key, plan, prompt_key};
+use keys::{from_key, prompt_key};
 use screen::{LineScreen, PeakSource, Screen, TuiScreen};
+use slowdown_control::practice::Ctx;
+use slowdown_control::{View, plan};
 
 /// Poll interval for keys (30-50 ms keeps drawing smooth without a busy loop).
 const TICK: Duration = Duration::from_millis(40);
@@ -81,7 +81,9 @@ pub struct Init {
     pub path: std::path::PathBuf,
     pub start: Option<f64>,
     pub paused: bool,
-    pub flags: train::Flags,
+    pub flags: slowdown_control::train::Flags,
+    /// `--loop @name`: the saved loop to recall on open.
+    pub loop_name: Option<String>,
 }
 
 /// Applies the engine's own view of speed, pitch and loop, so what is saved is what the engine
@@ -109,6 +111,10 @@ fn apply(ev: Event, view: &mut View) {
                 None => {}
             }
             (view.region, view.looping) = (l.region, l.enabled);
+        }
+        Event::Trainer(p) => {
+            view.aux.dirty = true;
+            view.aux.pr.progress = Some(p);
         }
         Event::Warning(EngineWarning::Rejected { .. }) => {}
         Event::Warning(w) => view.msg = format!("{w:?}"),
@@ -205,8 +211,8 @@ pub fn run_loop(
 
 /// One key: the help overlay, the open prompt, or an action. Sends the commands and returns
 /// the plan (commands already sent) and a short name for the trace.
-fn handle_key(engine: &Engine, view: &mut View, key: KeyEvent) -> (actions::Plan, String) {
-    let mut p = actions::Plan::default();
+fn handle_key(engine: &Engine, view: &mut View, key: KeyEvent) -> (slowdown_control::Plan, String) {
+    let mut p = slowdown_control::Plan::default();
     if view.aux.help {
         let a = &mut view.aux;
         match key.code {
@@ -252,7 +258,7 @@ fn trace_state(v: &View) -> String {
         v.pos,
         v.state,
         v.aux.sel,
-        actions::snap_text(v),
+        slowdown_control::snap_text(v),
         v.aux.prompt.as_ref().map(|p| p.kind),
         v.msg
     )
@@ -294,9 +300,9 @@ fn restore(engine: &Engine, view: &mut View, init: &Init) {
     }
     view.aux.loop_base = Some((view.region, view.looping));
     // Practice settings: the session's, then the flags of this run (SPEC-SESS-020 AC1).
-    view.aux.pr = train::Pr {
+    view.aux.pr = slowdown_control::train::Pr {
         sent_grid: view.aux.pr.sent_grid,
-        ..train::Pr::from_session(&view.session)
+        ..slowdown_control::train::Pr::from_session(&view.session)
     };
     if let Err(e) = view.apply_flags(&init.flags) {
         view.msg = e;
@@ -307,6 +313,19 @@ fn restore(engine: &Engine, view: &mut View, init: &Init) {
     view.practice_commands()
         .into_iter()
         .for_each(|c| engine.send(c));
+    if let Some(name) = &init.loop_name {
+        view.recall_named(name)
+            .into_iter()
+            .for_each(|c| engine.send(c));
+    }
+    if init.flags.trainer {
+        if view.region.is_some() {
+            view.looping = true;
+            engine.send(Command::StartTrainer(view.aux.pr.trainer));
+        } else {
+            view.msg = "--trainer needs a loop: set A and B first".into();
+        }
+    }
     let start = init.start.unwrap_or(r.position_s);
     if start > 0.0 {
         engine.send(Command::Seek {
@@ -406,9 +425,9 @@ pub fn run(g: &Global, a: &PlayArgs, cfg: &Config) -> Result<Exit, CliError> {
         looping: false,
         session,
         msg: String::new(),
-        aux: actions::Aux {
-            trace: actions::Aux::open_trace(),
-            ..actions::Aux::default()
+        aux: slowdown_control::Aux {
+            trace: slowdown_control::Aux::open_trace(),
+            ..slowdown_control::Aux::default()
         },
     };
     let start = a
@@ -430,19 +449,36 @@ pub fn run(g: &Global, a: &PlayArgs, cfg: &Config) -> Result<Exit, CliError> {
     let p = &a.processing;
     for (v, f) in [(&p.pre_roll, "--pre-roll"), (&p.gap, "--gap")] {
         if let Some(v) = v {
-            train::check_span(v, f)?;
+            slowdown_control::train::check_span(v, f).map_err(CliError::Usage)?;
         }
+    }
+    // `--loop @name` recalls a saved loop; the other `--loop` forms are for `render`.
+    let loop_name = p
+        .loop_
+        .as_deref()
+        .and_then(|v| v.strip_prefix('@'))
+        .map(str::to_owned);
+    if let Some(n) = &loop_name
+        && !view.session.loops.iter().any(|l| &l.name == n)
+    {
+        return Err(CliError::Usage(format!("no saved loop named {n:?}")));
     }
     let init = Init {
         path: a.input.clone(),
         start,
         paused: a.paused,
-        flags: train::Flags {
+        flags: slowdown_control::train::Flags {
             pre_roll: p.pre_roll.clone(),
             gap: p.gap.clone(),
             count_in: p.count_in,
             beats_per_loop: p.beats_per_loop,
+            trainer: a.trainer,
+            trainer_start: a.trainer_start,
+            trainer_target: a.trainer_target,
+            trainer_step: a.trainer_step,
+            trainer_every: a.trainer_every,
         },
+        loop_name,
     };
     crate::signal::install();
     let interactive = std::io::stdin().is_terminal();
@@ -453,7 +489,7 @@ pub fn run(g: &Global, a: &PlayArgs, cfg: &Config) -> Result<Exit, CliError> {
     }
     let mut keys = TermKeys {
         interactive,
-        trace: actions::Aux::open_trace(),
+        trace: slowdown_control::Aux::open_trace(),
     };
     let title = a
         .input
@@ -503,7 +539,7 @@ fn reject_unsupported(a: &PlayArgs) -> Result<(), CliError> {
         p.range.is_some(),
         p.from.is_some(),
         p.to.is_some(),
-        p.loop_.is_some(),
+        p.loop_.as_deref().is_some_and(|v| !v.starts_with('@')),
         p.bpm.is_some(),
         p.downbeat.is_some(),
         p.beats_per_bar.is_some(),
@@ -511,7 +547,7 @@ fn reject_unsupported(a: &PlayArgs) -> Result<(), CliError> {
     ];
     if set.contains(&true) {
         return Err(CliError::Usage(
-            "play takes --speed, --pitch, --bypass, --pre-roll, --gap, --count-in and --beats-per-loop; set loops with the keys".into(),
+            "play takes --speed, --pitch, --bypass, --pre-roll, --gap, --count-in, --beats-per-loop, --loop @NAME and the --trainer flags; set other loops with the keys".into(),
         ));
     }
     Ok(())
@@ -538,10 +574,4 @@ pub fn device_error(e: EngineError) -> CliError {
         EngineError::Output(m) => CliError::Device(format!("audio output: {m}")),
         e => CliError::Other(e.to_string()),
     }
-}
-
-/// Used by tests and the line screen: `m:ss.t`.
-pub fn fmt_time(secs: f64) -> String {
-    let t = (secs.max(0.0) * 10.0).round() as u64;
-    format!("{}:{:02}.{}", t / 600, t / 10 % 60, t % 10)
 }

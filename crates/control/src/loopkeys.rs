@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Loop, tempo-grid and marker editing keys of `play`: nudge, halve and double, loop N beats, grid edits, marker edits
+//! Loop, tempo-grid and marker editing keys of `play`: save, recall, rename and delete named loops, next and
+//! previous loop, nudge, halve and double, loop N beats, grid edits, marker edits
 //! (SPEC-LOOP-003/020/030/031, SPEC-MARK-001). Pure methods on `View`, like `train.rs`.
 
 use slowdown_engine::Command;
-use slowdown_types::{SnapUnit, Time};
+use slowdown_session::Recalled;
+use slowdown_types::{SnapUnit, Speed, Time};
 
-use super::actions::View;
+use crate::actions::View;
 
 /// What the arrow keys move once Tab has selected something (SPEC-LOOP-003).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -19,7 +21,7 @@ pub enum Sel {
 }
 
 impl Sel {
-    pub(super) fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Sel::None => "none (arrows seek)",
             Sel::A => "A",
@@ -184,6 +186,142 @@ impl View {
         self.msg = "tempo cleared".into();
     }
 
+    /// Saves the loop with the speed in effect (SPEC-LOOP-020 AC1, AC4).
+    pub fn save_loop_key(&mut self) {
+        let Some(r) = self.region else {
+            self.msg = "no loop to save: set A and B first".into();
+            return;
+        };
+        let beat_timed = self.snap_grid().is_some();
+        let (a, b) = (r.a().secs(), r.b().secs());
+        let id = self.session.save_loop(
+            a,
+            b,
+            self.duration,
+            None,
+            Some(self.speed.ratio()),
+            beat_timed,
+        );
+        self.session.active_loop = Some(id.clone());
+        if let Some(l) = self.session.loops.iter().find(|l| l.id == id) {
+            self.msg = format!(
+                "saved \"{}\"{}",
+                l.name,
+                l.slot.map_or(String::new(), |s| format!(" in slot {s}"))
+            );
+        }
+    }
+
+    /// What recalling a loop does (SPEC-LOOP-020 AC3): A and B set, looping on, the playhead at
+    /// A (playing from A when playing, so pre-roll and count-in apply), the stored speed back.
+    fn recalled(&mut self, r: Recalled, name: &str) -> Vec<Command> {
+        let mut c = vec![self.set_region(r.region.value.a().secs(), r.region.value.b().secs())];
+        if let Some(sp) = r.speed {
+            self.speed = Speed::from_ratio(sp).value;
+            self.aux.pending_params += 1;
+            c.push(Command::SetSpeed(self.speed.ratio()));
+        }
+        c.push(if self.state == slowdown_engine::PlayState::Playing {
+            Command::PlayFromA
+        } else {
+            Command::Seek {
+                pos: r.region.value.a(),
+            }
+        });
+        self.msg = format!("loop \"{name}\"");
+        c
+    }
+
+    fn active_loop(&self) -> Option<(String, String)> {
+        let id = self.session.active_loop.as_deref()?;
+        let l = self.session.loops.iter().find(|l| l.id == id)?;
+        Some((l.id.clone(), l.name.clone()))
+    }
+
+    fn loop_name(&self) -> String {
+        self.active_loop().map_or(String::new(), |(_, n)| n)
+    }
+
+    pub fn recall_slot_key(&mut self, slot: u8) -> Vec<Command> {
+        match self.session.recall_slot(slot, self.duration) {
+            Some(r) => {
+                let name = self.loop_name();
+                self.recalled(r, &name)
+            }
+            None => {
+                self.msg = format!("no loop in slot {slot}");
+                vec![]
+            }
+        }
+    }
+
+    /// Next or previous named loop (SPEC-LOOP-020 AC6).
+    pub fn step_loop_key(&mut self, forward: bool) -> Vec<Command> {
+        let from = self.region.map_or(self.pos, |r| r.a().secs());
+        match self.session.step_loop(forward, from, self.duration) {
+            Some((_, r)) => {
+                let name = self.loop_name();
+                self.recalled(r, &name)
+            }
+            None => {
+                self.msg = "no saved loops (Ctrl+L or S saves one)".into();
+                vec![]
+            }
+        }
+    }
+
+    /// `--loop @name` on open: recalls the saved loop with that name (SPEC-LOOP-020 AC3).
+    pub fn recall_named(&mut self, name: &str) -> Vec<Command> {
+        let Some(id) = self
+            .session
+            .loops
+            .iter()
+            .find(|l| l.name == name)
+            .map(|l| l.id.clone())
+        else {
+            self.msg = format!("no saved loop named \"{name}\"");
+            return vec![];
+        };
+        match self.session.recall_loop(&id, self.duration) {
+            Some(r) => self.recalled(r, name),
+            None => vec![],
+        }
+    }
+
+    /// Opens the rename prompt for the active named loop (SPEC-LOOP-020 AC5).
+    pub fn rename_loop_key(&mut self) {
+        match self.active_loop() {
+            Some((id, name)) => {
+                self.aux.marker_target = Some(id);
+                self.aux.prompt = Some(crate::actions::Prompt {
+                    kind: crate::actions::PromptKind::LoopRename,
+                    buf: name,
+                });
+            }
+            None => self.msg = "no saved loop is active (1-9 recalls one)".into(),
+        }
+    }
+
+    pub fn rename_loop_commit(&mut self, name: &str) {
+        let (id, name) = (self.aux.marker_target.take(), name.trim());
+        self.msg = match id.map(|id| self.session.rename_loop(&id, name)) {
+            Some(Ok(true)) => format!("loop renamed \"{name}\""),
+            Some(Err(e)) => format!("loop not renamed: {e}"),
+            _ => "loop not renamed".into(),
+        };
+    }
+
+    /// Deletes the active named loop; the temporary A-B loop stays (SPEC-LOOP-020 AC5).
+    pub fn delete_loop_key(&mut self) {
+        self.msg = match self.active_loop() {
+            Some((id, name)) => {
+                self.session.delete_loop(&id);
+                format!("deleted loop \"{name}\"")
+            }
+            None => "no saved loop is active (1-9 recalls one)".into(),
+        };
+    }
+
     /// The marker nearest the playhead: the one `x`, `w` and `v` act on.
     pub fn nearest_marker(&self) -> Option<(String, String)> {
         self.session
@@ -204,13 +342,13 @@ impl View {
     }
 
     /// Opens the rename or move prompt for the nearest marker.
-    pub fn edit_marker_key(&mut self, kind: super::actions::PromptKind) {
+    pub fn edit_marker_key(&mut self, kind: crate::actions::PromptKind) {
         match self.nearest_marker() {
             Some((id, label)) => {
                 self.aux.marker_target = Some(id);
-                self.aux.prompt = Some(super::actions::Prompt {
+                self.aux.prompt = Some(crate::actions::Prompt {
                     kind,
-                    buf: if kind == super::actions::PromptKind::MarkerRename {
+                    buf: if kind == crate::actions::PromptKind::MarkerRename {
                         label
                     } else {
                         String::new()
@@ -234,7 +372,7 @@ impl View {
     pub fn move_marker_commit(&mut self, t: f64) {
         self.msg = match self.aux.marker_target.take() {
             Some(id) if self.session.move_marker(&id, t, self.duration) => {
-                format!("marker moved to {}", super::fmt_time(t))
+                format!("marker moved to {}", crate::fmt_time(t))
             }
             _ => "marker not moved".into(),
         };

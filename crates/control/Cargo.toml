@@ -8,6 +8,10 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+serde_json = "1"
+slowdown-engine = { path = "../engine" }
+slowdown-session = { path = "../session" }
+slowdown-types = { path = "../types" }
 
 [lints]
 workspace = true
