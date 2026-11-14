@@ -7,11 +7,15 @@ license.workspace = true
 rust-version.workspace = true
 publish = false
 
+[lib]
+path = "src/lib.rs"
+
 [[bin]]
 name = "slowdown-gui"
 path = "src/main.rs"
 
 [dependencies]
+slowdown-engine = { path = "../../crates/engine" }
 eframe = { version = "0.37.0", default-features = false, features = ["wgpu", "wayland", "x11", "default_fonts", "accesskit"] }
 egui = "0.37.0"
 rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal"] }
