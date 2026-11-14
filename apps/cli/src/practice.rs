@@ -122,12 +122,13 @@ pub fn resolve(
         every_pass: s.practice.every_pass,
     };
     // A gap in beats (flag `Nb`/`Nbar`, else the session's unit) is kept as a beat count.
-    if let Some(beat) = pr.beat_secs() {
-        if flag_beats == Some(true) {
-            pr.gap_beats = Some(gap_s / beat);
-        } else if let (None, Some(b)) = (flag_beats, s.practice.gap_in_beats()) {
-            (pr.gap_s, pr.gap_beats) = (b * beat, Some(b));
-        }
+    // Without a beat to convert with, a stored beat gap keeps its unit (and plays as the stored
+    // seconds), so saving again doesn't silently turn it into seconds.
+    match (flag_beats, s.practice.gap_in_beats(), pr.beat_secs()) {
+        (Some(true), _, Some(beat)) => pr.gap_beats = Some(gap_s / beat),
+        (None, Some(b), Some(beat)) => (pr.gap_s, pr.gap_beats) = (b * beat, Some(b)),
+        (None, Some(b), None) => pr.gap_beats = Some(b),
+        _ => {}
     }
     Ok(pr)
 }
