@@ -7,6 +7,7 @@ Test helpers: generated signals, audio measurements, click/onset detection, form
 fixture(name: &str) -> Option<PathBuf>
 find_clicks(x: &[f32], sr: u32) -> Vec<usize>;  assert_no_clicks(x: &[f32], sr: u32)
 onsets(x: &[f32], sr: u32) -> Vec<f64>;  assert_onsets(found: &[f64], expected: &[f64], tolerance: f64)   // seconds
+audible_onsets(x, sr) -> Vec<f64>   // each onset moved to the first 1 ms window within AUDIBLE_ONSET_DB (-10) of the transient's peak: skips low pre-ringing of stretched transients
 assert_no_seam_clicks(x, sr, first_seam: usize, period: usize, wraps: usize)   // seam::; frames; panics listing failed wraps; clicks within 2 ms of a seam
 seam::seam_clicks(x, sr, first_seam, period, wraps, tol_frames) -> Vec<SeamClick{wrap,frame,offset,jump}>
 bpm_click_track(sr, secs, bpm, beats_per_bar /*0 = no accent; else bar-start amp, others amp/2*/, amp) -> Vec<f32>;  seam::beat_period(bpm, speed) -> f64

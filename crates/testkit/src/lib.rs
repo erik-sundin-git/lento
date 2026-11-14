@@ -29,7 +29,7 @@ pub mod signal;
 pub use clicks::{assert_no_clicks, find_clicks};
 pub use fixtures::fixture;
 pub use measure::{assert_duration, null_test, pitch_cents};
-pub use onset::{assert_onsets, onsets};
+pub use onset::{assert_onsets, audible_onsets, onsets};
 #[cfg(feature = "alloc-check")]
 pub use rt::assert_no_alloc;
 pub use seam::{assert_beat_intervals, assert_no_seam_clicks, bpm_click_track, onset_tolerance};
