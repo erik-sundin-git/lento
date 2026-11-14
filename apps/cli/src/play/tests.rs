@@ -963,8 +963,15 @@ fn beats_per_loop_gives_the_engine_a_beat_without_a_grid() {
     // Stored: the gap as seconds (2 beats of 0.25 s), the beats per loop in the session.
     let mut s = Session::default();
     v.aux.pr.store(&mut s, v.beat_secs());
-    assert_eq!(s.practice.gap_s, 0.5);
-    assert_eq!(super::train::Pr::from_session(&s).beats_per_loop, Some(8));
+    assert_eq!(
+        (s.practice.gap_s, s.practice.gap_in_beats()),
+        (0.5, Some(2.0))
+    );
+    let back = super::train::Pr::from_session(&s);
+    assert_eq!(
+        (back.beats_per_loop, back.gap),
+        (Some(8), super::train::Gap::Beats(2.0))
+    );
     // A real grid is used when "beats per loop" is off.
     typed(&mut v, 'c', "beats off");
     assert_eq!(v.beat_secs(), None);

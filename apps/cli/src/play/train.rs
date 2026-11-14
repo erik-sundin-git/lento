@@ -90,7 +90,7 @@ impl Pr {
         };
         Self {
             pre_roll: p.pre_roll_s,
-            gap: Gap::Secs(p.gap_s),
+            gap: p.gap_in_beats().map_or(Gap::Secs(p.gap_s), Gap::Beats),
             count_in: p.count_in_beats.min(8) as u8,
             every_pass: p.every_pass,
             beats_per_loop: p
@@ -103,16 +103,19 @@ impl Pr {
         }
     }
 
-    /// Writes the settings into the session. A gap in beats is stored as seconds (as
-    /// `--save` does) when a beat length is known, else the stored value stays.
+    /// Writes the settings into the session. A gap in beats is stored as beats, with the
+    /// seconds at the current beat length (the stored seconds stay when none is known).
     pub fn store(&self, s: &mut Session, beat: Option<f64>) {
         s.practice.pre_roll_s = self.pre_roll;
         s.practice.count_in_beats = u32::from(self.count_in);
         s.practice.every_pass = self.every_pass;
         match (self.gap, beat) {
-            (Gap::Secs(g), _) => s.practice.gap_s = g,
-            (Gap::Beats(n), Some(b)) => s.practice.gap_s = n * b,
-            (Gap::Beats(_), None) => {}
+            (Gap::Secs(g), _) => s.practice.set_gap(g, None),
+            (Gap::Beats(n), Some(b)) => s.practice.set_gap(n * b, Some(n)),
+            (Gap::Beats(n), None) => {
+                let secs = s.practice.gap_s;
+                s.practice.set_gap(secs, Some(n));
+            }
         }
         match self.beats_per_loop {
             Some(n) => _ = s.practice.extra.insert(BEATS_KEY.into(), n.into()),
