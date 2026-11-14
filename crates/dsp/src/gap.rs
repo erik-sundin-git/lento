@@ -8,7 +8,8 @@
 //! gap, then the next pass fades in over the crossfade itself, so its first frame (A, or
 //! A − pre-roll) plays at full level exactly one gap later than without a gap. Count-in
 //! clicks are generated here, so EQ and pitch never touch them; they are placed against
-//! the output frame that plays A, at wraps and at a loop start alike.
+//! the output frame that plays A, at wraps and at a loop start alike, corrected by the
+//! engine's onset bias (R3 plays transients early at low speed).
 
 use std::f64::consts::{PI, TAU};
 
@@ -129,8 +130,8 @@ impl Gap {
     }
 
     /// Clicks before seam `s` and its gap in output frames, lengthened so the clicks fit
-    /// before A (SPEC-LOOP-012 AC3; a pre-roll plays under them).
-    fn plan(&self, s: &Seam, speed: f64) -> (bool, usize) {
+    /// before A (SPEC-LOOP-012 AC3; a pre-roll plays under them) and an early onset `bias`.
+    fn plan(&self, s: &Seam, speed: f64, bias: f64) -> (bool, usize) {
         let beat = self.beat(speed);
         let counts = self.count > 0 && beat >= 1.0 && if s.start { self.armed } else { self.every };
         let mut g = match (s.start, self.len) {
@@ -139,7 +140,10 @@ impl Gap {
             (_, GapLen::Beats(n)) => n * beat,
         };
         if counts {
-            g = g.max(f64::from(self.count) * beat - (s.a - s.resume) as f64 / speed);
+            let pre = (s.a - s.resume) as f64 / speed;
+            // An early onset needs that much more room; a late one only moves the clicks
+            // later, which needs no extra gap.
+            g = g.max(f64::from(self.count) * beat - pre - bias.min(0.0));
         }
         (
             counts,
@@ -149,13 +153,14 @@ impl Gap {
 
     /// `rt-critical`. Of the next frames, stamped `stamps` (stream frames, `speed` per
     /// output frame) and starting at output frame `now`: how many play before a gap. 0
-    /// starts the gap at `now`.
-    pub(crate) fn cut(&mut self, stamps: &[f64], speed: f64, now: u64) -> usize {
+    /// starts the gap at `now`. `bias`: output frames the lane plays a transient after its
+    /// stamp ([`Stretcher::onset_bias`](crate::stretch::Stretcher::onset_bias)).
+    pub(crate) fn cut(&mut self, stamps: &[f64], speed: f64, now: u64, bias: f64) -> usize {
         self.ahead = None;
         let k = stamps.len();
         while self.queued > 0 && k > 0 {
             let s = self.seams[self.head];
-            let (counts, rest) = self.plan(&s, speed);
+            let (counts, rest) = self.plan(&s, speed, bias);
             let (at, p0) = (s.at as f64, stamps[0]);
             if p0 < at {
                 // Stop at the seam even without a gap, so the next cut pops it on time
@@ -171,7 +176,7 @@ impl Gap {
                 continue; // passed long ago (settings changed)
             }
             if counts {
-                let a = (now + rest as u64) as f64 + (s.a as f64 - p0) / speed;
+                let a = (now + rest as u64) as f64 + (s.a as f64 - p0) / speed + bias;
                 let beat = self.beat(speed);
                 self.clicks = (a - f64::from(self.count) * beat, beat, self.count);
             }

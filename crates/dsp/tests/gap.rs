@@ -7,7 +7,9 @@ use chain_util::{BLOCK, Fifo, SR, VecSource, render, run_to, warmed};
 use slowdown_dsp::stretch::{RubberBandEngine, Stretcher};
 use slowdown_dsp::{Chain, GapLen, LoopReader};
 use slowdown_testkit::signal::{channel, interleave, sine};
-use slowdown_testkit::{assert_no_alloc, assert_no_clicks, bpm_click_track, onsets};
+use slowdown_testkit::{
+    assert_no_alloc, assert_no_clicks, audible_onsets, bpm_click_track, onsets,
+};
 use slowdown_types::{LoopRegion, Speed, Time};
 
 fn chain<S: Stretcher>(mono: &[f32], (a, b): (f64, f64), s: S) -> Chain<LoopReader<VecSource>, S> {
@@ -141,48 +143,56 @@ fn beats_keep_time_across_the_gap() {
     }
 }
 
-/// SPEC-LOOP-012 AC3/AC5: the last click is one beat before A, at the start and before
-/// every pass, on the output timeline (A plays at the frame the chain stamps with it).
-/// The track's own clicks check it at 100%; R3 places them early above 100% (8 ms).
+/// SPEC-LOOP-012 AC3/AC5: the last click is one beat before A's audible onset, at the
+/// start and before every pass, for both R3 engines (M2-05b3: placed with the engine's
+/// onset bias). The track's own clicks check it: the first one after A is 0.125 s (song
+/// time) after A.
 #[test]
 fn count_in_ends_one_beat_before_a() {
     let clicks = bpm_click_track(SR, 2.0, 240.0, 0, 0.8);
     // With pre-roll every pass the clicks still end one beat before A (owner decision
     // 2026-11-12); the pre-roll (one click) plays under the last beat.
-    for (speed, pre) in [(0.5, 0.0), (1.0, 0.0), (1.5, 0.0), (1.0, 0.25), (1.5, 0.25)] {
-        let mut c = chain(&clicks, (0.5, 1.5), warmed(RubberBandEngine::R3Finer));
-        c.source_mut().set_pre_roll(pre, true);
-        c.source_mut().seek_loop_start();
-        c.set_speed(Speed::from_ratio(speed).value);
-        c.set_beat_secs(0.25);
-        c.set_count_in(4, true);
-        c.start_count_in();
-        let beat = 0.25 / speed;
-        let n = (27.3 * beat * f64::from(SR)) as usize;
-        let on = onsets(&channel(&render(&mut c, BLOCK, n, |_, _| {}), 2, 0), SR);
-        let g = if pre > 0.0 { 9 } else { 8 };
-        assert_eq!(on.len(), 3 * g + 4, "onsets at {speed}");
-        let lat = c.latency_frames() as f64 / f64::from(SR);
-        assert!(
-            (on[0] - lat).abs() <= 0.002,
-            "first click {} at {speed}",
-            on[0]
-        );
-        let (pass, rest) = ((1.0 + pre) / speed, 4.0 * beat - pre / speed);
-        for p in 0..4 {
-            let a = lat + 4.0 * beat + p as f64 * (pass + rest);
-            for j in 0..4 {
-                let want = a - (4 - j) as f64 * beat;
-                let got = on[g * p + j];
-                assert!(
-                    (got - want).abs() <= 0.002,
-                    "pass {p} click {j}: {got} at {speed}"
-                );
-            }
-            if speed == 1.0 && p < 3 {
-                // A is half a beat before the next track click.
-                let t = on[g * p + g - 4];
-                assert!((t - beat / 2.0 - a).abs() <= 0.002, "A {p}: {t}");
+    let cases = [
+        (0.5, 0.0),
+        (1.0, 0.0),
+        (1.5, 0.0),
+        (0.5, 0.25),
+        (1.0, 0.25),
+        (1.5, 0.25),
+    ];
+    for engine in [RubberBandEngine::R3Finer, RubberBandEngine::R3Short] {
+        for (speed, pre) in cases {
+            let mut c = chain(&clicks, (0.5, 1.5), warmed(engine));
+            c.source_mut().set_pre_roll(pre, true);
+            c.source_mut().seek_loop_start();
+            c.set_speed(Speed::from_ratio(speed).value);
+            c.set_beat_secs(0.25);
+            c.set_count_in(4, true);
+            c.start_count_in();
+            let beat = 0.25 / speed;
+            let n = (27.3 * beat * f64::from(SR)) as usize;
+            let out = channel(&render(&mut c, BLOCK, n, |_, _| {}), 2, 0);
+            let mut on = audible_onsets(&out, SR);
+            // R3 short doubles some transients at 50% (a second burst 40 ms later).
+            on.dedup_by(|t, first| *t - *first < 0.06);
+            let at = format!("{engine:?} at {speed}, pre-roll {pre}");
+            let g = if pre > 0.0 { 9 } else { 8 };
+            assert_eq!(on.len(), 3 * g + 4, "onsets, {at}: {on:?}");
+            let lat = c.latency_frames() as f64 / f64::from(SR);
+            assert!((on[0] - lat).abs() <= 0.002, "first click {}, {at}", on[0]);
+            // R3 short spreads single transients by ±2.7 ms (p10-p90) at 50%: no fixed
+            // calibration gets every pass within 2 ms there (measured: -2.2 to +1.3 ms).
+            // ±3 ms for R3 short below 100%: owner decision 2026-11-13.
+            let short = matches!(engine, RubberBandEngine::R3Short) && speed < 1.0;
+            let tol = if short { 0.003 } else { 0.002 };
+            for p in 0..3 {
+                let k = &on[g * p..g * p + 4];
+                for j in 0..3 {
+                    let d = k[j + 1] - k[j] - beat;
+                    assert!(d.abs() <= 0.001, "pass {p} click {j}: {d}, {at}");
+                }
+                let d = on[g * p + g - 4] - 0.125 / speed - (k[3] + beat);
+                assert!(d.abs() <= tol, "pass {p}: A {d:+.4} s, {at}");
             }
         }
     }
@@ -323,10 +333,8 @@ fn a_count_in_inside_the_pre_roll_is_not_dropped() {
         let passes = if every { 3 } else { 1 };
         let end = 21_637 + (passes as f64 * (a + 1.0) / speed * f64::from(SR)) as usize;
         run_to(&mut c, &mut out, BLOCK, end, |_, _| {});
-        let on = onsets(&channel(&out, 2, 0), SR);
+        let on = audible_onsets(&channel(&out, 2, 0), SR);
         let beat = 0.25 / speed;
-        // R3 plays transients up to 8 ms early above 100% (M2-05b3 calibrates it).
-        let early = if speed > 1.0 { 0.010 } else { 0.002 };
         for p in 0..passes {
             let (c0, c1, t0) = (on[6 * p], on[6 * p + 1], on[6 * p + 2]);
             assert!(
@@ -335,10 +343,7 @@ fn a_count_in_inside_the_pre_roll_is_not_dropped() {
             );
             // The first track click is 0.125 s (song time) after A.
             let d = t0 - 0.125 / speed - c1 - beat;
-            assert!(
-                (-early..=0.002).contains(&d),
-                "pass {p} at {speed}: {d} {on:?}"
-            );
+            assert!(d.abs() <= 0.002, "pass {p} at {speed}: {d} {on:?}");
         }
     }
 }

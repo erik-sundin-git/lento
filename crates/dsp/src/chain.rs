@@ -875,9 +875,10 @@ impl<Src: Source, S: Stretcher> Chain<Src, S> {
             let w = to.unwrap_or(from);
             let v = self.out_speed();
             let lane = pick(w, &self.stretch, &self.other, &self.dry);
+            let bias = lane.s.as_ref().map_or(0.0, Stretcher::onset_bias) * f64::from(self.rate);
             let c = self
                 .gap
-                .cut(&lane.pos_buf[..k.min(lane.len)], v, self.frames_out);
+                .cut(&lane.pos_buf[..k.min(lane.len)], v, self.frames_out, bias);
             if c < k {
                 (k, starve, end) = (c, false, false);
             }

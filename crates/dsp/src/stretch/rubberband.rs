@@ -234,6 +234,15 @@ impl Stretcher for RubberBand {
         self.pitch_cents
     }
 
+    fn onset_bias(&self) -> f64 {
+        let table = match self.engine {
+            RubberBandEngine::R3Finer => super::onset::R3_FINER,
+            RubberBandEngine::R3Short => super::onset::R3_SHORT,
+            RubberBandEngine::R2Mixed => &[], // internal only, not calibrated
+        };
+        super::onset_bias(table, self.speed, self.pitch_cents)
+    }
+
     fn latency(&self) -> Latency {
         // SAFETY: valid handle; both are plain getters.
         unsafe {
