@@ -8,11 +8,12 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use serde_json::json;
+use slowdown_engine::GapLen;
 use slowdown_render::{
-    DEFAULT_TEMPLATE, Dither, ExportJob, Format, NameFields, Progress as RenderProgress, Settings,
-    Tags,
+    DEFAULT_TEMPLATE, Dither, ExportJob, Format, LoopExport, NameFields,
+    Progress as RenderProgress, Settings, Tags,
 };
-use slowdown_types::{Time, TimeRef};
+use slowdown_types::{Speed, Time, TimeRef};
 
 use crate::args::{Global, OutType, Progress, RenderArgs, Tags as TagsArg};
 use crate::exit::{CliError, Exit};
@@ -98,8 +99,34 @@ fn render(
         }
     }
     if let Some(l) = &pr.loop_ {
-        // M2-07a: render has no loop export; one pass of A-B is rendered as a range.
-        settings.range = Some((l.region.a(), Some(l.region.b())));
+        let mut x = LoopExport::new(l.region, r.repeat.unwrap_or(1));
+        x.beat_secs = pr.beat_secs();
+        x.pre_roll = pr.pre_roll_s;
+        x.count_in = pr.count_in.min(8) as u8;
+        // A gap given in beats keeps time with the speed (beats / speed), as live.
+        let in_beats = |f: &Option<String>| {
+            f.as_deref()
+                .is_some_and(|v| v.trim().ends_with('b') || v.trim().ends_with("bar"))
+        };
+        x.gap = (pr.gap_s > 0.0).then(|| match pr.grid {
+            Some(g) if in_beats(&p.gap) => GapLen::Beats(pr.gap_s / g.grid.beat_len()),
+            _ => GapLen::Seconds(pr.gap_s),
+        });
+        if x.beat_secs.is_none()
+            && (x.count_in > 0 || matches!(x.gap, Some(GapLen::Beats(_))))
+            && g.quiet == 0
+        {
+            eprintln!(
+                "slowdown: warning: the count-in and gaps in beats need a tempo: give --bpm or --beats-per-loop"
+            );
+        }
+        // A recalled loop brings its stored speed unless --speed was given.
+        if let (Some(sp), None) = (l.speed, &p.speed) {
+            settings.speed = Speed::from_ratio(sp).value;
+        }
+        settings.loop_export = Some(x);
+    } else if r.repeat.is_some() {
+        return Err(CliError::Usage("--repeat needs --loop".into()));
     }
     let pcm = job.pcm().clone();
 
@@ -115,7 +142,11 @@ fn render(
                 .file_stem()
                 .map_or_else(String::new, |s| s.to_string_lossy().into_owned());
             let mut fields = NameFields::for_settings(&stem, format.extension(), &settings, 1);
-            let start = settings.range.map_or(0.0, |(a, _)| a.secs());
+            let start = settings
+                .loop_export
+                .map(|x| x.region.a())
+                .or(settings.range.map(|(a, _)| a))
+                .map_or(0.0, Time::secs);
             fields.marker = session.and_then(|s| practice::marker_before(s, start));
             fields.loop_name = pr.loop_.as_ref().map(|l| {
                 l.name.clone().unwrap_or_else(|| {
@@ -131,11 +162,6 @@ fn render(
         return dry_run(g, r, &settings, format, dither, shown);
     }
     if r.save {
-        if g.quiet == 0 && (p.pre_roll.is_some() || p.gap.is_some() || p.count_in.is_some()) {
-            eprintln!(
-                "slowdown: warning: pre-roll, gap and count-in are saved but not applied by render yet"
-            );
-        }
         save_session(sctx.as_ref(), &eff, bypass, &pr, &info, duration)?;
     }
 
@@ -218,16 +244,7 @@ fn save_session(
 
 /// Flags that are parsed but cannot do anything yet are refused, never ignored.
 fn reject_unsupported(r: &RenderArgs) -> Result<(), CliError> {
-    let p = &r.processing;
     let no = |what: &str| CliError::Usage(format!("{what} is not supported yet"));
-    // M2-07a/M2-05b: the engine and render stages for these do not exist yet; they can
-    // be stored with `--save` only through `session set`.
-    let practice = p.pre_roll.is_some() || p.gap.is_some() || p.count_in.is_some();
-    if practice && !r.save {
-        return Err(no(
-            "--pre-roll, --gap and --count-in in render (use --save to store them)",
-        ));
-    }
     if r.rate.is_some() {
         return Err(no("--rate (resampling)"));
     }
@@ -357,7 +374,10 @@ fn dry_run(
     dither: Dither,
     output: &Path,
 ) -> Result<Exit, CliError> {
-    let range = s.range.map(|(a, b)| (a.secs(), b.map(Time::secs)));
+    let range = s
+        .loop_export
+        .map(|x| (x.region.a().secs(), Some(x.region.b().secs())))
+        .or(s.range.map(|(a, b)| (a.secs(), b.map(Time::secs))));
     let doc = json!({
         "schema": 1, "input": r.input, "output": output,
         "speed_percent": s.effective_speed().percent(), "pitch_cents": s.effective_pitch().total_cents(),

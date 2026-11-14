@@ -21,6 +21,10 @@ pub struct LoopSel {
     pub beat_timed: bool,
     /// Name of the recalled saved loop, if any.
     pub name: Option<String>,
+    /// Speed ratio stored with the recalled loop, if any.
+    pub speed: Option<f64>,
+    /// `--beats-per-loop` given with an A-B loop: its beat is (B - A) / N.
+    pub beats: Option<u32>,
 }
 
 /// Effective loop, grid and practice values: flag, else session, else default.
@@ -31,6 +35,18 @@ pub struct Practice {
     pub pre_roll_s: f64,
     pub gap_s: f64,
     pub count_in: u32,
+}
+
+impl Practice {
+    /// Beat length in song seconds: (B - A) / `--beats-per-loop` for an A-B loop, else the
+    /// grid's. `None` without either (gaps in beats and the count-in then do nothing).
+    pub fn beat_secs(&self) -> Option<f64> {
+        let by_loop = self.loop_.as_ref().and_then(|l| {
+            let n = l.beats.filter(|&n| n > 0)?;
+            Some(l.region.len_secs() / f64::from(n))
+        });
+        by_loop.or(self.grid.map(|g| g.grid.beat_len()))
+    }
 }
 
 /// Resolves `@name` and `@3` against the session's markers.
@@ -203,6 +219,8 @@ fn resolve_loop(
                 region: r.region.value,
                 beat_timed: r.beat_timed,
                 name: Some(name.to_string()),
+                speed: r.speed,
+                beats: None,
             });
         }
     }
@@ -212,19 +230,20 @@ fn resolve_loop(
             region: c.value,
             beat_timed,
             name: None,
+            speed: None,
+            beats: None,
         }
     };
     match crate::render::split_range(v) {
         Ok((a, b)) => {
             let (a, b) = (time(a, ctx, warnings)?, time(b, ctx, warnings)?);
-            if p.beats_per_loop.is_some() {
-                // M2-07a: the engine will take the beat count; for now A-B decides.
-                warnings.push("--beats-per-loop is ignored for an A-B loop".into());
-            }
-            Ok(match grid.and_then(|g| g.snap.map(|u| (g, u))) {
+            let mut loop_sel = match grid.and_then(|g| g.snap.map(|u| (g, u))) {
                 Some((g, unit)) => sel(g.grid.snap_loop(a, b, unit, dur), true, warnings),
                 None => sel(LoopRegion::new(a, b, dur), false, warnings),
-            })
+            };
+            // The beat of gaps and the count-in is (B - A) / N (see `Practice::beat_secs`).
+            loop_sel.beats = p.beats_per_loop;
+            Ok(loop_sel)
         }
         Err(e) => {
             let Some(n) = p.beats_per_loop else {

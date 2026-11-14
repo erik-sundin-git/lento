@@ -6,8 +6,11 @@ Export: runs `dsp::Chain` faster than real time over a decoded `Pcm` and writes 
 pub fn render(pcm: &Pcm, s: &Settings, cancel: &AtomicBool, progress: &mut dyn FnMut(Progress)) -> Result<Rendered, RenderError>
 pub fn export(job: &ExportJob, cancel: &AtomicBool, progress: &mut dyn FnMut(Progress)) -> Result<Exported, RenderError>
 pub struct Settings { speed: Speed, pitch: Pitch, quality: Quality, bypass: bool, limiter: bool,
-                      range: Option<(Time, Option<Time>)>, offline_stretch: bool }
+                      range: Option<(Time, Option<Time>)>, offline_stretch: bool, loop_export: Option<LoopExport> }
                       // Copy, Default (100 %, 0 c, Best, limiter on, real-time stretch)
+pub struct LoopExport { region: LoopRegion, passes: u32 /*>=1*/, crossfade_ms: f64, beat_secs: Option<f64>, pre_roll: f64,
+                        pre_roll_every_pass: bool, gap: Option<GapLen>, count_in: u8, count_in_every_pass: bool }
+                        // Copy; LoopExport::new(region, passes) = no extras, 10 ms crossfade. Same fields as the engine's LoopSettings
 pub struct Rendered { samples: Vec<f32> /*interleaved*/, sample_rate: u32, channels: u16 }  Rendered::frames()
 pub struct Progress { done: u64, total: u64 } /*output frames*/  Progress::fraction()
 pub enum Format { Wav16, Wav24, Wav32f, Flac16, Flac24 }   Format::{from_path(&Path)->Result, extension(), int_bits()}
@@ -31,13 +34,14 @@ pub enum RenderError { Cancelled, EmptyRange, SourceStopped, Engine, UnknownForm
 - Range: 5 ms raised-cosine fade at both ends of the OUTPUT (range only; whole-song export has no fades).
 - `export` writes `.<name>.part` next to the output and renames it; error or cancel removes it. `overwrite == false` refuses an existing file (checked before rendering and before rename). Output equal to `input_path` is refused always (paths canonicalised through their parent).
 - Tags: WAV gets a `LIST/INFO` chunk (INAM/IART/IPRD/ITRK) appended after `data`; FLAC a VORBIS_COMMENT block. Title gets ` (75.0%, -2 st +15 c)` (typographic minus) unless speed and pitch are neutral.
+- **Loop export** (`Settings::loop_export`, overrides `range`; SPEC-EXP-021 AC1/AC2): N passes of A-B through `LoopReader` + the same `Chain` and gap/count-in stage as live. Pre-roll plays before the first pass (every pass with `pre_roll_every_pass`), gaps and count-in as in dsp (a pass is longer by its gap; a count-in is before the start, and before every pass if asked). Output length = playhead-based: the render stops when the playhead reaches B of pass N (last pass does not wrap) and keeps the limiter's delay. Measured within 2 ms of the sum of passes, pre-roll, gaps and count-in at 50/100/150 %. `beat_secs` (grid `beat_len()` or `(B-A)/beats_per_loop`) is needed for gaps in beats and the count-in (None: they do nothing, as live). Errors: `passes == 0` is `EmptyRange`, `offline_stretch` is `Engine`. 5 ms fades at the end, and at the start unless there is a count-in. The source wrapper `PassSource` forwards `take_seam`.
 - Channels: the file's channel count is kept (stereo stays stereo, mono stays mono).
 
 ## Gotchas
 - The whole render is held in memory as f32 (5 min stereo at 70 % is about 165 MB).
 - flacenc has no compression level: default settings, block 4096 (SPEC-EXP-010 AC2 "level 5" is not met exactly). flacenc writes the last short block as STREAMINFO min block size, which Symphonia rejects; `flac.rs` patches min = max.
 - With `offline_stretch`, RubberBand prints "Cannot set time ratio while studying" on stderr (the chain re-sends speed/pitch to the engine); harmless. Follow-up in dsp.
-- No resampling (SPEC-EXP-010 AC4), no fade-in/out, no loop export yet.
+- No resampling (SPEC-EXP-010 AC4), no fade-in/out, no trainer export (SPEC-EXP-021 AC4).
 - `{ext}` in name templates is the OUTPUT extension. `{speed}` is `75` or `72.5`.
 
 ## Typical use

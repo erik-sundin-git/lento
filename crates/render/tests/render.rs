@@ -508,6 +508,7 @@ fn spec_play_050_ac3_volume_is_not_applied_to_exports() {
         limiter: _,
         range: _,
         offline_stretch: _,
+        loop_export: _,
     } = Settings::default();
     // A 0.5-amplitude source exports at full level: no gain or mute is applied.
     let d = dir("volume");

@@ -150,9 +150,12 @@ fn spec_cli_004_ac1_save_round_trip_and_precedence() {
     let l = s.temp_loop.as_ref().unwrap();
     assert!(l.beat_timed && l.a < l.b, "snapped to whole bars: {l:?}");
     assert_eq!((l.a, l.b), (0.0, 4.0), "whole bars of 2 s");
-    // --loop renders one pass of the region: 4 s at 50 % is 8 s = 64000 frames.
+    // --loop renders one pass of the region (4 s at 50 % is 8 s = 64000 frames), after a
+    // two-beat count-in of 2 x (60 / 90) s / 0.5. A is 0, so the pre-roll is empty.
     let frames = (std::fs::metadata(out).unwrap().len() - 44) / 2;
-    assert_eq!(frames, 64_000);
+    let want = 64_000.0 + 2.0 * (60.0 / 90.0) / 0.5 * 8000.0;
+    // The count-in is lengthened by R3's early onset at 50 % (about 5 ms, SPEC-LOOP-012).
+    assert!((frames as f64 - want).abs() <= 64.0, "{frames} vs {want}");
     let p = &s.practice;
     assert_eq!((p.pre_roll_s, p.count_in_beats), (0.5, 2));
     assert!((p.gap_s - 60.0 / 90.0).abs() < 1e-9);
@@ -338,18 +341,6 @@ fn loop_and_grid_flag_errors_exit_2() {
         a.extend(*extra);
         assert_eq!(code(&f.run(&a)), 2, "{extra:?}");
     }
-    // Without --save, values render cannot apply yet are refused.
-    for extra in [["--gap", "1"], ["--pre-roll", "1"], ["--count-in", "1"]] {
-        let o = f.run(&[
-            "render",
-            song,
-            "-o",
-            f.home.path().join("x.wav").to_str().unwrap(),
-            extra[0],
-            extra[1],
-        ]);
-        assert_eq!(code(&o), 2, "{extra:?}");
-    }
 }
 
 #[test]
@@ -492,11 +483,9 @@ fn bypass_comes_from_the_session_and_beats_per_loop_on_a_range_warns() {
         "--bpm",
         "120",
     ]);
-    assert!(
-        err(&o).contains("--beats-per-loop is ignored"),
-        "{}",
-        err(&o)
-    );
+    // M2-07a2b: the beat count of an A-B loop now sets the beat; nothing is ignored.
+    assert_eq!(code(&o), 0, "{}", err(&o));
+    assert!(!err(&o).contains("ignored"), "{}", err(&o));
 }
 
 fn store_file(f: &Fixture) -> std::path::PathBuf {
@@ -546,4 +535,72 @@ fn session_set_on_a_newer_version_session_fails_with_exit_5_and_changes_nothing(
     assert_eq!(std::fs::read(&p).unwrap(), before);
     let o = f.run(&["session", "set", song, "loop=none", "loop=1-2"]);
     assert_eq!(code(&o), 2, "contradiction is a usage error");
+}
+
+/// Frames of a 16-bit mono WAV written by render (8 kHz).
+fn out_frames(path: &Path) -> f64 {
+    ((std::fs::metadata(path).unwrap().len() - 44) / 2) as f64
+}
+
+/// SPEC-EXP-021 / SPEC-LOOP-010/011/012 in render: `--repeat`, `--pre-roll`, `--gap`,
+/// `--count-in` and the beat of `--beats-per-loop` with an A-B loop.
+#[test]
+fn render_applies_repeat_pre_roll_gap_and_count_in() {
+    let f = Fixture::new(6);
+    let song = f.song.to_str().unwrap();
+    let out = f.home.path().join("o.wav");
+    let render = |extra: &[&str]| {
+        let mut a = vec![
+            "render",
+            song,
+            "-y",
+            "--no-session",
+            "-o",
+            out.to_str().unwrap(),
+        ];
+        a.extend(["--loop", "2-4"]);
+        a.extend(extra);
+        let o = f.run(&a);
+        assert_eq!(code(&o), 0, "{}", err(&o));
+        out_frames(&out)
+    };
+    let near = |got: f64, secs: f64, what: &str| {
+        assert!(
+            (got - secs * 8000.0).abs() <= 16.0,
+            "{what}: {got} frames vs {secs} s"
+        );
+    };
+    near(render(&[]), 2.0, "one pass");
+    near(render(&["--repeat", "3"]), 6.0, "three passes");
+    near(render(&["--pre-roll", "0.5"]), 2.5, "pre-roll");
+    near(render(&["--repeat", "3", "--gap", "0.25"]), 6.5, "two gaps");
+    // 4 beats in 2 s: 0.5 s a beat. Gaps in beats follow the speed (1 beat = 1 s at 50 %).
+    let beats = ["--beats-per-loop", "4"];
+    near(
+        render(&[&beats[..], &["--count-in", "2"]].concat()),
+        3.0,
+        "count-in",
+    );
+    near(
+        render(
+            &[
+                &beats[..],
+                &["--bpm", "120", "-s", "50%", "--repeat", "2", "--gap", "1b"],
+            ]
+            .concat(),
+        ),
+        2.0 * 4.0 + 1.0,
+        "gap in beats at 50 %",
+    );
+    // --repeat needs a loop.
+    let o = f.run(&[
+        "render",
+        song,
+        "-o",
+        out.to_str().unwrap(),
+        "-y",
+        "--repeat",
+        "2",
+    ]);
+    assert_eq!(code(&o), 2);
 }

@@ -28,7 +28,10 @@ fn region() -> LoopRegion {
 
 fn run(speed: f64, l: LoopExport) -> Rendered {
     let c = bpm_click_track(SR, 2.0, 240.0, 0, 0.8);
-    let pcm = pcm_of(&interleave(&[&c, &c]), &format!("loop-export-{}", N.fetch_add(1, Ordering::Relaxed)));
+    let pcm = pcm_of(
+        &interleave(&[&c, &c]),
+        &format!("loop-export-{}", N.fetch_add(1, Ordering::Relaxed)),
+    );
     let s = Settings {
         speed: Speed::from_ratio(speed).value,
         loop_export: Some(l),
@@ -117,7 +120,11 @@ fn the_count_in_ends_one_beat_before_a() {
     near(on[8] - on[7], 0.25, "no count-in at the wrap");
     l.count_in_every_pass = true;
     let r = run(1.0, l);
-    near(secs(&r), 1.0 + 2.0 + 1.0, "count-in before the second pass too");
+    near(
+        secs(&r),
+        1.0 + 2.0 + 1.0,
+        "count-in before the second pass too",
+    );
     let on = onsets(&r);
     assert_eq!(on.len(), 4 + 4 + 4 + 4);
     near(

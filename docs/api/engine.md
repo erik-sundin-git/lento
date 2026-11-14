@@ -212,7 +212,7 @@ points (0.1–50), every: u32 passes (1–99)}` (`#[non_exhaustive]`, `::new(..)
   Wraps of a chain older than the latest seek are not reported.
   Gap seconds are output time; a block that runs into a gap rest averages its step, so
   the position eases into the hold over ≤ one block (no jump). Render export of these
-  settings: M2-07a2b.
+  settings: `render::LoopExport` (docs/api/render.md).
 - Trainer steps (`stepped.rs`): the chain's engine is a `Stepped` RubberBand that splits one
   `process` block at a scheduled input frame and sets the speed there; the chain is told
   (`set_speed`, a no-op on the engine) after that `process`. A step at read frame W goes at
