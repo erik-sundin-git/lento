@@ -1363,52 +1363,66 @@ fn snapped_b_at_or_before_the_playhead_goes_to_a() {
     assert_eq!(jump(&mut v, ']'), Some(Command::PlayFromA));
 }
 
-/// Owner exit test (2026-11-14, screenshots): loop 0:37.9-0:41.6, snap beat at 98.1 bpm,
-/// paused at 2:27.3, `[` gave 0:37.9-2:29.2 instead of A = old B, B = the playhead.
+/// Owner decision (2026-11-14): `[` after the loop starts a new loop; `]` then completes it
+/// and goes to its A (also when snapping puts B a little past the playhead).
 #[test]
-fn set_a_after_b_with_snap_moves_a_to_old_b_and_b_to_the_playhead() {
+fn set_a_after_the_loop_starts_a_new_loop() {
+    use slowdown_engine::Command;
     let mut v = view();
     v.duration = 201.0;
     let g = slowdown_types::TempoGrid::new(98.1, Time::from_secs(0.0), 4).value;
     v.set_grid(g);
     v.set_region(37.9, 41.6);
-    let (a0, b0) = region(&v);
     v.pos = 147.3;
-    plan(&mut v, Action::SetA);
-    let (a, b) = region(&v);
     let beat = 60.0 / 98.1;
-    assert!(
-        (a - b0).abs() <= beat / 2.0 + 1e-9,
-        "A {a} should be the old B {b0} (old A {a0})"
+    assert_eq!(
+        plan(&mut v, Action::SetA).commands,
+        vec![Command::SetLoop(None)]
     );
-    assert!(
-        (b - 147.3).abs() <= beat / 2.0 + 1e-9,
-        "B {b} should be the playhead"
+    assert!(v.region.is_none() && v.b.is_none() && !v.looping);
+    let a = v.a.unwrap();
+    assert!((a - 147.3).abs() <= beat / 2.0 + 1e-9, "A {a}");
+    v.pos = 160.0;
+    let c = plan(&mut v, Action::SetB).commands;
+    let (ra, rb) = region(&v);
+    assert_eq!(ra, a);
+    assert!((rb - 160.0).abs() <= beat / 2.0 + 1e-9);
+    assert_eq!(
+        c.last(),
+        Some(&Command::Seek {
+            pos: Time::from_secs(a)
+        })
     );
+    // `[` inside the loop still moves A.
+    v.pos = 150.0;
+    plan(&mut v, Action::SetA);
+    assert!(v.region.is_some_and(|r| r.b().secs() == rb));
 }
 
 /// The same through the real player loop and engine echoes (headless): keys arrive faster
 /// than the engine applies them, so stale position and loop reports must not win.
 #[test]
-fn set_a_after_b_through_the_player_loop() {
+fn set_a_after_the_loop_through_the_player_loop() {
     let r = play("P98.1\n{5\n}7\ng25\n[q", false);
-    let (a, b) = (r.view.a.unwrap(), r.view.b.unwrap());
     let beat = 60.0 / 98.1;
+    let a = r.view.a.unwrap();
+    assert!((a - 25.0).abs() <= beat / 2.0 + 1e-9, "A {a}");
     assert!(
-        (a - 7.0).abs() <= beat / 2.0 + 1e-9 && (b - 25.0).abs() <= beat / 2.0 + 1e-9,
-        "got {a}-{b}"
+        r.view.b.is_none() && r.view.region.is_none(),
+        "old loop gone"
     );
 }
 
 /// The owner's sequence (M2-20): grid, a downbeat set by `d` off the song start, a loop set
-/// with `[` and `]` at the playhead, arrows past B, then `[`: A = old B, B = the playhead.
+/// with `[` and `]` at the playhead (`]` goes to A = 5 s), arrows past B to 25 s, `[` (a new
+/// loop), then `]` at 29 s.
 #[test]
-fn set_a_after_b_with_a_downbeat_and_arrows_through_the_player_loop() {
-    let r = play("P98.1\ng3\ndg5\n[g7\n]→→→→→⇒[q", false);
+fn a_new_loop_after_the_old_one_with_a_downbeat_and_arrows_through_the_player_loop() {
+    let r = play("P98.1\ng3\ndg5\n[g7\n]→→→→→⇒[g29\n]q", false);
     let (a, b) = (r.view.a.unwrap(), r.view.b.unwrap());
     let beat = 60.0 / 98.1;
     assert!(
-        (a - 7.0).abs() <= beat / 2.0 + 1e-9 && (b - 27.0).abs() <= beat / 2.0 + 1e-9,
+        (a - 25.0).abs() <= beat / 2.0 + 1e-9 && (b - 29.0).abs() <= beat / 2.0 + 1e-9,
         "got {a}-{b}, pos {}",
         r.view.pos
     );

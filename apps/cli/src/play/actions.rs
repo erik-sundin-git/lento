@@ -343,10 +343,23 @@ impl View {
     /// `[` / `]`: sets the point at the playhead; when that makes a loop the playhead is
     /// outside of, go to A at once (typed times do not, SPEC-LOOP-001 AC5).
     fn point_at_playhead(&mut self, is_a: bool) -> Vec<Command> {
+        // `[` after a loop starts a new one: the old loop goes, A waits for `]` (owner
+        // decision 2026-11-14; SPEC-LOOP-001 AC2).
+        if let Some(r) = self.region.filter(|_| is_a) {
+            let t = self.snap_grid().map_or(self.pos, |(g, u)| {
+                g.snap(Time::from_secs(self.pos), u).secs()
+            });
+            if t >= r.b().secs() {
+                (self.a, self.b, self.region, self.looping) = (Some(t), None, None, false);
+                self.msg = "new loop: A set, set B with ]".into();
+                return vec![Command::SetLoop(None)];
+            }
+        }
         let mut cmds = self.point(is_a, self.pos, true);
         if let Some(r) = self.region.filter(|_| !cmds.is_empty()) {
             let (a, b) = (r.a().secs(), r.b().secs());
-            if self.pos < a || self.pos >= b {
+            // `]` sets B at the playhead, even when snapping put B a little past it.
+            if !is_a || self.pos < a || self.pos >= b {
                 cmds.push(if self.state == PlayState::Playing {
                     Command::PlayFromA
                 } else {

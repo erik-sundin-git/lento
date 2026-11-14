@@ -6,7 +6,7 @@ All times are source time (see [README.md](README.md)). The *temporary loop* is 
 
 ### SPEC-LOOP-001 [MVP] Set and toggle an A-B loop
 - AC1: A and B can be set (a) at the playhead with one key each, also while playing and in time with the music; (b) by dragging on the waveform (`gui.md`); (c) by typing times (any time syntax).
-- AC2: setting A after B (or B before A) swaps them so A < B.
+- AC2: setting B before A swaps them so A < B. Setting A after the B of an existing loop starts a new loop: the old loop is cleared and B waits to be set (owner decision 2026-11-14). Setting A after a lone B (no loop yet) swaps them.
 - AC3: the minimum loop length is 50 ms. A shorter request is extended at B; if B would pass the song end, A moves instead.
 - AC4: the loop toggle turns looping on and off without losing A and B. Setting both points turns looping on.
 - AC5: with looping on, playback that reaches B continues at A. Starting play outside the loop plays normally until it enters the loop, then loops.

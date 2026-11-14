@@ -100,12 +100,15 @@ fn apply(ev: Event, view: &mut View) {
         Event::LoopChanged(l) if !view.loop_echo_is_current(l.region, l.enabled) => {}
         Event::LoopChanged(l) => {
             view.aux.dirty = true;
-            (view.region, view.looping) = (l.region, l.enabled);
             // Echoes arrive in command order (a grid echo carries no region yet), so A and B
-            // follow the last one.
-            (view.a, view.b) = l
-                .region
-                .map_or((None, None), |r| (Some(r.a().secs()), Some(r.b().secs())));
+            // follow the last one. A lone A or B (no loop yet) lives only here: an echo
+            // without a region keeps it.
+            match l.region {
+                Some(r) => (view.a, view.b) = (Some(r.a().secs()), Some(r.b().secs())),
+                None if view.region.is_some() => (view.a, view.b) = (None, None),
+                None => {}
+            }
+            (view.region, view.looping) = (l.region, l.enabled);
         }
         Event::Warning(EngineWarning::Rejected { .. }) => {}
         Event::Warning(w) => view.msg = format!("{w:?}"),
