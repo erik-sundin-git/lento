@@ -8,7 +8,7 @@ use slowdown_decode::{Pcm, WaitStatus};
 use slowdown_dsp::stretch::{
     LIVE_BLOCK, ProcessMode, RubberBand, RubberBandEngine, StretchConfig, Stretcher, build_live,
 };
-use slowdown_dsp::{Chain, Source, SourceRead};
+use slowdown_dsp::{Chain, SeekSource, Source, SourceRead};
 
 use crate::{Progress, RANGE_FADE_MS, RenderError, Rendered, Settings};
 
@@ -16,18 +16,24 @@ use crate::{Progress, RANGE_FADE_MS, RenderError, Rendered, Settings};
 const OFFLINE_BLOCK: usize = 1024;
 /// Output frames per progress/cancel check: whole live blocks, so the chain is driven on
 /// the same grid as playback.
-const CHUNK: usize = 8 * LIVE_BLOCK;
-const POLL: Duration = Duration::from_millis(100);
+pub(crate) const CHUNK: usize = 8 * LIVE_BLOCK;
+pub(crate) const POLL: Duration = Duration::from_millis(100);
 
 /// Reads `[pos, end)` of a `Pcm`, blocking while the decode catches up. Never busy-spins.
-struct RangeSource<'a> {
-    pcm: Pcm,
-    pos: u64,
-    end: u64,
-    channels: usize,
-    cancel: &'a AtomicBool,
+pub(crate) struct RangeSource<'a> {
+    pub(crate) pcm: Pcm,
+    pub(crate) pos: u64,
+    pub(crate) end: u64,
+    pub(crate) channels: usize,
+    pub(crate) cancel: &'a AtomicBool,
     /// Set when decoding stopped before `end`.
-    stopped: bool,
+    pub(crate) stopped: bool,
+}
+
+impl SeekSource for RangeSource<'_> {
+    fn seek(&mut self, frame: u64) {
+        self.pos = frame.min(self.end);
+    }
 }
 
 impl Source for RangeSource<'_> {
@@ -62,6 +68,9 @@ pub fn render(
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(Progress),
 ) -> Result<Rendered, RenderError> {
+    if let Some(l) = &s.loop_export {
+        return crate::looping::render(pcm, s, l, cancel, progress);
+    }
     let rate = pcm.sample_rate();
     let channels = pcm.channels() as usize;
     let song_len = wait_length(pcm, cancel)?;
@@ -167,7 +176,7 @@ pub fn render(
 }
 
 /// Total frames, waiting for a running decode to finish.
-fn wait_length(pcm: &Pcm, cancel: &AtomicBool) -> Result<u64, RenderError> {
+pub(crate) fn wait_length(pcm: &Pcm, cancel: &AtomicBool) -> Result<u64, RenderError> {
     loop {
         if cancel.load(Ordering::Relaxed) {
             return Err(RenderError::Cancelled);
@@ -218,13 +227,22 @@ fn study(
 
 /// 5 ms raised-cosine fades at both ends (SPEC-EXP-020 AC3).
 fn fade_ends(samples: &mut [f32], channels: usize, rate: u32) {
+    fade(samples, channels, rate, true, true);
+}
+
+/// The fade at the start and/or the end of `samples`.
+pub(crate) fn fade(samples: &mut [f32], channels: usize, rate: u32, start: bool, end: bool) {
     let frames = samples.len() / channels;
     let n = ((RANGE_FADE_MS / 1000.0 * f64::from(rate)).round() as usize).min(frames / 2);
     for i in 0..n {
         let g = (0.5 - 0.5 * (std::f64::consts::PI * (i as f64 + 0.5) / n as f64).cos()) as f32;
         for c in 0..channels {
-            samples[i * channels + c] *= g;
-            samples[(frames - 1 - i) * channels + c] *= g;
+            if start {
+                samples[i * channels + c] *= g;
+            }
+            if end {
+                samples[(frames - 1 - i) * channels + c] *= g;
+            }
         }
     }
 }
