@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Loop, tempo-grid and marker editing keys of `play`: save and recall named loops, next and
-//! previous loop, nudge, halve and double, loop N beats, grid edits, marker edits
+//! Loop, tempo-grid and marker editing keys of `play`: nudge, halve and double, loop N beats, grid edits, marker edits
 //! (SPEC-LOOP-003/020/030/031, SPEC-MARK-001). Pure methods on `View`, like `train.rs`.
 
 use slowdown_engine::Command;
-use slowdown_session::Recalled;
-use slowdown_types::{SnapUnit, Speed, Time};
+use slowdown_types::{SnapUnit, Time};
 
 use super::actions::View;
 
@@ -138,89 +136,6 @@ impl View {
         };
         self.session.clear_tempo_grid();
         self.msg = "tempo cleared".into();
-    }
-
-    /// Saves the loop with the speed in effect (SPEC-LOOP-020 AC1, AC4).
-    pub fn save_loop_key(&mut self) {
-        let Some(r) = self.region else {
-            self.msg = "no loop to save: set A and B first".into();
-            return;
-        };
-        let beat_timed = self.snap_grid().is_some();
-        let (a, b) = (r.a().secs(), r.b().secs());
-        let id = self.session.save_loop(
-            a,
-            b,
-            self.duration,
-            None,
-            Some(self.speed.ratio()),
-            beat_timed,
-        );
-        self.session.active_loop = Some(id.clone());
-        if let Some(l) = self.session.loops.iter().find(|l| l.id == id) {
-            self.msg = format!(
-                "saved \"{}\"{}",
-                l.name,
-                l.slot.map_or(String::new(), |s| format!(" in slot {s}"))
-            );
-        }
-    }
-
-    /// What recalling a loop does (SPEC-LOOP-020 AC3): A and B set, looping on, the playhead at
-    /// A (playing from A when playing, so pre-roll and count-in apply), the stored speed back.
-    fn recalled(&mut self, r: Recalled, name: &str) -> Vec<Command> {
-        let mut c = vec![self.set_region(r.region.value.a().secs(), r.region.value.b().secs())];
-        if let Some(sp) = r.speed {
-            self.speed = Speed::from_ratio(sp).value;
-            self.aux.pending_params += 1;
-            c.push(Command::SetSpeed(self.speed.ratio()));
-        }
-        c.push(if self.state == slowdown_engine::PlayState::Playing {
-            Command::PlayFromA
-        } else {
-            Command::Seek {
-                pos: r.region.value.a(),
-            }
-        });
-        self.msg = format!("loop \"{name}\"");
-        c
-    }
-
-    fn loop_name(&self) -> String {
-        let id = self.session.active_loop.as_deref();
-        self.session
-            .loops
-            .iter()
-            .find(|l| Some(l.id.as_str()) == id)
-            .map_or(String::new(), |l| l.name.clone())
-    }
-
-    pub fn recall_slot_key(&mut self, slot: u8) -> Vec<Command> {
-        match self.session.recall_slot(slot, self.duration) {
-            Some(r) => {
-                let name = self.loop_name();
-                self.recalled(r, &name)
-            }
-            None => {
-                self.msg = format!("no loop in slot {slot}");
-                vec![]
-            }
-        }
-    }
-
-    /// Next or previous named loop (SPEC-LOOP-020 AC6).
-    pub fn step_loop_key(&mut self, forward: bool) -> Vec<Command> {
-        let from = self.region.map_or(self.pos, |r| r.a().secs());
-        match self.session.step_loop(forward, from, self.duration) {
-            Some((_, r)) => {
-                let name = self.loop_name();
-                self.recalled(r, &name)
-            }
-            None => {
-                self.msg = "no saved loops (Ctrl+L or S saves one)".into();
-                vec![]
-            }
-        }
     }
 
     /// The marker nearest the playhead: the one `x`, `w` and `v` act on.
