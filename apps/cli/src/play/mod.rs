@@ -7,6 +7,7 @@ pub mod actions;
 mod screen;
 #[cfg(test)]
 mod tests;
+pub mod train;
 
 use std::io::IsTerminal;
 use std::sync::atomic::Ordering;
@@ -73,6 +74,7 @@ pub struct Init {
     pub path: std::path::PathBuf,
     pub start: Option<f64>,
     pub paused: bool,
+    pub flags: train::Flags,
 }
 
 /// Applies the engine's own view of speed, pitch and loop, so what is saved is what the engine
@@ -96,6 +98,10 @@ fn apply(ev: Event, view: &mut View) {
             (view.a, view.b) = l
                 .region
                 .map_or((None, None), |r| (Some(r.a().secs()), Some(r.b().secs())));
+        }
+        Event::Trainer(p) => {
+            view.aux.dirty = true;
+            view.aux.pr.progress = Some(p);
         }
         Event::Warning(EngineWarning::Rejected { .. }) => {}
         Event::Warning(w) => view.msg = format!("{w:?}"),
@@ -170,6 +176,9 @@ pub fn run_loop(
             for c in prompt_key(view, key) {
                 engine.send(c);
             }
+            if let Some(c) = view.sync_grid() {
+                engine.send(c);
+            }
             continue;
         }
         let Some(action) = from_key(key) else {
@@ -178,6 +187,9 @@ pub fn run_loop(
         view.msg.clear();
         let p = plan(view, action);
         for c in p.commands {
+            engine.send(c);
+        }
+        if let Some(c) = view.sync_grid() {
             engine.send(c);
         }
         if p.save {
@@ -225,6 +237,28 @@ fn restore(engine: &Engine, view: &mut View, init: &Init) {
         engine.send(Command::SetLooping(l.enabled));
     }
     view.aux.loop_base = Some((view.region, view.looping));
+    // Practice settings: the session's, then the flags of this run (SPEC-SESS-020 AC1).
+    view.aux.pr = train::Pr {
+        sent_grid: view.aux.pr.sent_grid,
+        ..train::Pr::from_session(&view.session)
+    };
+    if let Err(e) = view.apply_flags(&init.flags) {
+        view.msg = e;
+    }
+    if let Some(c) = view.sync_grid() {
+        engine.send(c);
+    }
+    view.practice_commands()
+        .into_iter()
+        .for_each(|c| engine.send(c));
+    if init.flags.trainer {
+        if view.region.is_some() {
+            view.looping = true;
+            engine.send(Command::StartTrainer(view.aux.pr.trainer));
+        } else {
+            view.msg = "--trainer needs a loop: set A and B first".into();
+        }
+    }
     let start = init.start.unwrap_or(r.position_s);
     if start > 0.0 {
         engine.send(Command::Seek {
@@ -241,11 +275,13 @@ fn restore(engine: &Engine, view: &mut View, init: &Init) {
 /// a session in which the player did not touch the loop.
 fn sync(view: &mut View) {
     let cur = (view.region, view.looping);
+    let beat = view.beat_secs();
     let loop_changed = std::mem::take(&mut view.aux.keyed) && view.aux.loop_base != Some(cur);
     let s: &mut Session = &mut view.session;
     s.playback.speed = view.speed.ratio();
     s.playback.pitch_semitones = view.pitch.semitones();
     s.playback.cents = view.pitch.cents();
+    view.aux.pr.store(s, beat);
     if loop_changed {
         view.aux.loop_base = Some(cur);
         s.temp_loop = view.region.map(|r| {
@@ -340,10 +376,27 @@ pub fn run(g: &Global, a: &PlayArgs, cfg: &Config) -> Result<Exit, CliError> {
                 .map_err(|e| CliError::Usage(e.to_string()))
         })
         .transpose()?;
+    let p = &a.processing;
+    for (v, f) in [(&p.pre_roll, "--pre-roll"), (&p.gap, "--gap")] {
+        if let Some(v) = v {
+            train::check_span(v, f)?;
+        }
+    }
     let init = Init {
         path: a.input.clone(),
         start,
         paused: a.paused,
+        flags: train::Flags {
+            pre_roll: p.pre_roll.clone(),
+            gap: p.gap.clone(),
+            count_in: p.count_in,
+            beats_per_loop: p.beats_per_loop,
+            trainer: a.trainer,
+            trainer_start: a.trainer_start,
+            trainer_target: a.trainer_target,
+            trainer_step: a.trainer_step,
+            trainer_every: a.trainer_every,
+        },
     };
     crate::signal::install();
     let interactive = std::io::stdin().is_terminal();
@@ -402,10 +455,6 @@ fn reject_unsupported(a: &PlayArgs) -> Result<(), CliError> {
         p.from.is_some(),
         p.to.is_some(),
         p.loop_.is_some(),
-        p.pre_roll.is_some(),
-        p.gap.is_some(),
-        p.count_in.is_some(),
-        p.beats_per_loop.is_some(),
         p.bpm.is_some(),
         p.downbeat.is_some(),
         p.beats_per_bar.is_some(),
@@ -413,7 +462,7 @@ fn reject_unsupported(a: &PlayArgs) -> Result<(), CliError> {
     ];
     if set.contains(&true) {
         return Err(CliError::Usage(
-            "play takes only --speed, --pitch and --bypass for now; set loops with the keys".into(),
+            "play takes --speed, --pitch, --bypass, --pre-roll, --gap, --count-in, --beats-per-loop and the --trainer flags; set loops with the keys".into(),
         ));
     }
     Ok(())

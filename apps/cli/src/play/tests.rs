@@ -142,6 +142,7 @@ fn play_with(keys: &str, no_session: bool, prep: impl FnOnce(&Path, &Path)) -> R
         path: song.clone(),
         start: None,
         paused: true,
+        flags: Default::default(),
     };
     let mut screen = LineScreen::new(Vec::new());
     let mut script = Script::new(keys);
@@ -413,6 +414,7 @@ fn keys_drive_the_full_screen_on_the_null_backend() {
         path: song.clone(),
         start: None,
         paused: true,
+        flags: Default::default(),
     };
     let term = Terminal::new(TestBackend::new(80, 24)).unwrap();
     let mut screen = TuiScreen::new(term, "song.wav".into(), PeakSource::open(&song));
@@ -761,6 +763,7 @@ fn start_overrides_the_end_of_song_rule() {
         path: song,
         start: Some(5.0),
         paused: true,
+        flags: Default::default(),
     };
     super::restore(&engine, &mut v, &init);
     assert!(wait_for(&engine, |s| (s.position.secs() - 5.0).abs() < 0.2));
@@ -816,45 +819,215 @@ fn copy_tree(from: &Path, to: &Path) {
     }
 }
 
-/// M2-11 end-to-end: open, grid, beat-timed loop, named loop and marker, trainer 60 -> 80 %,
-/// quit; reopen on the same store and find everything again. The trainer's own stepping is
-/// covered by the engine's manual-clock tests (`trainer_rig`); a silent engine has no passes.
+/// Types `text` and Enter into the prompt a key opened.
+fn typed(v: &mut View, key: char, text: &str) -> Vec<slowdown_engine::Command> {
+    use super::actions::prompt_key;
+    plan(
+        v,
+        from_key(KeyEvent::new(KeyCode::Char(key), KeyModifiers::NONE)).unwrap(),
+    );
+    let mut out = Vec::new();
+    for c in text.chars().chain(['\n']) {
+        let k = if c == '\n' {
+            KeyCode::Enter
+        } else {
+            KeyCode::Char(c)
+        };
+        out.extend(prompt_key(v, KeyEvent::new(k, KeyModifiers::NONE)));
+    }
+    out
+}
+
+fn looped_view() -> View {
+    let mut v = view();
+    v.set_region(2.0, 6.0);
+    v
+}
+
+#[test]
+fn trainer_keys_start_stop_and_need_a_loop() {
+    use slowdown_engine::{Command, TrainerSettings};
+    let mut v = view();
+    let p = plan(&mut v, Action::ToggleTrainer);
+    assert!(p.commands.is_empty() && v.msg.contains("needs a loop"));
+    let mut v = looped_view();
+    v.looping = false;
+    let p = plan(&mut v, Action::ToggleTrainer);
+    assert_eq!(
+        p.commands,
+        vec![Command::StartTrainer(TrainerSettings::default())]
+    );
+    assert!(v.looping);
+}
+
+#[test]
+fn trainer_settings_prompt_and_bad_input() {
+    let mut v = looped_view();
+    assert!(typed(&mut v, 't', "70% 90 10 3").is_empty());
+    let t = v.aux.pr.trainer;
+    assert_eq!(
+        (t.start.percent(), t.target.percent(), t.step, t.every),
+        (70.0, 90.0, 10.0, 3)
+    );
+    assert!(v.msg.contains("70 to 90"));
+    typed(&mut v, 't', "fast");
+    assert_eq!(v.aux.pr.trainer, t, "bad input changes nothing");
+    typed(&mut v, 't', "60 100 99 500"); // clamped to 50 points and 99 passes
+    assert_eq!((v.aux.pr.trainer.step, v.aux.pr.trainer.every), (50.0, 99));
+}
+
+#[test]
+fn practice_prompt_sends_pre_roll_gap_and_count_in() {
+    use slowdown_engine::{Command, GapLen};
+    let mut v = grid_view(120.0); // beat 0.5 s
+    let c = typed(&mut v, 'c', "pre 2 gap 2b count 4 every on");
+    assert_eq!(
+        c,
+        vec![
+            Command::SetPreRoll {
+                secs: 2.0,
+                every_pass: true
+            },
+            Command::SetGap(Some(GapLen::Beats(2.0))),
+            Command::SetCountIn {
+                beats: 4,
+                every_pass: true
+            },
+        ]
+    );
+    let c = typed(&mut v, 'c', "gap 1.5 count 99 pre 99");
+    assert!(c.contains(&Command::SetGap(Some(GapLen::Seconds(1.5)))));
+    assert!(
+        c.contains(&Command::SetCountIn {
+            beats: 8,
+            every_pass: true
+        }),
+        "0-8 beats"
+    );
+    assert!(
+        c.contains(&Command::SetPreRoll {
+            secs: 10.0,
+            every_pass: true
+        }),
+        "0-10 s"
+    );
+    let c = typed(&mut v, 'c', "gap 1b pre");
+    assert!(c.is_empty() && v.msg.starts_with("type:"));
+    let c = typed(&mut v, 'c', "wobble 1");
+    assert!(c.is_empty() && v.msg.contains("unknown"));
+}
+
+#[test]
+fn count_in_key_toggles_and_remembers() {
+    let mut v = grid_view(120.0);
+    typed(&mut v, 'c', "count 3 pre 1.5");
+    plan(&mut v, Action::ToggleCount);
+    assert_eq!((v.aux.pr.count_in, v.aux.pr.pre_roll), (0, 0.0));
+    plan(&mut v, Action::ToggleCount);
+    assert_eq!((v.aux.pr.count_in, v.aux.pr.pre_roll), (3, 1.5));
+    let mut v = view(); // nothing set: on means 4 beats, and no tempo is said
+    plan(&mut v, Action::ToggleCount);
+    assert_eq!(v.aux.pr.count_in, 4);
+    assert!(v.msg.contains("needs a tempo"));
+}
+
+/// SPEC-LOOP-012 AC2: without a grid the beat is the loop length over "beats per loop".
+#[test]
+fn beats_per_loop_gives_the_engine_a_beat_without_a_grid() {
+    use slowdown_engine::{Command, GapLen};
+    let mut v = looped_view(); // 2 s..6 s
+    assert!(v.beat_secs().is_none() && v.sync_grid().is_none());
+    let c = typed(&mut v, 'c', "beats 8");
+    assert!(c.contains(&Command::SetCountIn {
+        beats: 0,
+        every_pass: false
+    }));
+    assert_eq!(v.beat_secs(), Some(0.5));
+    let Some(Command::SetTempoGrid(Some(g))) = v.sync_grid() else {
+        panic!("no grid sent")
+    };
+    assert_eq!((g.bpm(), g.downbeat.secs()), (120.0, 2.0));
+    assert!(v.sync_grid().is_none(), "sent once");
+    assert!(
+        v.aux.grid.is_none(),
+        "not a real grid: nothing is stored or shown as tempo"
+    );
+    let c = typed(&mut v, 'c', "gap 2b");
+    assert!(c.contains(&Command::SetGap(Some(GapLen::Beats(2.0)))));
+    // A new loop of another length changes the beat.
+    v.set_region(2.0, 4.0);
+    let Some(Command::SetTempoGrid(Some(g))) = v.sync_grid() else {
+        panic!("no grid sent")
+    };
+    assert_eq!(g.bpm(), 240.0);
+    // Stored: the gap as seconds (2 beats of 0.25 s), the beats per loop in the session.
+    let mut s = Session::default();
+    v.aux.pr.store(&mut s, v.beat_secs());
+    assert_eq!(s.practice.gap_s, 0.5);
+    assert_eq!(super::train::Pr::from_session(&s).beats_per_loop, Some(8));
+    // A real grid is used when "beats per loop" is off.
+    typed(&mut v, 'c', "beats off");
+    assert_eq!(v.beat_secs(), None);
+}
+
+#[test]
+fn practice_flags_override_the_session_and_bad_spans_are_usage() {
+    use super::train::{Flags, check_span};
+    let mut v = looped_view();
+    v.session.practice.gap_s = 3.0;
+    v.session.practice.count_in_beats = 2;
+    v.aux.pr = super::train::Pr::from_session(&v.session);
+    let f = Flags {
+        gap: Some("1".into()),
+        beats_per_loop: Some(4),
+        count_in: Some(5),
+        trainer_target: Some(80.0),
+        trainer_every: Some(3),
+        ..Default::default()
+    };
+    v.apply_flags(&f).unwrap();
+    assert_eq!(v.aux.pr.gap, super::train::Gap::Secs(1.0));
+    assert_eq!((v.aux.pr.count_in, v.aux.pr.beats_per_loop), (5, Some(4)));
+    assert_eq!(
+        (v.aux.pr.trainer.target.percent(), v.aux.pr.trainer.every),
+        (80.0, 3)
+    );
+    assert!(check_span("1.5", "--gap").is_ok() && check_span("2bar", "--gap").is_ok());
+    assert!(check_span("soon", "--gap").is_err() && check_span("-1", "--pre-roll").is_err());
+}
+
+#[test]
+fn the_screen_shows_trainer_and_practice_settings() {
+    let mut v = view();
+    typed(&mut v, 'c', "pre 1.5 gap 2 count 4");
+    let rows = screen_rows(&v, &Peaks::default(), 80, 24).join("\n");
+    assert!(rows.contains("trainer off: 60 to 100%"), "{rows}");
+    assert!(rows.contains("pre 1.5s  gap 2.0s  count 4"), "{rows}");
+}
+
+/// M2-11 end-to-end, with the practice settings set by keys: open, grid, beat-timed loop,
+/// named loop and marker, pre-roll/gap/count-in, trainer 60 -> 80 %, quit; reopen on the same
+/// store and find everything again. The trainer's own stepping is covered by the engine's
+/// manual-clock tests (`trainer_rig`); a silent engine has no passes.
 #[test]
 fn m2_11_end_to_end_scenario_is_restored_on_reopen() {
-    use slowdown_engine::{Command, TrainerSettings};
-    // Session 1: a 120 bpm grid and a loop on beats 2 s..6 s, set with the keys.
-    let r = play("P120\n{2\n}6\nmq", false);
-    assert_eq!((r.view.a, r.view.b), (Some(2.0), Some(6.0)));
-    // What a frontend stores besides: a beat-timed named loop, the practice settings, the trainer.
-    let mut s = r.view.session.clone();
-    s.save_loop(2.0, 6.0, 30.0, Some("chorus"), Some(0.6), true);
-    s.practice = slowdown_session::Practice {
-        pre_roll_s: 1.5,
-        gap_s: 2.0,
-        count_in_beats: 4,
-        every_pass: true,
-        ..Default::default()
-    };
-    s.trainer = slowdown_session::Trainer {
-        enabled: true,
-        start_speed: 0.6,
-        end_speed: 0.8,
-        step: 10.0,
-        repeats: 2,
-        ..Default::default()
-    };
-    let t = &s.trainer;
-    let settings = TrainerSettings::new(
-        Speed::from_ratio(t.start_speed).value,
-        Speed::from_ratio(t.end_speed).value,
-        t.step,
-        t.repeats,
+    // Session 1: a 120 bpm grid and a loop on beats 2 s..6 s, set with the keys, then the
+    // trainer settings, the practice settings, and the trainer started.
+    let r = play(
+        "P120\n{2\n}6\nmt60 80 10 2\ncpre 1.5 gap 2 count 4 every on\nT```q",
+        false,
     );
-    r.engine.send(Command::StartTrainer(settings));
+    assert_eq!((r.view.a, r.view.b), (Some(2.0), Some(6.0)));
+    // The trainer started: its echo is on the screen (SPEC-CLI-012 AC1, SPEC-TRAIN-001 AC6).
+    assert!(r.view.aux.pr.running(), "trainer progress arrived");
     assert!(wait_for(&r.engine, |p| (p.params.speed.ratio() - 0.6)
         .abs()
         < 1e-3));
-    r.engine.send(Command::StopTrainer);
+    let rows = screen_rows(&r.view, &Peaks::default(), 80, 24).join("\n");
+    assert!(rows.contains("trainer 60.0%  pass 1/2"), "{rows}");
+    // What a frontend stores besides: a beat-timed named loop (M2-15 adds the key).
+    let mut s = stored(&r);
+    s.save_loop(2.0, 6.0, 30.0, Some("chorus"), Some(0.6), true);
     r.sctx.as_ref().unwrap().save(&s).unwrap();
     let (sessions, saved_marks) = (r.dir.path().join("sessions"), r.view.session.markers.len());
     assert_eq!(saved_marks, 1);
@@ -875,5 +1048,14 @@ fn m2_11_end_to_end_scenario_is_restored_on_reopen() {
         (4, true)
     );
     let t = &s2.trainer;
-    assert!(t.enabled && (t.start_speed, t.end_speed, t.step, t.repeats) == (0.6, 0.8, 10.0, 2));
+    assert!((t.start_speed, t.end_speed, t.step, t.repeats) == (0.6, 0.8, 10.0, 2));
+    // ... and the player has them again, ready to use (the trainer waits for `T`).
+    let pr = &r2.view.aux.pr;
+    assert_eq!((pr.pre_roll, pr.count_in, pr.every_pass), (1.5, 4, true));
+    assert_eq!(pr.gap, super::train::Gap::Secs(2.0));
+    assert_eq!(
+        (pr.trainer.start.percent(), pr.trainer.target.percent()),
+        (60.0, 80.0)
+    );
+    assert_eq!((pr.trainer.step, pr.trainer.every), (10.0, 2));
 }

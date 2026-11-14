@@ -39,6 +39,10 @@ pub enum Action {
     SetDownbeat,
     /// Beat, bar, off.
     ToggleSnap,
+    /// Trainer start / stop (SPEC-TRAIN-001).
+    ToggleTrainer,
+    /// Count-in and pre-roll off / back on.
+    ToggleCount,
     Help,
     SaveSession,
     Quit,
@@ -51,6 +55,10 @@ pub enum PromptKind {
     A,
     B,
     Goto,
+    /// Trainer settings: `START TARGET STEP EVERY`.
+    Trainer,
+    /// Practice settings: `pre 2 gap 1b count 4 beats 8 every on`.
+    Practice,
 }
 
 /// The text being typed on the prompt line.
@@ -67,6 +75,8 @@ impl PromptKind {
             Self::A => "A at",
             Self::B => "B at",
             Self::Goto => "go to",
+            Self::Trainer => "trainer start target step every",
+            Self::Practice => "pre/gap/count/beats/every",
         }
     }
 }
@@ -114,8 +124,12 @@ pub fn from_key(k: KeyEvent) -> Option<Action> {
         KeyCode::Char('{') => Action::Prompt(PromptKind::A),
         KeyCode::Char('}') => Action::Prompt(PromptKind::B),
         KeyCode::Char('g') => Action::Prompt(PromptKind::Goto),
-        // t/T, b/B, c/C and e/E stay free for the GUI map's trainer, bypass, count-in and EQ
-        // (SPEC-GUI-020; SPEC-CLI-012 AC2).
+        // T and C are the GUI map's trainer and count-in; t and c open their settings.
+        // b/B and e/E stay free for bypass and EQ (SPEC-GUI-020; SPEC-CLI-012 AC2).
+        KeyCode::Char('T') => Action::ToggleTrainer,
+        KeyCode::Char('C') => Action::ToggleCount,
+        KeyCode::Char('t') => Action::Prompt(PromptKind::Trainer),
+        KeyCode::Char('c') => Action::Prompt(PromptKind::Practice),
         KeyCode::Char('p') => Action::Tap,
         KeyCode::Char('P') => Action::Prompt(PromptKind::Bpm),
         KeyCode::Char('d') => Action::SetDownbeat,
@@ -166,6 +180,8 @@ pub struct Aux {
     pub keyed: bool,
     /// The (region, looping) last written to, or restored from, the session.
     pub loop_base: Option<(Option<LoopRegion>, bool)>,
+    /// Trainer, count-in, pre-roll and gap (`train.rs`).
+    pub pr: super::train::Pr,
 }
 
 impl Default for Aux {
@@ -182,6 +198,7 @@ impl Default for Aux {
             dirty: false,
             keyed: false,
             loop_base: None,
+            pr: super::train::Pr::default(),
         }
     }
 }
@@ -262,6 +279,7 @@ impl View {
     /// Adopts a tempo grid: kept in the session, sent to the engine.
     pub fn set_grid(&mut self, g: TempoGrid) -> Command {
         self.aux.grid = Some(g);
+        self.aux.pr.sent_grid = Some(g);
         self.store_grid();
         Command::SetTempoGrid(Some(g))
     }
@@ -295,6 +313,7 @@ impl View {
             _ => SnapUnit::Beat,
         };
         self.aux.grid = Some(g.value);
+        self.aux.pr.sent_grid = Some(g.value);
         Some(Command::SetTempoGrid(Some(g.value)))
     }
 
@@ -392,6 +411,16 @@ pub fn plan(v: &mut View, action: Action) -> Plan {
             });
             vec![]
         }
+        Action::ToggleTrainer if v.aux.pr.running() => vec![Command::StopTrainer],
+        Action::ToggleTrainer if v.region.is_none() => {
+            v.msg = "trainer needs a loop: set A and B first".into();
+            vec![]
+        }
+        Action::ToggleTrainer => {
+            v.looping = true; // the trainer turns looping on and plays from A
+            vec![Command::StartTrainer(v.aux.pr.trainer)]
+        }
+        Action::ToggleCount => v.toggle_count(),
         Action::Help => {
             v.aux.help = true;
             vec![]
@@ -505,6 +534,14 @@ fn typed_time(v: &View, s: &str) -> Result<f64, String> {
 }
 
 fn commit(v: &mut View, p: Prompt) -> Vec<Command> {
+    match p.kind {
+        PromptKind::Trainer => {
+            v.trainer_prompt(&p.buf);
+            return vec![];
+        }
+        PromptKind::Practice => return v.practice_prompt(&p.buf),
+        _ => {}
+    }
     if p.kind == PromptKind::Bpm {
         return match p.buf.trim().parse::<f64>() {
             Ok(b) if b.is_finite() && b > 0.0 => {
@@ -550,6 +587,8 @@ pub const HELP: &[&str] = &[
     "m add marker  M name a marker  , . previous/next marker  Alt+1..9 go to marker",
     "- = speed -/+5   _ + speed -/+1   r speed 100%   Alt+0 also resets speed",
     "Up/Down pitch +/-1 semitone   Shift+Up/Down 5 cents   R or Alt+Up reset pitch",
+    "T trainer start/stop  t its settings (60 100 5 2)  C count-in/pre-roll on/off",
+    "c pre 2  gap 1b  count 4  beats 8 (beats per loop)  every on (practice)",
     "p tap tempo (playing)  P type BPM  d downbeat at playhead   n snap beat/bar/off",
     "s save session   q or Ctrl+C quit and save   ? this help",
     "Prompt: Enter accepts, Esc/Ctrl+C cancel. Times: 83, 1:23.5 or a marker name.",
