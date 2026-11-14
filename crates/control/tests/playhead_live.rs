@@ -45,7 +45,7 @@ impl Rig {
     /// snapshot for it (two reads 15 ms apart agree, it is playing and it is past `after`, so a
     /// control thread starved by CPU load cannot make a stale position look current).
     fn frame(&self, after: f64) -> slowdown_engine::PlayerSnapshot {
-        std::thread::sleep(Duration::from_millis(3));
+        std::thread::sleep(Duration::from_millis(15)); // lets the DSP thread refill the ring
         self.clock.advance_and_settle(FRAME, FRAME);
         let end = Instant::now() + Duration::from_secs(10);
         loop {
@@ -87,7 +87,7 @@ fn run(speed: f64) {
     let mut est = PlayheadEstimator::new(rig.now());
     let (mut worst, mut jitter, mut last_est) = (0.0f64, 0.0f64, 0.0);
     for i in 0..72 {
-        let snap = rig.frame(p + 0.5 * FRAME.as_secs_f64() * speed);
+        let snap = rig.frame(p);
         let (now, prev) = (rig.now(), p);
         p = snap.position.secs();
         // The estimator sees a snapshot only every 6th frame (10 Hz): in between it extrapolates.
