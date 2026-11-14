@@ -258,3 +258,20 @@ fn spec_sess_010_ac2_every_field_round_trips() {
     assert!(back.updated.take().is_some());
     assert_eq!(back, s);
 }
+
+#[test]
+fn gap_unit_round_trips_and_old_files_load_as_seconds() {
+    let st = Store::new(tmp("gap"));
+    let mut s = Session::default();
+    s.practice.set_gap(1.0, Some(2.0));
+    st.save("g1", &s).unwrap();
+    let p = st.open("g1").unwrap().session.practice;
+    assert_eq!((p.gap_s, p.gap_in_beats()), (1.0, Some(2.0)));
+    s.practice.set_gap(2.25, None);
+    st.save("g1", &s).unwrap();
+    let p = st.open("g1").unwrap().session.practice;
+    assert_eq!((p.gap_s, p.gap_in_beats()), (2.25, None));
+    let old: Practice = serde_json::from_str(r#"{"gap_s":1.5,"future":1}"#).unwrap();
+    assert_eq!((old.gap_s, old.gap_in_beats()), (1.5, None));
+    assert!(old.extra.contains_key("future"));
+}

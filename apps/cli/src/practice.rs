@@ -34,6 +34,8 @@ pub struct Practice {
     pub loop_: Option<LoopSel>,
     pub pre_roll_s: f64,
     pub gap_s: f64,
+    /// The gap in beats when it was given or stored in beats (then `gap_s` is that many beats long).
+    pub gap_beats: Option<f64>,
     pub count_in: u32,
     /// The session's "every pass": pre-roll and count-in before every pass, not only the first.
     pub every_pass: bool,
@@ -99,6 +101,10 @@ pub fn resolve(
     };
     let pre_roll_s = span(&p.pre_roll, "--pre-roll", s.practice.pre_roll_s)?;
     let gap_s = span(&p.gap, "--gap", s.practice.gap_s)?;
+    let flag_beats = p.gap.as_deref().map(|v| {
+        let v = v.trim();
+        v.ends_with('b') || v.ends_with("bar")
+    });
     let loop_ = match &p.loop_ {
         Some(v) => Some(resolve_loop(v, p, s, &ctx, grid.as_ref(), warnings)?),
         None if p.beats_per_loop.is_some() => {
@@ -106,14 +112,25 @@ pub fn resolve(
         }
         None => None,
     };
-    Ok(Practice {
+    let mut pr = Practice {
         grid,
         loop_,
         pre_roll_s,
         gap_s,
+        gap_beats: None,
         count_in: p.count_in.unwrap_or(s.practice.count_in_beats),
         every_pass: s.practice.every_pass,
-    })
+    };
+    // A gap in beats (flag `Nb`/`Nbar`, else the session's unit) is kept as a beat count.
+    // Without a beat to convert with, a stored beat gap keeps its unit (and plays as the stored
+    // seconds), so saving again doesn't silently turn it into seconds.
+    match (flag_beats, s.practice.gap_in_beats(), pr.beat_secs()) {
+        (Some(true), _, Some(beat)) => pr.gap_beats = Some(gap_s / beat),
+        (None, Some(b), Some(beat)) => (pr.gap_s, pr.gap_beats) = (b * beat, Some(b)),
+        (None, Some(b), None) => pr.gap_beats = Some(b),
+        _ => {}
+    }
+    Ok(pr)
 }
 
 /// `SECONDS`, `Nb` (beats) or `Nbar`; beats and bars need a tempo grid.

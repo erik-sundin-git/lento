@@ -112,13 +112,9 @@ fn render(
         x.pre_roll_every_pass = pr.every_pass;
         x.count_in_every_pass = pr.every_pass;
         // A gap given in beats keeps time with the speed (beats / speed), as live.
-        let in_beats = |f: &Option<String>| {
-            f.as_deref()
-                .is_some_and(|v| v.trim().ends_with('b') || v.trim().ends_with("bar"))
-        };
         // The beat count is the span over the beat the chain uses (`x.beat_secs`).
         x.gap = (pr.gap_s > 0.0).then(|| match x.beat_secs {
-            Some(beat) if in_beats(&p.gap) => GapLen::Beats(pr.gap_s / beat),
+            Some(beat) if pr.gap_beats.is_some() => GapLen::Beats(pr.gap_s / beat),
             _ => GapLen::Seconds(pr.gap_s),
         });
         if x.beat_secs.is_none()
