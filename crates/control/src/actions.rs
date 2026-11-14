@@ -497,6 +497,8 @@ pub fn plan(v: &mut View, action: Action) -> Plan {
         }
         Action::ClearLoop => {
             (v.a, v.b, v.region, v.looping) = (None, None, None, false);
+            // SPEC-LOOP-020 AC2: no saved loop stays active, so W/X/;/' don't act on it.
+            v.session.clear_active_loop();
             vec![Command::SetLoop(None)]
         }
         Action::AddMarker => {

@@ -1274,6 +1274,11 @@ fn save_loop_recall_slots_and_step_through_loops() {
     assert_eq!(region(&v), (10.0, 15.0));
     plan(&mut v, key(';'));
     assert_eq!(region(&v), (20.0, 25.0));
+    // `0` clears the loop and the active saved loop (SPEC-LOOP-020 AC2): X then deletes nothing.
+    plan(&mut v, key('0'));
+    assert!(v.session.active_loop.is_none());
+    plan(&mut v, key('X'));
+    assert_eq!(v.session.loops.len(), 2);
     let mut empty = view();
     assert!(
         plan(&mut empty, key('\'')).commands.is_empty() && empty.msg.contains("no saved loops")
