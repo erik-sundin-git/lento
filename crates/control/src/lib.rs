@@ -6,11 +6,13 @@
 //! rules, the key help and the practice helpers. No UI toolkit here.
 
 pub mod actions;
+pub mod key;
 pub mod loopkeys;
 pub mod practice;
 pub mod train;
 
 pub use actions::{Action, Aux, HELP, HelpRow, Plan, Prompt, PromptKind, View, plan, snap_text};
+pub use key::{Code, Key, Mods, prompt_key, tui_map};
 pub use loopkeys::Sel;
 pub use practice::{Ctx, Grid};
 
@@ -19,3 +21,6 @@ pub fn fmt_time(secs: f64) -> String {
     let t = (secs.max(0.0) * 10.0).round() as u64;
     format!("{}:{:02}.{}", t / 600, t / 10 % 60, t % 10)
 }
+
+#[cfg(test)]
+mod key_tests;

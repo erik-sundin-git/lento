@@ -1,0 +1,174 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Toolkit-free keys and the terminal key map (SPEC-INPUT-001). Each frontend converts its
+//! own key events into `Key`; the TUI map and the GUI map are two tables over the same
+//! `Action`s.
+
+use slowdown_engine::Command;
+
+use crate::actions::{Action, Prompt, PromptKind, View, commit};
+
+/// A key without its modifiers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Code {
+    Char(char),
+    Enter,
+    Esc,
+    Backspace,
+    Tab,
+    Left,
+    Right,
+    Up,
+    Down,
+    Home,
+    End,
+    PageUp,
+    PageDown,
+    /// Any key the frontend has no name for (it still closes the help overlay).
+    Other,
+}
+
+/// Modifier keys held with the key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Mods {
+    pub shift: bool,
+    pub ctrl: bool,
+    pub alt: bool,
+}
+
+impl Mods {
+    pub const NONE: Mods = Mods {
+        shift: false,
+        ctrl: false,
+        alt: false,
+    };
+}
+
+/// A key press: what the frontends hand to the maps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Key {
+    pub code: Code,
+    pub mods: Mods,
+}
+
+impl Key {
+    pub fn new(code: Code, mods: Mods) -> Self {
+        Self { code, mods }
+    }
+
+    /// The key without modifiers.
+    pub fn plain(code: Code) -> Self {
+        Self::new(code, Mods::NONE)
+    }
+}
+
+/// Default key map (SPEC-GUI-020 where a terminal can deliver the key; SPEC-INPUT-011
+/// pedals: PageDown toggles play, PageUp plays from the last start point).
+pub fn tui_map(k: Key) -> Option<Action> {
+    let m = k.mods;
+    let shift = m.shift;
+    // AltGr arrives as Ctrl+Alt on many terminals, or as Alt (an ESC prefix) on some:
+    // `[ ] { } @ \\ |` on Swedish and German layouts. A symbol with Alt has no binding of
+    // its own, so it is the plain symbol.
+    if let Code::Char(c) = k.code
+        && m.alt
+        && !c.is_ascii_alphanumeric()
+    {
+        return tui_map(Key::new(
+            k.code,
+            Mods {
+                shift: m.shift,
+                ..Mods::NONE
+            },
+        ));
+    }
+    if m.ctrl || m.alt {
+        // Terminals rarely deliver Ctrl+digit, so Alt+digit is the alternative.
+        return match k.code {
+            Code::Char('c') if m.ctrl => Some(Action::Quit),
+            Code::Left => Some(Action::NudgeFine(-1.0)),
+            Code::Right => Some(Action::NudgeFine(1.0)),
+            Code::Char('0') => Some(Action::SpeedReset),
+            Code::Char(c @ '1'..='9') => Some(Action::GotoMarker(c as u8 - b'0')),
+            Code::Up => Some(Action::PitchReset),
+            _ => None,
+        };
+    }
+    Some(match k.code {
+        Code::Char(' ') | Code::PageDown => Action::TogglePlay,
+        Code::PageUp => Action::PlayFromLastStart,
+        Code::Enter if shift => Action::PlayFromLoopStart,
+        Code::Char('a') => Action::PlayFromLoopStart,
+        Code::Enter => Action::PlayFromLastStart,
+        Code::Home => Action::GoStart,
+        Code::End => Action::GoEnd,
+        Code::Left => Action::Seek(if shift { -10.0 } else { -2.0 }),
+        Code::Right => Action::Seek(if shift { 10.0 } else { 2.0 }),
+        Code::Up => Action::PitchStep(if shift { 5 } else { 100 }),
+        Code::Down => Action::PitchStep(if shift { -5 } else { -100 }),
+        Code::Char('[') => Action::SetA,
+        Code::Char(']') => Action::SetB,
+        Code::Char('l') => Action::ToggleLoop,
+        Code::Char('0') => Action::ClearLoop,
+        Code::Tab => Action::CycleSel,
+        Code::Char('h') => Action::HalveLoop,
+        Code::Char('H') => Action::DoubleLoop,
+        Code::Char('N') => Action::Prompt(PromptKind::LoopBeats),
+        Code::Char('o') => Action::Prompt(PromptKind::LoopMove),
+        Code::Char('(') => Action::HalveBpm,
+        Code::Char(')') => Action::DoubleBpm,
+        Code::Char('D') => Action::ClearGrid,
+        Code::Char('x') => Action::DeleteMarker,
+        Code::Char('w') => Action::EditMarker(PromptKind::MarkerRename),
+        Code::Char('v') => Action::EditMarker(PromptKind::MarkerMove),
+        Code::Char('m') => Action::AddMarker,
+        Code::Char(',') => Action::PrevMarker,
+        Code::Char('.') => Action::NextMarker,
+        Code::Char('-') => Action::SpeedStep(-5.0),
+        Code::Char('=') => Action::SpeedStep(5.0),
+        Code::Char('+') => Action::SpeedStep(5.0),
+        Code::Char('<') => Action::SpeedStep(-1.0),
+        Code::Char('>') => Action::SpeedStep(1.0),
+        Code::Char('r') => Action::SpeedReset,
+        Code::Char('R') => Action::PitchReset,
+        Code::Char('M') => Action::Prompt(PromptKind::Marker),
+        Code::Char('{') => Action::Prompt(PromptKind::A),
+        Code::Char('}') => Action::Prompt(PromptKind::B),
+        Code::Char('g') => Action::Prompt(PromptKind::Goto),
+        // C is the GUI map's count-in toggle; c opens the practice settings.
+        // b/B and e/E stay free for bypass and EQ (SPEC-GUI-020; SPEC-CLI-012 AC2).
+        Code::Char('C') => Action::ToggleCount,
+        Code::Char('c') => Action::Prompt(PromptKind::Practice),
+        Code::Char('p') => Action::Tap,
+        Code::Char('P') => Action::Prompt(PromptKind::Bpm),
+        Code::Char('d') => Action::SetDownbeat,
+        Code::Char('n') => Action::ToggleSnap,
+        Code::Char('?') => Action::Help,
+        Code::Char('s') => Action::SaveSession,
+        Code::Char('q') => Action::Quit,
+        _ => return None,
+    })
+}
+
+/// Feeds a key to the open prompt: text edits it, Enter commits, Esc cancels.
+pub fn prompt_key(v: &mut View, k: Key) -> Vec<Command> {
+    let Some(p) = v.aux.prompt.as_mut() else {
+        return vec![];
+    };
+    match k.code {
+        Code::Esc => v.aux.prompt = None,
+        Code::Char('c') if k.mods.ctrl => v.aux.prompt = None,
+        Code::Backspace => _ = p.buf.pop(),
+        Code::Char(c) if !k.mods.ctrl && p.buf.len() < 60 => {
+            p.buf.push(c);
+        }
+        Code::Enter => {
+            let p = v.aux.prompt.take().unwrap_or(Prompt {
+                kind: PromptKind::Goto,
+                buf: String::new(),
+            });
+            return commit(v, p);
+        }
+        _ => {}
+    }
+    vec![]
+}

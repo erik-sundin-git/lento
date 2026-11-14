@@ -17,7 +17,11 @@ Moved from `apps/cli/src/play/` in M3-03a (no behaviour change):
   Errors are plain `String` messages; the CLI wraps them in its usage error.
 - `fmt_time(secs)`: `m:ss.t`.
 
-Planned: `Key` with `tui_map`/`gui_map`, `WaveSource`, `Viewport`, `PlayheadEstimator`, session wiring.
+- `key` (M3-03b): `Key { code: Code, mods: Mods }` (toolkit-free; `Code::Other` for unnamed keys), `tui_map(Key) -> Option<Action>`
+  (the terminal map, incl. AltGr and Alt+digit rules) and `prompt_key(&mut View, Key) -> Vec<Command>` (prompt line editor).
+  The CLI converts crossterm events in `apps/cli/src/play/keys.rs`.
+
+Planned: `gui_map`, `WaveSource`, `Viewport`, `PlayheadEstimator`, session wiring.
 
 ## Invariants and gotchas
 
