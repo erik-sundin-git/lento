@@ -73,6 +73,10 @@ pub(crate) struct Live {
     pub pcm: Pcm,
     pub ended: bool,
     pub trainer: Option<Run>,
+    /// The chain's speed before it was asked for the next step's speed ahead of the wrap
+    /// (leaving the dry lane), while that step's split has not fired: the speed to go
+    /// back to if the split is dropped, and the one the trainer has rendered so far.
+    pub early: Option<Speed>,
 }
 
 /// The trainer on one chain (`SPEC-TRAIN-001`): `base` passes were heard before it
@@ -220,6 +224,11 @@ pub(crate) struct Dsp {
 }
 
 impl Dsp {
+    #[cfg(test)]
+    pub(super) fn live(&self) -> Option<&Live> {
+        self.live.as_deref()
+    }
+
     /// Allocates; call off the real-time thread.
     pub(crate) fn new(
         shared: Arc<Shared>,
@@ -275,7 +284,8 @@ impl Dsp {
             return worked;
         };
         let id = self.shared.trainer.load(Ordering::Acquire);
-        let held = live.chain.speed().tenths();
+        // The speed the trainer has rendered: not one asked for ahead of an unfired split.
+        let held = live.early.unwrap_or(live.chain.speed()).tenths();
         if id == 0 && live.trainer.take().is_some() {
             // Stopped: keep a step already rendered, unless a new speed came with the stop.
             let stop = self.shared.stop_speed.load(Ordering::Acquire);
@@ -287,11 +297,14 @@ impl Dsp {
             }
         }
         let training = live.trainer.is_some_and(|r| r.id == id && id != 0);
-        if !training {
-            // Before the speed below is applied: `Stepped` holds a scheduled speed back.
-            live.chain.stretcher_mut().schedule(None);
+        if !training && drop_schedule(live) {
+            // The chain went back to its speed from before the request: apply the
+            // control side's settings afresh below.
+            self.applied = None;
         }
-        if training || self.hold == Some(params.0) {
+        if training {
+            params.0 = live.chain.speed().tenths();
+        } else if self.hold == Some(params.0) {
             params.0 = held;
         } else {
             self.hold = None;
@@ -335,6 +348,7 @@ impl Dsp {
         if let Some(run) = live.trainer.as_mut().filter(|_| training) {
             if live.chain.stretcher_mut().take_fired() {
                 // The engine has the new speed from the wrap on; the chain learns it now.
+                live.early = None;
                 run.wraps += 1;
                 let t = run
                     .settings
@@ -452,41 +466,56 @@ fn speed_at(speeds: &[Speed], tenths: i32) -> Speed {
 }
 
 /// Schedule the trainer's step for the next wrap (`SPEC-TRAIN-001` AC3) on the engine,
-/// at the input frame where it is heard from A on. While the dry lane plays (100%) the
-/// engine follows it at 1.0× and gets the split all the same; the chain is asked for the
-/// new speed two pads ahead of the wrap, so its dry → engine crossfade (one grid cell plus
-/// 15 ms) is over when the split fires, and `Stepped::set_speed` holds the speed back
-/// for the split. For an engine swapped in mid-chain (no input origin), set it on the
-/// chain when the wrap is read instead. `rt-critical`.
+/// at the input frame where it is heard from A on. While the dry lane plays at neutral
+/// settings (100 %, bypass off), the chain is asked for the new speed two pads ahead of
+/// the wrap instead, so its dry → engine crossfade (one grid cell plus 15 ms) is over at
+/// the wrap; the split is scheduled once the chain has left dry, and `Stepped::set_speed`
+/// holds the speed back for it. Fallbacks, set on the chain when the wrap is read:
+/// bypass, a chain still dry at the wrap, and an engine swapped in mid-chain (no input
+/// origin). `rt-critical`.
 fn train(live: &mut Live, training: bool, speeds: &[Speed]) {
-    let chain = &mut live.chain;
     let run = live.trainer.as_mut().filter(|_| training);
     let next = run.as_ref().map_or(0, |r| r.wraps + 1);
-    let Some((run, w)) = run.zip(chain.source_mut().wrap_read(next)) else {
-        chain.stretcher_mut().schedule(None);
+    let Some((run, w)) = run.zip(live.chain.source_mut().wrap_read(next)) else {
+        drop_schedule(live);
         return;
     };
+    let chain = &mut live.chain;
     let speed = speed_at(
         speeds,
         run.settings.tenths_after(run.base.saturating_add(next)),
     );
-    let (dry, pos) = (chain.plays_dry(), chain.source_position());
+    let (dry, bypass, pos) = (chain.plays_dry(), chain.bypass(), chain.source_position());
+    let current = chain.speed();
     let st = chain.stretcher_mut();
+    let lead = 2 * st.pad();
     match st.input_frame(w) {
-        Some(at) => {
-            st.schedule(Some((at, speed.ratio())));
-            let lead = 2 * st.pad();
-            if dry && speed != chain.speed() && pos + lead as f64 >= w as f64 {
-                chain.set_speed(speed);
-            }
+        Some(at) if !dry => st.schedule(Some((at, speed.ratio()))),
+        Some(_) if !bypass && speed != current && pos + lead as f64 >= w as f64 => {
+            live.early = Some(current);
+            chain.set_speed(speed);
         }
-        None => {
+        _ => {
             st.schedule(None);
             if chain.source_mut().wrapped() >= next {
                 chain.set_speed(speed);
                 run.wraps = next;
+                live.early = None;
             }
         }
+    }
+}
+
+/// Drop an unfired split; a speed the chain was asked for ahead of it goes back to what
+/// it was (the engine still runs at that), returning whether it did. `rt-critical`.
+fn drop_schedule(live: &mut Live) -> bool {
+    live.chain.stretcher_mut().schedule(None);
+    match live.early.take() {
+        Some(back) => {
+            live.chain.set_speed(back);
+            true
+        }
+        None => false,
     }
 }
 
@@ -852,5 +881,6 @@ pub(crate) fn live(
         pcm: pcm.clone(),
         ended: false,
         trainer: None,
+        early: None,
     })
 }

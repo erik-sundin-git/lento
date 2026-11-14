@@ -63,6 +63,12 @@ impl Stepped {
         self.at = at;
     }
 
+    /// Whether a change is scheduled and not yet applied.
+    #[cfg(test)]
+    pub(crate) fn pending(&self) -> bool {
+        self.at.is_some()
+    }
+
     /// Whether the scheduled change was applied since the last call.
     pub(crate) fn take_fired(&mut self) -> bool {
         std::mem::take(&mut self.fired)
@@ -95,7 +101,8 @@ impl Stretcher for Stepped {
     fn set_speed(&mut self, speed: f64) -> f64 {
         // The scheduled speed waits for its split: the chain asks for it early when it
         // leaves the dry lane ahead of the wrap (`rt::train`).
-        if self.at.is_some_and(|(_, s)| s == speed) {
+        let tenths = |s: f64| (s * 1000.0).round() as i64;
+        if self.at.is_some_and(|(_, s)| tenths(s) == tenths(speed)) {
             return self.inner.speed();
         }
         self.inner.set_speed(speed)

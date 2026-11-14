@@ -183,12 +183,15 @@ points (0.1–50), every: u32 passes (1–99)}` (`#[non_exhaustive]`, `::new(..)
   it analyses, whose centre is one pad (half a window) behind the newest input. So it is
   heard from A on, at a fixed input frame (block-independent), no reset. Each chain
   carries a `Run{base passes heard, wraps applied}`; it is live while `Shared::trainer`
-  holds its id. At 100 % the dry lane plays and the engine follows at 1.0×: the split is
-  scheduled all the same and the chain is asked for the new speed 2 × pad ahead of the
-  wrap, so its dry → engine crossfade is over at the wrap; `Stepped::set_speed` holds a
-  scheduled speed back for its split (a step the user cancels clears the schedule first).
-  Fallback, not exact: an engine swapped in mid-chain (quality change) is set when the wrap
-  is read (about one pad early). The input frame uses the start pad the chain began with
+  holds its id. At 100 % (neutral settings, bypass off) the dry lane plays and the engine
+  follows at 1.0×: the chain is asked for the new speed 2 × pad ahead of the wrap, so its
+  dry → engine crossfade is over at the wrap, the split is scheduled once it has left dry,
+  and `Stepped::set_speed` holds the scheduled speed back for its split. `Live::early`
+  keeps the speed before that request while the split is unfired: a stop, a loop clear or
+  a dropped schedule in that window puts the chain back to it, and the stop reports it
+  (no step that was never rendered is kept). Fallbacks, not exact, set when the wrap is
+  read: bypass, a chain still dry at the wrap, and an engine swapped in mid-chain
+  (quality change; about one pad early). The input frame uses the start pad the chain began with
   (R3: 2048 at 0 and +5 st; its start delay varies with pitch, on the output side). The
   chain's position clock learns the step ≤ one `process` call late (display only).
   Measured (`rt_tests::trainer_steps_*`, click-track peaks, M2-07b3): wrap intervals

@@ -477,8 +477,9 @@ fn write_click_song() -> Pcm {
 /// speed-dependent distance from the ideal below 100 % (`stepped.rs`), which a step
 /// shows once. The clicks' drift from the start stays within 2 × that jitter + 4 ms: a
 /// step on the wrong pass or past the target moves every later click by ≥ 11 ms for
-/// 5-point steps. A step one block (512 frames) off moves the wrap interval by 5 ms at
-/// 50 → 65 %. Rule 3: the steps (scheduled, split, applied) do not allocate.
+/// 5-point steps; the bound is capped at 8 ms. A step one block (512 frames) off moves the wrap interval by 5 ms at
+/// 50 → 65 %; the cap keeps that visible in the 100-wrap test. Rule 3: the steps
+/// (scheduled, split, applied) do not allocate.
 fn trainer_clicks(pcm: &Pcm, (from, to, step): (f64, f64, f64), passes: usize, want: &[f64]) {
     trainer_clicks_at(pcm, (from, to, step), passes, want, 0);
 }
@@ -553,7 +554,8 @@ fn trainer_clicks_at(
         let in_spec = |s: f64| (1.0..=1.5).contains(&s);
         let fixed = in_spec(speeds[i / 2]) && in_spec(speeds[i / 2 + 1]);
         let bound = if fixed { 0.0 } else { jitter } + 0.002;
-        let bad = (i % 2 == 1 && e.abs() > bound) || drift.abs() > 2.0 * jitter + 0.004;
+        let drift_bound = (2.0 * jitter + 0.004).min(0.008);
+        let bad = (i % 2 == 1 && e.abs() > bound) || drift.abs() > drift_bound;
         assert!(!bad, "interval {i} from {from}: errors (ms) {ms:?}");
     }
 }
@@ -622,4 +624,86 @@ fn trainer_steps_land_on_100_wraps() {
     let pcm = click_song();
     let want: Vec<f64> = (0..=100).map(|k| 150.0 + 0.5 * f64::from(k)).collect();
     trainer_clicks(&pcm, (150.0, 200.0, 0.5), 101, &want);
+}
+
+/// Review fix (M2-07b3): at 100 % the chain is asked for the step's speed up to two pads
+/// ahead of the wrap, the engine still at 1.0× until the split fires. A stop inside that
+/// window drops the split and puts the chain back to 100 %: the engine, the chain and the
+/// reported speed agree, and no step that was never rendered is kept. A loop clear in
+/// the window takes the same path if the wrap is not read yet; here the reader is
+/// already past B (it leads the playhead by more than the request does), so the wrap is
+/// heard and its step rendered: either way the engine and the chain agree.
+fn dropped_in_the_dry_lead(clear_loop: bool) {
+    let pcm = click_song();
+    let p = params(100.0);
+    let mut t = Pipes::new(&p);
+    let mut live = rt::live(&pcm, 0.5, worker::build(key(Quality::Best)).unwrap(), &p, 1);
+    let s = slowdown_types::Time::from_secs;
+    let region = slowdown_types::LoopRegion::new(s(0.5), s(1.0), s(1.5)).value;
+    live.chain.source_mut().set_loop(Some(region), 10.0);
+    let pct = |v: f64| Speed::from_percent(v).value;
+    live.trainer = Some(rt::Run {
+        settings: crate::TrainerSettings::new(pct(100.0), pct(130.0), 30.0, 1),
+        base: 0,
+        id: 1,
+        wraps: 0,
+    });
+    t.shared.trainer.store(1, Ordering::Release);
+    t.seek(live);
+    t.shared.playing.store(true, Ordering::Release);
+    let state = |t: &Pipes| {
+        let l = t.p.dsp.live().unwrap();
+        (
+            l.chain.speed(),
+            slowdown_dsp::stretch::Stretcher::speed(l.chain.stretcher()),
+            l.chain.stretcher().pending(),
+            l.early,
+        )
+    };
+    // Into the window, one DSP block at a time (a callback renders 100 ms ahead, more
+    // than the window): the chain asked for 130 %, the engine held at 1.0×.
+    t.callback();
+    let mut n = 0;
+    while state(&t).0 != pct(130.0) {
+        if !t.p.dsp.step() {
+            t.render();
+        }
+        n += 1;
+        assert!(n < 2000, "no early request before the wrap");
+    }
+    let (_, engine, _, early) = state(&t);
+    assert_eq!((engine, early), (1.0, Some(pct(100.0))));
+    if clear_loop {
+        assert!(t.p.to_dsp.push(ToDsp::Loop(None, 10.0)).is_ok());
+    } else {
+        t.shared
+            .stop_speed
+            .store(pct(100.0).tenths(), Ordering::Release);
+        t.shared.trainer.store(0, Ordering::Release);
+    }
+    let (_, allocs) = slowdown_testkit::rt::count_allocs(|| {
+        for _ in 0..40 {
+            t.callback();
+        }
+    });
+    assert_eq!(allocs, 0);
+    let (chain, engine, pending, early) = state(&t);
+    assert_eq!((chain.ratio(), pending, early), (engine, false, None));
+    if clear_loop {
+        assert!(chain == pct(100.0) || t.stamp().wraps == 1, "{chain:?}");
+    } else {
+        assert_eq!(chain, pct(100.0));
+        assert_eq!(t.shared.held.load(Ordering::Acquire), 0, "no step kept");
+    }
+    assert_eq!(t.shared.underruns.load(Ordering::Relaxed), 0);
+}
+
+#[test]
+fn stopping_the_trainer_in_the_dry_lead_keeps_100_percent() {
+    dropped_in_the_dry_lead(false);
+}
+
+#[test]
+fn clearing_the_loop_in_the_dry_lead_keeps_100_percent() {
+    dropped_in_the_dry_lead(true);
 }
