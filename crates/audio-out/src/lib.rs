@@ -132,6 +132,14 @@ pub enum OutputError {
         /// The names that exist (device ids), default first where known.
         available: Vec<String>,
     },
+    /// The name is the description of several devices; name one by its id.
+    #[error("audio output device name {name:?} is ambiguous; use one of: {}", matches.join(", "))]
+    AmbiguousDevice {
+        /// The name asked for.
+        name: String,
+        /// The ids of the devices with that description.
+        matches: Vec<String>,
+    },
 }
 
 fn unknown_device(name: &str, available: &[String]) -> String {

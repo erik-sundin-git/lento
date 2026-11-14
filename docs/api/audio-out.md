@@ -9,7 +9,7 @@ pub struct OutputConfig  { pub sample_rate: u32, pub channels: u16, pub buffer_f
 pub struct Timing { pub frames_before: u64, pub callback_ns: u64, pub playback_ns: u64 }  // Timing::latency_ns(&self) -> u64
 pub enum XrunSource { Backend, FrameClock }
 #[non_exhaustive] pub enum Event { Xrun{source: XrunSource, count: u32}, DeviceChanged, DeviceLost, Backend{count: u32} }
-pub enum OutputError { NoDevice, UnsupportedConfig(String), Backend(String), UnknownDevice{name: String, available: Vec<String>} }
+pub enum OutputError { NoDevice, UnsupportedConfig(String), Backend(String), UnknownDevice{name: String, available: Vec<String>}, AmbiguousDevice{name: String, matches: Vec<String>} }
 pub type RenderFn = Box<dyn FnMut(&mut [f32], &Timing) + Send + 'static>;   // rt-critical
 pub trait OutputStream: Send {
     fn config(&self) -> OutputConfig;
@@ -37,7 +37,7 @@ reset(&mut self);  observe(&mut self, callback_ns: u64, frames_before: u64) -> b
 ## Invariants and contracts
 - `RenderFn` runs on the audio thread (`rt-critical`): fill `out` completely (interleaved f32); no alloc, locks, syscalls, logging or panics.
 - Streams start PAUSED; call `play()`.
-- `select_device` checks the device exists now and pins later `open`s to it (cpal: a device id such as `alsa:default` or `pipewire:output_default`, or its description; same host order). A pinned device that has vanished makes `open` fail; there is no fallback to the default.
+- `select_device` checks the device exists now and pins later `open`s to it. cpal matching is exact and case-sensitive: a device id (`alsa:default`, `pipewire:output_default`) first, else the description of exactly one device (several: `AmbiguousDevice` listing their ids; none: `UnknownDevice` listing all ids). Devices are listed once there and the matched id is cached; `open` looks it up on its own host only. A named device overrides ADR 0003 §6's default-device behaviour: if it has vanished, `open` fails with `UnknownDevice`, with no fallback to the default or to another host.
 - Call `poll_event` regularly from a non-real-time thread: it drains the lock-free event queue AND runs the `DEVICE_LOST_AFTER` watchdog. On `DeviceLost`: rebuild on the default device, pause, notify. On `DeviceChanged`: re-read latency.
 - Read `Timing::latency_ns()` on every callback; it changes with the route (e.g. Bluetooth).
 - Always use the sample rate from `OutputStream::config()`; `sample_rate: None` = device rate (PipeWire graph rate), never assume the file's. Resampling is the caller's job.

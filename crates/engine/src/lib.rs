@@ -90,8 +90,8 @@ impl Engine {
     /// PulseAudio, then ALSA; ADR 0003) on `device`, a device id such as `alsa:default` or a
     /// device's description, or on the default device with `None`.
     ///
-    /// Fails with [`EngineError::Output`] if there is no output device, or none with that
-    /// name (the message lists those that exist). The stream itself opens when a song is
+    /// Fails with [`EngineError::Output`] if there is no output device, or none or several
+    /// with that name (the message lists the ids to choose from). The stream itself opens when a song is
     /// loaded, at the song's rate.
     pub fn live(
         cfg: EngineConfig,

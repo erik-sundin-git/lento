@@ -305,8 +305,8 @@ pub fn run(g: &Global, a: &PlayArgs, cfg: &Config) -> Result<Exit, CliError> {
         quality: eff.quality.value,
         ..Params::default()
     };
-    // `--device` beats `SLOWDOWN_DEVICE` and the config file.
-    let device = a.device.as_deref().or(eff.device.value.as_deref());
+    // `--device` is in the flag layer, so it beats `SLOWDOWN_DEVICE` and the config file.
+    let device = eff.device.value.as_deref();
     let (engine, mut events) =
         wrap(Engine::live(EngineConfig::with_params(params), device).map_err(device_error)?);
     let session = sctx.as_ref().map(|c| c.session.clone()).unwrap_or_default();

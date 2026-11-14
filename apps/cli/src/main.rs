@@ -53,7 +53,10 @@ fn run(cli: &Cli, no_color: bool) -> Result<Exit, CliError> {
         Command::Play(p) => &p.processing,
         Command::Info(_) | Command::Session(_) => &default_processing,
     };
-    let (layer, clamp_warnings) = settings::flag_layer(&cli.global, processing)?;
+    let (mut layer, clamp_warnings) = settings::flag_layer(&cli.global, processing)?;
+    if let Command::Play(p) = &cli.command {
+        layer.device.clone_from(&p.device);
+    }
     let loaded = slowdown_config::load(&slowdown_config::Overrides {
         config: cli.global.config.clone(),
         flags: layer,
