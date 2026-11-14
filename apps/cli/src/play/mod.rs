@@ -100,10 +100,6 @@ fn apply(ev: Event, view: &mut View) {
                 .region
                 .map_or((None, None), |r| (Some(r.a().secs()), Some(r.b().secs())));
         }
-        Event::Trainer(p) => {
-            view.aux.dirty = true;
-            view.aux.pr.progress = Some(p);
-        }
         Event::Warning(EngineWarning::Rejected { .. }) => {}
         Event::Warning(w) => view.msg = format!("{w:?}"),
         Event::DeviceLost => view.msg = "audio device lost".into(),
@@ -260,14 +256,6 @@ fn restore(engine: &Engine, view: &mut View, init: &Init) {
     view.practice_commands()
         .into_iter()
         .for_each(|c| engine.send(c));
-    if init.flags.trainer {
-        if view.region.is_some() {
-            view.looping = true;
-            engine.send(Command::StartTrainer(view.aux.pr.trainer));
-        } else {
-            view.msg = "--trainer needs a loop: set A and B first".into();
-        }
-    }
     let start = init.start.unwrap_or(r.position_s);
     if start > 0.0 {
         engine.send(Command::Seek {
@@ -280,7 +268,7 @@ fn restore(engine: &Engine, view: &mut View, init: &Init) {
 }
 
 /// Copies what the player owns into the session, except the position. The loop is written
-/// only when a key changed it, so a restored named loop or a stored temporary loop survives
+/// only when a key changed it, so a restored loop or a stored temporary loop survives
 /// a session in which the player did not touch the loop.
 fn sync(view: &mut View) {
     let cur = (view.region, view.looping);
@@ -400,11 +388,6 @@ pub fn run(g: &Global, a: &PlayArgs, cfg: &Config) -> Result<Exit, CliError> {
             gap: p.gap.clone(),
             count_in: p.count_in,
             beats_per_loop: p.beats_per_loop,
-            trainer: a.trainer,
-            trainer_start: a.trainer_start,
-            trainer_target: a.trainer_target,
-            trainer_step: a.trainer_step,
-            trainer_every: a.trainer_every,
         },
     };
     crate::signal::install();
@@ -471,7 +454,7 @@ fn reject_unsupported(a: &PlayArgs) -> Result<(), CliError> {
     ];
     if set.contains(&true) {
         return Err(CliError::Usage(
-            "play takes --speed, --pitch, --bypass, --pre-roll, --gap, --count-in, --beats-per-loop and the --trainer flags; set loops with the keys".into(),
+            "play takes --speed, --pitch, --bypass, --pre-roll, --gap, --count-in and --beats-per-loop; set loops with the keys".into(),
         ));
     }
     Ok(())

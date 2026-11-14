@@ -222,8 +222,8 @@ fn keys_markers_and_pedals() {
     let none = KeyModifiers::NONE;
     assert_eq!(k(KeyCode::PageDown, none), Some(Action::TogglePlay));
     assert_eq!(k(KeyCode::PageUp, none), Some(Action::PlayFromLastStart));
-    // SPEC-GUI-020: plain 1-9 recall a loop slot (M2-15) and `b` is not ours; Ctrl/Alt+n is marker n.
-    assert_eq!(k(KeyCode::Char('1'), none), Some(Action::RecallSlot(1)));
+    // Plain 1-9 are unbound (no saved loops in the player); `b` is not ours; Alt+n is marker n.
+    assert_eq!(k(KeyCode::Char('1'), none), None);
     assert_eq!(k(KeyCode::Char('b'), none), None);
     assert_eq!(
         k(KeyCode::Char('3'), KeyModifiers::CONTROL),
@@ -902,6 +902,9 @@ fn typed(v: &mut View, key: char, text: &str) -> Vec<slowdown_engine::Command> {
         v,
         from_key(KeyEvent::new(KeyCode::Char(key), KeyModifiers::NONE)).unwrap(),
     );
+    if let Some(p) = v.aux.prompt.as_mut() {
+        p.buf.clear(); // the `c` prompt opens filled in; these tests type the whole text
+    }
     let mut out = Vec::new();
     for c in text.chars().chain(['\n']) {
         let k = if c == '\n' {
@@ -920,38 +923,6 @@ fn looped_view() -> View {
     let mut v = view();
     v.set_region(2.0, 6.0);
     v
-}
-
-#[test]
-fn trainer_keys_start_stop_and_need_a_loop() {
-    use slowdown_engine::{Command, TrainerSettings};
-    let mut v = view();
-    let p = plan(&mut v, Action::ToggleTrainer);
-    assert!(p.commands.is_empty() && v.msg.contains("needs a loop"));
-    let mut v = looped_view();
-    v.looping = false;
-    let p = plan(&mut v, Action::ToggleTrainer);
-    assert_eq!(
-        p.commands,
-        vec![Command::StartTrainer(TrainerSettings::default())]
-    );
-    assert!(v.looping);
-}
-
-#[test]
-fn trainer_settings_prompt_and_bad_input() {
-    let mut v = looped_view();
-    assert!(typed(&mut v, 't', "70% 90 10 3").is_empty());
-    let t = v.aux.pr.trainer;
-    assert_eq!(
-        (t.start.percent(), t.target.percent(), t.step, t.every),
-        (70.0, 90.0, 10.0, 3)
-    );
-    assert!(v.msg.contains("70 to 90"));
-    typed(&mut v, 't', "fast");
-    assert_eq!(v.aux.pr.trainer, t, "bad input changes nothing");
-    typed(&mut v, 't', "60 100 99 500"); // clamped to 50 points and 99 passes
-    assert_eq!((v.aux.pr.trainer.step, v.aux.pr.trainer.every), (50.0, 99));
 }
 
 #[test]
@@ -1066,54 +1037,32 @@ fn practice_flags_override_the_session_and_bad_spans_are_usage() {
         gap: Some("1".into()),
         beats_per_loop: Some(4),
         count_in: Some(5),
-        trainer_target: Some(80.0),
-        trainer_every: Some(3),
         ..Default::default()
     };
     v.apply_flags(&f).unwrap();
     assert_eq!(v.aux.pr.gap, super::train::Gap::Secs(1.0));
     assert_eq!((v.aux.pr.count_in, v.aux.pr.beats_per_loop), (5, Some(4)));
-    assert_eq!(
-        (v.aux.pr.trainer.target.percent(), v.aux.pr.trainer.every),
-        (80.0, 3)
-    );
     assert!(check_span("1.5", "--gap").is_ok() && check_span("2bar", "--gap").is_ok());
     assert!(check_span("soon", "--gap").is_err() && check_span("-1", "--pre-roll").is_err());
 }
 
 #[test]
-fn the_screen_shows_trainer_and_practice_settings() {
+fn the_screen_shows_practice_settings() {
     let mut v = view();
     typed(&mut v, 'c', "pre 1.5 gap 2 count 4");
     let rows = screen_rows(&v, &Peaks::default(), 80, 24).join("\n");
-    assert!(rows.contains("trainer off: 60 to 100%"), "{rows}");
+    assert!(!rows.contains("trainer"), "{rows}");
     assert!(rows.contains("pre 1.5s  gap 2.0s  count 4"), "{rows}");
 }
 
 /// M2-11 end-to-end, with the practice settings set by keys: open, grid, beat-timed loop,
-/// named loop and marker, pre-roll/gap/count-in, trainer 60 -> 80 %, quit; reopen on the same
-/// store and find everything again. The trainer's own stepping is covered by the engine's
-/// manual-clock tests (`trainer_rig`); a silent engine has no passes.
+/// marker, pre-roll/gap/count-in, quit; reopen on the same store and find everything again.
 #[test]
 fn m2_11_end_to_end_scenario_is_restored_on_reopen() {
-    // Session 1: a 120 bpm grid and a loop on beats 2 s..6 s, set with the keys, then the
-    // trainer settings, the practice settings, and the trainer started.
-    let r = play(
-        "P120\n{2\n}6\nmt60 80 10 2\ncpre 1.5 gap 2 count 4 every on\nT```q",
-        false,
-    );
+    let clear = "\x08".repeat(60); // the `c` prompt opens filled in
+    let keys = format!("P120\n{{2\n}}6\nmc{clear}pre 1.5 gap 2 count 4 every on\nq");
+    let r = play(&keys, false);
     assert_eq!((r.view.a, r.view.b), (Some(2.0), Some(6.0)));
-    // The trainer started: its echo is on the screen (SPEC-CLI-012 AC1, SPEC-TRAIN-001 AC6).
-    assert!(r.view.aux.pr.running(), "trainer progress arrived");
-    assert!(wait_for(&r.engine, |p| (p.params.speed.ratio() - 0.6)
-        .abs()
-        < 1e-3));
-    let rows = screen_rows(&r.view, &Peaks::default(), 80, 24).join("\n");
-    assert!(rows.contains("trainer 60.0%  pass 1/2"), "{rows}");
-    // What a frontend stores besides: a beat-timed named loop (M2-15 adds the key).
-    let mut s = stored(&r);
-    s.save_loop(2.0, 6.0, 30.0, Some("chorus"), Some(0.6), true);
-    r.sctx.as_ref().unwrap().save(&s).unwrap();
     let (sessions, saved_marks) = (r.dir.path().join("sessions"), r.view.session.markers.len());
     assert_eq!(saved_marks, 1);
     drop(r.engine);
@@ -1124,25 +1073,67 @@ fn m2_11_end_to_end_scenario_is_restored_on_reopen() {
     assert_eq!((r2.view.a, r2.view.b), (Some(2.0), Some(6.0)));
     assert!(r2.view.looping);
     assert_eq!(r2.view.aux.grid.map(|g| g.bpm()), Some(120.0));
-    let l = s2.loops.iter().find(|l| l.name == "chorus").unwrap();
-    assert!(l.beat_timed && (l.a, l.b) == (2.0, 6.0) && l.speed_override == Some(0.6));
     assert_eq!(s2.markers.len(), 1);
     assert_eq!((s2.practice.pre_roll_s, s2.practice.gap_s), (1.5, 2.0));
     assert_eq!(
         (s2.practice.count_in_beats, s2.practice.every_pass),
         (4, true)
     );
-    let t = &s2.trainer;
-    assert!((t.start_speed, t.end_speed, t.step, t.repeats) == (0.6, 0.8, 10.0, 2));
-    // ... and the player has them again, ready to use (the trainer waits for `T`).
     let pr = &r2.view.aux.pr;
     assert_eq!((pr.pre_roll, pr.count_in, pr.every_pass), (1.5, 4, true));
     assert_eq!(pr.gap, super::train::Gap::Secs(2.0));
+}
+
+// ---- M2-19: speed keys and the count-in key ----
+
+#[test]
+fn speed_keys_step_and_name_the_step() {
+    let mut v = view();
+    for (c, pct, msg) in [
+        ('-', 95.0, "speed 95% (-5)"),
+        ('+', 100.0, "speed 100% (+5)"),
+        ('=', 105.0, "speed 105% (+5)"),
+        ('<', 104.0, "speed 104% (-1)"),
+        ('>', 105.0, "speed 105% (+1)"),
+    ] {
+        plan(&mut v, key(c));
+        assert_eq!((v.speed.percent(), v.msg.as_str()), (pct, msg));
+    }
+    let none = from_key(KeyEvent::new(KeyCode::Char('_'), KeyModifiers::NONE));
+    assert_eq!(none, None, "_ is unbound");
+}
+
+#[test]
+fn removed_keys_do_nothing() {
+    for c in ['S', 'T', 't', '1', '9'] {
+        assert_eq!(
+            from_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE)),
+            None
+        );
+    }
     assert_eq!(
-        (pr.trainer.start.percent(), pr.trainer.target.percent()),
-        (60.0, 80.0)
+        from_key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::CONTROL)),
+        None
     );
-    assert_eq!((pr.trainer.step, pr.trainer.every), (10.0, 2));
+}
+
+#[test]
+fn count_key_says_what_it_did_and_the_prompt_opens_filled_in() {
+    let mut v = grid_view(120.0);
+    typed(&mut v, 'c', "pre 1.5 gap 1b count 4");
+    plan(&mut v, Action::ToggleCount);
+    assert_eq!(v.msg, "count-in and pre-roll off (C: back on)");
+    plan(&mut v, Action::ToggleCount);
+    assert_eq!(v.msg, "count-in 4, pre-roll 1.5s on");
+    plan(&mut v, key('c'));
+    assert_eq!(
+        v.aux.prompt.as_ref().unwrap().buf,
+        "pre 1.5 gap 1b count 4 every off"
+    );
+    // Enter keeps the values.
+    let c = super::actions::prompt_key(&mut v, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert_eq!(c.len(), 3);
+    assert_eq!((v.aux.pr.pre_roll, v.aux.pr.count_in), (1.5, 4));
 }
 
 // ---- M2-15: loop and marker keys ----
@@ -1155,56 +1146,9 @@ fn ctrl(code: KeyCode) -> Action {
     from_key(KeyEvent::new(code, KeyModifiers::CONTROL)).unwrap()
 }
 
-fn ctrl_l() -> Action {
-    ctrl(KeyCode::Char('l'))
-}
-
 fn region(v: &View) -> (f64, f64) {
     let r = v.region.unwrap();
     (r.a().secs(), r.b().secs())
-}
-
-#[test]
-fn save_loop_recall_slots_and_step_through_loops() {
-    use slowdown_engine::Command;
-    let mut v = view();
-    plan(&mut v, ctrl_l());
-    assert!(v.msg.contains("no loop"), "{}", v.msg);
-    v.speed = Speed::from_percent(70.0).value;
-    v.set_region(10.0, 15.0);
-    plan(&mut v, key('S'));
-    assert_eq!(v.msg, "saved \"Loop 1\" in slot 1");
-    v.speed = Speed::NORMAL;
-    v.set_region(20.0, 25.0);
-    plan(&mut v, ctrl_l());
-    assert_eq!(v.session.loops.len(), 2);
-    assert_eq!(v.session.loops[0].speed_override, Some(0.7));
-    // Slot 1: A and B, looping on, the stored speed, the playhead at A (paused: a seek).
-    v.looping = false;
-    let p = plan(&mut v, key('1'));
-    assert_eq!(region(&v), (10.0, 15.0));
-    assert!(v.looping && v.speed.percent() == 70.0);
-    assert!(p.commands.contains(&Command::SetSpeed(0.7)));
-    assert_eq!(
-        p.commands.last(),
-        Some(&Command::Seek {
-            pos: Time::from_secs(10.0)
-        })
-    );
-    v.state = PlayState::Playing;
-    assert_eq!(
-        plan(&mut v, key('2')).commands.last(),
-        Some(&Command::PlayFromA)
-    );
-    assert_eq!(region(&v), (20.0, 25.0));
-    assert!(plan(&mut v, key('5')).commands.is_empty() && v.msg.contains("no loop in slot 5"));
-    // Next / previous in time order, wrapping.
-    plan(&mut v, key('>'));
-    assert_eq!(region(&v), (10.0, 15.0));
-    plan(&mut v, key('<'));
-    assert_eq!(region(&v), (20.0, 25.0));
-    let mut empty = view();
-    assert!(plan(&mut empty, key('>')).commands.is_empty() && empty.msg.contains("no saved loops"));
 }
 
 #[test]
@@ -1332,19 +1276,6 @@ fn markers_are_renamed_moved_and_deleted_at_the_playhead() {
     v.pos = 25.0;
     typed(&mut v, 'w', "\x08\x08\x08\x08\x08");
     assert_eq!(v.msg, "marker not renamed");
-}
-
-/// Keys through the whole player: save a loop, quit, reopen, recall it by its slot.
-#[test]
-fn a_saved_loop_survives_a_reopen_and_recalls_by_slot() {
-    let r = play("{2\n}6\nS0q", false);
-    assert_eq!(stored(&r).loops.len(), 1);
-    let sessions = r.dir.path().join("sessions");
-    drop(r.engine);
-    let r2 = play_with("1q", false, |dst, _| copy_tree(&sessions, dst));
-    assert_eq!((r2.view.a, r2.view.b), (Some(2.0), Some(6.0)));
-    assert_eq!(stored(&r2).loops[0].name, "Loop 1");
-    assert!(r2.view.session.active_loop.is_some());
 }
 
 // ---- M2-17: a loop set at the playhead loops ----

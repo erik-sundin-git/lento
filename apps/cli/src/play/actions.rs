@@ -39,15 +39,8 @@ pub enum Action {
     SetDownbeat,
     /// Beat, bar, off.
     ToggleSnap,
-    /// Trainer start / stop (SPEC-TRAIN-001).
-    ToggleTrainer,
     /// Count-in and pre-roll off / back on.
     ToggleCount,
-    /// Save the loop as a named loop (Ctrl+L, or `S`).
-    SaveLoop,
-    RecallSlot(u8),
-    /// Next / previous named loop.
-    StepLoop(bool),
     /// Tab: select A, B, the whole loop or the downbeat.
     CycleSel,
     /// 1 ms nudge of the selection (Ctrl+Left/Right).
@@ -71,8 +64,6 @@ pub enum PromptKind {
     A,
     B,
     Goto,
-    /// Trainer settings: `START TARGET STEP EVERY`.
-    Trainer,
     /// Practice settings: `pre 2 gap 1b count 4 beats 8 every on`.
     Practice,
     /// Loop N beats from A.
@@ -95,7 +86,6 @@ impl PromptKind {
             Self::A => "A at",
             Self::B => "B at",
             Self::Goto => "go to",
-            Self::Trainer => "trainer start target step every",
             Self::Practice => "pre/gap/count/beats/every",
             Self::LoopBeats => "loop beats",
             Self::MarkerRename => "rename marker",
@@ -113,7 +103,6 @@ pub fn from_key(k: KeyEvent) -> Option<Action> {
         // Terminals rarely deliver Ctrl+digit, so Alt+digit is the alternative.
         return match k.code {
             KeyCode::Char('c') if m.contains(KeyModifiers::CONTROL) => Some(Action::Quit),
-            KeyCode::Char('l') if m.contains(KeyModifiers::CONTROL) => Some(Action::SaveLoop),
             KeyCode::Left => Some(Action::NudgeFine(-1.0)),
             KeyCode::Right => Some(Action::NudgeFine(1.0)),
             KeyCode::Char('0') => Some(Action::SpeedReset),
@@ -137,10 +126,6 @@ pub fn from_key(k: KeyEvent) -> Option<Action> {
         KeyCode::Char(']') => Action::SetB,
         KeyCode::Char('l') => Action::ToggleLoop,
         KeyCode::Char('0') => Action::ClearLoop,
-        KeyCode::Char(c @ '1'..='9') => Action::RecallSlot(c as u8 - b'0'),
-        KeyCode::Char('S') => Action::SaveLoop,
-        KeyCode::Char('>') => Action::StepLoop(true),
-        KeyCode::Char('<') => Action::StepLoop(false),
         KeyCode::Tab => Action::CycleSel,
         KeyCode::Char('h') => Action::HalveLoop,
         KeyCode::Char('H') => Action::DoubleLoop,
@@ -156,19 +141,18 @@ pub fn from_key(k: KeyEvent) -> Option<Action> {
         KeyCode::Char('.') => Action::NextMarker,
         KeyCode::Char('-') => Action::SpeedStep(-5.0),
         KeyCode::Char('=') => Action::SpeedStep(5.0),
-        KeyCode::Char('_') => Action::SpeedStep(-1.0),
-        KeyCode::Char('+') => Action::SpeedStep(1.0),
+        KeyCode::Char('+') => Action::SpeedStep(5.0),
+        KeyCode::Char('<') => Action::SpeedStep(-1.0),
+        KeyCode::Char('>') => Action::SpeedStep(1.0),
         KeyCode::Char('r') => Action::SpeedReset,
         KeyCode::Char('R') => Action::PitchReset,
         KeyCode::Char('M') => Action::Prompt(PromptKind::Marker),
         KeyCode::Char('{') => Action::Prompt(PromptKind::A),
         KeyCode::Char('}') => Action::Prompt(PromptKind::B),
         KeyCode::Char('g') => Action::Prompt(PromptKind::Goto),
-        // T and C are the GUI map's trainer and count-in; t and c open their settings.
+        // C is the GUI map's count-in toggle; c opens the practice settings.
         // b/B and e/E stay free for bypass and EQ (SPEC-GUI-020; SPEC-CLI-012 AC2).
-        KeyCode::Char('T') => Action::ToggleTrainer,
         KeyCode::Char('C') => Action::ToggleCount,
-        KeyCode::Char('t') => Action::Prompt(PromptKind::Trainer),
         KeyCode::Char('c') => Action::Prompt(PromptKind::Practice),
         KeyCode::Char('p') => Action::Tap,
         KeyCode::Char('P') => Action::Prompt(PromptKind::Bpm),
@@ -439,12 +423,6 @@ pub fn plan(v: &mut View, action: Action) -> Plan {
             v.msg = "Tab selects what to nudge".into();
             vec![]
         }
-        Action::SaveLoop => {
-            v.save_loop_key();
-            vec![]
-        }
-        Action::RecallSlot(n) => v.recall_slot_key(n),
-        Action::StepLoop(fwd) => v.step_loop_key(fwd),
         Action::CycleSel => {
             v.cycle_sel();
             vec![]
@@ -490,6 +468,7 @@ pub fn plan(v: &mut View, action: Action) -> Plan {
         Action::SpeedStep(d) => {
             v.speed = Speed::from_percent(v.speed.percent() + d).value;
             v.aux.pending_params += 1;
+            v.msg = format!("speed {:.0}% ({d:+})", v.speed.percent());
             vec![Command::SetSpeed(v.speed.ratio())]
         }
         Action::SpeedReset => {
@@ -508,20 +487,13 @@ pub fn plan(v: &mut View, action: Action) -> Plan {
             vec![v.pitch_cmd()]
         }
         Action::Prompt(kind) => {
-            v.aux.prompt = Some(Prompt {
-                kind,
-                buf: String::new(),
-            });
+            let buf = if kind == PromptKind::Practice {
+                v.practice_prompt_text()
+            } else {
+                String::new()
+            };
+            v.aux.prompt = Some(Prompt { kind, buf });
             vec![]
-        }
-        Action::ToggleTrainer if v.aux.pr.running() => vec![Command::StopTrainer],
-        Action::ToggleTrainer if v.region.is_none() => {
-            v.msg = "trainer needs a loop: set A and B first".into();
-            vec![]
-        }
-        Action::ToggleTrainer => {
-            v.looping = true; // the trainer turns looping on and plays from A
-            vec![Command::StartTrainer(v.aux.pr.trainer)]
         }
         Action::ToggleCount => v.toggle_count(),
         Action::Help => {
@@ -639,10 +611,6 @@ fn typed_time(v: &View, s: &str) -> Result<f64, String> {
 
 fn commit(v: &mut View, p: Prompt) -> Vec<Command> {
     match p.kind {
-        PromptKind::Trainer => {
-            v.trainer_prompt(&p.buf);
-            return vec![];
-        }
         PromptKind::Practice => return v.practice_prompt(&p.buf),
         PromptKind::LoopBeats => return v.loop_beats(&p.buf),
         PromptKind::MarkerRename => {
@@ -722,9 +690,6 @@ pub const HELP: &[(&str, &[HelpRow])] = &[
             ("Tab", "select A/B/whole/downbeat"),
             ("arrows", "nudge selection, Ctrl 1 ms"),
             ("h/H", "halve/double loop"),
-            ("S/Ctrl+L", "save loop"),
-            ("1-9", "recall slot"),
-            ("< >", "prev/next loop"),
         ],
     ),
     (
@@ -742,8 +707,8 @@ pub const HELP: &[(&str, &[HelpRow])] = &[
     (
         "Speed & pitch",
         &[
-            ("- =", "speed -/+5"),
-            ("_ +", "speed -/+1"),
+            ("- + =", "speed -5/+5 %"),
+            ("< >", "speed -1/+1 %"),
             ("r", "speed 100%"),
             ("Alt+0", "also resets speed"),
             ("Up/Down", "pitch +/-1 semitone"),
@@ -765,8 +730,6 @@ pub const HELP: &[(&str, &[HelpRow])] = &[
     (
         "Practice",
         &[
-            ("T", "trainer start/stop"),
-            ("t", "its settings (60 100 5 2)"),
             ("C", "count-in/pre-roll on/off"),
             ("c", "pre 2  gap 1b  count 4"),
             ("", "beats 8 (per loop) every on"),
