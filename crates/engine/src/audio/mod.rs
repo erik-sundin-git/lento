@@ -282,10 +282,10 @@ where
             if let Some(st) = take_spare(&mut self.spares, key) {
                 self.send_chain(st);
             }
-        } else if s.swap_pending {
-            if let Some(st) = take_spare(&mut self.spares, key) {
-                self.send(ToDsp::Swap(st), key);
-            }
+        } else if s.swap_pending
+            && let Some(st) = take_spare(&mut self.spares, key)
+        {
+            self.send(ToDsp::Swap(st), key);
         }
         while self.failed != Some(key) && self.spares.len() + self.in_flight < SPARES {
             self.worker.build(key);
@@ -465,10 +465,10 @@ where
         };
         let rate = self.session.as_ref().map_or(1.0, |s| s.rate);
         let mut secs = (frames / rate).max(0.0);
-        if let Some(s) = &self.session {
-            if s.pcm.is_complete() {
-                secs = secs.min(s.pcm.duration_secs());
-            }
+        if let Some(s) = &self.session
+            && s.pcm.is_complete()
+        {
+            secs = secs.min(s.pcm.duration_secs());
         }
         Time::from_secs(secs)
     }

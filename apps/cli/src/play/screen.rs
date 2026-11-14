@@ -377,17 +377,17 @@ impl PeakSource {
     /// Polls the decode; once it is complete, hands it to a thread that computes the
     /// overview, and picks the result up on a later poll. A failed decode stays blank.
     pub fn poll(&mut self) -> &Peaks {
-        if self.job.as_ref().is_some_and(DecodeJob::is_finished) {
-            if let Some(job) = self.job.take() {
-                let (tx, rx) = std::sync::mpsc::channel();
-                std::thread::spawn(move || {
-                    if let Ok(pcm) = job.join() {
-                        let ch = usize::from(pcm.channels());
-                        let _ = tx.send(Peaks::compute(&pcm.to_interleaved(), ch, 2048));
-                    }
-                });
-                self.rx = Some(rx);
-            }
+        if self.job.as_ref().is_some_and(DecodeJob::is_finished)
+            && let Some(job) = self.job.take()
+        {
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                if let Ok(pcm) = job.join() {
+                    let ch = usize::from(pcm.channels());
+                    let _ = tx.send(Peaks::compute(&pcm.to_interleaved(), ch, 2048));
+                }
+            });
+            self.rx = Some(rx);
         }
         if let Some(p) = self.rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
             (self.fine, self.rx) = (p, None);

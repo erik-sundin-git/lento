@@ -214,7 +214,13 @@ const CASES: &[Case] = &[
 /// (5 ms at 48 kHz) from the first frame of sound.
 fn play_fade_in(interleaved: &mut [f32]) {
     let n = SR as usize / 200;
-    for (k, frame) in interleaved.chunks_exact_mut(2).take(n).enumerate() {
+    for (k, frame) in interleaved
+        .as_chunks_mut::<2>()
+        .0
+        .iter_mut()
+        .take(n)
+        .enumerate()
+    {
         let g = (k + 1) as f32 / n as f32;
         frame.iter_mut().for_each(|v| *v *= g);
     }

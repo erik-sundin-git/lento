@@ -32,6 +32,9 @@
               # Software Vulkan (lavapipe) for headless egui_kittest snapshots. Not forced:
               # set VK_DRIVER_FILES=$LAVAPIPE_ICD to use only it (ADR 0004).
               mesa
+              # Release 0.1 packaging (ADR 0006): Flatpak build, cargo-sources generator, metadata checks.
+              flatpak flatpak-builder appstream desktop-file-utils
+              (python3.withPackages (p: [ p.aiohttp p.tomlkit ]))
             ] ++ runtimeLibs;
 
             shellHook = ''

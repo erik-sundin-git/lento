@@ -22,7 +22,7 @@ fn stereo(x: &[f32]) -> Vec<f32> {
 /// Run `input` (interleaved stereo) through `lim` frame by frame.
 fn run(lim: &mut Limiter, input: &[f32]) -> Vec<f32> {
     let mut out = input.to_vec();
-    for frame in out.chunks_exact_mut(2) {
+    for frame in out.as_chunks_mut::<2>().0 {
         lim.process(frame);
     }
     out
@@ -162,7 +162,7 @@ fn process_does_not_allocate() {
     let mut out = input.clone();
     let mut lim = Limiter::new(SR, 2);
     assert_no_alloc(|| {
-        for frame in out.chunks_exact_mut(2) {
+        for frame in out.as_chunks_mut::<2>().0 {
             lim.process(frame);
         }
         lim.set_enabled(false);

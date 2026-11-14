@@ -44,7 +44,7 @@ struct Counted(LoopReader<VecSource>, Arc<AtomicU64>, u64, Vec<u64>);
 impl Source for Counted {
     fn read(&mut self, out: &mut [f32]) -> SourceRead {
         let mut n = 0;
-        for f in out.chunks_exact_mut(2) {
+        for f in out.as_chunks_mut::<2>().0 {
             let w = self.1.load(Ordering::Acquire);
             match self.0.read(f) {
                 SourceRead::Frames(_) => {}

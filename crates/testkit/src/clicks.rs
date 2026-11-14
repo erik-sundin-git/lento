@@ -240,7 +240,9 @@ mod tests {
     fn finds_dropped_frames_in_every_callback() {
         let src = sine(48_000, 1.5, 440.0, 0.5);
         let x: Vec<f32> = src
-            .chunks_exact(256)
+            .as_chunks::<256>()
+            .0
+            .iter()
             .flat_map(|c| c[..219].to_vec())
             .collect();
         let at: Vec<usize> = (219..x.len()).step_by(219).collect();

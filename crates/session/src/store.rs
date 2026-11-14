@@ -193,10 +193,10 @@ impl Store {
     /// from a newer version.
     pub fn save(&self, key: &str, session: &Session) -> Result<(), SessionError> {
         let path = self.path_for(key)?;
-        if let Some(bytes) = read_opt(&path)? {
-            if matches!(parse(&bytes), Some((_, true))) {
-                return Err(SessionError::ReadOnly);
-            }
+        if let Some(bytes) = read_opt(&path)?
+            && matches!(parse(&bytes), Some((_, true)))
+        {
+            return Err(SessionError::ReadOnly);
         }
         let mut s = session.clone();
         (s.format, s.version) = (FORMAT.into(), CURRENT_VERSION);

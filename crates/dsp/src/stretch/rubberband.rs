@@ -366,7 +366,7 @@ mod tests {
             if n == 0 {
                 return SourceRead::End;
             }
-            for (i, f) in out.chunks_exact_mut(2).take(n).enumerate() {
+            for (i, f) in out.as_chunks_mut::<2>().0.iter_mut().take(n).enumerate() {
                 let v = (0.06 * (self.0 + i) as f32).sin() * 0.5;
                 f.fill(v);
             }

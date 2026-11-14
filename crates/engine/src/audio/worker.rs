@@ -75,10 +75,10 @@ impl Worker {
 
     /// Drop `x` on the worker thread.
     pub(crate) fn bury<T: Send + 'static>(&self, x: T) {
-        if let Some(j) = &self.jobs {
-            if let Err(e) = j.send(Job::Drop(Box::new(x))) {
-                drop(e.into_inner());
-            }
+        if let Some(j) = &self.jobs
+            && let Err(e) = j.send(Job::Drop(Box::new(x)))
+        {
+            drop(e.into_inner());
         }
     }
 }

@@ -32,3 +32,9 @@ allow-wildcard-paths = true
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
+
+# egui's bundled fonts (Ubuntu-Light, Hack, emoji) are font data under free font licences.
+# Allowed for this crate only (owner, 2026-11-14; ADR 0006).
+[[licenses.exceptions]]
+crate = "epaint_default_fonts"
+allow = ["OFL-1.1", "Ubuntu-font-1.0"]

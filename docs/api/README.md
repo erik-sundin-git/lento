@@ -12,3 +12,4 @@ Signatures are copied from the code. If a pack and the source disagree, the sour
 - [testkit.md](testkit.md): `slowdown-testkit`, dev-only signals, measurements, fixtures, alloc checks.
 - [analysis.md](analysis.md): `slowdown-analysis`, waveform min/max peaks (no dependencies).
 - [render.md](render.md): `slowdown-render`, offline `render`/`export` to WAV and FLAC (dither, tags, range, cancel, naming).
+- [control.md](control.md): `slowdown-control`, toolkit-free actions and frontend logic shared by GUI and TUI (stub).

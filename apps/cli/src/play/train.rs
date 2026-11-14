@@ -222,7 +222,7 @@ impl View {
     /// The text of the `c` prompt: `pre 2 gap 1b count 4 beats 8 every on`.
     pub fn practice_prompt(&mut self, text: &str) -> Vec<Command> {
         let t: Vec<&str> = text.split_whitespace().collect();
-        if t.is_empty() || t.len() % 2 != 0 {
+        if t.is_empty() || !t.len().is_multiple_of(2) {
             self.msg = "type: pre 2  gap 1b  count 4  beats 8  every on".into();
             return vec![];
         }

@@ -19,8 +19,9 @@
 - License: **GPL-3.0-or-later**. Every source file gets an SPDX header.
 
 ## Layout (planned, see PLAN.md §4)
-`crates/{types,decode,dsp,audio-out,analysis,session,engine,render,config,platform}`, `apps/{cli,gui}`, `tests/`, `docs/{spec,adr,legal,research}`, `packaging/`, `xtask/`.
-- Frontends (`apps/*`) depend only on `engine`, `render`, `session` and `config`, never on `dsp` or `audio-out` directly.
+`crates/{types,decode,dsp,audio-out,analysis,session,engine,control,render,config,platform}`, `apps/{cli,gui}`, `tests/`, `docs/{spec,adr,legal,research}`, `packaging/`, `xtask/`.
+- Frontends (`apps/*`) depend only on `engine`, `render`, `session`, `config` and `control`, never on `dsp` or `audio-out` directly.
+- `control` is the toolkit-free action set shared by the GUI and the terminal player (ADR 0006).
 - `dsp` has no I/O and starts no threads.
 - Export (`render`) runs the same `dsp::Chain` as live playback.
 
