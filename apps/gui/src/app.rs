@@ -162,12 +162,9 @@ impl App {
         while let Ok(path) = self.picked.try_recv() {
             self.engine.send(Command::Load { path });
         }
-        if let Some(path) = ctx.input(|i| {
-            i.raw
-                .dropped_files
-                .first()
-                .and_then(|f| Some(f.path().to_path_buf()))
-        }) {
+        if let Some(path) =
+            ctx.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf()))
+        {
             self.engine.send(Command::Load { path });
         }
         self.regions(ui);
