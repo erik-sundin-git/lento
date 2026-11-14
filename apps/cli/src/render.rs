@@ -102,14 +102,23 @@ fn render(
         let mut x = LoopExport::new(l.region, r.repeat.unwrap_or(1));
         x.beat_secs = pr.beat_secs();
         x.pre_roll = pr.pre_roll_s;
+        if pr.count_in > 8 && g.quiet == 0 {
+            eprintln!(
+                "slowdown: warning: count-in {} clamped to 8 beats",
+                pr.count_in
+            );
+        }
         x.count_in = pr.count_in.min(8) as u8;
+        x.pre_roll_every_pass = pr.every_pass;
+        x.count_in_every_pass = pr.every_pass;
         // A gap given in beats keeps time with the speed (beats / speed), as live.
         let in_beats = |f: &Option<String>| {
             f.as_deref()
                 .is_some_and(|v| v.trim().ends_with('b') || v.trim().ends_with("bar"))
         };
-        x.gap = (pr.gap_s > 0.0).then(|| match pr.grid {
-            Some(g) if in_beats(&p.gap) => GapLen::Beats(pr.gap_s / g.grid.beat_len()),
+        // The beat count is the span over the beat the chain uses (`x.beat_secs`).
+        x.gap = (pr.gap_s > 0.0).then(|| match x.beat_secs {
+            Some(beat) if in_beats(&p.gap) => GapLen::Beats(pr.gap_s / beat),
             _ => GapLen::Seconds(pr.gap_s),
         });
         if x.beat_secs.is_none()

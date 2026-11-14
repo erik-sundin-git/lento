@@ -9,6 +9,7 @@ mod common;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use slowdown_dsp::GapLen;
+use slowdown_dsp::stretch::{Stretcher, build_live};
 use slowdown_render::{LoopExport, Rendered, Settings, render};
 use slowdown_testkit::{audible_onsets, seam::bpm_click_track, signal::interleave};
 use slowdown_types::{LoopRegion, Speed, Time};
@@ -146,4 +147,40 @@ fn zero_passes_and_offline_are_refused() {
     s.loop_export = Some(LoopExport::new(region(), 1));
     s.offline_stretch = true;
     assert!(render(&pcm, &s, &AtomicBool::new(false), &mut |_| {}).is_err());
+}
+
+/// SPEC-LOOP-012 AC3 / SPEC-EXP-021 AC3 at other speeds: the last count-in click is one
+/// beat before A's audible onset; the length is the passes plus the count-in.
+#[test]
+fn the_count_in_keeps_time_at_other_speeds() {
+    for speed in [0.5, 1.5] {
+        let mut l = LoopExport::new(region(), 1);
+        l.beat_secs = Some(0.25);
+        l.count_in = 4;
+        let r = run(speed, l);
+        let beat = 0.25 / speed;
+        let on = onsets(&r);
+        assert_eq!(on.len(), 8, "{on:?}");
+        // A's first click is 0.125 s (song) after A.
+        near(
+            on[4] - on[3],
+            beat + 0.125 / speed,
+            "last click to A's click",
+        );
+        // SPEC-EXP-021 AC3 length (count-in + pass), plus the engine's early onset: R3 plays
+        // A's transient `-bias` s before the frame stamped A (measured: 6 ms at 50 %, 0.4 ms
+        // at 150 %), and the chain lengthens the lead by it so the first click is not cut
+        // (dsp.md, owner decision M2-05b3). The export keeps that, as playback does, so the
+        // length is AC3's within 1 ms plus `-bias`, never less (measured 4.006 s at 50 %).
+        let mut st = build_live(SR, 2, slowdown_types::Quality::Best).unwrap();
+        st.set_speed(speed);
+        let early = (-st.onset_bias()).max(0.0);
+        let want = 4.0 * beat + 1.0 / speed;
+        let extra = secs(&r) - want;
+        assert!(
+            extra >= -0.001 && extra <= early + 0.001,
+            "length {} vs {want} + {early}",
+            secs(&r)
+        );
+    }
 }

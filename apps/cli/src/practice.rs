@@ -35,6 +35,8 @@ pub struct Practice {
     pub pre_roll_s: f64,
     pub gap_s: f64,
     pub count_in: u32,
+    /// The session's "every pass": pre-roll and count-in before every pass, not only the first.
+    pub every_pass: bool,
 }
 
 impl Practice {
@@ -110,6 +112,7 @@ pub fn resolve(
         pre_roll_s,
         gap_s,
         count_in: p.count_in.unwrap_or(s.practice.count_in_beats),
+        every_pass: s.practice.every_pass,
     })
 }
 

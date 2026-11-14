@@ -154,8 +154,10 @@ fn spec_cli_004_ac1_save_round_trip_and_precedence() {
     // two-beat count-in of 2 x (60 / 90) s / 0.5. A is 0, so the pre-roll is empty.
     let frames = (std::fs::metadata(out).unwrap().len() - 44) / 2;
     let want = 64_000.0 + 2.0 * (60.0 / 90.0) / 0.5 * 8000.0;
-    // The count-in is lengthened by R3's early onset at 50 % (about 5 ms, SPEC-LOOP-012).
-    assert!((frames as f64 - want).abs() <= 64.0, "{frames} vs {want}");
+    // The count-in lead is lengthened by R3's early onset at 50 % (6 ms, measured in
+    // `the_count_in_keeps_time_at_other_speeds`; SPEC-LOOP-012, M2-05b3), so: nominal + 0..6 ms.
+    let (lo, hi) = (want - 16.0, want + 0.006 * 8000.0 + 16.0);
+    assert!((lo..=hi).contains(&(frames as f64)), "{frames} vs {want}");
     let p = &s.practice;
     assert_eq!((p.pre_roll_s, p.count_in_beats), (0.5, 2));
     assert!((p.gap_s - 60.0 / 90.0).abs() < 1e-9);
@@ -603,4 +605,34 @@ fn render_applies_repeat_pre_roll_gap_and_count_in() {
         "2",
     ]);
     assert_eq!(code(&o), 2);
+}
+
+/// The session's "every pass" reaches render: pre-roll before every pass.
+#[test]
+fn render_applies_the_sessions_every_pass() {
+    let f = Fixture::new(6);
+    let song = f.song.to_str().unwrap();
+    let out = f.home.path().join("o.wav");
+    let mut args = vec!["render", song, "-y", "-o", out.to_str().unwrap()];
+    args.extend(["--loop", "2-4", "--repeat", "2", "--pre-roll", "0.5"]);
+    let o = f.run(&[&args[..], &["--save"]].concat());
+    assert_eq!(code(&o), 0, "{}", err(&o));
+    let secs = |f: &Fixture, extra: &[&str]| {
+        let o = f.run(&[&args[..], extra].concat());
+        assert_eq!(code(&o), 0, "{}", err(&o));
+        out_frames(&out) / 8000.0
+    };
+    // Pre-roll once: 0.5 + 2 x 2 s.
+    assert!((secs(&f, &[]) - 4.5).abs() < 0.002);
+    let mut s = f.session();
+    s.practice.every_pass = true;
+    let key = slowdown_session::fast_id(&f.song).unwrap();
+    f.store().save_for(&f.song, &key, &s).unwrap();
+    assert!(
+        (secs(&f, &[]) - 5.0).abs() < 0.002,
+        "pre-roll before every pass"
+    );
+    // A count-in above 8 beats warns.
+    let o = f.run(&[&args[..], &["--count-in", "9", "--bpm", "120"]].concat());
+    assert!(err(&o).contains("clamped to 8"), "{}", err(&o));
 }

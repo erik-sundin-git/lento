@@ -215,6 +215,7 @@ pub fn record_practice(s: &mut Session, pr: &Practice) {
     s.practice.pre_roll_s = pr.pre_roll_s;
     s.practice.gap_s = pr.gap_s;
     s.practice.count_in_beats = pr.count_in;
+    s.practice.every_pass = pr.every_pass;
     if let Some(l) = &pr.loop_ {
         let mut t = s.temp_loop.take().unwrap_or_default();
         t.a = l.region.a().secs();
