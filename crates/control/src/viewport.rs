@@ -91,7 +91,9 @@ impl Viewport {
         self.secs_per_px = self
             .secs_per_px
             .clamp(MIN_SECS_PER_PX, self.max_secs_per_px());
-        self.start = self.start.clamp(0.0, (self.duration - self.span()).max(0.0));
+        self.start = self
+            .start
+            .clamp(0.0, (self.duration - self.span()).max(0.0));
     }
 
     /// Zooms by `factor` (below 1 zooms in) keeping the time under pixel `x` fixed.
