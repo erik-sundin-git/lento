@@ -85,6 +85,7 @@ pub fn tui_map(k: Key) -> Option<Action> {
         // Terminals rarely deliver Ctrl+digit, so Alt+digit is the alternative.
         return match k.code {
             Code::Char('c') if m.ctrl => Some(Action::Quit),
+            Code::Char('l') if m.ctrl => Some(Action::SaveLoop),
             Code::Left => Some(Action::NudgeFine(-1.0)),
             Code::Right => Some(Action::NudgeFine(1.0)),
             Code::Char('0') => Some(Action::SpeedReset),
@@ -109,6 +110,13 @@ pub fn tui_map(k: Key) -> Option<Action> {
         Code::Char(']') => Action::SetB,
         Code::Char('l') => Action::ToggleLoop,
         Code::Char('0') => Action::ClearLoop,
+        Code::Char(c @ '1'..='9') => Action::RecallSlot(c as u8 - b'0'),
+        Code::Char('S') => Action::SaveLoop,
+        // `<` `>` are the speed steps, so the saved-loop steps sit beside `l`.
+        Code::Char(';') => Action::StepLoop(false),
+        Code::Char('\'') => Action::StepLoop(true),
+        Code::Char('W') => Action::RenameLoop,
+        Code::Char('X') => Action::DeleteLoop,
         Code::Tab => Action::CycleSel,
         Code::Char('h') => Action::HalveLoop,
         Code::Char('H') => Action::DoubleLoop,
@@ -136,7 +144,9 @@ pub fn tui_map(k: Key) -> Option<Action> {
         Code::Char('g') => Action::Prompt(PromptKind::Goto),
         // C is the GUI map's count-in toggle; c opens the practice settings.
         // b/B and e/E stay free for bypass and EQ (SPEC-GUI-020; SPEC-CLI-012 AC2).
+        Code::Char('T') => Action::ToggleTrainer,
         Code::Char('C') => Action::ToggleCount,
+        Code::Char('t') => Action::Prompt(PromptKind::Trainer),
         Code::Char('c') => Action::Prompt(PromptKind::Practice),
         Code::Char('p') => Action::Tap,
         Code::Char('P') => Action::Prompt(PromptKind::Bpm),

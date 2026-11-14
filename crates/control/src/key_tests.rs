@@ -93,9 +93,20 @@ fn tui_bindings_are_unchanged() {
         // AltGr symbols are the plain symbols (Ctrl+Alt, or Alt on some terminals).
         (Key::new(Code::Char('['), CTRL_ALT), Some(SetA)),
         (Key::new(Code::Char('}'), ALT), Some(Prompt(P::B))),
+        // Saved loops and the trainer (M3-16).
+        (ch('S'), Some(SaveLoop)),
+        (Key::new(Code::Char('l'), CTRL), Some(SaveLoop)),
+        (ch('1'), Some(RecallSlot(1))),
+        (ch('9'), Some(RecallSlot(9))),
+        (ch(';'), Some(StepLoop(false))),
+        (ch('\''), Some(StepLoop(true))),
+        (ch('W'), Some(RenameLoop)),
+        (ch('X'), Some(DeleteLoop)),
+        (ch('T'), Some(ToggleTrainer)),
+        (ch('t'), Some(Prompt(P::Trainer))),
         // Unbound.
         (ch('z'), None),
-        (ch('5'), None),
+        (ch('b'), None),
         (Key::plain(Code::Other), None),
         (Key::new(Code::Char('x'), CTRL), None),
     ];

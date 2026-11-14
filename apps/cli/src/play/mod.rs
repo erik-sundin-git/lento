@@ -82,6 +82,8 @@ pub struct Init {
     pub start: Option<f64>,
     pub paused: bool,
     pub flags: slowdown_control::train::Flags,
+    /// `--loop @name`: the saved loop to recall on open.
+    pub loop_name: Option<String>,
 }
 
 /// Applies the engine's own view of speed, pitch and loop, so what is saved is what the engine
@@ -109,6 +111,10 @@ fn apply(ev: Event, view: &mut View) {
                 None => {}
             }
             (view.region, view.looping) = (l.region, l.enabled);
+        }
+        Event::Trainer(p) => {
+            view.aux.dirty = true;
+            view.aux.pr.progress = Some(p);
         }
         Event::Warning(EngineWarning::Rejected { .. }) => {}
         Event::Warning(w) => view.msg = format!("{w:?}"),
@@ -307,6 +313,19 @@ fn restore(engine: &Engine, view: &mut View, init: &Init) {
     view.practice_commands()
         .into_iter()
         .for_each(|c| engine.send(c));
+    if let Some(name) = &init.loop_name {
+        view.recall_named(name)
+            .into_iter()
+            .for_each(|c| engine.send(c));
+    }
+    if init.flags.trainer {
+        if view.region.is_some() {
+            view.looping = true;
+            engine.send(Command::StartTrainer(view.aux.pr.trainer));
+        } else {
+            view.msg = "--trainer needs a loop: set A and B first".into();
+        }
+    }
     let start = init.start.unwrap_or(r.position_s);
     if start > 0.0 {
         engine.send(Command::Seek {
@@ -433,6 +452,17 @@ pub fn run(g: &Global, a: &PlayArgs, cfg: &Config) -> Result<Exit, CliError> {
             slowdown_control::train::check_span(v, f).map_err(CliError::Usage)?;
         }
     }
+    // `--loop @name` recalls a saved loop; the other `--loop` forms are for `render`.
+    let loop_name = p
+        .loop_
+        .as_deref()
+        .and_then(|v| v.strip_prefix('@'))
+        .map(str::to_owned);
+    if let Some(n) = &loop_name
+        && !view.session.loops.iter().any(|l| &l.name == n)
+    {
+        return Err(CliError::Usage(format!("no saved loop named {n:?}")));
+    }
     let init = Init {
         path: a.input.clone(),
         start,
@@ -442,7 +472,13 @@ pub fn run(g: &Global, a: &PlayArgs, cfg: &Config) -> Result<Exit, CliError> {
             gap: p.gap.clone(),
             count_in: p.count_in,
             beats_per_loop: p.beats_per_loop,
+            trainer: a.trainer,
+            trainer_start: a.trainer_start,
+            trainer_target: a.trainer_target,
+            trainer_step: a.trainer_step,
+            trainer_every: a.trainer_every,
         },
+        loop_name,
     };
     crate::signal::install();
     let interactive = std::io::stdin().is_terminal();
@@ -503,7 +539,7 @@ fn reject_unsupported(a: &PlayArgs) -> Result<(), CliError> {
         p.range.is_some(),
         p.from.is_some(),
         p.to.is_some(),
-        p.loop_.is_some(),
+        p.loop_.as_deref().is_some_and(|v| !v.starts_with('@')),
         p.bpm.is_some(),
         p.downbeat.is_some(),
         p.beats_per_bar.is_some(),
@@ -511,7 +547,7 @@ fn reject_unsupported(a: &PlayArgs) -> Result<(), CliError> {
     ];
     if set.contains(&true) {
         return Err(CliError::Usage(
-            "play takes --speed, --pitch, --bypass, --pre-roll, --gap, --count-in and --beats-per-loop; set loops with the keys".into(),
+            "play takes --speed, --pitch, --bypass, --pre-roll, --gap, --count-in, --beats-per-loop, --loop @NAME and the --trainer flags; set other loops with the keys".into(),
         ));
     }
     Ok(())

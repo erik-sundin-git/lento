@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Practice controls of `play`: count-in, pre-roll and gap (SPEC-LOOP-010/011/012/032). Plain state plus pure helpers on `View`; the engine
+//! Practice controls of `play`: trainer, count-in, pre-roll and gap (SPEC-TRAIN-001,
+//! SPEC-LOOP-010/011/012/032). Plain state plus pure helpers on `View`; the engine
 //! commands come out of `plan` and `View::practice_commands`.
 
-use slowdown_engine::{Command, GapLen};
+use slowdown_engine::{Command, GapLen, TrainerProgress, TrainerSettings};
 use slowdown_session::Session;
-use slowdown_types::TempoGrid;
+use slowdown_types::{Speed, TempoGrid};
 
 use crate::actions::View;
 use crate::practice::{Grid, parse_span};
@@ -25,6 +26,8 @@ pub struct Pr {
     pub every_pass: bool,
     /// Tempo without a grid (SPEC-LOOP-012 AC2): beat = loop length / N.
     pub beats_per_loop: Option<u32>,
+    pub trainer: TrainerSettings,
+    pub progress: Option<TrainerProgress>,
     /// What `C` switched off, to switch back on.
     pub last_count: u8,
     pub last_pre: f64,
@@ -40,6 +43,8 @@ impl Default for Pr {
             count_in: 0,
             every_pass: false,
             beats_per_loop: None,
+            trainer: TrainerSettings::default(),
+            progress: None,
             last_count: 4,
             last_pre: 0.0,
             sent_grid: None,
@@ -54,13 +59,34 @@ pub struct Flags {
     pub gap: Option<String>,
     pub count_in: Option<u32>,
     pub beats_per_loop: Option<u32>,
+    /// Start the trainer on open.
+    pub trainer: bool,
+    pub trainer_start: Option<f64>,
+    pub trainer_target: Option<f64>,
+    pub trainer_step: Option<f64>,
+    pub trainer_every: Option<u32>,
 }
 
 const BEATS_KEY: &str = "beats_per_loop";
 
 impl Pr {
+    pub fn running(&self) -> bool {
+        self.progress.is_some_and(|p| p.running)
+    }
+
     pub fn from_session(s: &Session) -> Self {
         let p = &s.practice;
+        let t = &s.trainer;
+        let trainer = if t.step > 0.0 && t.repeats > 0 {
+            TrainerSettings::new(
+                Speed::from_ratio(t.start_speed).value,
+                Speed::from_ratio(t.end_speed).value,
+                t.step,
+                t.repeats,
+            )
+        } else {
+            TrainerSettings::default()
+        };
         Self {
             pre_roll: p.pre_roll_s,
             gap: p.gap_in_beats().map_or(Gap::Secs(p.gap_s), Gap::Beats),
@@ -71,6 +97,7 @@ impl Pr {
                 .get(BEATS_KEY)
                 .and_then(serde_json::Value::as_u64)
                 .and_then(|n| u32::try_from(n).ok()),
+            trainer,
             ..Self::default()
         }
     }
@@ -93,6 +120,12 @@ impl Pr {
             Some(n) => _ = s.practice.extra.insert(BEATS_KEY.into(), n.into()),
             None => _ = s.practice.extra.remove(BEATS_KEY),
         }
+        let t = &self.trainer;
+        s.trainer.enabled = self.running();
+        s.trainer.start_speed = t.start.ratio();
+        s.trainer.end_speed = t.target.ratio();
+        s.trainer.step = t.step;
+        s.trainer.repeats = t.every;
     }
 }
 
@@ -272,6 +305,67 @@ impl View {
         s
     }
 
+    pub fn trainer_text(&self) -> String {
+        let p = &self.aux.pr;
+        match p.progress.filter(|p| p.running) {
+            Some(t) => {
+                let filled = (t.progress.clamp(0.0, 1.0) * 10.0).round() as usize;
+                format!(
+                    "trainer {:.1}%  pass {}/{}  [{}{}] {:.0}%",
+                    t.speed.percent(),
+                    t.pass_in_step,
+                    t.settings.every.clamp(1, 99),
+                    "#".repeat(filled),
+                    "-".repeat(10 - filled),
+                    t.progress * 100.0
+                )
+            }
+            None => {
+                let t = &p.trainer;
+                format!(
+                    "trainer off: {:.0} to {:.0}%, +{} every {} (T starts)",
+                    t.start.percent(),
+                    t.target.percent(),
+                    t.step,
+                    t.every
+                )
+            }
+        }
+    }
+
+    /// The text of the `t` prompt: `START TARGET STEP EVERY` (leading values; `%` allowed).
+    pub fn trainer_prompt(&mut self, text: &str) {
+        const USAGE: &str = "type: START TARGET STEP EVERY, e.g. 60 100 5 2";
+        let mut t = self.aux.pr.trainer;
+        let mut vals: Vec<f64> = Vec::new();
+        for w in text.split_whitespace().take(4) {
+            match w.trim_end_matches('%').parse::<f64>() {
+                Ok(v) if v.is_finite() && v > 0.0 => vals.push(v),
+                _ => {
+                    self.msg = USAGE.into();
+                    return;
+                }
+            }
+        }
+        if vals.is_empty() {
+            self.msg = USAGE.into();
+            return;
+        }
+        t.start = Speed::from_percent(vals[0]).value;
+        if let Some(&v) = vals.get(1) {
+            t.target = Speed::from_percent(v).value;
+        }
+        if let Some(&v) = vals.get(2) {
+            t.step = v.clamp(0.1, 50.0);
+        }
+        if let Some(&v) = vals.get(3) {
+            t.every = (v as u32).clamp(1, 99);
+        }
+        self.aux.pr.trainer = t;
+        self.aux.dirty = true;
+        self.msg = self.trainer_text();
+    }
+
     pub fn practice_text(&self) -> String {
         let p = &self.aux.pr;
         let gap = match p.gap {
@@ -301,6 +395,19 @@ impl View {
         }
         if let Some(n) = f.count_in {
             self.set_practice("count", &n.to_string())?;
+        }
+        let t = &mut self.aux.pr.trainer;
+        if let Some(v) = f.trainer_start {
+            t.start = Speed::from_percent(v).value;
+        }
+        if let Some(v) = f.trainer_target {
+            t.target = Speed::from_percent(v).value;
+        }
+        if let Some(v) = f.trainer_step {
+            t.step = v.clamp(0.1, 50.0);
+        }
+        if let Some(n) = f.trainer_every {
+            t.every = n.clamp(1, 99);
         }
         Ok(())
     }

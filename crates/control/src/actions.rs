@@ -38,8 +38,18 @@ pub enum Action {
     SetDownbeat,
     /// Beat, bar, off.
     ToggleSnap,
+    /// Trainer start / stop (SPEC-TRAIN-001).
+    ToggleTrainer,
     /// Count-in and pre-roll off / back on.
     ToggleCount,
+    /// Save the loop as a named loop (Ctrl+L, or `S`).
+    SaveLoop,
+    RecallSlot(u8),
+    /// Next / previous named loop.
+    StepLoop(bool),
+    /// Rename / delete the active named loop (SPEC-LOOP-020 AC5).
+    RenameLoop,
+    DeleteLoop,
     /// Tab: select A, B, the whole loop or the downbeat.
     CycleSel,
     /// 1 ms nudge of the selection (Ctrl+Left/Right).
@@ -63,6 +73,8 @@ pub enum PromptKind {
     A,
     B,
     Goto,
+    /// Trainer settings: `START TARGET STEP EVERY`.
+    Trainer,
     /// Practice settings: `pre 2 gap 1b count 4 beats 8 every on`.
     Practice,
     /// Loop N beats from A.
@@ -71,6 +83,7 @@ pub enum PromptKind {
     LoopMove,
     MarkerRename,
     MarkerMove,
+    LoopRename,
 }
 
 /// The text being typed on the prompt line.
@@ -88,11 +101,13 @@ impl PromptKind {
             Self::A => "A at",
             Self::B => "B at",
             Self::Goto => "go to",
+            Self::Trainer => "trainer start target step every",
             Self::Practice => "pre/gap/count/beats/every",
             Self::LoopBeats => "loop beats",
             Self::LoopMove => "move loop by (8, -2, 1bar, 1.5s)",
             Self::MarkerRename => "rename marker",
             Self::MarkerMove => "move marker to",
+            Self::LoopRename => "rename loop",
         }
     }
 }
@@ -436,6 +451,20 @@ pub fn plan(v: &mut View, action: Action) -> Plan {
             v.msg = "Tab selects what to nudge".into();
             vec![]
         }
+        Action::SaveLoop => {
+            v.save_loop_key();
+            vec![]
+        }
+        Action::RecallSlot(n) => v.recall_slot_key(n),
+        Action::StepLoop(fwd) => v.step_loop_key(fwd),
+        Action::RenameLoop => {
+            v.rename_loop_key();
+            vec![]
+        }
+        Action::DeleteLoop => {
+            v.delete_loop_key();
+            vec![]
+        }
         Action::CycleSel => {
             v.cycle_sel();
             vec![]
@@ -507,6 +536,15 @@ pub fn plan(v: &mut View, action: Action) -> Plan {
             };
             v.aux.prompt = Some(Prompt { kind, buf });
             vec![]
+        }
+        Action::ToggleTrainer if v.aux.pr.running() => vec![Command::StopTrainer],
+        Action::ToggleTrainer if v.region.is_none() => {
+            v.msg = "trainer needs a loop: set A and B first".into();
+            vec![]
+        }
+        Action::ToggleTrainer => {
+            v.looping = true; // the trainer turns looping on and plays from A
+            vec![Command::StartTrainer(v.aux.pr.trainer)]
         }
         Action::ToggleCount => v.toggle_count(),
         Action::Help => {
@@ -601,6 +639,14 @@ fn typed_time(v: &View, s: &str) -> Result<f64, String> {
 /// Runs a prompt line the user finished (Enter): the commands it asks for.
 pub fn commit(v: &mut View, p: Prompt) -> Vec<Command> {
     match p.kind {
+        PromptKind::Trainer => {
+            v.trainer_prompt(&p.buf);
+            return vec![];
+        }
+        PromptKind::LoopRename => {
+            v.rename_loop_commit(&p.buf);
+            return vec![];
+        }
         PromptKind::Practice => return v.practice_prompt(&p.buf),
         PromptKind::LoopBeats => return v.loop_beats(&p.buf),
         PromptKind::LoopMove => return v.move_loop(&p.buf),
@@ -683,6 +729,10 @@ pub const HELP: &[(&str, &[HelpRow])] = &[
             ("Tab", "select A/B/whole/downbeat"),
             ("arrows", "nudge selection, Ctrl 1 ms"),
             ("h/H", "halve/double loop"),
+            ("S/Ctrl+L", "save loop"),
+            ("1-9", "recall slot"),
+            ("; '", "prev/next saved loop"),
+            ("W/X", "rename/delete saved loop"),
         ],
     ),
     (
@@ -723,6 +773,8 @@ pub const HELP: &[(&str, &[HelpRow])] = &[
     (
         "Practice",
         &[
+            ("T", "trainer start/stop"),
+            ("t", "its settings (60 100 5 2)"),
             ("C", "count-in/pre-roll on/off"),
             ("c", "pre 2  gap 1b  count 4"),
             ("", "beats 8 (per loop) every on"),
