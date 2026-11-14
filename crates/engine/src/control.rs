@@ -2,7 +2,7 @@
 //! The control thread: owns the state machine, the settings and the current song.
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -79,7 +79,15 @@ pub(crate) struct Control<P> {
     reaper: Reaper,
     /// The last position sent and when, for the playing position stream.
     sent: (Time, Instant),
+    /// The current song's audio, shared read-only with front ends ([`Engine::song_pcm`]).
+    ///
+    /// [`Engine::song_pcm`]: crate::Engine::song_pcm
+    current: SongSlot,
 }
+
+/// The current song's audio for front ends: set before `Loaded` is sent, cleared on unload.
+/// Only the control thread and front ends lock it, never an audio thread.
+pub(crate) type SongSlot = Arc<Mutex<Option<Pcm>>>;
 
 impl<P: Playback> Control<P> {
     pub(crate) fn new(
@@ -106,7 +114,17 @@ impl<P: Playback> Control<P> {
             openers: Vec::new(),
             reaper: Reaper::new("engine-reaper"),
             sent: (Time::ZERO, Instant::now()),
+            current: SongSlot::default(),
         }
+    }
+
+    /// The slot that holds the current song's audio.
+    pub(crate) fn song_slot(&self) -> SongSlot {
+        self.current.clone()
+    }
+
+    fn set_current(&self, pcm: Option<Pcm>) {
+        *self.current.lock().unwrap_or_else(PoisonError::into_inner) = pcm;
     }
 
     /// The thread body: runs until `Shutdown` or until every `Engine` handle is gone.
@@ -420,6 +438,7 @@ impl<P: Playback> Control<P> {
     }
 
     fn unload(&mut self) {
+        self.set_current(None);
         if let Some(song) = self.song.take() {
             self.playback.detach();
             self.reaper.bury(song);
@@ -545,6 +564,7 @@ impl<P: Playback> Control<P> {
             let r = self.fit(self.loops.region);
             self.set_loop(|l| l.region = r);
         }
+        self.set_current(Some(song.pcm.clone()));
         self.song = Some(song);
         // A new song always starts stopped, even when the old one was playing, and
         // `StateChanged(Ready)` is sent even when the old one was `Ready` too.

@@ -4174,10 +4174,12 @@ dependencies = [
 name = "slowdown-control"
 version = "0.0.1"
 dependencies = [
+ "hound",
  "serde_json",
  "slowdown-engine",
  "slowdown-session",
  "slowdown-types",
+ "tempfile",
 ]
 
 [[package]]
