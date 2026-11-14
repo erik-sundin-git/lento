@@ -7,6 +7,7 @@
 
 mod driver;
 mod flac;
+mod looping;
 mod naming;
 mod quant;
 mod tags;
@@ -18,6 +19,7 @@ use std::sync::atomic::AtomicBool;
 use slowdown_decode::Pcm;
 use slowdown_types::{Pitch, Quality, Speed, Time};
 
+pub use looping::LoopExport;
 pub use naming::{DEFAULT_TEMPLATE, NameFields, expand_name};
 pub use quant::{DITHER_SEED, Dither};
 pub use tags::Tags;
@@ -62,6 +64,8 @@ pub struct Settings {
     /// Use Rubber Band's studied offline mode instead of the real-time mode live playback
     /// uses. Opt-in: it sounds slightly different from playback (ADR 0001 §5).
     pub offline_stretch: bool,
+    /// Render a loop (N passes) with pre-roll, gap and count-in instead of `range`.
+    pub loop_export: Option<LoopExport>,
 }
 
 impl Settings {
@@ -90,6 +94,7 @@ impl Default for Settings {
             limiter: true,
             range: None,
             offline_stretch: false,
+            loop_export: None,
         }
     }
 }

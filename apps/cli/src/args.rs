@@ -236,6 +236,9 @@ pub struct RenderArgs {
     /// Print the effective settings and output name without rendering
     #[arg(long)]
     pub dry_run: bool,
+    /// Passes of the --loop to render (1-999)
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..=999))]
+    pub repeat: Option<u32>,
     /// Stretch in studied offline mode (sounds slightly different from playback)
     #[arg(long)]
     pub offline_stretch: bool,

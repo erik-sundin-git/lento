@@ -152,10 +152,10 @@ fn flags_accepts_processing_aliases_and_hyphen_pitch() {
     assert_eq!(
         code(&o),
         2,
-        "parsed fine, then loop flags refused: {}",
+        "parsed fine, then --loop with --from refused: {}",
         err(&o)
     );
-    assert!(err(&o).contains("not supported yet"));
+    assert!(err(&o).contains("--loop cannot be combined"), "{}", err(&o));
     assert!(!err(&o).contains("warning"));
 }
 
@@ -459,8 +459,7 @@ fn render_bad_arguments_exit_2() {
         &["--range", "0.8-0.2"],
         &["--from", "5"],
         &["--from", "@nope"],
-        &["--pre-roll", "1"],
-        &["--gap", "1"],
+        &["--repeat", "2"],
         &["--bits", "32f", "-t", "flac"],
     ] {
         let mut a = vec!["render", i, "-o", o];
