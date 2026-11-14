@@ -31,6 +31,9 @@ impl Script {
                     '\n' => KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
                     '\x1b' => KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
                     '\x08' => KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE),
+                    '→' => KeyEvent::new(KeyCode::Right, KeyModifiers::NONE),
+                    '⇒' => KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT),
+                    '←' => KeyEvent::new(KeyCode::Left, KeyModifiers::NONE),
                     _ => KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE),
                 })
                 .collect(),
@@ -1397,6 +1400,25 @@ fn set_a_after_b_through_the_player_loop() {
     );
 }
 
+/// The owner's sequence (M2-20): grid, a downbeat set by `d` off the song start, a loop set
+/// with `[` and `]` at the playhead, arrows past B, then `[`: A = old B, B = the playhead.
+#[test]
+fn set_a_after_b_with_a_downbeat_and_arrows_through_the_player_loop() {
+    let r = play("P98.1\ng3\ndg5\n[g7\n]→→→→→⇒[q", false);
+    let (a, b) = (r.view.a.unwrap(), r.view.b.unwrap());
+    let beat = 60.0 / 98.1;
+    assert!(
+        (a - 7.0).abs() <= beat / 2.0 + 1e-9 && (b - 27.0).abs() <= beat / 2.0 + 1e-9,
+        "got {a}-{b}, pos {}",
+        r.view.pos
+    );
+    assert!(
+        (r.view.pos - a).abs() < 0.3,
+        "playhead {} not at A {a}",
+        r.view.pos
+    );
+}
+
 /// AltGr arrives as Ctrl+Alt: `[` is AltGr+8 on a Swedish keyboard.
 #[test]
 fn altgr_symbols_are_plain_keys() {
@@ -1417,6 +1439,80 @@ fn altgr_symbols_are_plain_keys() {
     assert_eq!(
         from_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)),
         Some(Action::Quit)
+    );
+    // A terminal that prefixes AltGr keys with ESC reports Alt+symbol: the symbol too.
+    assert_eq!(
+        from_key(KeyEvent::new(KeyCode::Char(']'), KeyModifiers::ALT)),
+        Some(Action::SetB)
+    );
+    assert_eq!(
+        from_key(KeyEvent::new(
+            KeyCode::Char('}'),
+            KeyModifiers::ALT | KeyModifiers::SHIFT
+        )),
+        Some(Action::Prompt(PromptKind::B))
+    );
+    // Alt+digit keeps its own binding.
+    assert_eq!(
+        from_key(KeyEvent::new(KeyCode::Char('3'), KeyModifiers::ALT)),
+        Some(Action::GotoMarker(3))
+    );
+}
+
+/// A snapped point while the song length is still unknown stays at the point asked for
+/// (before: `snap_loop` saw a 0 s song and made the loop 0:00.0-0:00.1).
+#[test]
+fn snapped_points_with_an_unknown_duration_keep_their_times() {
+    let mut v = grid_view(120.0);
+    v.duration = 0.0;
+    v.pos = 4.0;
+    plan(&mut v, Action::SetA);
+    v.pos = 8.0;
+    plan(&mut v, Action::SetB);
+    assert_eq!(region(&v), (4.0, 8.0));
+}
+
+/// `SLOWDOWN_TRACE`: one line per key with the action, the commands and the view around it.
+#[test]
+fn the_trace_records_keys_actions_and_the_view() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("trace.txt");
+    let (engine, mut events) = start(Params::default()).unwrap();
+    let mut v = view();
+    v.aux.trace = Some(std::fs::File::create(&path).unwrap());
+    let init = Init {
+        path: wav(dir.path(), 30),
+        start: None,
+        paused: true,
+        flags: Default::default(),
+    };
+    run_loop(
+        &engine,
+        &mut events,
+        &mut Script::new("g5\n[→]q"),
+        &mut LineScreen::new(Vec::new()),
+        &mut v,
+        None,
+        &init,
+    )
+    .unwrap();
+    let t = std::fs::read_to_string(&path).unwrap();
+    assert!(t.contains("Char('[') KeyModifiers(0x0) -> SetA []"), "{t}");
+    assert!(
+        t.contains("Right KeyModifiers(0x0) -> Seek(2.0) [Seek { pos: Time(7.0) }]"),
+        "{t}"
+    );
+    assert!(
+        t.contains("-> SetB [SetLoop(Some(LoopRegion { a: Time(5.0), b: Time(7.0) }))"),
+        "{t}"
+    );
+    assert!(
+        t.contains("before a=Some(5.0) b=None") && t.contains("after  a=Some(5.0) b=Some(7.0)"),
+        "{t}"
+    );
+    assert!(
+        t.contains("Enter KeyModifiers(0x0) -> prompt [Seek { pos: Time(5.0) }]"),
+        "{t}"
     );
 }
 

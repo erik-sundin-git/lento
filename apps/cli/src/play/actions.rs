@@ -99,13 +99,14 @@ impl PromptKind {
 pub fn from_key(k: KeyEvent) -> Option<Action> {
     let m = k.modifiers;
     let shift = m.contains(KeyModifiers::SHIFT);
-    // AltGr arrives as Ctrl+Alt on many terminals: `[ ] { } @ \\ |` on Swedish and German
-    // layouts. Ctrl+Alt+symbol has no binding of its own, so it is the plain symbol.
+    // AltGr arrives as Ctrl+Alt on many terminals, or as Alt (an ESC prefix) on some:
+    // `[ ] { } @ \\ |` on Swedish and German layouts. A symbol with Alt has no binding of
+    // its own, so it is the plain symbol.
     if let KeyCode::Char(c) = k.code
-        && m.contains(KeyModifiers::CONTROL | KeyModifiers::ALT)
+        && m.contains(KeyModifiers::ALT)
         && !c.is_ascii_alphanumeric()
     {
-        return from_key(KeyEvent::new(k.code, KeyModifiers::NONE));
+        return from_key(KeyEvent::new(k.code, m & KeyModifiers::SHIFT));
     }
     if m.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) {
         // Terminals rarely deliver Ctrl+digit, so Alt+digit is the alternative.
@@ -228,6 +229,20 @@ pub struct Aux {
     /// After a loop command: the expected (region, looping) and the clock until which an
     /// engine loop echo that differs is stale (it answers an earlier command).
     pub hold_loop: Option<(Option<LoopRegion>, bool, f64)>,
+    /// Opt-in key trace for bug reports (`SLOWDOWN_TRACE=<file>`), UI thread only.
+    pub trace: Option<std::fs::File>,
+}
+
+impl Aux {
+    /// Opens the trace file named by `SLOWDOWN_TRACE` (appending); off when unset.
+    pub fn open_trace() -> Option<std::fs::File> {
+        let path = std::env::var_os("SLOWDOWN_TRACE")?;
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .ok()
+    }
 }
 
 impl Default for Aux {
@@ -251,6 +266,7 @@ impl Default for Aux {
             marker_target: None,
             hold_pos: None,
             hold_loop: None,
+            trace: None,
         }
     }
 }
@@ -381,9 +397,9 @@ impl View {
         let Some((g, u)) = self.snap_grid() else {
             return self.set_region(p, q);
         };
-        let d = Time::from_secs(self.duration);
+        // Unknown while the song loads: `dur()` keeps the loop at the points asked for.
         let r = g
-            .snap_loop(Time::from_secs(p), Time::from_secs(q), u, d)
+            .snap_loop(Time::from_secs(p), Time::from_secs(q), u, self.dur())
             .value;
         self.set_region(r.a().secs(), r.b().secs())
     }
