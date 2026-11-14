@@ -98,18 +98,23 @@ impl PeakPyramid {
     }
 
     /// Folds interleaved frames starting at `start_frame` into every level, then publishes
-    /// them. Single writer only. Chunks may have any length and alignment; they should
-    /// arrive in order, as `valid_frames` only advances when `start_frame <= valid_frames`.
-    /// A trailing partial frame and frames past the capacity are dropped; non-finite
-    /// samples count as 0. Refilling a frame merges (min/max), it does not overwrite.
-    pub fn fill(&self, start_frame: u64, interleaved: &[f32]) {
+    /// them, and returns how many frames were stored. Single writer only. Chunks may have
+    /// any length and alignment but must be contiguous: a chunk starting past
+    /// `valid_frames` (a gap) is rejected and returns 0. A trailing partial frame and frames
+    /// past the capacity are dropped, so a return value below the chunk's frame count means
+    /// the hint was too low (rebuild with the real length). NaN counts as 0 and ±inf clips
+    /// to ±1. Refilling a frame merges (min/max), it does not overwrite.
+    pub fn fill(&self, start_frame: u64, interleaved: &[f32]) -> u64 {
         let ch = self.channels;
-        if ch == 0 || start_frame >= self.capacity {
-            return;
+        if ch == 0
+            || start_frame >= self.capacity
+            || start_frame > self.valid.load(Ordering::Relaxed)
+        {
+            return 0;
         }
         let frames = ((interleaved.len() / ch) as u64).min(self.capacity - start_frame);
         if frames == 0 {
-            return;
+            return 0;
         }
         let end = start_frame + frames;
         let level0 = self.level(0);
@@ -121,7 +126,7 @@ impl PeakPyramid {
             let e = (seg_end - start_frame) as usize * ch;
             let (mut mn, mut mx) = (f32::INFINITY, f32::NEG_INFINITY);
             for &x in &interleaved[s..e] {
-                let x = if x.is_finite() { x } else { 0.0 };
+                let x = if x.is_nan() { 0.0 } else { x };
                 mn = mn.min(x);
                 mx = mx.max(x);
             }
@@ -148,18 +153,18 @@ impl PeakPyramid {
                 cell.store(pack(mm), Ordering::Relaxed);
             }
         }
-        let v = self.valid.load(Ordering::Relaxed);
-        if start_frame <= v && end > v {
+        if end > self.valid.load(Ordering::Relaxed) {
             self.valid.store(end, Ordering::Release);
         }
+        frames
     }
 
     /// Writes `(min, max)` for `width` columns tiling frames `[start_frame, end_frame)` into
     /// `out[..width]` (`width` is capped at `out.len()`) and returns how many leading
     /// columns hold data. Column `i` covers `start + i·span/width .. start + (i+1)·span/width`
     /// (integer bounds, so the columns don't swim while zooming). Each column is the exact
-    /// min/max over the level-0 buckets it touches: full coarse buckets in the middle and
-    /// finer ones at the edges, climbing to the coarsest level no wider than the column.
+    /// min/max over the level-0 buckets it touches, read as an exact decomposition: coarse
+    /// aligned buckets in the middle, finer ones at the edges.
     /// Columns past `valid_frames` (unfilled or outside the song) get `(0.0, 0.0)`.
     /// Lock-free and allocation-free; callable from any thread.
     pub fn columns(

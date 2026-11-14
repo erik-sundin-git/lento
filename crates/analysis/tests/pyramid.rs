@@ -112,16 +112,18 @@ fn partial_fill_shows_only_valid_prefix() {
     let mut rng = Rng(7);
     let pcm: Vec<f32> = (0..300_000).map(|_| rng.sample()).collect();
     let py = PeakPyramid::new(1, 300_000);
-    py.fill(0, &pcm[..100_037]);
-    py.fill(200_000, &pcm[200_000..]); // a gap: stored but not published
+    assert_eq!(py.fill(0, &pcm[..100_037]), 100_037);
+    assert_eq!(py.fill(200_000, &pcm[200_000..]), 0); // a gap: rejected
     assert_eq!(py.valid_frames(), 100_037);
     for w in [1, 77, 1920] {
         check_view(&py, &pcm, 1, 0, 300_000, w);
         check_view(&py, &pcm, 1, 99_000, 101_000, w);
     }
     // Past the capacity is dropped.
-    py.fill(100_037, &pcm[100_037..]);
-    py.fill(300_000, &[1.0; 64]);
+    assert_eq!(py.fill(100_037, &pcm[100_037..200_000]), 99_963);
+    // Contiguous again: the writer goes on from valid_frames, not stuck behind the gap.
+    assert_eq!(py.fill(200_000, &pcm[200_000..]), 100_000);
+    assert_eq!(py.fill(300_000, &[1.0; 64]), 0); // past the capacity
     assert_eq!(py.valid_frames(), 300_000);
     check_view(&py, &pcm, 1, 0, 400_000, 1000);
 }
@@ -137,9 +139,13 @@ fn degenerate_inputs() {
     assert_eq!(empty.columns(0, 100, 4, &mut out), 0);
     assert_eq!(empty.columns(0, 100, 0, &mut out), 0);
     let nan = PeakPyramid::new(1, 4);
-    nan.fill(0, &[f32::NAN, 0.5, f32::INFINITY, -0.5]);
+    nan.fill(0, &[f32::NAN, 0.5, f32::NAN, -0.5]);
     assert_eq!(nan.columns(0, 4, 1, &mut out), 1);
     assert_eq!(out[0], (q_lo(-0.5), q_hi(0.5)));
+    let inf = PeakPyramid::new(1, 2);
+    inf.fill(0, &[f32::INFINITY, f32::NEG_INFINITY]);
+    assert_eq!(inf.columns(0, 2, 1, &mut out), 1);
+    assert_eq!(out[0], (q_lo(-1.0), q_hi(1.0)));
 }
 
 #[test]
