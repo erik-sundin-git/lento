@@ -7,6 +7,7 @@ state machine. Live audio is `AudioPlayback` (M1-09b) behind the `Playback` seam
 
 ```rust
 Engine::new(EngineConfig) -> Result<(Engine, Receiver<Event>), EngineError>   // NoAudio (no sound)
+Engine::live(EngineConfig, device: Option<&str>) -> Result<(Engine, Receiver<Event>), EngineError>  // cpal output (M2-07c)
 Engine::with_playback(EngineConfig, impl Playback) -> Result<(Engine, Receiver<Event>), EngineError>
 AudioPlayback::<O: slowdown_audio_out::AudioOutput>::new(output: O) -> Result<Self, EngineError>  // impl Playback
 // e.g. Engine::with_playback(cfg, AudioPlayback::new(NullOutput::new(clock))?)
@@ -23,7 +24,7 @@ decodes nothing. `start_decode(path) -> Result<(SongInfo, DecodeJob), DecodeErro
 Re-exported: `Peaks` (from analysis, waveform overview for front ends), `GapLen` (from dsp:
 `Seconds(f64)` of output time or `Beats(f64)` of the grid). Re-exported from decode: `SongInfo`, `DecodeJob`, `DecodeError`, `DecodeErrorKind` (= `ErrorKind`).
 
-`Receiver` is `crossbeam_channel::Receiver` (unbounded).
+`Receiver` is `crossbeam_channel::Receiver` (unbounded), re-exported so front ends need no channel crate.
 
 **Command:** `Load{path}`, `Unload`, `Play`, `Pause`, `Stop`, `TogglePlay`, `Seek{pos: Time}`,
 `Nudge{delta: f64}`, `SetSpeed(f64 ratio)`, `SetPitch{semitones, cents}`, `SetVolume(f32 dB)`,
@@ -179,6 +180,15 @@ points (0.1–50), every: u32 passes (1–99)}` (`#[non_exhaustive]`, `::new(..)
   generation, ended}` for the frame one output latency back (seqlock); the control thread
   extrapolates to `stream.now_ns()`, at most `run` frames. Until the newest generation is
   heard it reports the seek target. Tested within 1 ms on `NullOutput` + `ManualClock`.
+- `Engine::live` = `AudioPlayback` on `CpalOutput::default()` after
+  `AudioOutput::select_device(device)`: it only checks that a default device (or one with
+  that id/description, e.g. `alsa:default`) exists now, otherwise it returns
+  `EngineError::Output("no audio output device available" | "no audio output device named
+  \"x\"; available: …" | "… is ambiguous; use one of: …")`. Exact match: an id first,
+  else a description, unique on the first host (PipeWire, PulseAudio, ALSA) that has
+  it. No silent fallback from a
+  named device to the default. Tested on `NullOutput` (its
+  `devices` list), never a real card (`live_tests`).
 - The stream opens on `attach` at the song's rate, 2 channels (mono duplicated, > 2 channels:
   first two), and runs silent while not playing. A device at another rate fails `attach`
   (no resampling yet). `DeviceLost` is passed on every time; `play` restarts the stream.

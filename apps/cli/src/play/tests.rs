@@ -776,3 +776,19 @@ fn a_failed_autosave_is_a_message_and_retries_later() {
     assert!(r.view.msg.contains("not saved"));
     assert!(auto.dirty(), "kept for a retry");
 }
+
+/// A missing output device is exit 6 with the engine's message (`SPEC-CLI-003`).
+#[test]
+fn device_errors_exit_6() {
+    use slowdown_engine::EngineError;
+    let e = super::device_error(EngineError::Output(
+        "no audio output device available".into(),
+    ));
+    assert_eq!(e.exit(), crate::exit::Exit::Device);
+    assert_eq!(
+        e.to_string(),
+        "audio output: no audio output device available"
+    );
+    let e = super::device_error(EngineError::Thread("control"));
+    assert_eq!(e.exit(), crate::exit::Exit::Failure);
+}

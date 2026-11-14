@@ -51,12 +51,16 @@ pub enum CliError {
     /// A session (or other output) could not be written.
     #[error("{0}")]
     Output(String),
+    /// The audio output device is missing or failed (exit 6).
+    #[error("{0}")]
+    Device(String),
 }
 
 impl CliError {
     pub fn exit(&self) -> Exit {
         match self {
             CliError::Usage(_) => Exit::Usage,
+            CliError::Device(_) => Exit::Device,
             CliError::Output(_) => Exit::Output,
             CliError::Decode(e) => match &e.kind {
                 ErrorKind::Io(io) if is_unreadable(io) => Exit::InputNotFound,

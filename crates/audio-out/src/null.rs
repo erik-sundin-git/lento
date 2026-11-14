@@ -115,6 +115,9 @@ pub struct NullOutput<C: Clock> {
     pub latency: Duration,
     /// Every n-th callback is reported as a host xrun (0 = never).
     pub xrun_every: u64,
+    /// The device names it pretends to have, default first. Empty: no device at all, so
+    /// `open` and `select_device` fail with [`OutputError::NoDevice`].
+    pub devices: Vec<String>,
 }
 
 impl<C: Clock> NullOutput<C> {
@@ -125,6 +128,7 @@ impl<C: Clock> NullOutput<C> {
             default_rate: 48_000,
             latency: Duration::from_millis(20),
             xrun_every: 0,
+            devices: vec!["null".to_owned()],
         }
     }
 }
@@ -190,6 +194,9 @@ impl<C: Clock> AudioOutput for NullOutput<C> {
     type Stream = NullStream<C>;
 
     fn open(&self, req: OutputRequest, render: RenderFn) -> Result<NullStream<C>, OutputError> {
+        if self.devices.is_empty() {
+            return Err(OutputError::NoDevice);
+        }
         let rate = req.sample_rate.unwrap_or(self.default_rate);
         if req.channels == 0 || req.buffer_frames == 0 || rate == 0 {
             return Err(OutputError::UnsupportedConfig(format!("{req:?}")));
@@ -261,12 +268,46 @@ impl<C: Clock> AudioOutput for NullOutput<C> {
             thread: Some(thread),
         })
     }
+
+    /// Checks the name against [`NullOutput::devices`]; every device behaves the same.
+    fn select_device(&mut self, name: Option<&str>) -> Result<(), OutputError> {
+        match name {
+            _ if self.devices.is_empty() => Err(OutputError::NoDevice),
+            Some(n) if !self.devices.iter().any(|d| d == n) => Err(OutputError::UnknownDevice {
+                name: n.to_owned(),
+                available: self.devices.clone(),
+            }),
+            _ => Ok(()),
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::Timing;
+
+    #[test]
+    fn device_selection_checks_the_names() {
+        let mut out = NullOutput::new(Arc::new(ManualClock::default()));
+        out.devices = vec!["a".into(), "b".into()];
+        assert!(out.select_device(None).is_ok());
+        assert!(out.select_device(Some("b")).is_ok());
+        let e = out.select_device(Some("c")).expect_err("unknown");
+        assert_eq!(
+            e.to_string(),
+            "no audio output device named \"c\"; available: a, b"
+        );
+        out.devices.clear();
+        assert!(matches!(
+            out.select_device(None),
+            Err(OutputError::NoDevice)
+        ));
+        assert!(matches!(
+            out.open(req(480), Box::new(|_, _| {})),
+            Err(OutputError::NoDevice)
+        ));
+    }
 
     const STEP: Duration = Duration::from_millis(5);
 
