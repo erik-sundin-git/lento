@@ -144,6 +144,43 @@ impl Session {
         self.recall_loop(&id, duration)
     }
 
+    /// Recalls the next (or previous) named loop in time order (A, then B), wrapping round
+    /// (SPEC-LOOP-020 AC6). Relative to the active loop; with none active, to `from_a` (the
+    /// playhead or the current A): the first loop starting after it, or the last starting before
+    /// it. `None` when there are no loops. Returns the id with what to restore.
+    pub fn step_loop(
+        &mut self,
+        forward: bool,
+        from_a: f64,
+        duration: f64,
+    ) -> Option<(String, Recalled)> {
+        let mut order: Vec<usize> = (0..self.loops.len()).collect();
+        order.sort_by(|&x, &y| {
+            let (l, m) = (&self.loops[x], &self.loops[y]);
+            l.a.total_cmp(&m.a).then(l.b.total_cmp(&m.b))
+        });
+        let n = order.len();
+        let active = self
+            .active_loop
+            .as_ref()
+            .and_then(|id| order.iter().position(|&i| &self.loops[i].id == id));
+        let at = match (active, forward) {
+            (Some(k), true) => (k + 1) % n,
+            (Some(k), false) => (k + n - 1) % n,
+            (None, true) => order
+                .iter()
+                .position(|&i| self.loops[i].a > from_a + 1e-6)
+                .unwrap_or(0),
+            (None, false) => order
+                .iter()
+                .rposition(|&i| self.loops[i].a < from_a - 1e-6)
+                .unwrap_or(n.checked_sub(1)?),
+        };
+        let id = self.loops.get(*order.get(at)?)?.id.clone();
+        let r = self.recall_loop(&id, duration)?;
+        Some((id, r))
+    }
+
     /// "0" clears the active loop (SPEC-LOOP-020 AC2).
     pub fn clear_active_loop(&mut self) {
         self.active_loop = None;
@@ -336,6 +373,40 @@ mod tests {
         assert_eq!(s.active_loop.as_deref(), Some(i1.as_str()));
         assert!(s.recall_slot(9, D).is_none());
         assert_ne!(i1, i2);
+    }
+
+    #[test]
+    fn next_and_previous_loop_follow_time_order_and_wrap() {
+        let mut s = Session::default();
+        assert!(s.step_loop(true, 0.0, D).is_none());
+        // Saved out of time order: ids loop1 (30), loop2 (10), loop3 (20).
+        for a in [30.0, 10.0, 20.0] {
+            s.save_loop(a, a + 5.0, D, None, None, false);
+        }
+        let id = |s: &mut Session, fwd, from| s.step_loop(fwd, from, D).unwrap().0;
+        // None active: relative to the playhead.
+        assert_eq!(id(&mut s, true, 12.0), "loop3");
+        assert_eq!(s.active_loop.as_deref(), Some("loop3"));
+        // Active: the neighbour in time order, wrapping both ways.
+        assert_eq!(id(&mut s, true, 0.0), "loop1");
+        assert_eq!(id(&mut s, true, 0.0), "loop2");
+        assert_eq!(id(&mut s, false, 0.0), "loop1");
+        s.clear_active_loop();
+        assert_eq!(id(&mut s, false, 12.0), "loop2");
+        s.clear_active_loop();
+        assert_eq!(
+            id(&mut s, false, 5.0),
+            "loop1",
+            "before the first wraps to the last"
+        );
+        s.clear_active_loop();
+        assert_eq!(
+            id(&mut s, true, 90.0),
+            "loop2",
+            "after the last wraps to the first"
+        );
+        let r = s.step_loop(true, 0.0, D).unwrap().1;
+        assert_eq!(r.region.value.a().secs(), 20.0);
     }
 
     #[test]

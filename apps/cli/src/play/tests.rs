@@ -222,8 +222,8 @@ fn keys_markers_and_pedals() {
     let none = KeyModifiers::NONE;
     assert_eq!(k(KeyCode::PageDown, none), Some(Action::TogglePlay));
     assert_eq!(k(KeyCode::PageUp, none), Some(Action::PlayFromLastStart));
-    // SPEC-GUI-020: plain 1-9 and `b` are not ours; Ctrl/Alt+n is marker n.
-    assert_eq!(k(KeyCode::Char('1'), none), None);
+    // SPEC-GUI-020: plain 1-9 recall a loop slot (M2-15) and `b` is not ours; Ctrl/Alt+n is marker n.
+    assert_eq!(k(KeyCode::Char('1'), none), Some(Action::RecallSlot(1)));
     assert_eq!(k(KeyCode::Char('b'), none), None);
     assert_eq!(
         k(KeyCode::Char('3'), KeyModifiers::CONTROL),
@@ -830,6 +830,8 @@ fn typed(v: &mut View, key: char, text: &str) -> Vec<slowdown_engine::Command> {
     for c in text.chars().chain(['\n']) {
         let k = if c == '\n' {
             KeyCode::Enter
+        } else if c == '\x08' {
+            KeyCode::Backspace
         } else {
             KeyCode::Char(c)
         };
@@ -1065,4 +1067,206 @@ fn m2_11_end_to_end_scenario_is_restored_on_reopen() {
         (60.0, 80.0)
     );
     assert_eq!((pr.trainer.step, pr.trainer.every), (10.0, 2));
+}
+
+// ---- M2-15: loop and marker keys ----
+
+fn key(c: char) -> Action {
+    from_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE)).unwrap()
+}
+
+fn ctrl(code: KeyCode) -> Action {
+    from_key(KeyEvent::new(code, KeyModifiers::CONTROL)).unwrap()
+}
+
+fn ctrl_l() -> Action {
+    ctrl(KeyCode::Char('l'))
+}
+
+fn region(v: &View) -> (f64, f64) {
+    let r = v.region.unwrap();
+    (r.a().secs(), r.b().secs())
+}
+
+#[test]
+fn save_loop_recall_slots_and_step_through_loops() {
+    use slowdown_engine::Command;
+    let mut v = view();
+    plan(&mut v, ctrl_l());
+    assert!(v.msg.contains("no loop"), "{}", v.msg);
+    v.speed = Speed::from_percent(70.0).value;
+    v.set_region(10.0, 15.0);
+    plan(&mut v, key('S'));
+    assert_eq!(v.msg, "saved \"Loop 1\" in slot 1");
+    v.speed = Speed::NORMAL;
+    v.set_region(20.0, 25.0);
+    plan(&mut v, ctrl_l());
+    assert_eq!(v.session.loops.len(), 2);
+    assert_eq!(v.session.loops[0].speed_override, Some(0.7));
+    // Slot 1: A and B, looping on, the stored speed, the playhead at A (paused: a seek).
+    v.looping = false;
+    let p = plan(&mut v, key('1'));
+    assert_eq!(region(&v), (10.0, 15.0));
+    assert!(v.looping && v.speed.percent() == 70.0);
+    assert!(p.commands.contains(&Command::SetSpeed(0.7)));
+    assert_eq!(
+        p.commands.last(),
+        Some(&Command::Seek {
+            pos: Time::from_secs(10.0)
+        })
+    );
+    v.state = PlayState::Playing;
+    assert_eq!(
+        plan(&mut v, key('2')).commands.last(),
+        Some(&Command::PlayFromA)
+    );
+    assert_eq!(region(&v), (20.0, 25.0));
+    assert!(plan(&mut v, key('5')).commands.is_empty() && v.msg.contains("no loop in slot 5"));
+    // Next / previous in time order, wrapping.
+    plan(&mut v, key('>'));
+    assert_eq!(region(&v), (10.0, 15.0));
+    plan(&mut v, key('<'));
+    assert_eq!(region(&v), (20.0, 25.0));
+    let mut empty = view();
+    assert!(plan(&mut empty, key('>')).commands.is_empty() && empty.msg.contains("no saved loops"));
+}
+
+#[test]
+fn tab_selects_and_arrows_nudge_with_the_spec_steps() {
+    let mut v = view();
+    v.set_region(10.0, 20.0);
+    // Without a selection the arrows seek.
+    assert!(matches!(
+        plan(&mut v, Action::Seek(2.0)).commands[0],
+        slowdown_engine::Command::Seek { .. }
+    ));
+    plan(&mut v, Action::CycleSel);
+    assert!(v.msg.contains('A'));
+    plan(&mut v, Action::Seek(2.0)); // 10 ms
+    assert!((region(&v).0 - 10.01).abs() < 1e-9);
+    plan(&mut v, Action::Seek(-10.0)); // Shift: 100 ms back
+    assert!((region(&v).0 - 9.91).abs() < 1e-9);
+    plan(&mut v, ctrl(KeyCode::Right)); // Ctrl: 1 ms
+    assert!((region(&v).0 - 9.911).abs() < 1e-9);
+    plan(&mut v, Action::CycleSel); // B
+    plan(&mut v, Action::Seek(10.0));
+    assert!((region(&v).1 - 20.1).abs() < 1e-9);
+    plan(&mut v, Action::CycleSel); // whole loop keeps its length
+    let len = region(&v).1 - region(&v).0;
+    plan(&mut v, Action::Seek(10.0));
+    assert!((region(&v).1 - region(&v).0 - len).abs() < 1e-9);
+    plan(&mut v, Action::CycleSel); // no grid: back to none
+    assert_eq!(v.aux.sel, super::loopkeys::Sel::None);
+    // Limits (AC3): A stops at 0.
+    v.set_region(0.02, 5.0);
+    plan(&mut v, Action::CycleSel);
+    for _ in 0..5 {
+        plan(&mut v, Action::Seek(-10.0));
+    }
+    assert_eq!(region(&v).0, 0.0);
+}
+
+#[test]
+fn with_a_grid_a_nudge_moves_one_snap_unit_and_the_downbeat_uses_ms_steps() {
+    let mut v = grid_view(120.0); // beat 0.5 s
+    v.set_region(10.0, 14.0);
+    plan(&mut v, Action::CycleSel);
+    plan(&mut v, Action::Seek(2.0));
+    assert_eq!(region(&v), (10.5, 14.0), "one beat");
+    plan(&mut v, Action::CycleSel);
+    plan(&mut v, Action::CycleSel);
+    plan(&mut v, Action::CycleSel); // downbeat
+    assert_eq!(v.aux.sel, super::loopkeys::Sel::Downbeat);
+    plan(&mut v, Action::Seek(10.0));
+    assert!((v.aux.grid.unwrap().downbeat.secs() - 0.1).abs() < 1e-9);
+    assert!(
+        v.session
+            .tempo
+            .as_ref()
+            .is_some_and(|t| t.downbeat_s > 0.09)
+    );
+}
+
+#[test]
+fn halve_double_loop_and_loop_n_beats() {
+    let mut v = view();
+    plan(&mut v, key('h'));
+    assert!(v.msg.contains("no loop"));
+    v.set_region(10.0, 18.0);
+    plan(&mut v, key('h'));
+    assert_eq!(region(&v), (10.0, 14.0));
+    plan(&mut v, key('H'));
+    plan(&mut v, key('H'));
+    assert_eq!(region(&v), (10.0, 26.0));
+    v.set_region(50.0, 55.0);
+    plan(&mut v, key('H')); // stops at the song end (60 s)
+    assert_eq!(region(&v), (50.0, 60.0));
+    assert!(typed(&mut v, 'N', "8").is_empty() && v.msg.contains("no tempo grid"));
+    let mut g = grid_view(120.0);
+    g.set_region(10.0, 11.0);
+    typed(&mut g, 'N', "8");
+    assert_eq!(region(&g), (10.0, 14.0));
+    typed(&mut g, 'N', "x");
+    assert!(g.msg.contains("bad number"));
+    let mut g = grid_view(120.0); // no loop: from the playhead
+    typed(&mut g, 'N', "4");
+    assert_eq!(region(&g), (12.3, 14.3));
+}
+
+#[test]
+fn bpm_halve_double_and_clear_grid() {
+    use slowdown_engine::Command;
+    let mut v = grid_view(100.0);
+    plan(&mut v, key(')'));
+    assert_eq!(v.aux.grid.unwrap().bpm(), 200.0);
+    plan(&mut v, key('('));
+    plan(&mut v, key('('));
+    assert_eq!(v.aux.grid.unwrap().bpm(), 50.0);
+    assert_eq!(v.session.tempo.as_ref().map(|t| t.bpm), Some(50.0));
+    plan(&mut v, key('D'));
+    assert!(v.aux.grid.is_none() && v.session.tempo.is_none());
+    assert_eq!(
+        v.sync_grid(),
+        Some(Command::SetTempoGrid(None)),
+        "the engine is told"
+    );
+    plan(&mut v, key('('));
+    assert!(v.msg.contains("no tempo"));
+}
+
+#[test]
+fn markers_are_renamed_moved_and_deleted_at_the_playhead() {
+    let mut v = view(); // playhead 12 s
+    plan(&mut v, key('x'));
+    assert_eq!(v.msg, "no marker");
+    v.session.add_marker(11.0, 60.0, Some("Verse"));
+    v.session.add_marker(40.0, 60.0, Some("Solo"));
+    typed(&mut v, 'w', "\x08\x08\x08\x08\x08Intro"); // the prompt starts with the old name
+    assert_eq!(v.session.markers[0].label, "Intro");
+    typed(&mut v, 'v', "25");
+    assert_eq!(v.session.markers[0].t, 25.0);
+    typed(&mut v, 'v', "nowhere");
+    assert!(v.msg.starts_with("bad time"));
+    assert_eq!(v.session.markers[0].t, 25.0);
+    v.pos = 39.0;
+    plan(&mut v, key('x'));
+    assert_eq!(v.session.markers.len(), 1);
+    assert_eq!(v.session.markers[0].label, "Intro");
+    // Rename to nothing keeps the name.
+    v.pos = 25.0;
+    typed(&mut v, 'w', "\x08\x08\x08\x08\x08");
+    assert_eq!(v.msg, "marker not renamed");
+}
+
+/// Keys through the whole player: save a loop, quit, reopen, recall it by its slot.
+#[test]
+fn a_saved_loop_survives_a_reopen_and_recalls_by_slot() {
+    let r = play("{2\n}6\nS0q", false);
+    assert_eq!(stored(&r).loops.len(), 1);
+    let sessions = r.dir.path().join("sessions");
+    drop(r.engine);
+    let r2 = play_with("1q", false, |dst, _| copy_tree(&sessions, dst));
+    assert_eq!((r2.view.a, r2.view.b), (Some(2.0), Some(6.0)));
+    assert_eq!(stored(&r2).loops[0].name, "Loop 1");
+    assert!(r2.view.session.active_loop.is_some());
 }
