@@ -212,8 +212,11 @@ pub struct Aux {
     /// Tap times in seconds (monotonic UI clock).
     pub taps: Vec<f64>,
     pub clock: f64,
-    /// The key help overlay is open; any key closes it.
+    /// The key help overlay is open; Up/Down scroll it, any other key closes it.
     pub help: bool,
+    /// First visible help line, and the largest useful one (set by the last draw).
+    pub help_scroll: usize,
+    pub help_max: std::cell::Cell<usize>,
     /// Something the session stores may have changed since the autosave last looked.
     pub dirty: bool,
     /// A key was pressed since the last `sync`: only then can the loop be the user's change.
@@ -239,6 +242,8 @@ impl Default for Aux {
             taps: Vec::new(),
             clock: 0.0,
             help: false,
+            help_scroll: 0,
+            help_max: Default::default(),
             dirty: false,
             keyed: false,
             loop_base: None,
@@ -504,6 +509,7 @@ pub fn plan(v: &mut View, action: Action) -> Plan {
         Action::ToggleCount => v.toggle_count(),
         Action::Help => {
             v.aux.help = true;
+            v.aux.help_scroll = 0;
             vec![]
         }
         Action::Tap if v.state != PlayState::Playing => {
@@ -669,22 +675,95 @@ fn commit(v: &mut View, p: Prompt) -> Vec<Command> {
     }
 }
 
-/// The key help (SPEC-CLI-012 AC2): the map above, with the alternatives for keys a terminal
-/// cannot deliver.
-pub const HELP: &[&str] = &[
-    "space/PgDn play-pause  Enter/PgUp play from last start  Shift+Enter from A",
-    "Home/End start/end   Left/Right seek 2 s   Shift+Left/Right 10 s",
-    "[ set A  ] set B  l loop on/off  0 clear loop  { } type A or B  g go to time",
-    "m add marker  M name a marker  , . previous/next marker  Alt+1..9 go to marker",
-    "- = speed -/+5   _ + speed -/+1   r speed 100%   Alt+0 also resets speed",
-    "Up/Down pitch +/-1 semitone   Shift+Up/Down 5 cents   R or Alt+Up reset pitch",
-    "T trainer start/stop  t its settings (60 100 5 2)  C count-in/pre-roll on/off",
-    "c pre 2  gap 1b  count 4  beats 8 (beats per loop)  every on (practice)",
-    "p tap tempo (playing)  P type BPM  d downbeat at playhead   n snap beat/bar/off",
-    "S/Ctrl+L save loop  1-9 recall slot  < > prev/next loop  N loop N beats from A",
-    "Tab select A/B/whole/downbeat, arrows nudge (Ctrl 1 ms)  h/H halve/double loop",
-    "( ) halve/double BPM  D clear tempo  x delete marker  w rename it  v move it",
-    "s save session   q or Ctrl+C quit and save   ? this help",
-    "Prompt: Enter accepts, Esc/Ctrl+C cancel. Times: 83, 1:23.5 or a marker name.",
-    "Press any key to close.",
+/// One help row: the key, then what it does.
+pub type HelpRow = (&'static str, &'static str);
+
+/// The key help (SPEC-CLI-012 AC2): the map above, one key per row in topic groups, with the
+/// alternatives for keys a terminal cannot deliver.
+pub const HELP: &[(&str, &[HelpRow])] = &[
+    (
+        "Transport",
+        &[
+            ("space/PgDn", "play-pause"),
+            ("Enter/PgUp", "play from last start"),
+            ("Shift+Enter", "play from A"),
+            ("Home/End", "start/end"),
+            ("Left/Right", "seek 2 s"),
+            ("Shift+←/→", "seek 10 s"),
+        ],
+    ),
+    (
+        "Loop",
+        &[
+            ("[", "set A"),
+            ("]", "set B"),
+            ("l", "loop on/off"),
+            ("0", "clear loop"),
+            ("{ }", "type A or B"),
+            ("g", "go to time"),
+            ("N", "loop N beats from A"),
+            ("Tab", "select A/B/whole/downbeat"),
+            ("arrows", "nudge selection, Ctrl 1 ms"),
+            ("h/H", "halve/double loop"),
+            ("S/Ctrl+L", "save loop"),
+            ("1-9", "recall slot"),
+            ("< >", "prev/next loop"),
+        ],
+    ),
+    (
+        "Markers",
+        &[
+            ("m", "add marker"),
+            ("M", "name a marker"),
+            (", .", "previous/next marker"),
+            ("Alt+1..9", "go to marker"),
+            ("x", "delete marker"),
+            ("w", "rename it"),
+            ("v", "move it"),
+        ],
+    ),
+    (
+        "Speed & pitch",
+        &[
+            ("- =", "speed -/+5"),
+            ("_ +", "speed -/+1"),
+            ("r", "speed 100%"),
+            ("Alt+0", "also resets speed"),
+            ("Up/Down", "pitch +/-1 semitone"),
+            ("Shift+↑/↓", "pitch 5 cents"),
+            ("R or Alt+Up", "reset pitch"),
+        ],
+    ),
+    (
+        "Tempo grid",
+        &[
+            ("p", "tap tempo (playing)"),
+            ("P", "type BPM"),
+            ("d", "downbeat at playhead"),
+            ("n", "snap beat/bar/off"),
+            ("( )", "halve/double BPM"),
+            ("D", "clear tempo"),
+        ],
+    ),
+    (
+        "Practice",
+        &[
+            ("T", "trainer start/stop"),
+            ("t", "its settings (60 100 5 2)"),
+            ("C", "count-in/pre-roll on/off"),
+            ("c", "pre 2  gap 1b  count 4"),
+            ("", "beats 8 (per loop) every on"),
+        ],
+    ),
+    (
+        "Session",
+        &[
+            ("s", "save session"),
+            ("q or Ctrl+C", "quit and save"),
+            ("?", "this help"),
+            ("Enter", "accept a prompt"),
+            ("Esc/Ctrl+C", "cancel a prompt"),
+            ("Times", "83, 1:23.5 or a marker name"),
+        ],
+    ),
 ];

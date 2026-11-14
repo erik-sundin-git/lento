@@ -353,26 +353,15 @@ fn screen_80x24_shows_everything() {
     assert_eq!(rows[1].find('['), Some(20));
     assert_eq!(rows[1].find(']'), Some(59));
     // Waveform: quiet half is shorter than the loud half; playhead (12 s) at column 16.
-    let wave = &rows[2..=18];
-    let height = |c: usize| {
-        wave.iter()
-            .filter(|r| r.chars().nth(c) != Some(' '))
-            .count()
-    };
-    assert!(
-        height(70) > height(30) + 8,
-        "{} vs {}",
-        height(70),
-        height(30)
-    );
+    let wave = &rows[2..9];
     assert_eq!(
         wave.iter()
             .filter(|r| r.chars().nth(16) == Some('│'))
             .count(),
-        13
+        7
     );
     // Marker tick 1 at 30 s.
-    assert_eq!(rows[19].find('1'), Some(40));
+    assert_eq!(rows[9].find('1'), Some(40));
     assert!(rows[20].starts_with("0:12.0 / 1:00.0"));
     assert!(rows[21].starts_with("speed 80.0%  pitch +0.00 st"));
     assert!(rows[22].starts_with("loop 0:15.0-0:45.0 on"));
@@ -432,7 +421,7 @@ fn keys_drive_the_full_screen_on_the_null_backend() {
     let buf = screen.term.backend().buffer().clone();
     let row = |y: u16| -> String { (0..80).map(|x| buf[(x, y)].symbol().to_owned()).collect() };
     assert!(row(0).starts_with("song.wav  [stopped]"));
-    assert_eq!(row(19).find('1'), Some(26)); // 10 s of 30 s over 80 columns
+    assert_eq!(row(9).find('1'), Some(26)); // 10 s of 30 s over 80 columns
     assert!(row(20).contains("/ 0:30.0"));
     assert!(row(21).starts_with("speed 95.0%"));
 }
@@ -582,10 +571,97 @@ fn help_overlay_opens_on_question_mark_and_any_key_closes_it() {
     );
     plan(&mut v, Action::Help);
     let rows = screen_rows(&v, &Peaks::default(), 80, 24);
-    assert!(rows[0].starts_with("space/PgDn play-pause"));
-    assert!(rows.iter().any(|r| r.contains("p tap tempo")));
-    assert!(rows.iter().any(|r| r.contains("Press any key to close")));
-    assert!(super::actions::HELP.iter().all(|l| l.len() <= 80));
+    assert!(rows.iter().any(|r| r.contains("Transport")));
+    assert!(rows.iter().any(|r| r.contains("tap tempo")));
+    assert!(rows.iter().any(|r| r.contains("any other key closes")));
+}
+
+/// The cell grid of a drawn screen.
+fn screen_buf(v: &View, peaks: &Peaks, w: u16, h: u16) -> ratatui::buffer::Buffer {
+    let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
+    t.draw(|f| render(f, "song.wav", v, peaks)).unwrap();
+    t.backend().buffer().clone()
+}
+
+fn loop_15_45() -> View {
+    let mut v = view();
+    v.region = Some(
+        LoopRegion::new(
+            Time::from_secs(15.0),
+            Time::from_secs(45.0),
+            Time::from_secs(60.0),
+        )
+        .value,
+    );
+    v.looping = true;
+    v
+}
+
+#[test]
+fn waveform_is_mirrored_short_and_db_scaled() {
+    let rows = screen_rows(&loop_15_45(), &two_level_peaks(), 80, 24);
+    let wave = &rows[2..9];
+    // The centre row (index 3) is a line; the rows around it carry bars.
+    assert!(wave[3].starts_with('─') || wave[3].contains('─'));
+    assert!(rows[10].trim().is_empty());
+    let height = |c: usize| {
+        wave.iter()
+            .enumerate()
+            .filter(|(i, r)| *i != 3 && !matches!(r.chars().nth(c), Some(' ') | None))
+            .count()
+    };
+    // Quiet half (0.2 = -14 dB) is lower than the loud half, but both are drawn.
+    assert!(
+        height(70) > height(30) && height(30) > 0,
+        "{} {}",
+        height(70),
+        height(30)
+    );
+    assert_eq!(height(70), 6);
+}
+
+#[test]
+fn loop_columns_carry_a_background_and_degrade_to_40x10() {
+    let buf = screen_buf(&loop_15_45(), &two_level_peaks(), 80, 24);
+    let bg = |x: u16| buf[(x, 3)].bg;
+    assert_ne!(bg(30), bg(5));
+    assert_eq!(bg(30), bg(50));
+    assert_eq!(bg(70), bg(5)); // past B (45 s is column 59)
+    let rows = screen_rows(&loop_15_45(), &two_level_peaks(), 40, 10);
+    assert!(rows.iter().any(|r| r.contains('─')));
+}
+
+#[test]
+fn help_lists_one_key_per_row_and_scrolls_when_small() {
+    let mut v = view();
+    plan(&mut v, Action::Help);
+    // Scrolling through the 80x24 help, every binding appears on a row of its own, key left
+    // of its action.
+    let mut seen = Vec::new();
+    for scroll in 0..=30 {
+        v.aux.help_scroll = scroll;
+        seen.extend(screen_rows(&v, &Peaks::default(), 80, 24));
+    }
+    for (_, group) in super::actions::HELP {
+        for (key, action) in group.iter().filter(|r| !r.0.is_empty()) {
+            let row = seen
+                .iter()
+                .find(|r| r.contains(&format!(" {key} ")) && r.contains(action))
+                .unwrap_or_else(|| panic!("no row for {key} {action}"));
+            assert_eq!(row.matches(action).count(), 1);
+        }
+    }
+    v.aux.help_scroll = 0;
+    // A small terminal shows the top first, then scrolls with the keys.
+    let small = screen_rows(&v, &Peaks::default(), 80, 8);
+    assert!(small[0].starts_with("Transport"));
+    assert!(small[7].contains("scroll"));
+    assert!(!small.iter().any(|r| r.contains("Esc/Ctrl+C")));
+    v.aux.help_scroll = 1000;
+    let end = screen_rows(&v, &Peaks::default(), 80, 8);
+    assert!(end.iter().any(|r| r.contains("move it")));
+    assert!(!end[0].starts_with("Transport"));
+    assert!(v.aux.help_max.get() > 0);
 }
 
 #[test]

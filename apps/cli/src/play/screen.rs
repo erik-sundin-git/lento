@@ -11,14 +11,14 @@ use crossterm::{
 use ratatui::{
     Frame, Terminal,
     backend::{Backend, CrosstermBackend},
-    layout::{Constraint, Layout},
+    layout::{Constraint, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Clear, Paragraph, Wrap},
+    widgets::{Clear, Paragraph},
 };
 use slowdown_engine::{DecodeJob, Peaks, PlayState};
 
-use super::actions::{HELP, View};
+use super::actions::{HELP, HelpRow, View};
 use super::fmt_time;
 use crate::exit::CliError;
 
@@ -119,14 +119,34 @@ fn mark_line(w: usize, marks: &[(usize, char)], style: Style) -> Line<'static> {
     Line::styled(cells.into_iter().collect::<String>(), style)
 }
 
-/// The waveform rows (bottom-aligned bars), the loop region tinted, the playhead highlighted.
+const BAR: Color = Color::DarkGray;
+const LOOP_BG: Color = Color::Indexed(24);
+/// Quietest level drawn, in dB below the song's peak.
+const FLOOR_DB: f32 = 40.0;
+
+/// The waveform rows (`h` odd: a centre line, bars mirrored above and below), amplitude in dB
+/// relative to the song's peak, the loop region on a background colour, the playhead a
+/// full-height line.
 fn wave_lines(peaks: &Peaks, w: usize, h: usize, v: &View) -> Vec<Line<'static>> {
     let cols = peaks.resample(w);
-    let levels = h * 8;
+    let peak = peaks
+        .bins()
+        .iter()
+        .map(|&(lo, hi)| lo.abs().max(hi.abs()))
+        .fold(0.0_f32, f32::max);
+    let half = h.saturating_sub(1) / 2;
+    let levels = half * 8;
     let amp: Vec<usize> = cols
         .bins()
         .iter()
-        .map(|&(lo, hi)| (lo.abs().max(hi.abs()).min(1.0) * levels as f32).ceil() as usize)
+        .map(|&(lo, hi)| {
+            let a = lo.abs().max(hi.abs());
+            if a <= 0.0 || peak <= 0.0 {
+                return 0;
+            }
+            let db = (20.0 * (a / peak).log10()).max(-FLOOR_DB);
+            (((db + FLOOR_DB) / FLOOR_DB) * levels as f32).ceil() as usize
+        })
         .collect();
     let head = col_of(v.pos, v.duration, w);
     let region = v.region.map(|r| {
@@ -137,22 +157,38 @@ fn wave_lines(peaks: &Peaks, w: usize, h: usize, v: &View) -> Vec<Line<'static>>
     });
     (0..h)
         .map(|row| {
-            let below = (h - 1 - row) * 8;
             let spans: Vec<Span> = (0..w)
                 .map(|c| {
-                    let fill = amp.get(c).map_or(0, |a| a.saturating_sub(below).min(8));
-                    let mut st = Style::new();
-                    if region.is_some_and(|(a, b)| (a..=b).contains(&c)) {
-                        st = st.fg(Color::Cyan);
-                    }
+                    let a = amp.get(c).copied().unwrap_or(0);
+                    let in_loop = region.is_some_and(|(x, y)| (x..=y).contains(&c));
+                    let bg = if in_loop { LOOP_BG } else { Color::Reset };
                     if c == head {
-                        st = Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD);
-                        if fill == 0 {
-                            return Span::styled("│", st);
+                        let st = Style::new().fg(Color::Yellow).bg(bg);
+                        return Span::styled("│", st.add_modifier(Modifier::BOLD));
+                    }
+                    let st = Style::new().fg(BAR).bg(bg);
+                    if row < half {
+                        // Upper half: eighths filled from the bottom of the cell.
+                        let fill = a.saturating_sub((half - 1 - row) * 8).min(8);
+                        let ch = if fill == 0 { ' ' } else { BARS[fill - 1] };
+                        return Span::styled(ch.to_string(), st);
+                    }
+                    if row == half {
+                        return Span::styled("─", st);
+                    }
+                    // Lower half: eighths filled from the top, drawn as the empty bottom
+                    // part in the background colour over a bar-coloured cell.
+                    match a.saturating_sub((row - half - 1) * 8).min(8) {
+                        0 => Span::styled(" ", st),
+                        8 => Span::styled("█", st),
+                        k => {
+                            let empty = if in_loop { LOOP_BG } else { Color::Black };
+                            Span::styled(
+                                BARS[8 - k - 1].to_string(),
+                                Style::new().fg(empty).bg(BAR),
+                            )
                         }
                     }
-                    let ch = if fill == 0 { ' ' } else { BARS[fill - 1] };
-                    Span::styled(ch.to_string(), st)
                 })
                 .collect();
             Line::from(spans)
@@ -160,16 +196,80 @@ fn wave_lines(peaks: &Peaks, w: usize, h: usize, v: &View) -> Vec<Line<'static>>
         .collect()
 }
 
+/// The help overlay: groups in two columns (key column, action column), scrolled by
+/// `help_scroll` when it does not fit `area`.
+fn render_help(f: &mut Frame, v: &View, area: Rect) {
+    let key_w = HELP
+        .iter()
+        .flat_map(|(_, rows)| rows.iter().map(|r| r.0.chars().count()))
+        .max()
+        .unwrap_or(0);
+    let group = |title: &str, rows: &[HelpRow]| -> Vec<Line<'static>> {
+        let head = Style::new().add_modifier(Modifier::BOLD).fg(Color::Cyan);
+        let mut l = vec![Line::styled(title.to_owned(), head)];
+        l.extend(rows.iter().map(|&(k, a)| {
+            Line::from(vec![
+                Span::styled(format!(" {k:<key_w$} "), Style::new().fg(Color::Yellow)),
+                Span::raw(a.to_owned()),
+            ])
+        }));
+        l
+    };
+    let total: usize = HELP.iter().map(|(_, r)| r.len() + 2).sum();
+    let mut cols: [Vec<Line>; 2] = Default::default();
+    for (title, rows) in HELP {
+        let i = usize::from(cols[0].len() + rows.len().div_ceil(2) > total / 2);
+        if !cols[i].is_empty() {
+            cols[i].push(Line::raw(""));
+        }
+        cols[i].extend(group(title, rows));
+    }
+    let vis = usize::from(area.height).saturating_sub(1);
+    let longest = cols.iter().map(Vec::len).max().unwrap_or(0);
+    let max = longest.saturating_sub(vis);
+    v.aux.help_max.set(max);
+    let scroll = v.aux.help_scroll.min(max);
+    let body = Rect {
+        height: area.height.saturating_sub(1),
+        ..area
+    };
+    let halves = Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)]);
+    let [left, right] = halves.areas(body);
+    for (lines, rect) in cols.into_iter().zip([left, right]) {
+        let shown: Vec<Line> = lines.into_iter().skip(scroll).take(vis).collect();
+        f.render_widget(Paragraph::new(shown), rect);
+    }
+    let foot = if max > 0 {
+        "Up/Down scroll, any other key closes."
+    } else {
+        "Press any key to close."
+    };
+    let last = Rect {
+        y: area.y + area.height.saturating_sub(1),
+        height: area.height.min(1),
+        ..area
+    };
+    f.render_widget(Line::styled(foot, Style::new().fg(Color::Gray)), last);
+}
+
 /// Draws the player screen: title, overview, status lines (80x24 is the target; it degrades
 /// down to about 40x10).
 pub fn render(f: &mut Frame, title: &str, v: &View, peaks: &Peaks) {
     let area = f.area();
     let w = usize::from(area.width);
-    let [head, bracket, wave, markers, info, msg] = Layout::vertical([
+    // The waveform is at most 7 rows (odd: a centre line); the spare rows stay blank.
+    let avail = usize::from(area.height).saturating_sub(7).min(7);
+    let wave_h = if avail % 2 == 0 {
+        avail.saturating_sub(1)
+    } else {
+        avail
+    } as u16;
+    let [head, bracket, wave, markers, _, info, msg] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Length(1),
-        Constraint::Min(2),
+        Constraint::Length(wave_h),
         Constraint::Length(1),
+        Constraint::Min(0),
         Constraint::Length(3),
         Constraint::Length(1),
     ])
@@ -228,10 +328,7 @@ pub fn render(f: &mut Frame, title: &str, v: &View, peaks: &Peaks) {
     f.render_widget(Line::raw(msg_text(v)), msg);
     if v.aux.help {
         f.render_widget(Clear, area);
-        f.render_widget(
-            Paragraph::new(HELP.join("\n")).wrap(Wrap { trim: false }),
-            area,
-        );
+        render_help(f, v, area);
     }
 }
 
