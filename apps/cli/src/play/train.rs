@@ -158,20 +158,23 @@ pub fn check_span(v: &str, flag: &str) -> Result<(), CliError> {
 }
 
 impl View {
-    /// Beat length in song seconds: the loop over `beats_per_loop` when given (as render
-    /// does), else the grid's.
+    /// Beat length in song seconds: the grid's, else the loop over `beats_per_loop`
+    /// (SPEC-LOOP-012 AC2: beats per loop is the fallback without a grid; render agrees).
     pub fn beat_secs(&self) -> Option<f64> {
-        let by_loop = self.region.and_then(|r| {
-            let n = self.aux.pr.beats_per_loop.filter(|&n| n > 0)?;
-            Some(r.len_secs() / f64::from(n))
-        });
-        by_loop.or(self.aux.grid.map(|g| g.beat_len()))
+        let by_loop = || {
+            self.region.and_then(|r| {
+                let n = self.aux.pr.beats_per_loop.filter(|&n| n > 0)?;
+                Some(r.len_secs() / f64::from(n))
+            })
+        };
+        self.aux.grid.map(|g| g.beat_len()).or_else(by_loop)
     }
 
-    /// The grid the engine should have: the real one, or one built from the loop and
+    /// The grid the engine should have: the real one, else one built from the loop and
     /// `beats_per_loop` (downbeat at A). The engine counts in and gaps in beats only with a grid.
     pub fn engine_grid(&self) -> Option<TempoGrid> {
         match (self.region, self.aux.pr.beats_per_loop) {
+            _ if self.aux.grid.is_some() => self.aux.grid,
             (Some(r), Some(n)) if n > 0 => {
                 Some(TempoGrid::new(60.0 * f64::from(n) / r.len_secs(), r.a(), 4).value)
             }
