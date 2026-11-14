@@ -1561,3 +1561,41 @@ fn stale_engine_reports_do_not_undo_a_key() {
     v.take_pos(3.0);
     assert_eq!(v.pos, 3.0, "the hold ends after 0.5 s");
 }
+
+/// `o`: move the whole loop by beats (default), bars or seconds; the length stays.
+#[test]
+fn o_moves_the_loop_by_beats_bars_or_seconds() {
+    use slowdown_engine::Command;
+    let mut v = grid_view(120.0); // beat 0.5 s, bar 2 s
+    assert!(typed(&mut v, 'o', "8").is_empty() && v.msg.contains("no loop"));
+    v.set_region(10.0, 14.0);
+    v.pos = 11.0;
+    typed(&mut v, 'o', "8");
+    assert_eq!(region(&v), (14.0, 18.0));
+    assert!(v.msg.contains("+8 beats"), "{}", v.msg);
+    typed(&mut v, 'o', "-1bar");
+    assert_eq!(region(&v), (12.0, 16.0));
+    typed(&mut v, 'o', "1.5s");
+    assert_eq!(region(&v), (13.5, 17.5));
+    // The playhead (11 s) is outside the moved loop: go to A.
+    let c = typed(&mut v, 'o', "2");
+    assert_eq!(region(&v), (14.5, 18.5));
+    assert_eq!(
+        c.last(),
+        Some(&Command::Seek {
+            pos: Time::from_secs(14.5)
+        })
+    );
+    typed(&mut v, 'o', "x");
+    assert!(v.msg.starts_with("type:"));
+    typed(&mut v, 'o', "2q");
+    assert!(v.msg.contains("unknown unit"));
+    assert_eq!(region(&v), (14.5, 18.5), "bad input changes nothing");
+    // Without a tempo only seconds work.
+    let mut v = view();
+    v.set_region(10.0, 14.0);
+    typed(&mut v, 'o', "4");
+    assert!(v.msg.contains("no tempo") && region(&v) == (10.0, 14.0));
+    typed(&mut v, 'o', "-2s");
+    assert_eq!(region(&v), (8.0, 12.0));
+}

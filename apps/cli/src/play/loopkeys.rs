@@ -92,6 +92,52 @@ impl View {
         vec![self.set_region(a, a + len * factor)]
     }
 
+    /// Moves the whole loop by `N` beats (default), `Nbar` bars or `Ns` seconds; negative is
+    /// earlier. The length stays; the song's ends stop it. Beats and bars need a tempo.
+    pub fn move_loop(&mut self, text: &str) -> Vec<Command> {
+        let Some(r) = self.region else {
+            self.msg = "no loop to move".into();
+            return vec![];
+        };
+        let t = text.trim().to_ascii_lowercase();
+        let split = t
+            .find(|c: char| !(c.is_ascii_digit() || matches!(c, '.' | '-' | '+')))
+            .unwrap_or(t.len());
+        let (num, unit) = (t[..split].parse::<f64>(), t[split..].trim());
+        let Ok(n) = num
+            .map_err(|_| ())
+            .and_then(|n| if n.is_finite() { Ok(n) } else { Err(()) })
+        else {
+            self.msg = "type: 8, -2, 1bar or 1.5s".into();
+            return vec![];
+        };
+        let grid = self.engine_grid();
+        let (d, what) = match (unit, grid) {
+            ("s" | "sec", _) => (n, "s"),
+            ("" | "b" | "beat" | "beats", Some(g)) => (n * g.beat_len(), "beats"),
+            ("bar" | "bars", Some(g)) => (n * g.beat_len() * f64::from(g.beats_per_bar()), "bars"),
+            ("" | "b" | "beat" | "beats" | "bar" | "bars", None) => {
+                self.msg = "no tempo: P types a BPM, or move by seconds (1.5s)".into();
+                return vec![];
+            }
+            _ => {
+                self.msg = format!("unknown unit {unit:?}: beats, bar or s");
+                return vec![];
+            }
+        };
+        let m = r.nudge_whole(d, self.dur());
+        self.msg = format!("loop moved {n:+} {what}");
+        let mut cmds = vec![self.set_region(m.a().secs(), m.b().secs())];
+        if self.pos < m.a().secs() || self.pos >= m.b().secs() {
+            cmds.push(if self.state == slowdown_engine::PlayState::Playing {
+                Command::PlayFromA
+            } else {
+                Command::Seek { pos: m.a() }
+            });
+        }
+        cmds
+    }
+
     /// "Loop N beats from A" (A = the loop's start, else the A being set, else the playhead).
     pub fn loop_beats(&mut self, text: &str) -> Vec<Command> {
         let (Some((g, _)), Ok(n)) = (self.aux.grid.map(|g| (g, ())), text.trim().parse::<u32>())

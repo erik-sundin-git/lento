@@ -68,6 +68,8 @@ pub enum PromptKind {
     Practice,
     /// Loop N beats from A.
     LoopBeats,
+    /// Move the whole loop by N beats, bars or seconds.
+    LoopMove,
     MarkerRename,
     MarkerMove,
 }
@@ -88,6 +90,7 @@ impl PromptKind {
             Self::Goto => "go to",
             Self::Practice => "pre/gap/count/beats/every",
             Self::LoopBeats => "loop beats",
+            Self::LoopMove => "move loop by (8, -2, 1bar, 1.5s)",
             Self::MarkerRename => "rename marker",
             Self::MarkerMove => "move marker to",
         }
@@ -140,6 +143,7 @@ pub fn from_key(k: KeyEvent) -> Option<Action> {
         KeyCode::Char('h') => Action::HalveLoop,
         KeyCode::Char('H') => Action::DoubleLoop,
         KeyCode::Char('N') => Action::Prompt(PromptKind::LoopBeats),
+        KeyCode::Char('o') => Action::Prompt(PromptKind::LoopMove),
         KeyCode::Char('(') => Action::HalveBpm,
         KeyCode::Char(')') => Action::DoubleBpm,
         KeyCode::Char('D') => Action::ClearGrid,
@@ -702,6 +706,7 @@ fn commit(v: &mut View, p: Prompt) -> Vec<Command> {
     match p.kind {
         PromptKind::Practice => return v.practice_prompt(&p.buf),
         PromptKind::LoopBeats => return v.loop_beats(&p.buf),
+        PromptKind::LoopMove => return v.move_loop(&p.buf),
         PromptKind::MarkerRename => {
             v.rename_marker_commit(&p.buf);
             return vec![];
@@ -777,6 +782,7 @@ pub const HELP: &[(&str, &[HelpRow])] = &[
             ("{ }", "type A or B"),
             ("g", "go to time"),
             ("N", "loop N beats from A"),
+            ("o", "move loop by N beats"),
             ("Tab", "select A/B/whole/downbeat"),
             ("arrows", "nudge selection, Ctrl 1 ms"),
             ("h/H", "halve/double loop"),
