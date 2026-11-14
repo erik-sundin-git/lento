@@ -66,6 +66,7 @@ Commands:
 
 ## Agent orchestration (token budget)
 - **Model per task.**
+  - **Fable:** root-cause investigations of rt-critical timing or DSP bugs that Opus measured but could not explain (M2-07b3: found 3 causes Opus missed, ~1.2× the tokens). Not for routine coding or reviews.
   - **Opus:** real-time code (`rt-critical`), `unsafe`/FFI, engine threading, DSP algorithms, and reviews of those.
   - **Sonnet:** CLI/config wiring, fixtures, render/IO plumbing, docs, single-pass reviews, small review fixes.
   - **Haiku:** mechanical edits (renames, tables, adding a test case to an existing pattern).
