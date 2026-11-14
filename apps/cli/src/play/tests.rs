@@ -253,6 +253,16 @@ fn speed_and_pitch_steps_clamp() {
 }
 
 #[test]
+fn spec_loop_030_ac5_speed_and_pitch_never_change_the_grid() {
+    let mut v = grid_view(120.0);
+    let (grid, stored) = (v.aux.grid, v.session.tempo.clone());
+    plan(&mut v, Action::SpeedStep(-30.0));
+    plan(&mut v, Action::PitchStep(300));
+    assert_eq!((v.aux.grid, &v.session.tempo), (grid, &stored));
+    assert_eq!(v.speed.percent(), 70.0);
+}
+
+#[test]
 fn quit_saves_the_session_and_no_session_does_not() {
     let r = play("-=-m[]q", false);
     let ctx = r.sctx.unwrap();
@@ -791,4 +801,79 @@ fn device_errors_exit_6() {
     );
     let e = super::device_error(EngineError::Thread("control"));
     assert_eq!(e.exit(), crate::exit::Exit::Failure);
+}
+
+fn copy_tree(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap() {
+        let e = e.unwrap();
+        let dst = to.join(e.file_name());
+        if e.file_type().unwrap().is_dir() {
+            copy_tree(&e.path(), &dst);
+        } else {
+            std::fs::copy(e.path(), dst).unwrap();
+        }
+    }
+}
+
+/// M2-11 end-to-end: open, grid, beat-timed loop, named loop and marker, trainer 60 -> 80 %,
+/// quit; reopen on the same store and find everything again. The trainer's own stepping is
+/// covered by the engine's manual-clock tests (`trainer_rig`); a silent engine has no passes.
+#[test]
+fn m2_11_end_to_end_scenario_is_restored_on_reopen() {
+    use slowdown_engine::{Command, TrainerSettings};
+    // Session 1: a 120 bpm grid and a loop on beats 2 s..6 s, set with the keys.
+    let r = play("P120\n{2\n}6\nmq", false);
+    assert_eq!((r.view.a, r.view.b), (Some(2.0), Some(6.0)));
+    // What a frontend stores besides: a beat-timed named loop, the practice settings, the trainer.
+    let mut s = r.view.session.clone();
+    s.save_loop(2.0, 6.0, 30.0, Some("chorus"), Some(0.6), true);
+    s.practice = slowdown_session::Practice {
+        pre_roll_s: 1.5,
+        gap_s: 2.0,
+        count_in_beats: 4,
+        every_pass: true,
+        ..Default::default()
+    };
+    s.trainer = slowdown_session::Trainer {
+        enabled: true,
+        start_speed: 0.6,
+        end_speed: 0.8,
+        step: 10.0,
+        repeats: 2,
+        ..Default::default()
+    };
+    let t = &s.trainer;
+    let settings = TrainerSettings::new(
+        Speed::from_ratio(t.start_speed).value,
+        Speed::from_ratio(t.end_speed).value,
+        t.step,
+        t.repeats,
+    );
+    r.engine.send(Command::StartTrainer(settings));
+    assert!(wait_for(&r.engine, |p| (p.params.speed.ratio() - 0.6)
+        .abs()
+        < 1e-3));
+    r.engine.send(Command::StopTrainer);
+    r.sctx.as_ref().unwrap().save(&s).unwrap();
+    let (sessions, saved_marks) = (r.dir.path().join("sessions"), r.view.session.markers.len());
+    assert_eq!(saved_marks, 1);
+    drop(r.engine);
+
+    // Session 2: a fresh process on a copy of the store.
+    let r2 = play_with("q", false, |dst, _| copy_tree(&sessions, dst));
+    let s2 = stored(&r2);
+    assert_eq!((r2.view.a, r2.view.b), (Some(2.0), Some(6.0)));
+    assert!(r2.view.looping);
+    assert_eq!(r2.view.aux.grid.map(|g| g.bpm()), Some(120.0));
+    let l = s2.loops.iter().find(|l| l.name == "chorus").unwrap();
+    assert!(l.beat_timed && (l.a, l.b) == (2.0, 6.0) && l.speed_override == Some(0.6));
+    assert_eq!(s2.markers.len(), 1);
+    assert_eq!((s2.practice.pre_roll_s, s2.practice.gap_s), (1.5, 2.0));
+    assert_eq!(
+        (s2.practice.count_in_beats, s2.practice.every_pass),
+        (4, true)
+    );
+    let t = &s2.trainer;
+    assert!(t.enabled && (t.start_speed, t.end_speed, t.step, t.repeats) == (0.6, 0.8, 10.0, 2));
 }

@@ -202,3 +202,59 @@ fn peek_reports_corrupt_and_touches_nothing() {
     assert!(junk.exists());
     assert_eq!(fs::read_dir(p.parent().unwrap()).unwrap().count(), 2);
 }
+
+/// SPEC-SESS-010 AC2: every stored field survives save and reopen exactly (times to 1 us).
+#[test]
+fn spec_sess_010_ac2_every_field_round_trips() {
+    let st = Store::new(tmp("all"));
+    let mut s = Session {
+        playback: Playback {
+            speed: 0.725,
+            pitch_semitones: -2,
+            cents: 15,
+            volume: 0.5,
+            stretch_quality: Some("fast".into()),
+            bypass: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let id = s.save_loop(62.123_456, 70.654_321, 300.0, Some("solo"), Some(0.6), true);
+    s.recall_loop(&id, 300.0);
+    s.temp_loop = Some(Loop {
+        id: "temp".into(),
+        a: 1.000_001,
+        b: 2.000_002,
+        enabled: true,
+        ..Default::default()
+    });
+    s.add_marker(12.345_678, 300.0, Some("verse"));
+    s.tempo = Some(TempoGrid {
+        bpm: 97.25,
+        downbeat_s: 0.123_456,
+        beats_per_bar: 3,
+        snap: true,
+        snap_unit: Some("bar".into()),
+        ..Default::default()
+    });
+    s.practice = Practice {
+        pre_roll_s: 1.5,
+        gap_s: 2.25,
+        count_in_beats: 3,
+        every_pass: true,
+        ..Default::default()
+    };
+    s.trainer = Trainer {
+        enabled: true,
+        start_speed: 0.6,
+        end_speed: 0.8,
+        step: 2.5,
+        repeats: 3,
+        ..Default::default()
+    };
+    (s.position_s, s.start_point_s) = (101.000_001, 99.5);
+    st.save("abcdef", &s).unwrap();
+    let mut back = st.open("abcdef").unwrap().session;
+    assert!(back.updated.take().is_some());
+    assert_eq!(back, s);
+}
