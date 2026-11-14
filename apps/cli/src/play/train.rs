@@ -1,0 +1,391 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Practice controls of `play`: trainer, count-in, pre-roll and gap (SPEC-TRAIN-001,
+//! SPEC-LOOP-010/011/012/032). Plain state plus pure helpers on `View`; the engine
+//! commands come out of `plan` and `View::practice_commands`.
+
+use slowdown_engine::{Command, GapLen, TrainerProgress, TrainerSettings};
+use slowdown_session::Session;
+use slowdown_types::{Speed, TempoGrid};
+
+use super::actions::View;
+use crate::exit::CliError;
+use crate::practice::{Grid, parse_span};
+
+/// A gap as typed: seconds of output, or beats (which follow the tempo and the speed).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Gap {
+    Secs(f64),
+    Beats(f64),
+}
+
+/// The practice settings the player owns.
+#[derive(Debug, Clone)]
+pub struct Pr {
+    pub pre_roll: f64,
+    pub gap: Gap,
+    pub count_in: u8,
+    pub every_pass: bool,
+    /// Tempo without a grid (SPEC-LOOP-012 AC2): beat = loop length / N.
+    pub beats_per_loop: Option<u32>,
+    pub trainer: TrainerSettings,
+    pub progress: Option<TrainerProgress>,
+    /// What `C` switched off, to switch back on.
+    pub last_count: u8,
+    pub last_pre: f64,
+    /// The grid last sent to the engine (the real one, or the one made from `beats_per_loop`).
+    pub sent_grid: Option<TempoGrid>,
+}
+
+impl Default for Pr {
+    fn default() -> Self {
+        Self {
+            pre_roll: 0.0,
+            gap: Gap::Secs(0.0),
+            count_in: 0,
+            every_pass: false,
+            beats_per_loop: None,
+            trainer: TrainerSettings::default(),
+            progress: None,
+            last_count: 4,
+            last_pre: 0.0,
+            sent_grid: None,
+        }
+    }
+}
+
+/// `play` flags for the practice controls.
+#[derive(Debug, Clone, Default)]
+pub struct Flags {
+    pub pre_roll: Option<String>,
+    pub gap: Option<String>,
+    pub count_in: Option<u32>,
+    pub beats_per_loop: Option<u32>,
+    /// Start the trainer on open.
+    pub trainer: bool,
+    pub trainer_start: Option<f64>,
+    pub trainer_target: Option<f64>,
+    pub trainer_step: Option<f64>,
+    pub trainer_every: Option<u32>,
+}
+
+const BEATS_KEY: &str = "beats_per_loop";
+
+impl Pr {
+    pub fn running(&self) -> bool {
+        self.progress.is_some_and(|p| p.running)
+    }
+
+    pub fn from_session(s: &Session) -> Self {
+        let p = &s.practice;
+        let t = &s.trainer;
+        let trainer = if t.step > 0.0 && t.repeats > 0 {
+            TrainerSettings::new(
+                Speed::from_ratio(t.start_speed).value,
+                Speed::from_ratio(t.end_speed).value,
+                t.step,
+                t.repeats,
+            )
+        } else {
+            TrainerSettings::default()
+        };
+        Self {
+            pre_roll: p.pre_roll_s,
+            gap: p.gap_in_beats().map_or(Gap::Secs(p.gap_s), Gap::Beats),
+            count_in: p.count_in_beats.min(8) as u8,
+            every_pass: p.every_pass,
+            beats_per_loop: p
+                .extra
+                .get(BEATS_KEY)
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|n| u32::try_from(n).ok()),
+            trainer,
+            ..Self::default()
+        }
+    }
+
+    /// Writes the settings into the session. A gap in beats is stored as beats, with the
+    /// seconds at the current beat length (the stored seconds stay when none is known).
+    pub fn store(&self, s: &mut Session, beat: Option<f64>) {
+        s.practice.pre_roll_s = self.pre_roll;
+        s.practice.count_in_beats = u32::from(self.count_in);
+        s.practice.every_pass = self.every_pass;
+        match (self.gap, beat) {
+            (Gap::Secs(g), _) => s.practice.set_gap(g, None),
+            (Gap::Beats(n), Some(b)) => s.practice.set_gap(n * b, Some(n)),
+            (Gap::Beats(n), None) => {
+                let secs = s.practice.gap_s;
+                s.practice.set_gap(secs, Some(n));
+            }
+        }
+        match self.beats_per_loop {
+            Some(n) => _ = s.practice.extra.insert(BEATS_KEY.into(), n.into()),
+            None => _ = s.practice.extra.remove(BEATS_KEY),
+        }
+        let t = &self.trainer;
+        s.trainer.enabled = self.running();
+        s.trainer.start_speed = t.start.ratio();
+        s.trainer.end_speed = t.target.ratio();
+        s.trainer.step = t.step;
+        s.trainer.repeats = t.every;
+    }
+}
+
+fn is_beats(v: &str) -> bool {
+    let v = v.trim();
+    v.ends_with('b') || v.ends_with("bar")
+}
+
+fn usage_text(e: CliError) -> String {
+    match e {
+        CliError::Usage(m) => m,
+        e => e.to_string(),
+    }
+}
+
+/// Checks a span flag without a tempo (`2`, `1.5`, `2b`, `1bar`) so a typo is exit 2.
+pub fn check_span(v: &str, flag: &str) -> Result<(), CliError> {
+    let t = v.trim();
+    let n = t
+        .strip_suffix("bar")
+        .or_else(|| t.strip_suffix('b'))
+        .unwrap_or(t);
+    n.trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|n| n.is_finite() && *n >= 0.0)
+        .map(|_| ())
+        .ok_or_else(|| CliError::Usage(format!("bad {flag} {v:?}: use SECONDS, Nb or Nbar")))
+}
+
+impl View {
+    /// Beat length in song seconds: the loop over `beats_per_loop` when given (as render
+    /// does), else the grid's.
+    pub fn beat_secs(&self) -> Option<f64> {
+        let by_loop = self.region.and_then(|r| {
+            let n = self.aux.pr.beats_per_loop.filter(|&n| n > 0)?;
+            Some(r.len_secs() / f64::from(n))
+        });
+        by_loop.or(self.aux.grid.map(|g| g.beat_len()))
+    }
+
+    /// The grid the engine should have: the real one, or one built from the loop and
+    /// `beats_per_loop` (downbeat at A). The engine counts in and gaps in beats only with a grid.
+    pub fn engine_grid(&self) -> Option<TempoGrid> {
+        match (self.region, self.aux.pr.beats_per_loop) {
+            (Some(r), Some(n)) if n > 0 => {
+                Some(TempoGrid::new(60.0 * f64::from(n) / r.len_secs(), r.a(), 4).value)
+            }
+            _ => self.aux.grid,
+        }
+    }
+
+    /// A `SetTempoGrid` when what the engine has is out of date.
+    pub fn sync_grid(&mut self) -> Option<Command> {
+        let g = self.engine_grid();
+        (g != self.aux.pr.sent_grid).then(|| {
+            self.aux.pr.sent_grid = g;
+            Command::SetTempoGrid(g)
+        })
+    }
+
+    /// Pre-roll, gap and count-in for the engine.
+    pub fn practice_commands(&self) -> Vec<Command> {
+        let p = &self.aux.pr;
+        vec![
+            Command::SetPreRoll {
+                secs: p.pre_roll,
+                every_pass: p.every_pass,
+            },
+            Command::SetGap(match p.gap {
+                Gap::Secs(s) if s > 0.0 => Some(GapLen::Seconds(s)),
+                Gap::Beats(n) if n > 0.0 => Some(GapLen::Beats(n)),
+                _ => None,
+            }),
+            Command::SetCountIn {
+                beats: p.count_in,
+                every_pass: p.every_pass,
+            },
+        ]
+    }
+
+    /// Sets one practice value: `pre`, `gap` (seconds, `Nb`, `Nbar`), `count` (0-8), `beats`
+    /// (beats per loop, 1-64, 0 or `off` clears), `every` (`on`/`off`).
+    pub fn set_practice(&mut self, key: &str, val: &str) -> Result<(), String> {
+        let grid = self.engine_grid().map(|g| Grid {
+            grid: g,
+            snap: None,
+        });
+        let span = |flag| parse_span(val, flag, grid.as_ref()).map_err(usage_text);
+        let num = || {
+            val.trim()
+                .parse::<u32>()
+                .map_err(|_| format!("bad {key} {val:?}: a whole number"))
+        };
+        match key {
+            "pre" => self.aux.pr.pre_roll = span("pre")?.min(10.0),
+            "gap" => {
+                let s = span("gap")?;
+                self.aux.pr.gap = match grid {
+                    Some(g) if is_beats(val) => Gap::Beats(s / g.grid.beat_len()),
+                    _ => Gap::Secs(s),
+                };
+            }
+            "count" => self.aux.pr.count_in = num()?.min(8) as u8,
+            "beats" => {
+                self.aux.pr.beats_per_loop = if matches!(val.trim(), "off" | "0") {
+                    None
+                } else {
+                    Some(num()?.clamp(1, 64))
+                };
+            }
+            "every" => match val.trim() {
+                "on" | "1" => self.aux.pr.every_pass = true,
+                "off" | "0" => self.aux.pr.every_pass = false,
+                _ => return Err("every: on or off".into()),
+            },
+            _ => return Err(format!("unknown {key:?}: pre gap count beats every")),
+        }
+        self.aux.dirty = true;
+        Ok(())
+    }
+
+    /// The text of the `c` prompt: `pre 2 gap 1b count 4 beats 8 every on`.
+    pub fn practice_prompt(&mut self, text: &str) -> Vec<Command> {
+        let t: Vec<&str> = text.split_whitespace().collect();
+        if t.is_empty() || t.len() % 2 != 0 {
+            self.msg = "type: pre 2  gap 1b  count 4  beats 8  every on".into();
+            return vec![];
+        }
+        for kv in t.chunks(2) {
+            if let Err(e) = self.set_practice(kv[0], kv[1]) {
+                self.msg = e;
+                return vec![];
+            }
+        }
+        self.msg = self.practice_text();
+        self.practice_commands()
+    }
+
+    /// `C`: count-in and pre-roll off, or back on as they were (count-in 4 at first).
+    pub fn toggle_count(&mut self) -> Vec<Command> {
+        let p = &mut self.aux.pr;
+        if p.count_in > 0 || p.pre_roll > 0.0 {
+            (p.last_count, p.last_pre) = (p.count_in.max(1), p.pre_roll);
+            (p.count_in, p.pre_roll) = (0, 0.0);
+        } else {
+            (p.count_in, p.pre_roll) = (p.last_count, p.last_pre);
+        }
+        self.aux.dirty = true;
+        self.msg = self.practice_text();
+        if self.aux.pr.count_in > 0 && self.engine_grid().is_none() {
+            self.msg += "  (count-in needs a tempo: P, or c: beats 8)";
+        }
+        self.practice_commands()
+    }
+
+    pub fn practice_text(&self) -> String {
+        let p = &self.aux.pr;
+        let gap = match p.gap {
+            Gap::Secs(s) => format!("{s:.1}s"),
+            Gap::Beats(n) => format!("{n:.1}b"),
+        };
+        let mut s = format!("pre {:.1}s  gap {gap}  count {}", p.pre_roll, p.count_in);
+        if p.every_pass {
+            s += "  every pass";
+        }
+        if let Some(n) = p.beats_per_loop {
+            s += &format!("  {n} beats/loop");
+        }
+        s
+    }
+
+    pub fn trainer_text(&self) -> String {
+        let p = &self.aux.pr;
+        match p.progress.filter(|p| p.running) {
+            Some(t) => {
+                let filled = (t.progress.clamp(0.0, 1.0) * 10.0).round() as usize;
+                format!(
+                    "trainer {:.1}%  pass {}/{}  [{}{}] {:.0}%",
+                    t.speed.percent(),
+                    t.pass_in_step,
+                    t.settings.every.clamp(1, 99),
+                    "#".repeat(filled),
+                    "-".repeat(10 - filled),
+                    t.progress * 100.0
+                )
+            }
+            None => {
+                let t = &p.trainer;
+                format!(
+                    "trainer off: {:.0} to {:.0}%, +{} every {} (T starts)",
+                    t.start.percent(),
+                    t.target.percent(),
+                    t.step,
+                    t.every
+                )
+            }
+        }
+    }
+
+    /// The text of the `t` prompt: `START TARGET STEP EVERY` (leading values; `%` allowed).
+    pub fn trainer_prompt(&mut self, text: &str) {
+        let mut t = self.aux.pr.trainer;
+        let mut vals: Vec<f64> = Vec::new();
+        for w in text.split_whitespace().take(4) {
+            match w.trim_end_matches('%').parse::<f64>() {
+                Ok(v) if v.is_finite() && v > 0.0 => vals.push(v),
+                _ => {
+                    self.msg = "type: START TARGET STEP EVERY, e.g. 60 100 5 2".into();
+                    return;
+                }
+            }
+        }
+        if vals.is_empty() {
+            self.msg = "type: START TARGET STEP EVERY, e.g. 60 100 5 2".into();
+            return;
+        }
+        t.start = Speed::from_percent(vals[0]).value;
+        if let Some(&v) = vals.get(1) {
+            t.target = Speed::from_percent(v).value;
+        }
+        if let Some(&v) = vals.get(2) {
+            t.step = v.clamp(0.1, 50.0);
+        }
+        if let Some(&v) = vals.get(3) {
+            t.every = (v as u32).clamp(1, 99);
+        }
+        self.aux.pr.trainer = t;
+        self.aux.dirty = true;
+        self.msg = self.trainer_text();
+    }
+
+    /// Applies the `play` flags on top of the session's values.
+    pub fn apply_flags(&mut self, f: &Flags) -> Result<(), String> {
+        if let Some(n) = f.beats_per_loop {
+            self.set_practice("beats", &n.to_string())?;
+        }
+        if let Some(v) = &f.pre_roll {
+            self.set_practice("pre", v)?;
+        }
+        if let Some(v) = &f.gap {
+            self.set_practice("gap", v)?;
+        }
+        if let Some(n) = f.count_in {
+            self.set_practice("count", &n.to_string())?;
+        }
+        let t = &mut self.aux.pr.trainer;
+        if let Some(v) = f.trainer_start {
+            t.start = Speed::from_percent(v).value;
+        }
+        if let Some(v) = f.trainer_target {
+            t.target = Speed::from_percent(v).value;
+        }
+        if let Some(v) = f.trainer_step {
+            t.step = v.clamp(0.1, 50.0);
+        }
+        if let Some(n) = f.trainer_every {
+            t.every = n.clamp(1, 99);
+        }
+        Ok(())
+    }
+}

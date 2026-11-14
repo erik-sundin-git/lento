@@ -81,6 +81,10 @@ pub fn status_line(v: &View) -> String {
         pitch_text(v),
         loop_text(v)
     );
+    if v.aux.pr.running() {
+        s.push_str("  ");
+        s.push_str(&v.trainer_text());
+    }
     let m = if v.aux.help {
         "keys: see the full screen (without --no-tui) for ?".to_owned()
     } else {
@@ -209,15 +213,16 @@ pub fn render(f: &mut Frame, title: &str, v: &View, peaks: &Peaks) {
         mark_line(w, &ticks, Style::new().fg(Color::Magenta)),
         markers,
     );
-    // The trainer has no engine API yet (M2-07b), so its progress is left out for now.
     let text = format!(
-        "{} / {}\nspeed {:.1}%  pitch {}  {}\n{}  cpu --",
+        "{} / {}  {}\nspeed {:.1}%  pitch {}  {}\n{}  {}  cpu --",
         fmt_time(v.pos),
         fmt_time(v.duration),
+        v.trainer_text(),
         v.speed.percent(),
         pitch_text(v),
         tempo_text(v),
         loop_text(v),
+        v.practice_text(),
     );
     f.render_widget(Paragraph::new(text), info);
     f.render_widget(Line::raw(msg_text(v)), msg);

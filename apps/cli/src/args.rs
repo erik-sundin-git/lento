@@ -119,6 +119,21 @@ pub struct PlayArgs {
     /// Output device
     #[arg(long, value_name = "NAME")]
     pub device: Option<String>,
+    /// Start the speed trainer on open (needs a loop from the session)
+    #[arg(long)]
+    pub trainer: bool,
+    /// Trainer start speed in percent
+    #[arg(long, value_name = "PCT")]
+    pub trainer_start: Option<f64>,
+    /// Trainer target speed in percent
+    #[arg(long, value_name = "PCT")]
+    pub trainer_target: Option<f64>,
+    /// Trainer step in percentage points (0.1-50)
+    #[arg(long, value_name = "POINTS")]
+    pub trainer_step: Option<f64>,
+    /// Trainer: passes per step (1-99)
+    #[arg(long, value_name = "N")]
+    pub trainer_every: Option<u32>,
     #[command(flatten)]
     pub processing: Processing,
 }
