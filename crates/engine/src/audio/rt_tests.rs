@@ -46,6 +46,16 @@ pub(super) fn params(percent: f64) -> Params {
     }
 }
 
+/// Loop settings with this region (looping on while `Some`) and crossfade.
+pub(super) fn looped(region: Option<slowdown_types::LoopRegion>, ms: f64) -> crate::LoopSettings {
+    crate::LoopSettings {
+        region,
+        enabled: region.is_some(),
+        crossfade_ms: ms,
+        ..crate::LoopSettings::default()
+    }
+}
+
 // ---- The real-time parts, driven on the test thread ----
 
 /// The DSP step and the callback, without their threads.
@@ -378,9 +388,9 @@ fn loop_commands_and_wraps_do_not_allocate() {
     let (_, allocs) = slowdown_testkit::rt::count_allocs(|| {
         for i in 0..200 {
             let m = match i {
-                0 => Some(ToDsp::Loop(lp(1.1), 10.0)),
-                100 => Some(ToDsp::Loop(lp(1.05), 5.0)),
-                150 => Some(ToDsp::Loop(None, 10.0)),
+                0 => Some(ToDsp::Loop(looped(lp(1.1), 10.0))),
+                100 => Some(ToDsp::Loop(looped(lp(1.05), 5.0))),
+                150 => Some(ToDsp::Loop(looped(None, 10.0))),
                 _ => None,
             };
             if let Some(m) = m {
@@ -477,20 +487,22 @@ fn write_click_song() -> Pcm {
 /// speed-dependent distance from the ideal below 100 % (`stepped.rs`), which a step
 /// shows once. The clicks' drift from the start stays within 2 × that jitter + 4 ms: a
 /// step on the wrong pass or past the target moves every later click by ≥ 11 ms for
-/// 5-point steps; the bound is capped at 8 ms. A step one block (512 frames) off moves the wrap interval by 5 ms at
-/// 50 → 65 %; the cap keeps that visible in the 100-wrap test. Rule 3: the steps
-/// (scheduled, split, applied) do not allocate.
+/// 5-point steps; the bound is capped at 8 ms. A step one block (512 frames) off moves
+/// the wrap interval by 5 ms at 50 → 65 %; the cap keeps that visible in the 100-wrap
+/// test. Rule 3: the steps (scheduled, split, applied) do not allocate.
 fn trainer_clicks(pcm: &Pcm, (from, to, step): (f64, f64, f64), passes: usize, want: &[f64]) {
-    trainer_clicks_at(pcm, (from, to, step), passes, want, 0);
+    trainer_clicks_at(pcm, (from, to, step), passes, want, 0, 0.0);
 }
 
-/// [`trainer_clicks`] with the pitch shifted by `cents`.
+/// [`trainer_clicks`] with the pitch shifted by `cents` and a gap of `gap` s (output
+/// time) between passes.
 fn trainer_clicks_at(
     pcm: &Pcm,
     (from, to, step): (f64, f64, f64),
     passes: usize,
     want: &[f64],
     cents: i32,
+    gap: f64,
 ) {
     let settings = {
         let pct = |v: f64| Speed::from_percent(v).value;
@@ -512,7 +524,11 @@ fn trainer_clicks_at(
     let mut live = rt::live(pcm, 0.5, worker::build(key(Quality::Best)).unwrap(), &p, 1);
     let s = slowdown_types::Time::from_secs;
     let region = slowdown_types::LoopRegion::new(s(0.5), s(1.0), s(1.5)).value;
-    live.chain.source_mut().set_loop(Some(region), 10.0);
+    let with_gap = crate::LoopSettings {
+        gap: Some(slowdown_dsp::GapLen::Seconds(gap)),
+        ..looped(Some(region), 10.0)
+    };
+    rt::apply_loop(&mut live.chain, &with_gap);
     let (base, id, wraps) = (0, 1, 0);
     live.trainer = Some(rt::Run {
         settings,
@@ -523,7 +539,7 @@ fn trainer_clicks_at(
     t.shared.trainer.store(1, Ordering::Release);
     t.seek(live);
     t.shared.playing.store(true, Ordering::Release);
-    let secs: f64 = speeds.iter().map(|s| 0.5 / s).sum::<f64>() + 0.3;
+    let secs: f64 = speeds.iter().map(|s| 0.5 / s + gap).sum::<f64>() + 0.3;
     let calls = (secs * f64::from(RATE) / f64::from(DEFAULT_BUFFER_FRAMES)) as usize;
     let mut out = Vec::with_capacity((calls + 1) * DEFAULT_BUFFER_FRAMES as usize);
     let (_, allocs) = slowdown_testkit::rt::count_allocs(|| {
@@ -538,7 +554,7 @@ fn trainer_clicks_at(
     assert!(on.len() > 2 * passes, "{on:?} from {from}");
     let want = |i: usize| match (speeds[i / 2], speeds[i / 2 + 1]) {
         (s, _) if i % 2 == 0 => 0.25 / s,
-        (s, n) => 0.125 / s + 0.125 / n,
+        (s, n) => 0.125 / s + 0.125 / n + gap,
     };
     let signed: Vec<f64> = (0..2 * passes)
         .map(|i| on[i + 1] - on[i] - want(i))
@@ -601,8 +617,9 @@ fn trainer_steps_land_on_the_wraps_with_pitch() {
         5,
         &[200.0, 180.0, 160.0, 150.0],
         500,
+        0.0,
     );
-    trainer_clicks_at(&pcm, (50.0, 65.0, 15.0), 3, &[50.0, 65.0], 500);
+    trainer_clicks_at(&pcm, (50.0, 65.0, 15.0), 3, &[50.0, 65.0], 500, 0.0);
 }
 
 /// `SPEC-LOOP-031` AC4 at 100 % and 150 %: steps from the dry lane (100 → 130 %: the
@@ -674,7 +691,7 @@ fn dropped_in_the_dry_lead(clear_loop: bool) {
     let (_, engine, _, early) = state(&t);
     assert_eq!((engine, early), (1.0, Some(pct(100.0))));
     if clear_loop {
-        assert!(t.p.to_dsp.push(ToDsp::Loop(None, 10.0)).is_ok());
+        assert!(t.p.to_dsp.push(ToDsp::Loop(looped(None, 10.0))).is_ok());
     } else {
         t.shared
             .stop_speed
@@ -703,7 +720,334 @@ fn stopping_the_trainer_in_the_dry_lead_keeps_100_percent() {
     dropped_in_the_dry_lead(false);
 }
 
+/// The loop cleared in the dry lead: the reader is already past B here, so the wrap is
+/// heard and its step rendered; the engine and the chain agree either way.
 #[test]
-fn clearing_the_loop_in_the_dry_lead_keeps_100_percent() {
+fn clearing_the_loop_in_the_dry_lead_keeps_chain_and_engine_agreed() {
     dropped_in_the_dry_lead(true);
+}
+
+/// A chain at 100 % (dry), looped over [0.5, 1.0) with the trainer on (100 → 130 %), and
+/// played until the reader has read the first wrap (`read_wrap`) but the playhead is
+/// still before it, or for one callback. Returns the pipes, the wrap's read frame and
+/// the trainer's speed table.
+fn dry_before_the_wrap(read_wrap: bool) -> (Pipes, u64, Vec<Speed>) {
+    let pcm = click_song();
+    let p = params(100.0);
+    let mut t = Pipes::new(&p);
+    let mut live = rt::live(&pcm, 0.5, worker::build(key(Quality::Best)).unwrap(), &p, 1);
+    let s = slowdown_types::Time::from_secs;
+    let region = slowdown_types::LoopRegion::new(s(0.5), s(1.0), s(1.5)).value;
+    live.chain.source_mut().set_loop(Some(region), 10.0);
+    t.seek(live);
+    t.shared.playing.store(true, Ordering::Release);
+    let mut n = 0;
+    let read = |t: &mut Pipes| {
+        let src = t.p.dsp.live_mut().map(|l| l.chain.source_mut());
+        src.and_then(|s| s.wrap_read(1).filter(|_| s.wrapped() >= 1))
+    };
+    t.callback();
+    while read_wrap && read(&mut t).is_none() {
+        if !t.p.dsp.step() {
+            t.render();
+        }
+        n += 1;
+        assert!(n < 2000, "no wrap read");
+    }
+    let l = t.p.dsp.live_mut().unwrap();
+    let w = l.chain.source_mut().wrap_read(1).unwrap();
+    assert_eq!(l.chain.source_mut().wrapped(), u32::from(read_wrap));
+    assert!(
+        l.chain.source_position() < w as f64,
+        "the playhead is before the wrap"
+    );
+    assert!(l.chain.plays_dry());
+    let pct = |v: f64| Speed::from_percent(v).value;
+    l.trainer = Some(rt::Run {
+        settings: crate::TrainerSettings::new(pct(100.0), pct(130.0), 30.0, 1),
+        base: 0,
+        id: 1,
+        wraps: 0,
+    });
+    t.shared.trainer.store(1, Ordering::Release);
+    let speeds = (Speed::MIN.tenths()..=Speed::MAX.tenths())
+        .map(|t| Speed::from_tenths(t).value)
+        .collect();
+    (t, w, speeds)
+}
+
+/// Review fix (M2-07b3): `drop_schedule` itself. The chain asked for 130 % ahead of the
+/// wrap (`early` = 100 %), then the loop is cleared while the trainer runs: the next step
+/// puts the chain back to 100 %, the engine stays at 1.0×, nothing is pending.
+#[test]
+fn clearing_the_loop_drops_an_early_request() {
+    let (mut t, _, _) = dry_before_the_wrap(false);
+    let pct = |v: f64| Speed::from_percent(v).value;
+    let l = t.p.dsp.live_mut().unwrap();
+    l.early = Some(pct(100.0));
+    l.chain.set_speed(pct(130.0));
+    assert!(t.p.to_dsp.push(ToDsp::Loop(looped(None, 10.0))).is_ok());
+    // Room in the ring, so the step renders (and trains) at once.
+    t.render();
+    let (_, allocs) = slowdown_testkit::rt::count_allocs(|| {
+        assert!(t.p.dsp.step());
+    });
+    assert_eq!(allocs, 0);
+    let l = t.p.dsp.live().unwrap();
+    let engine = slowdown_dsp::stretch::Stretcher::speed(l.chain.stretcher());
+    assert_eq!(l.chain.speed(), pct(100.0));
+    assert_eq!(
+        (engine, l.early, l.chain.stretcher().pending()),
+        (1.0, None, false)
+    );
+}
+
+/// Review fix (M2-07b3): a chain still dry at the next `train` call after the early
+/// request, with the reader already past B, waits for the playhead to reach the wrap
+/// instead of using the wrap up through the fallback well before it.
+#[test]
+fn a_chain_still_dry_waits_for_the_wrap() {
+    let (mut t, w, speeds) = dry_before_the_wrap(true);
+    let pct = |v: f64| Speed::from_percent(v).value;
+    let l = t.p.dsp.live_mut().unwrap();
+    l.early = Some(pct(100.0));
+    l.chain.set_speed(pct(130.0));
+    assert!(l.chain.plays_dry());
+    rt::train(l, true, &speeds);
+    assert!(l.chain.source_position() < w as f64);
+    assert_eq!(l.trainer.unwrap().wraps, 0, "the wrap is not used up early");
+    assert_eq!(l.early, Some(pct(100.0)));
+}
+
+// ---- M2-07a2: pre-roll, gap and count-in on the live chain ----
+
+/// The click track (240 BPM, clicks at 0.125 + 0.25 k s) looped over [0.5, 1.0) with
+/// `l`'s extras and a grid of 240 BPM, started at the loop (`rt::start_loop`) at
+/// `percent` and `quality`, for `secs` of output. At callback 20 the settings are sent
+/// again (`ToDsp::Loop`). Rule 3: nothing allocates. Returns the left channel and the
+/// stamp after every callback.
+fn extras_run(
+    l: crate::LoopSettings,
+    percent: f64,
+    quality: Quality,
+    secs: f64,
+) -> (Vec<f32>, Vec<position::Stamp>) {
+    let pcm = click_song();
+    let p = Params {
+        quality,
+        ..params(percent)
+    };
+    let mut t = Pipes::new(&p);
+    let mut live = rt::live(&pcm, 0.5, worker::build(key(quality)).unwrap(), &p, 1);
+    let s = slowdown_types::Time::from_secs;
+    let region = slowdown_types::LoopRegion::new(s(0.5), s(1.0), s(1.5)).value;
+    let grid = slowdown_types::TempoGrid::new(240.0, s(0.0), 4).value;
+    let l = crate::LoopSettings {
+        region: Some(region),
+        enabled: true,
+        grid: Some(grid),
+        ..l
+    };
+    rt::apply_loop(&mut live.chain, &l);
+    rt::start_loop(&mut live.chain, &l);
+    t.seek(live);
+    t.shared.playing.store(true, Ordering::Release);
+    let calls = (secs * f64::from(RATE) / f64::from(DEFAULT_BUFFER_FRAMES)) as usize;
+    let mut out = Vec::with_capacity((calls + 1) * DEFAULT_BUFFER_FRAMES as usize);
+    let mut stamps = Vec::with_capacity(calls);
+    let (_, allocs) = slowdown_testkit::rt::count_allocs(|| {
+        for i in 0..calls {
+            if i == 20 {
+                assert!(t.p.to_dsp.push(ToDsp::Loop(l)).is_ok());
+            }
+            t.callback();
+            out.extend(t.buf.iter().step_by(2));
+            stamps.push(t.stamp());
+        }
+    });
+    assert_eq!(allocs, 0);
+    assert_eq!(t.shared.underruns.load(Ordering::Relaxed), 0);
+    (out, stamps)
+}
+
+fn extras(pre_roll: f64, every: bool, gap: Option<slowdown_dsp::GapLen>) -> crate::LoopSettings {
+    crate::LoopSettings {
+        pre_roll,
+        pre_roll_every_pass: every,
+        gap,
+        ..crate::LoopSettings::default()
+    }
+}
+
+/// `SPEC-LOOP-010` AC2: the first pass starts at A − pre-roll; with "every pass" each
+/// wrap goes there too, else to A.
+#[test]
+fn pre_roll_first_pass_and_every_pass() {
+    let a = 0.5 * f64::from(RATE);
+    let pre = 0.25 * f64::from(RATE);
+    for every in [false, true] {
+        let (_, stamps) = extras_run(extras(0.25, every, None), 100.0, Quality::Best, 2.5);
+        let first = |w: u32| {
+            stamps
+                .iter()
+                .filter(|s| s.generation == 1 && s.step > 0.0 && s.wraps == w)
+                .map(|s| s.source_frame)
+                .fold(f64::INFINITY, f64::min)
+        };
+        let start = first(0);
+        assert!(
+            (a - pre..a - pre + 2048.0).contains(&start),
+            "{every}: {start}"
+        );
+        assert!(stamps.last().unwrap().wraps >= 2);
+        let after = first(1).min(first(2));
+        if every {
+            assert!(after < a - pre + 2048.0, "every pass: {after}");
+        } else {
+            assert!(after >= a - 480.0, "first pass only: {after}");
+        }
+    }
+}
+
+/// `SPEC-LOOP-011` AC3, `SPEC-LOOP-032` AC1: a gap in seconds (output time) and in beats
+/// of the grid (`n × 60 / BPM / speed`) lengthens the interval across each wrap by the
+/// gap, ±2 ms (click peaks); inside a pass it is one beat. The reported position never
+/// jumps during the gap: it holds, then goes on (and goes back only at a wrap).
+#[test]
+fn a_gap_lengthens_each_pass_by_its_output_time() {
+    use slowdown_dsp::GapLen;
+    for (percent, gap, gap_secs) in [
+        (100.0, GapLen::Seconds(0.3), 0.3),
+        (150.0, GapLen::Seconds(0.3), 0.3),
+        (100.0, GapLen::Beats(2.0), 0.5),
+        (150.0, GapLen::Beats(2.0), 0.5 / 1.5),
+    ] {
+        let speed = percent / 100.0;
+        let pass = 0.5 / speed + gap_secs;
+        let l = extras(0.0, false, Some(gap));
+        let (out, stamps) = extras_run(l, percent, Quality::Best, 3.3 * pass + 0.3);
+        let on = click_times(&out);
+        assert!(on.len() >= 6, "{gap:?} at {percent}: {on:?}");
+        let beat = 0.25 / speed;
+        for (i, w) in on.windows(2).enumerate() {
+            let d = w[1] - w[0];
+            let want = if d > 1.5 * beat {
+                beat + gap_secs
+            } else {
+                beat
+            };
+            let e = (d - want) * 1e3;
+            assert!(
+                e.abs() <= 2.0,
+                "{gap:?} at {percent}: interval {i} {e:+.2} ms"
+            );
+        }
+        let per_call = f64::from(DEFAULT_BUFFER_FRAMES) * speed;
+        let sound = stamps
+            .iter()
+            .position(|s| s.generation == 1 && s.step > 0.0);
+        let mut held = 0;
+        for w in stamps[sound.unwrap()..].windows(2) {
+            let rest = |s: &position::Stamp| s.generation == 1 && s.step == 0.0;
+            if rest(&w[0]) && rest(&w[1]) {
+                let d = w[1].source_frame - w[0].source_frame;
+                assert!(d.abs() <= 1.0, "{gap:?}: moved {d} in the rest");
+                held += 1;
+            }
+        }
+        assert!(held >= 3, "{gap:?}: no hold seen");
+        for w in stamps.windows(2) {
+            let d = w[1].source_frame - w[0].source_frame;
+            if w[1].wraps == w[0].wraps && w[0].generation == 1 && w[0].step > 0.0 {
+                assert!((-1.0..=per_call + 2.0).contains(&d), "{gap:?}: jump {d}");
+            }
+        }
+    }
+}
+
+/// `SPEC-LOOP-012` AC5 (`SPEC-LOOP-032` AC2): the count-in at the loop start (beat from
+/// the grid) ends one beat before A's audible onset: the track's first click after A is
+/// 0.125 s (song) after A. ±2 ms; R3 short below 100 % ±3 ms (owner decision
+/// 2026-11-13). The clicks are heard: the gap's rest fades in like sound.
+#[test]
+fn the_count_in_ends_one_beat_before_a() {
+    for (quality, percent) in [
+        (Quality::Best, 50.0),
+        (Quality::Best, 100.0),
+        (Quality::Best, 150.0),
+        (Quality::Fast, 50.0),
+    ] {
+        let speed = percent / 100.0;
+        let beat = 0.25 / speed;
+        let l = crate::LoopSettings {
+            count_in: 4,
+            ..crate::LoopSettings::default()
+        };
+        let (out, _) = extras_run(l, percent, quality, 4.0 * beat + 0.5 / speed + 0.3);
+        let mut on = slowdown_testkit::audible_onsets(&out, RATE);
+        on.dedup_by(|t, first| *t - *first < 0.06);
+        let at = format!("{quality:?} at {percent}");
+        assert!(on.len() >= 5, "{at}: {on:?}");
+        for j in 0..3 {
+            let d = on[j + 1] - on[j] - beat;
+            assert!(d.abs() <= 0.001, "{at}: click {j} {d}");
+        }
+        let short = quality == Quality::Fast && speed < 1.0;
+        let tol = if short { 3.0 } else { 2.0 };
+        let d = (on[4] - 0.125 / speed - (on[3] + beat)) * 1e3;
+        assert!(d.abs() <= tol, "{at}: A {d:+.2} ms");
+    }
+}
+
+/// `SPEC-TRAIN-001` AC3 with a gap: the step still lands on the wrap (the gap holds the
+/// stretcher's input, so its input frame does not move).
+#[test]
+fn trainer_steps_land_on_the_wraps_with_a_gap() {
+    let pcm = click_song();
+    trainer_clicks_at(&pcm, (150.0, 120.0, 30.0), 3, &[150.0, 120.0], 0, 0.2);
+    trainer_clicks_at(&pcm, (100.0, 130.0, 30.0), 3, &[100.0, 130.0], 0, 0.2);
+}
+
+/// Review fix: a read that ends inside the wrap crossfade counts the wrap before its
+/// anchor exists; `wrap_read` keeps predicting the jump there (else the trainer drops its
+/// schedule for a block). Read in odd chunks through wraps at a 5 ms crossfade: once
+/// read, a wrap's frame is known and never changes.
+#[test]
+fn the_wrap_frame_is_known_inside_the_crossfade() {
+    use slowdown_dsp::Source;
+    let pcm = click_song();
+    for chunk in [37, 100, 239, 241, 512] {
+        let mut src =
+            super::looping::LoopSource::new(slowdown_decode::Cursor::new(pcm.clone()), RATE, 2);
+        let s = slowdown_types::Time::from_secs;
+        let region = slowdown_types::LoopRegion::new(s(0.5), s(0.6), s(1.5)).value;
+        src.seek(24_000);
+        src.set_loop(Some(region), 5.0);
+        let mut buf = vec![0.0; 2 * chunk];
+        let mut seen: Vec<Option<u64>> = vec![None; 6];
+        for _ in 0..(30_000 / chunk) {
+            assert!(matches!(
+                src.read(&mut buf),
+                slowdown_dsp::SourceRead::Frames(_)
+            ));
+            let n = src.wrapped();
+            for (w, known) in seen.iter_mut().enumerate().skip(1) {
+                let w = w as u32;
+                if w > n {
+                    break;
+                }
+                let at = src.wrap_read(w);
+                assert!(
+                    at.is_some(),
+                    "chunk {chunk}: wrap {w} unknown after it was read"
+                );
+                assert!(
+                    known.is_none() || *known == at,
+                    "chunk {chunk}: wrap {w} moved"
+                );
+                *known = at;
+            }
+        }
+        assert!(src.wrapped() >= 4, "chunk {chunk}");
+    }
 }

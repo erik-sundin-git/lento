@@ -116,6 +116,10 @@ impl Stretcher for Stepped {
     fn pitch_cents(&self) -> f64 {
         self.inner.pitch_cents()
     }
+    /// Forwarded: the count-in is placed by the engine's onset bias (M2-05b3).
+    fn onset_bias(&self) -> f64 {
+        self.inner.onset_bias()
+    }
     fn latency(&self) -> Latency {
         self.inner.latency()
     }

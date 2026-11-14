@@ -39,9 +39,9 @@ use slowdown_audio_out::{
 };
 use slowdown_decode::Pcm;
 use slowdown_dsp::stretch::{MAX_CHANNELS, RubberBand};
-use slowdown_types::{LoopRegion, Speed, Time};
+use slowdown_types::{Speed, Time};
 
-use crate::{EngineError, Params, Playback, PlaybackEvent, TrainerSettings};
+use crate::{EngineError, LoopSettings, Params, Playback, PlaybackEvent, TrainerSettings};
 use rt::{Shared, ToDsp, Trash};
 use worker::{Key, Worker};
 
@@ -69,8 +69,8 @@ pub struct AudioPlayback<O: AudioOutput> {
     in_flight: usize,
     /// Set when a build failed; no more are asked for this key.
     failed: Option<Key>,
-    /// The loop (`None`: off) and its crossfade in ms.
-    looping: (Option<LoopRegion>, f64),
+    /// The loop settings, the region only while looping is on.
+    looping: LoopSettings,
     /// The trainer with its id and the passes heard (each new chain starts from them).
     trainer: (Option<TrainerSettings>, u32, u32),
     /// The speed (tenths) when the trainer was last set: a step kept at a stop is
@@ -112,6 +112,11 @@ struct Session<S: OutputStream> {
     end_sent: bool,
     /// The loop changed and the DSP thread has not been told yet.
     loop_dirty: bool,
+    /// The pending seek starts the loop: pre-roll and count-in.
+    loop_start: bool,
+    /// The last loop start's target (s), while no other seek came: a pause still there
+    /// (in the count-in) resumes with the count-in.
+    loop_target: Option<f64>,
     /// Wraps already reported, for a generation; ring underruns already reported.
     wraps: (u32, u32),
     underruns: u64,
@@ -141,7 +146,7 @@ impl<O: AudioOutput> AudioPlayback<O> {
             spares: Vec::new(),
             in_flight: 0,
             failed: None,
-            looping: (None, slowdown_dsp::loop_reader::LOOP_XFADE_MS),
+            looping: LoopSettings::default(),
             trainer: (None, 0, 0),
             stop_speed: 0,
             worker,
@@ -228,6 +233,8 @@ where
             playing: false,
             end_sent: false,
             loop_dirty: false,
+            loop_start: false,
+            loop_target: None,
             wraps: (0, 0),
             underruns: 0,
             retired: 0,
@@ -268,8 +275,7 @@ where
             self.worker.bury(t);
         }
         if s.loop_dirty && s.generation != 0 {
-            let (region, ms) = self.looping;
-            s.loop_dirty = s.to_dsp.push(ToDsp::Loop(region, ms)).is_err();
+            s.loop_dirty = s.to_dsp.push(ToDsp::Loop(self.looping)).is_err();
             unpark(s);
         }
         if s.seek_pending {
@@ -294,8 +300,10 @@ where
         };
         let generation = s.generation.wrapping_add(1).max(1);
         let mut live = rt::live(&s.pcm, s.target, stretcher, &self.params, generation);
-        let (region, ms) = self.looping;
-        live.chain.source_mut().set_loop(region, ms);
+        rt::apply_loop(&mut live.chain, &self.looping);
+        if s.loop_start {
+            rt::start_loop(&mut live.chain, &self.looping);
+        }
         let (t, id, base) = self.trainer;
         if let Some(t) = t {
             // At the speed reached, whatever the control side has heard so far.
@@ -312,6 +320,7 @@ where
                 s.generation = generation;
                 s.shared.flush.store(generation, Ordering::Release);
                 s.seek_pending = false;
+                s.loop_start = false;
                 // The new chain has the new quality already.
                 s.swap_pending = false;
                 unpark(s);
@@ -421,16 +430,19 @@ where
         // still in the ring and the device buffer lies ahead of that, so start afresh.
         // Sent at the next tick, so a `Stop` (pause, then seek) builds one chain.
         s.target = heard;
+        // Paused in the count-in (the playhead still at the loop start): it plays again
+        // on resume (`SPEC-LOOP-012` AC3).
+        let at = s.loop_target.filter(|t| (t - heard).abs() < 5e-4);
+        (s.loop_start, s.loop_target) = (at.is_some(), at);
         flush_now(s);
     }
 
     fn seek(&mut self, pos: Time) {
-        if let Some(s) = self.session.as_mut() {
-            s.target = pos.secs().max(0.0);
-            s.end_sent = false;
-            flush_now(s);
-        }
-        self.service();
+        self.seek_as(pos, false);
+    }
+
+    fn seek_loop_start(&mut self, pos: Time) {
+        self.seek_as(pos, true);
     }
 
     fn set_params(&mut self, params: &Params) {
@@ -515,8 +527,9 @@ where
         self.session.is_some() || self.in_flight > 0
     }
 
-    fn set_loop(&mut self, region: Option<LoopRegion>, crossfade_ms: f64) {
-        self.looping = (region, crossfade_ms);
+    fn set_loop(&mut self, settings: &LoopSettings) {
+        self.looping = *settings;
+        self.looping.region = settings.region.filter(|_| settings.enabled);
         if let Some(s) = self.session.as_mut() {
             s.loop_dirty = true;
         }
@@ -540,6 +553,18 @@ where
     O: AudioOutput + Send + 'static,
     O::Stream: 'static,
 {
+    /// A seek to `pos`, as the loop start (`rt::start_loop`) if `loop_start`.
+    fn seek_as(&mut self, pos: Time, loop_start: bool) {
+        if let Some(s) = self.session.as_mut() {
+            s.target = pos.secs().max(0.0);
+            s.end_sent = false;
+            s.loop_start = loop_start;
+            s.loop_target = loop_start.then_some(s.target);
+            flush_now(s);
+        }
+        self.service();
+    }
+
     /// Publishes `stop_speed` before the trainer id, so the DSP thread reads it with the stop.
     fn change_trainer(&mut self, trainer: Option<TrainerSettings>, stop_speed: i32) {
         let id = self.trainer.1.wrapping_add(1).max(1);

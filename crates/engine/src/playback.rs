@@ -7,9 +7,9 @@
 //! real-time thread, and must not block for long.
 
 use slowdown_decode::Pcm;
-use slowdown_types::{LoopRegion, Speed, Time};
+use slowdown_types::{Speed, Time};
 
-use crate::{EngineError, Params, TrainerSettings};
+use crate::{EngineError, LoopSettings, Params, TrainerSettings};
 
 /// Something the audio side noticed, drained by the control thread with
 /// [`Playback::poll_event`].
@@ -55,6 +55,12 @@ pub trait Playback: Send + 'static {
     fn pause(&mut self);
     /// Move the playhead. `pos` is already clamped to the song.
     fn seek(&mut self, pos: Time);
+    /// Start the loop: move the playhead to `pos` (A − pre-roll, clamped to the song) and
+    /// play the count-in, if one is set, before A (`SPEC-LOOP-010` AC2, `SPEC-LOOP-012`
+    /// AC3). The default is a plain [`Playback::seek`].
+    fn seek_loop_start(&mut self, pos: Time) {
+        self.seek(pos);
+    }
     /// Apply new settings (already clamped).
     fn set_params(&mut self, params: &Params);
     /// The playhead: what the listener hears now (`SPEC-PLAY-012`).
@@ -68,9 +74,10 @@ pub trait Playback: Send + 'static {
     fn wants_poll(&self) -> bool {
         false
     }
-    /// Loop the playhead between A and B (`None`: no loop), with this wrap crossfade in
-    /// ms. A change applies from the next pass (`SPEC-LOOP-003` AC4). The default ignores it.
-    fn set_loop(&mut self, _region: Option<LoopRegion>, _crossfade_ms: f64) {}
+    /// Loop the playhead between A and B while `enabled` (with a region), with these
+    /// crossfade, pre-roll, gap and count-in settings (already clamped). A change applies
+    /// from the next pass (`SPEC-LOOP-003` AC4). The default ignores it.
+    fn set_loop(&mut self, _settings: &LoopSettings) {}
     /// Run the speed trainer (`None`: stop it) from the next seek on, stepping the speed
     /// exactly at the wraps. The default ignores it: the speed then follows `set_params`,
     /// which the engine calls as each wrap is heard.

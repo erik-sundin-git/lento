@@ -20,13 +20,13 @@ use rtrb::{Consumer, Producer, PushError};
 use slowdown_audio_out::Timing;
 use slowdown_decode::{Cursor, Pcm, ReadStatus};
 use slowdown_dsp::stretch::RubberBand;
-use slowdown_dsp::{Chain, SeekSource, Source, SourceRead, SwapError};
-use slowdown_types::{LoopRegion, Pitch, Speed};
+use slowdown_dsp::{Chain, GapLen, SeekSource, Source, SourceRead, SwapError};
+use slowdown_types::{Pitch, Speed};
 
 use super::looping::LoopSource;
 use super::position::{History, Segment, StampCell};
 use super::stepped::Stepped;
-use crate::{Params, TrainerSettings};
+use crate::{LoopSettings, Params, TrainerSettings};
 
 /// Frames per DSP block: the chain's grid.
 pub(crate) const BLOCK: usize = slowdown_dsp::stretch::LIVE_BLOCK;
@@ -77,6 +77,9 @@ pub(crate) struct Live {
     /// (leaving the dry lane), while that step's split has not fired: the speed to go
     /// back to if the split is dropped, and the one the trainer has rendered so far.
     pub early: Option<Speed>,
+    /// The last block's source frames per output frame and whether it was a gap rest:
+    /// its last `latency_frames` play at the start of the next block.
+    pub last: Option<(f64, bool)>,
 }
 
 /// The trainer on one chain (`SPEC-TRAIN-001`): `base` passes were heard before it
@@ -105,9 +108,8 @@ pub(crate) enum ToDsp {
     Chain(Box<Live>),
     /// Swap this pre-warmed stretcher into the current chain (a quality change).
     Swap(RubberBand),
-    /// Set the loop (`None`: off) and the wrap crossfade in ms.
-    Loop(Option<LoopRegion>, f64),
-    // M2-07a2: pre-roll, gap and count-in.
+    /// The loop settings (region `None`: off), as [`apply_loop`] sets them.
+    Loop(LoopSettings),
 }
 
 /// DSP thread → control thread, to be dropped off the real-time threads.
@@ -130,6 +132,9 @@ pub(crate) struct Mark {
     pub end: bool,
     /// Loop wraps in this chain before its first frame.
     pub wraps: u32,
+    /// A loop gap's rest (silence or count-in clicks): the playhead holds, but unlike
+    /// the chain's start-up hold it is faded in like sound.
+    pub rest: bool,
 }
 
 /// State shared by the control thread, the DSP thread and the callback: atomics only.
@@ -227,6 +232,11 @@ impl Dsp {
     #[cfg(test)]
     pub(super) fn live(&self) -> Option<&Live> {
         self.live.as_deref()
+    }
+
+    #[cfg(test)]
+    pub(super) fn live_mut(&mut self) -> Option<&mut Live> {
+        self.live.as_deref_mut()
     }
 
     /// Allocates; call off the real-time thread.
@@ -329,7 +339,7 @@ impl Dsp {
             discard(&mut self.trash, Trash::Stretcher(s));
         }
         let och = self.out_channels;
-        if live.ended || self.samples.slots() < BLOCK * och || self.marks.slots() < 4 {
+        if live.ended || self.samples.slots() < BLOCK * och || self.marks.slots() < MARKS + 1 {
             return worked;
         }
         // Keep twice the largest callback queued (at least `min_queued`), counting only
@@ -362,13 +372,23 @@ impl Dsp {
         }
         let delay = live.chain.latency_frames() as f64;
         let mut frames = r.frames.min(BLOCK);
+        // A block that is part sound, part gap rest averages its step: the position is
+        // blurred by up to one block there, and the error does not accumulate.
         let step = if frames > 0 {
             (p1 - p0) / frames as f64
         } else {
             0.0
         };
-        // Output frame k of this block plays source frame p0 + (k - delay) * step.
+        // Output frame k ≥ delay of this block plays source frame p0 + (k - delay) * step;
+        // the frames before it are the last block's (`prev`): no jump where the step
+        // changes, as into and out of a gap's rest.
         let src0 = p0 - delay * step;
+        let rest = step == 0.0 && frames > 0 && r.starved == 0;
+
+        let (prev, prev_rest) = live.last.unwrap_or((step, rest));
+        if frames > 0 {
+            live.last = Some((step, rest));
+        }
         let mut end = r.ended;
         let src = live.chain.source_mut();
         // A real-time stretcher keeps going past the end: cut it there (not across a wrap).
@@ -391,7 +411,7 @@ impl Dsp {
         self.fresh = self.fresh.saturating_add(frames);
         let generation = live.generation;
         let (song0, _, _) = src.map(0.0);
-        let mut push = |frames: usize, src: f64, step: f64, wraps: u32, end: bool| {
+        let mut push = |frames: usize, src: f64, step: f64, wraps: u32, rest: bool, end: bool| {
             let m = Mark {
                 generation,
                 frames: frames as u32,
@@ -399,25 +419,41 @@ impl Dsp {
                 step,
                 end,
                 wraps,
+                rest,
             };
+
             let _ = self.marks.push(m);
         };
         if hold > 0 {
-            push(hold, song0, 0.0, 0, false);
+            push(hold, song0, 0.0, 0, false, false);
         }
-        // One mark per run without a jump (a loop wrap splits the block).
-        let mut k = hold;
-        while k < frames || end {
-            let read = src0 + k as f64 * step;
-            let (song, wraps, jump) = src.map(read);
-            let to = jump.filter(|_| step > 0.0);
-            let to = to.map_or(frames, |j| (((j - src0) / step).ceil() as usize).max(k + 1));
-            let to = to.min(frames);
-            push(to - k, song, step, wraps, end && to == frames);
-            if to == frames {
-                break;
+        // One mark per run without a jump (a loop wrap splits the block), in two pieces:
+        // the last block's delayed frames, then this block's (one piece if they agree).
+        let same = prev == step && prev_rest == rest;
+        let d = if same {
+            hold
+        } else {
+            (delay as usize).max(hold).min(frames)
+        };
+        let pieces = [
+            (hold, d, p0 - delay * prev, prev, prev_rest),
+            (d, frames, src0, step, rest),
+        ];
+        for (i, &(k0, k1, base, step, rest)) in pieces.iter().enumerate() {
+            let end = end && i == 1;
+            let mut k = k0;
+            while k < k1 || end {
+                let read = base + k as f64 * step;
+                let (song, wraps, jump) = src.map(read);
+                let to = jump.filter(|_| step > 0.0);
+                let to = to.map_or(k1, |j| (((j - base) / step).ceil() as usize).max(k + 1));
+                let to = to.min(k1);
+                push(to - k, song, step, wraps, rest, end && to == k1);
+                if to == k1 {
+                    break;
+                }
+                k = to;
             }
-            k = to;
         }
         live.ended = end;
         true
@@ -436,9 +472,9 @@ impl Dsp {
                         discard(&mut self.trash, Trash::Chain(old));
                     }
                 }
-                ToDsp::Loop(region, ms) => {
+                ToDsp::Loop(l) => {
                     if let Some(live) = self.live.as_deref_mut() {
-                        live.chain.source_mut().set_loop(region, ms);
+                        apply_loop(&mut live.chain, &l);
                     }
                 }
                 ToDsp::Swap(s) => match (self.live.as_deref_mut(), Stepped::new(s, false)) {
@@ -470,10 +506,11 @@ fn speed_at(speeds: &[Speed], tenths: i32) -> Speed {
 /// settings (100 %, bypass off), the chain is asked for the new speed two pads ahead of
 /// the wrap instead, so its dry → engine crossfade (one grid cell plus 15 ms) is over at
 /// the wrap; the split is scheduled once the chain has left dry, and `Stepped::set_speed`
-/// holds the speed back for it. Fallbacks, set on the chain when the wrap is read:
-/// bypass, a chain still dry at the wrap, and an engine swapped in mid-chain (no input
-/// origin). `rt-critical`.
-fn train(live: &mut Live, training: bool, speeds: &[Speed]) {
+/// holds the speed back for it. Fallbacks, set on the chain: bypass, a chain still dry
+/// at the wrap and a same-speed step while dry once the playhead reaches the wrap (the
+/// `pos < w` arm waits for it), an engine swapped in mid-chain (no input origin) when the
+/// wrap is read. `rt-critical`.
+pub(super) fn train(live: &mut Live, training: bool, speeds: &[Speed]) {
     let run = live.trainer.as_mut().filter(|_| training);
     let next = run.as_ref().map_or(0, |r| r.wraps + 1);
     let Some((run, w)) = run.zip(live.chain.source_mut().wrap_read(next)) else {
@@ -495,6 +532,9 @@ fn train(live: &mut Live, training: bool, speeds: &[Speed]) {
             live.early = Some(current);
             chain.set_speed(speed);
         }
+        // Still dry before the wrap (the reader is past B already): wait, so a chain
+        // leaving dry after an early request can still schedule the exact split.
+        Some(_) if pos < w as f64 => st.schedule(None),
         _ => {
             st.schedule(None);
             if chain.source_mut().wrapped() >= next {
@@ -516,6 +556,26 @@ fn drop_schedule(live: &mut Live) -> bool {
             true
         }
         None => false,
+    }
+}
+
+/// Hand the loop settings to a chain: region, crossfade and pre-roll to its reader, gap,
+/// beat length (from the grid; 0 without one: beats and the count-in off) and count-in
+/// to its gap stage. They apply from the next wrap. `rt-critical`.
+pub(crate) fn apply_loop(chain: &mut LiveChain, l: &LoopSettings) {
+    let src = chain.source_mut();
+    src.set_pre_roll(l.pre_roll, l.pre_roll_every_pass);
+    src.set_loop(l.region, l.crossfade_ms);
+    chain.set_gap(l.gap.unwrap_or(GapLen::Seconds(0.0)));
+    chain.set_beat_secs(l.grid.map_or(0.0, |g| g.beat_len()));
+    chain.set_count_in(l.count_in, l.count_in_every_pass);
+}
+
+/// Start the loop on a new chain (after [`apply_loop`]): seek to A − pre-roll and arm
+/// the count-in if one is set. `rt-critical`.
+pub(crate) fn start_loop(chain: &mut LiveChain, l: &LoopSettings) {
+    if chain.source_mut().seek_loop_start().is_some() && l.count_in > 0 {
+        chain.start_count_in();
     }
 }
 
@@ -680,7 +740,7 @@ impl Render {
             }
             // A hold (the chain's look-ahead silence before its first frame, or a starved
             // source) is not faded over: a fade-in starts with the first sound (M1-15).
-            let hold = m.step == 0.0 && !m.end;
+            let hold = m.step == 0.0 && !m.end && !m.rest;
             let target = match (fade_out, hold) {
                 (true, _) => 0.0,
                 (false, true) => self.gain,
@@ -816,6 +876,10 @@ pub(crate) struct Pipes {
     pub trash: Consumer<Trash>,
 }
 
+/// Marks per block at most: a hold, then the last block's delayed frames and this
+/// block's, each split by a wrap.
+const MARKS: usize = 5;
+
 /// Messages to the DSP thread in flight at most; the trash queue holds more than they
 /// can produce, so it never fills while the control thread drains it.
 const INBOX: usize = 16;
@@ -835,8 +899,7 @@ pub(crate) fn pipes(
     let target = ring_frames.max(2 * MAX_PERIOD);
     let blocks = (2 * target).div_ceil(BLOCK) + 2;
     let (samples_tx, samples_rx) = rtrb::RingBuffer::new(blocks * BLOCK * out_channels);
-    // Up to three marks per block (a hold, and the rest split by a wrap).
-    let (marks_tx, marks_rx) = rtrb::RingBuffer::new(3 * blocks + 4);
+    let (marks_tx, marks_rx) = rtrb::RingBuffer::new(MARKS * blocks + 4);
     let (to_dsp, inbox) = rtrb::RingBuffer::new(INBOX);
     let (trash_tx, trash) = rtrb::RingBuffer::new(TRASH);
     let mut dsp = Dsp::new(
@@ -882,5 +945,6 @@ pub(crate) fn live(
         ended: false,
         trainer: None,
         early: None,
+        last: None,
     })
 }
