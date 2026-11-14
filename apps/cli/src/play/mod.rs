@@ -14,7 +14,7 @@ use std::io::IsTerminal;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use crossterm::event::{self, Event as Term, KeyEvent, KeyEventKind};
+use crossterm::event::{self, Event as Term, KeyCode, KeyEvent, KeyEventKind};
 use slowdown_config::Config;
 use slowdown_engine::{
     Command, Engine, EngineConfig, EngineError, EngineWarning, Event, Params, PlayState, Receiver,
@@ -170,8 +170,16 @@ pub fn run_loop(
         };
         view.aux.clock = t0.elapsed().as_secs_f64(); // taps are timed when the key arrives
         (view.aux.dirty, view.aux.keyed) = (true, true);
-        if std::mem::take(&mut view.aux.help) {
-            continue; // any key closes the help
+        if view.aux.help {
+            let a = &mut view.aux;
+            match key.code {
+                KeyCode::Up | KeyCode::Char('k') => a.help_scroll = a.help_scroll.saturating_sub(1),
+                KeyCode::Down | KeyCode::Char('j') => {
+                    a.help_scroll = (a.help_scroll + 1).min(a.help_max.get());
+                }
+                _ => a.help = false, // any other key closes the help
+            }
+            continue;
         }
         if view.aux.prompt.is_some() {
             for c in prompt_key(view, key) {

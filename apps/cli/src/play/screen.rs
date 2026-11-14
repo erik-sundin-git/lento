@@ -11,14 +11,14 @@ use crossterm::{
 use ratatui::{
     Frame, Terminal,
     backend::{Backend, CrosstermBackend},
-    layout::{Constraint, Layout},
+    layout::{Constraint, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Clear, Paragraph, Wrap},
+    widgets::{Clear, Paragraph},
 };
 use slowdown_engine::{DecodeJob, Peaks, PlayState};
 
-use super::actions::{HELP, View};
+use super::actions::{HELP, HelpRow, View};
 use super::fmt_time;
 use crate::exit::CliError;
 
@@ -119,15 +119,61 @@ fn mark_line(w: usize, marks: &[(usize, char)], style: Style) -> Line<'static> {
     Line::styled(cells.into_iter().collect::<String>(), style)
 }
 
-/// The waveform rows (bottom-aligned bars), the loop region tinted, the playhead highlighted.
-fn wave_lines(peaks: &Peaks, w: usize, h: usize, v: &View) -> Vec<Line<'static>> {
-    let cols = peaks.resample(w);
-    let levels = h * 8;
-    let amp: Vec<usize> = cols
-        .bins()
-        .iter()
-        .map(|&(lo, hi)| (lo.abs().max(hi.abs()).min(1.0) * levels as f32).ceil() as usize)
+const BAR: Color = Color::Gray;
+const LOOP_BG: Color = Color::Indexed(24);
+/// Quietest level drawn, in dB below the song's peak.
+const FLOOR_DB: f32 = 40.0;
+/// Smallest dB range drawn, so a flat-loud song does not look like noise.
+const MIN_RANGE_DB: f32 = 12.0;
+
+/// Bar height (0..=`levels`) per column: the mean of the bin peaks in the column (so a loud
+/// passage and a quiet one differ even when both touch full scale now and then), in dB
+/// relative to the loudest column, stretched so the quietest column sits near the floor
+/// (at least a 12 dB, at most a 40 dB range). Silent columns are 0.
+fn column_levels(peaks: &Peaks, w: usize, levels: usize) -> Vec<usize> {
+    let bins = peaks.bins();
+    let n = bins.len();
+    if n == 0 || w == 0 {
+        return vec![0; w];
+    }
+    let mean: Vec<f32> = (0..w)
+        .map(|c| {
+            let (s, e) = (c * n / w, ((c + 1) * n / w).max(c * n / w + 1).min(n));
+            let sum: f32 = bins[s..e]
+                .iter()
+                .map(|&(lo, hi)| lo.abs().max(hi.abs()))
+                .sum();
+            sum / (e - s) as f32
+        })
         .collect();
+    let top = mean.iter().copied().fold(0.0_f32, f32::max);
+    if top <= 0.0 {
+        return vec![0; w];
+    }
+    let db = |m: f32| 20.0 * (m / top).log10();
+    let quietest = mean
+        .iter()
+        .filter(|&&m| m > 0.0)
+        .map(|&m| db(m))
+        .fold(0.0_f32, f32::min);
+    let range = (-quietest).clamp(MIN_RANGE_DB, FLOOR_DB) * 1.1;
+    mean.iter()
+        .map(|&m| {
+            if m <= 0.0 {
+                return 0;
+            }
+            let x = ((db(m) + range) / range).clamp(0.0, 1.0);
+            ((x * levels as f32).ceil() as usize).max(1)
+        })
+        .collect()
+}
+
+/// The waveform rows (`h` odd: a centre line, bars mirrored above and below), amplitude in dB
+/// relative to the song's peak, the loop region on a background colour, the playhead a
+/// full-height line.
+fn wave_lines(peaks: &Peaks, w: usize, h: usize, v: &View) -> Vec<Line<'static>> {
+    let amp = column_levels(peaks, w, (h.saturating_sub(1) / 2) * 8);
+    let half = h.saturating_sub(1) / 2;
     let head = col_of(v.pos, v.duration, w);
     let region = v.region.map(|r| {
         (
@@ -137,21 +183,34 @@ fn wave_lines(peaks: &Peaks, w: usize, h: usize, v: &View) -> Vec<Line<'static>>
     });
     (0..h)
         .map(|row| {
-            let below = (h - 1 - row) * 8;
             let spans: Vec<Span> = (0..w)
                 .map(|c| {
-                    let fill = amp.get(c).map_or(0, |a| a.saturating_sub(below).min(8));
-                    let mut st = Style::new();
-                    if region.is_some_and(|(a, b)| (a..=b).contains(&c)) {
-                        st = st.fg(Color::Cyan);
-                    }
+                    let a = amp.get(c).copied().unwrap_or(0);
+                    let in_loop = region.is_some_and(|(x, y)| (x..=y).contains(&c));
+                    let bg = if in_loop { LOOP_BG } else { Color::Reset };
                     if c == head {
-                        st = Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD);
-                        if fill == 0 {
-                            return Span::styled("│", st);
-                        }
+                        let st = Style::new().fg(Color::Yellow).bg(bg);
+                        return Span::styled("│", st.add_modifier(Modifier::BOLD));
                     }
-                    let ch = if fill == 0 { ' ' } else { BARS[fill - 1] };
+                    let st = Style::new()
+                        .fg(if in_loop { Color::Cyan } else { BAR })
+                        .bg(bg);
+                    if row < half {
+                        // Upper half: eighths filled from the bottom of the cell.
+                        let fill = a.saturating_sub((half - 1 - row) * 8).min(8);
+                        let ch = if fill == 0 { ' ' } else { BARS[fill - 1] };
+                        return Span::styled(ch.to_string(), st);
+                    }
+                    if row == half {
+                        return Span::styled("─", st);
+                    }
+                    // Lower half: filled from the top (upper-block glyphs: an eighth, a half, full).
+                    let ch = match a.saturating_sub((row - half - 1) * 8).min(8) {
+                        0 => ' ',
+                        1..=3 => '▔',
+                        4..=7 => '▀',
+                        _ => '█',
+                    };
                     Span::styled(ch.to_string(), st)
                 })
                 .collect();
@@ -160,16 +219,80 @@ fn wave_lines(peaks: &Peaks, w: usize, h: usize, v: &View) -> Vec<Line<'static>>
         .collect()
 }
 
+/// The help overlay: groups in two columns (key column, action column), scrolled by
+/// `help_scroll` when it does not fit `area`.
+fn render_help(f: &mut Frame, v: &View, area: Rect) {
+    let key_w = HELP
+        .iter()
+        .flat_map(|(_, rows)| rows.iter().map(|r| r.0.chars().count()))
+        .max()
+        .unwrap_or(0);
+    let group = |title: &str, rows: &[HelpRow]| -> Vec<Line<'static>> {
+        let head = Style::new().add_modifier(Modifier::BOLD).fg(Color::Cyan);
+        let mut l = vec![Line::styled(title.to_owned(), head)];
+        l.extend(rows.iter().map(|&(k, a)| {
+            Line::from(vec![
+                Span::styled(format!(" {k:<key_w$} "), Style::new().fg(Color::Yellow)),
+                Span::raw(a.to_owned()),
+            ])
+        }));
+        l
+    };
+    let total: usize = HELP.iter().map(|(_, r)| r.len() + 2).sum();
+    let mut cols: [Vec<Line>; 2] = Default::default();
+    for (title, rows) in HELP {
+        let i = usize::from(cols[0].len() + rows.len().div_ceil(2) > total / 2);
+        if !cols[i].is_empty() {
+            cols[i].push(Line::raw(""));
+        }
+        cols[i].extend(group(title, rows));
+    }
+    let vis = usize::from(area.height).saturating_sub(1);
+    let longest = cols.iter().map(Vec::len).max().unwrap_or(0);
+    let max = longest.saturating_sub(vis);
+    v.aux.help_max.set(max);
+    let scroll = v.aux.help_scroll.min(max);
+    let body = Rect {
+        height: area.height.saturating_sub(1),
+        ..area
+    };
+    let halves = Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)]);
+    let [left, right] = halves.areas(body);
+    for (lines, rect) in cols.into_iter().zip([left, right]) {
+        let shown: Vec<Line> = lines.into_iter().skip(scroll).take(vis).collect();
+        f.render_widget(Paragraph::new(shown), rect);
+    }
+    let foot = if max > 0 {
+        "Up/Down scroll, any other key closes."
+    } else {
+        "Press any key to close."
+    };
+    let last = Rect {
+        y: area.y + area.height.saturating_sub(1),
+        height: area.height.min(1),
+        ..area
+    };
+    f.render_widget(Line::styled(foot, Style::new().fg(Color::Gray)), last);
+}
+
 /// Draws the player screen: title, overview, status lines (80x24 is the target; it degrades
 /// down to about 40x10).
 pub fn render(f: &mut Frame, title: &str, v: &View, peaks: &Peaks) {
     let area = f.area();
     let w = usize::from(area.width);
-    let [head, bracket, wave, markers, info, msg] = Layout::vertical([
+    // The waveform is at most 7 rows (odd: a centre line); the spare rows stay blank.
+    let avail = usize::from(area.height).saturating_sub(7).min(7);
+    let wave_h = if avail % 2 == 0 {
+        avail.saturating_sub(1)
+    } else {
+        avail
+    } as u16;
+    let [head, bracket, wave, markers, _, info, msg] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Length(1),
-        Constraint::Min(2),
+        Constraint::Length(wave_h),
         Constraint::Length(1),
+        Constraint::Min(0),
         Constraint::Length(3),
         Constraint::Length(1),
     ])
@@ -228,10 +351,7 @@ pub fn render(f: &mut Frame, title: &str, v: &View, peaks: &Peaks) {
     f.render_widget(Line::raw(msg_text(v)), msg);
     if v.aux.help {
         f.render_widget(Clear, area);
-        f.render_widget(
-            Paragraph::new(HELP.join("\n")).wrap(Wrap { trim: false }),
-            area,
-        );
+        render_help(f, v, area);
     }
 }
 
