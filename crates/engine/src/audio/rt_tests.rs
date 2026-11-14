@@ -943,6 +943,19 @@ fn a_gap_lengthens_each_pass_by_its_output_time() {
             );
         }
         let per_call = f64::from(DEFAULT_BUFFER_FRAMES) * speed;
+        let sound = stamps
+            .iter()
+            .position(|s| s.generation == 1 && s.step > 0.0);
+        let mut held = 0;
+        for w in stamps[sound.unwrap()..].windows(2) {
+            let rest = |s: &position::Stamp| s.generation == 1 && s.step == 0.0;
+            if rest(&w[0]) && rest(&w[1]) {
+                let d = w[1].source_frame - w[0].source_frame;
+                assert!(d.abs() <= 1.0, "{gap:?}: moved {d} in the rest");
+                held += 1;
+            }
+        }
+        assert!(held >= 3, "{gap:?}: no hold seen");
         for w in stamps.windows(2) {
             let d = w[1].source_frame - w[0].source_frame;
             if w[1].wraps == w[0].wraps && w[0].generation == 1 && w[0].step > 0.0 {
@@ -993,4 +1006,48 @@ fn trainer_steps_land_on_the_wraps_with_a_gap() {
     let pcm = click_song();
     trainer_clicks_at(&pcm, (150.0, 120.0, 30.0), 3, &[150.0, 120.0], 0, 0.2);
     trainer_clicks_at(&pcm, (100.0, 130.0, 30.0), 3, &[100.0, 130.0], 0, 0.2);
+}
+
+/// Review fix: a read that ends inside the wrap crossfade counts the wrap before its
+/// anchor exists; `wrap_read` keeps predicting the jump there (else the trainer drops its
+/// schedule for a block). Read in odd chunks through wraps at a 5 ms crossfade: once
+/// read, a wrap's frame is known and never changes.
+#[test]
+fn the_wrap_frame_is_known_inside_the_crossfade() {
+    use slowdown_dsp::Source;
+    let pcm = click_song();
+    for chunk in [37, 100, 239, 241, 512] {
+        let mut src =
+            super::looping::LoopSource::new(slowdown_decode::Cursor::new(pcm.clone()), RATE, 2);
+        let s = slowdown_types::Time::from_secs;
+        let region = slowdown_types::LoopRegion::new(s(0.5), s(0.6), s(1.5)).value;
+        src.seek(24_000);
+        src.set_loop(Some(region), 5.0);
+        let mut buf = vec![0.0; 2 * chunk];
+        let mut seen: Vec<Option<u64>> = vec![None; 6];
+        for _ in 0..(30_000 / chunk) {
+            assert!(matches!(
+                src.read(&mut buf),
+                slowdown_dsp::SourceRead::Frames(_)
+            ));
+            let n = src.wrapped();
+            for (w, known) in seen.iter_mut().enumerate().skip(1) {
+                let w = w as u32;
+                if w > n {
+                    break;
+                }
+                let at = src.wrap_read(w);
+                assert!(
+                    at.is_some(),
+                    "chunk {chunk}: wrap {w} unknown after it was read"
+                );
+                assert!(
+                    known.is_none() || *known == at,
+                    "chunk {chunk}: wrap {w} moved"
+                );
+                *known = at;
+            }
+        }
+        assert!(src.wrapped() >= 4, "chunk {chunk}");
+    }
 }

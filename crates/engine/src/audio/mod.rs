@@ -114,6 +114,9 @@ struct Session<S: OutputStream> {
     loop_dirty: bool,
     /// The pending seek starts the loop: pre-roll and count-in.
     loop_start: bool,
+    /// The last loop start's target (s), while no other seek came: a pause still there
+    /// (in the count-in) resumes with the count-in.
+    loop_target: Option<f64>,
     /// Wraps already reported, for a generation; ring underruns already reported.
     wraps: (u32, u32),
     underruns: u64,
@@ -231,6 +234,7 @@ where
             end_sent: false,
             loop_dirty: false,
             loop_start: false,
+            loop_target: None,
             wraps: (0, 0),
             underruns: 0,
             retired: 0,
@@ -426,7 +430,10 @@ where
         // still in the ring and the device buffer lies ahead of that, so start afresh.
         // Sent at the next tick, so a `Stop` (pause, then seek) builds one chain.
         s.target = heard;
-        s.loop_start = false;
+        // Paused in the count-in (the playhead still at the loop start): it plays again
+        // on resume (`SPEC-LOOP-012` AC3).
+        let at = s.loop_target.filter(|t| (t - heard).abs() < 5e-4);
+        (s.loop_start, s.loop_target) = (at.is_some(), at);
         flush_now(s);
     }
 
@@ -552,6 +559,7 @@ where
             s.target = pos.secs().max(0.0);
             s.end_sent = false;
             s.loop_start = loop_start;
+            s.loop_target = loop_start.then_some(s.target);
             flush_now(s);
         }
         self.service();

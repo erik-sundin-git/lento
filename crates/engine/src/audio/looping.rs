@@ -96,13 +96,26 @@ impl LoopSource {
     /// Frames read before wrap `n`, i.e. where its jump is (the pass after it starts
     /// there, with any pre-roll): from the anchors once it is read, else predicted for
     /// the next one, if the reader is headed for B. Both are the jump: an anchor is set
-    /// where reading goes on after it, and B − song frames are left before it.
+    /// where reading goes on after it, and B − song frames are left before it. A read
+    /// that ends inside the wrap crossfade counts the wrap before its anchor exists: the
+    /// latest wrap is then still predicted.
     pub(crate) fn wrap_read(&self, n: u32) -> Option<u64> {
         if n <= self.wrapped {
-            return self.anchors.iter().filter(|a| a.2 == n).map(|a| a.0).min();
+            let at = self.anchors.iter().filter(|a| a.2 == n).map(|a| a.0).min();
+            if at.is_some() || n < self.wrapped {
+                return at;
+            }
         }
-        let (_, b) = self.region.filter(|_| n == self.wrapped + 1)?;
-        (self.song < b).then(|| self.read + (b - self.song))
+        let next = self.wrapped + u32::from(self.anchored(self.wrapped));
+        let (_, b) = self.region.filter(|_| n == next)?;
+        // A counted wrap without its anchor may have read up to B exactly.
+        let ahead = self.song < b || (n == self.wrapped && self.song == b);
+        ahead.then(|| self.read + (b - self.song))
+    }
+
+    /// Whether wrap `n` (0: none) has its anchor yet.
+    fn anchored(&self, n: u32) -> bool {
+        n == 0 || self.anchors.iter().any(|a| a.2 == n)
     }
 
     /// The song frame and wrap count for `read` frames read (fractional), and the read

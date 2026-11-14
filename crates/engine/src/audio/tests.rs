@@ -543,3 +543,44 @@ fn a_loop_start_counts_in_then_plays_the_pre_roll() {
         2.0,
     );
 }
+
+/// Review fix: a pause in the count-in (the playhead still at the loop start) resumes
+/// with the whole count-in again (`SPEC-LOOP-012` AC3); a pause once the pre-roll plays
+/// does not.
+#[test]
+fn a_pause_in_the_count_in_counts_in_again() {
+    let Some(pcm) = song() else { return };
+    let mut r = Rig::new(pcm, &params(100.0));
+    let grid = slowdown_types::TempoGrid::new(120.0, Time::ZERO, 4).value;
+    r.pb.set_loop(&crate::LoopSettings {
+        pre_roll: 0.3,
+        count_in: 2,
+        grid: Some(grid),
+        ..looped(lp(1.5), 10.0)
+    });
+    r.pb.seek_loop_start(Time::from_secs(0.7));
+    r.run_to(10.0);
+    r.pb.play().unwrap();
+    r.run_to(300.0);
+    r.pb.pause();
+    r.run_to(400.0);
+    r.pb.play().unwrap();
+    // The 0.7 s rest starts again at the resume.
+    for t in [900.0, 1100.0] {
+        r.run_to(t);
+        assert_near(r.pos_ms(), 700.0, 1.0);
+    }
+    r.run_to(1600.0);
+    assert_near(
+        r.pos_ms(),
+        expected_ms(1600.0 - 700.0, 400.0, 700.0, 1.0),
+        2.0,
+    );
+    // Paused in the pre-roll: resumes there, no count-in.
+    r.pb.pause();
+    let at = r.pos_ms();
+    r.run_to(1700.0);
+    r.pb.play().unwrap();
+    r.run_to(1900.0);
+    assert_near(r.pos_ms(), expected_ms(1900.0, 1700.0, at, 1.0), 2.0);
+}

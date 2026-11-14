@@ -372,6 +372,8 @@ impl Dsp {
         }
         let delay = live.chain.latency_frames() as f64;
         let mut frames = r.frames.min(BLOCK);
+        // A block that is part sound, part gap rest averages its step: the position is
+        // blurred by up to one block there, and the error does not accumulate.
         let step = if frames > 0 {
             (p1 - p0) / frames as f64
         } else {
@@ -504,9 +506,10 @@ fn speed_at(speeds: &[Speed], tenths: i32) -> Speed {
 /// settings (100 %, bypass off), the chain is asked for the new speed two pads ahead of
 /// the wrap instead, so its dry → engine crossfade (one grid cell plus 15 ms) is over at
 /// the wrap; the split is scheduled once the chain has left dry, and `Stepped::set_speed`
-/// holds the speed back for it. Fallbacks, set on the chain: bypass and a chain still
-/// dry at the wrap once the playhead reaches it, an engine swapped in mid-chain (no input
-/// origin) when the wrap is read. `rt-critical`.
+/// holds the speed back for it. Fallbacks, set on the chain: bypass, a chain still dry
+/// at the wrap and a same-speed step while dry once the playhead reaches the wrap (the
+/// `pos < w` arm waits for it), an engine swapped in mid-chain (no input origin) when the
+/// wrap is read. `rt-critical`.
 pub(super) fn train(live: &mut Live, training: bool, speeds: &[Speed]) {
     let run = live.trainer.as_mut().filter(|_| training);
     let next = run.as_ref().map_or(0, |r| r.wraps + 1);
