@@ -160,7 +160,8 @@ points (0.1–50), every: u32 passes (1–99)}` (`#[non_exhaustive]`, `::new(..)
   that id/description, e.g. `alsa:default`) exists now, otherwise it returns
   `EngineError::Output("no audio output device available" | "no audio output device named
   \"x\"; available: …" | "… is ambiguous; use one of: …")`. Exact match: an id first,
-  else a description unique across PipeWire, PulseAudio and ALSA. No silent fallback from a
+  else a description, unique on the first host (PipeWire, PulseAudio, ALSA) that has
+  it. No silent fallback from a
   named device to the default. Tested on `NullOutput` (its
   `devices` list), never a real card (`live_tests`).
 - The stream opens on `attach` at the song's rate, 2 channels (mono duplicated, > 2 channels:

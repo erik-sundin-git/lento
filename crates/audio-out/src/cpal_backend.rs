@@ -66,19 +66,27 @@ impl Named {
     }
 }
 
-/// The index of the device called `name`: its id first, else exactly one description name
-/// (`desc(i)`, asked only when no id matches). Exact and case-sensitive.
-fn pick(
+/// The index of the device called `name`: its id first, else a description name (`desc(i)`,
+/// asked only when no id matches). Descriptions are matched host by host (`hosts[i]`, listed
+/// in host order): the first host with any match decides, so the same sink seen under both
+/// PipeWire and PulseAudio is not ambiguous, but two matches on one host are. Exact and
+/// case-sensitive.
+fn pick<K: PartialEq>(
     name: &str,
     ids: &[String],
+    hosts: &[K],
     mut desc: impl FnMut(usize) -> Option<String>,
 ) -> Result<usize, OutputError> {
     if let Some(i) = ids.iter().position(|id| id == name) {
         return Ok(i);
     }
-    let found: Vec<usize> = (0..ids.len())
+    let all: Vec<usize> = (0..ids.len())
         .filter(|&i| desc(i).is_some_and(|d| d == name))
         .collect();
+    let found: Vec<usize> = match all.first() {
+        Some(&f) => all.into_iter().filter(|&i| hosts[i] == hosts[f]).collect(),
+        None => all,
+    };
     match found[..] {
         [i] => Ok(i),
         [] => Err(OutputError::UnknownDevice {
@@ -288,7 +296,8 @@ impl AudioOutput for CpalOutput {
             devices.extend(list.filter_map(|d| Some((kind, d.id().ok()?, d))));
         }
         let available: Vec<String> = devices.iter().map(|(_, id, _)| id.to_string()).collect();
-        let i = pick(name, &available, |i| {
+        let hosts: Vec<HostKind> = devices.iter().map(|(k, _, _)| *k).collect();
+        let i = pick(name, &available, &hosts, |i| {
             let d = devices[i].2.description().ok()?;
             Some(d.name().to_owned())
         })?;
@@ -340,23 +349,24 @@ mod tests {
     /// Review round 1: ids match first, then exactly one description; never a substring.
     #[test]
     fn pick_matches_id_then_a_unique_description() {
-        let ids: Vec<String> = ["alsa:a", "alsa:b", "pulse:c"].map(String::from).into();
+        let ids: Vec<String> = ["alsa:a", "alsa:b", "alsa:c"].map(String::from).into();
+        let hosts = [0, 0, 0];
         let descs = ["Speakers", "USB", "USB"];
         let desc = |i: usize| Some(descs[i].to_owned());
-        assert_eq!(pick("alsa:b", &ids, desc).ok(), Some(1));
-        assert_eq!(pick("Speakers", &ids, desc).ok(), Some(0));
+        assert_eq!(pick("alsa:b", &ids, &hosts, desc).ok(), Some(1));
+        assert_eq!(pick("Speakers", &ids, &hosts, desc).ok(), Some(0));
         // An id wins over a description equal to it, and descriptions are not asked.
         let named_like_id = |_: usize| -> Option<String> { panic!("description asked") };
-        assert_eq!(pick("pulse:c", &ids, named_like_id).ok(), Some(2));
-        match pick("USB", &ids, desc) {
+        assert_eq!(pick("alsa:c", &ids, &hosts, named_like_id).ok(), Some(2));
+        match pick("USB", &ids, &hosts, desc) {
             Err(OutputError::AmbiguousDevice { name, matches }) => {
                 assert_eq!(name, "USB");
-                assert_eq!(matches, ["alsa:b", "pulse:c"]);
+                assert_eq!(matches, ["alsa:b", "alsa:c"]);
             }
             other => panic!("expected AmbiguousDevice, got {other:?}"),
         }
         for missing in ["speakers", "Speak", "alsa:"] {
-            match pick(missing, &ids, desc) {
+            match pick(missing, &ids, &hosts, desc) {
                 Err(OutputError::UnknownDevice { name, available }) => {
                     assert_eq!(name, missing);
                     assert_eq!(available, ids);
@@ -365,7 +375,19 @@ mod tests {
             }
         }
         // A device without a description can still be named by its id only.
-        assert!(pick("Speakers", &ids, |_| None).is_err());
+        assert!(pick("Speakers", &ids, &hosts, |_| None).is_err());
+        // The same sink under two hosts: the first host in order wins, not ambiguous.
+        let ids: Vec<String> = ["pw:1", "pw:2", "pulse:1"].map(String::from).into();
+        let descs = ["Built-in", "USB", "Built-in"];
+        let d = |i: usize| Some(descs[i].to_owned());
+        assert_eq!(pick("Built-in", &ids, &[0, 0, 1], d).ok(), Some(0));
+        // A host with no match is skipped; two matches on the deciding host are ambiguous.
+        assert_eq!(pick("USB", &ids, &[0, 1, 1], d).ok(), Some(1));
+        let r = pick("Built-in", &ids, &[0, 1, 0], d);
+        assert!(
+            matches!(r, Err(OutputError::AmbiguousDevice { .. })),
+            "{r:?}"
+        );
     }
 
     /// Review #9: the cpal closures, including the xrun path, do not allocate.
