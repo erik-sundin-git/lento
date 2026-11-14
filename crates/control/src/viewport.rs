@@ -88,6 +88,10 @@ impl Viewport {
     }
 
     fn clamp(&mut self) {
+        // A NaN from a caller's input must not stick: fall back to the song start.
+        if !self.start.is_finite() {
+            self.start = 0.0;
+        }
         self.secs_per_px = self
             .secs_per_px
             .clamp(MIN_SECS_PER_PX, self.max_secs_per_px());
@@ -102,6 +106,9 @@ impl Viewport {
         if !factor.is_finite() || factor <= 0.0 {
             return;
         }
+        if !x.is_finite() {
+            return;
+        }
         let t = self.time_at(x);
         self.secs_per_px =
             (self.secs_per_px * factor).clamp(MIN_SECS_PER_PX, self.max_secs_per_px());
@@ -111,6 +118,9 @@ impl Viewport {
 
     /// Scrolls by `dx` pixels (positive moves later in the song), clamped to the song.
     pub fn pan_px(&mut self, dx: f32) {
+        if !dx.is_finite() {
+            return;
+        }
         self.start += f64::from(dx) * self.secs_per_px;
         self.clamp();
     }
@@ -163,7 +173,7 @@ impl Viewport {
 
     /// Keeps the playhead at one third of the width when follow is active.
     pub fn follow_playhead(&mut self, t: f64) {
-        if self.follow_active() {
+        if self.follow_active() && t.is_finite() {
             self.start = t - self.span() * FOLLOW_FRACTION;
             self.clamp();
         }
@@ -266,5 +276,17 @@ mod tests {
         assert!((v.span() - 12.0).abs() < 1e-9);
         v.zoom_to_song();
         assert_eq!((v.start(), v.span()), (0.0, 300.0));
+    }
+
+    #[test]
+    fn non_finite_input_is_ignored() {
+        let mut v = Viewport::new(100.0, 1000.0);
+        v.zoom_at(500.0, 0.5);
+        let before = v;
+        v.pan_px(f32::NAN);
+        v.zoom_at(f32::NAN, 0.5);
+        v.follow_playhead(f64::NAN);
+        assert_eq!(v, before);
+        assert!(v.time_at(0.0).is_finite());
     }
 }

@@ -136,7 +136,7 @@ impl WaveView {
 
     /// The detail waveform: bars, tempo grid, pre-roll, loop with A/B flags, playhead.
     /// Wheel scrolls; Ctrl+wheel and pinch zoom around the pointer. Follow is paused while
-    /// the user scrolls and resumes on play ([`Viewport::on_play`]).
+    /// the user scrolls or zooms and resumes on play ([`Viewport::on_play`]).
     pub fn show_detail(&mut self, ui: &mut egui::Ui, rect: Rect, t: &Tokens) -> egui::Response {
         let resp = ui.allocate_rect(rect, Sense::hover());
         self.viewport.set_width(rect.width());
@@ -152,6 +152,8 @@ impl WaveView {
             if zoom != 1.0 {
                 let x = ptr.map_or(rect.width() / 2.0, |p| p.x - rect.left());
                 self.viewport.zoom_at(x, 1.0 / f64::from(zoom));
+                // Keep the pointer's time fixed: follow would re-pin the playhead at once.
+                self.viewport.pause_follow();
             }
             if !ctrl && (scroll.x != 0.0 || scroll.y != 0.0) {
                 self.viewport.pan_px(-(scroll.x + scroll.y));
