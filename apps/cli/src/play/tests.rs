@@ -14,7 +14,7 @@ use slowdown_engine::{Engine, Params, PlayState};
 use slowdown_session::{Autosave, Session, Store};
 use slowdown_types::{LoopRegion, Pitch, Speed, TempoGrid, Time};
 
-use super::actions::{Action, View, from_key, plan};
+use super::actions::{Action, PromptKind, View, from_key, plan};
 use super::screen::{LineScreen, PeakSource, Screen, TuiScreen, render, status_line};
 use super::{Init, Keys, autosave_tick, run_loop, start};
 use crate::args::Global;
@@ -1358,4 +1358,96 @@ fn snapped_b_at_or_before_the_playhead_goes_to_a() {
     plan(&mut v, key('[')); // A = 4.0
     v.pos = 20.2; // B snaps to 20.0, behind the playhead
     assert_eq!(jump(&mut v, ']'), Some(Command::PlayFromA));
+}
+
+/// Owner exit test (2026-11-14, screenshots): loop 0:37.9-0:41.6, snap beat at 98.1 bpm,
+/// paused at 2:27.3, `[` gave 0:37.9-2:29.2 instead of A = old B, B = the playhead.
+#[test]
+fn set_a_after_b_with_snap_moves_a_to_old_b_and_b_to_the_playhead() {
+    let mut v = view();
+    v.duration = 201.0;
+    let g = slowdown_types::TempoGrid::new(98.1, Time::from_secs(0.0), 4).value;
+    v.set_grid(g);
+    v.set_region(37.9, 41.6);
+    let (a0, b0) = region(&v);
+    v.pos = 147.3;
+    plan(&mut v, Action::SetA);
+    let (a, b) = region(&v);
+    let beat = 60.0 / 98.1;
+    assert!(
+        (a - b0).abs() <= beat / 2.0 + 1e-9,
+        "A {a} should be the old B {b0} (old A {a0})"
+    );
+    assert!(
+        (b - 147.3).abs() <= beat / 2.0 + 1e-9,
+        "B {b} should be the playhead"
+    );
+}
+
+/// The same through the real player loop and engine echoes (headless): keys arrive faster
+/// than the engine applies them, so stale position and loop reports must not win.
+#[test]
+fn set_a_after_b_through_the_player_loop() {
+    let r = play("P98.1\n{5\n}7\ng25\n[q", false);
+    let (a, b) = (r.view.a.unwrap(), r.view.b.unwrap());
+    let beat = 60.0 / 98.1;
+    assert!(
+        (a - 7.0).abs() <= beat / 2.0 + 1e-9 && (b - 25.0).abs() <= beat / 2.0 + 1e-9,
+        "got {a}-{b}"
+    );
+}
+
+/// AltGr arrives as Ctrl+Alt: `[` is AltGr+8 on a Swedish keyboard.
+#[test]
+fn altgr_symbols_are_plain_keys() {
+    let altgr = KeyModifiers::CONTROL | KeyModifiers::ALT;
+    assert_eq!(
+        from_key(KeyEvent::new(KeyCode::Char('['), altgr)),
+        Some(Action::SetA)
+    );
+    assert_eq!(
+        from_key(KeyEvent::new(KeyCode::Char(']'), altgr)),
+        Some(Action::SetB)
+    );
+    assert_eq!(
+        from_key(KeyEvent::new(KeyCode::Char('{'), altgr)),
+        Some(Action::Prompt(PromptKind::A))
+    );
+    // Ctrl+C still quits.
+    assert_eq!(
+        from_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)),
+        Some(Action::Quit)
+    );
+}
+
+/// A position or loop report sent before a seek or loop command was applied is ignored until
+/// it agrees, or for at most half a second.
+#[test]
+fn stale_engine_reports_do_not_undo_a_key() {
+    use slowdown_engine::Command;
+    let mut v = view();
+    v.aux.clock = 10.0;
+    v.note_sent(&Command::Seek {
+        pos: Time::from_secs(25.0),
+    });
+    v.take_pos(3.0);
+    assert_eq!(v.pos, 25.0, "stale");
+    v.take_pos(25.01);
+    assert_eq!(v.pos, 25.01, "caught up");
+    v.take_pos(3.0);
+    assert_eq!(v.pos, 3.0, "no hold left");
+    let c = v.set_region(5.0, 7.0);
+    v.note_sent(&c);
+    assert!(!v.loop_echo_is_current(None, false));
+    assert!(v.loop_echo_is_current(v.region, true));
+    assert!(
+        v.loop_echo_is_current(None, false),
+        "after the match every echo counts"
+    );
+    v.note_sent(&Command::Seek {
+        pos: Time::from_secs(1.0),
+    });
+    v.aux.clock = 10.6;
+    v.take_pos(3.0);
+    assert_eq!(v.pos, 3.0, "the hold ends after 0.5 s");
 }

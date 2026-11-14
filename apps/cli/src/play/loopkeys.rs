@@ -19,7 +19,7 @@ pub enum Sel {
 }
 
 impl Sel {
-    fn name(self) -> &'static str {
+    pub(super) fn name(self) -> &'static str {
         match self {
             Sel::None => "none (arrows seek)",
             Sel::A => "A",

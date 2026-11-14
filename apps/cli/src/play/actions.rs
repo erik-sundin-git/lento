@@ -99,6 +99,14 @@ impl PromptKind {
 pub fn from_key(k: KeyEvent) -> Option<Action> {
     let m = k.modifiers;
     let shift = m.contains(KeyModifiers::SHIFT);
+    // AltGr arrives as Ctrl+Alt on many terminals: `[ ] { } @ \\ |` on Swedish and German
+    // layouts. Ctrl+Alt+symbol has no binding of its own, so it is the plain symbol.
+    if let KeyCode::Char(c) = k.code
+        && m.contains(KeyModifiers::CONTROL | KeyModifiers::ALT)
+        && !c.is_ascii_alphanumeric()
+    {
+        return from_key(KeyEvent::new(k.code, KeyModifiers::NONE));
+    }
     if m.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) {
         // Terminals rarely deliver Ctrl+digit, so Alt+digit is the alternative.
         return match k.code {
@@ -214,6 +222,12 @@ pub struct Aux {
     pub sel: super::loopkeys::Sel,
     /// The marker the open rename or move prompt is for.
     pub marker_target: Option<String>,
+    /// After a seek: the expected playhead and the clock until which an engine position far
+    /// from it is stale (sent before the seek was applied).
+    pub hold_pos: Option<(f64, f64)>,
+    /// After a loop command: the expected (region, looping) and the clock until which an
+    /// engine loop echo that differs is stale (it answers an earlier command).
+    pub hold_loop: Option<(Option<LoopRegion>, bool, f64)>,
 }
 
 impl Default for Aux {
@@ -235,6 +249,8 @@ impl Default for Aux {
             pr: super::train::Pr::default(),
             sel: super::loopkeys::Sel::None,
             marker_target: None,
+            hold_pos: None,
+            hold_loop: None,
         }
     }
 }
@@ -247,7 +263,50 @@ pub struct Plan {
     pub quit: bool,
 }
 
+/// How long a local seek or loop change wins over engine reports that disagree (seconds).
+const HOLD_SECS: f64 = 0.5;
+
 impl View {
+    /// Notes a command sent to the engine, so stale reports cannot undo it (`hold_pos`,
+    /// `hold_loop`).
+    pub fn note_sent(&mut self, c: &Command) {
+        let until = self.aux.clock + HOLD_SECS;
+        match c {
+            Command::Seek { pos } => self.aux.hold_pos = Some((pos.secs(), until)),
+            Command::PlayFromA => {
+                if let Some(r) = self.region {
+                    let a = (r.a().secs() - self.aux.pr.pre_roll).max(0.0);
+                    self.aux.hold_pos = Some((a, until));
+                }
+            }
+            Command::SetLoop(r) => self.aux.hold_loop = Some((*r, r.is_some(), until)),
+            Command::SetLooping(on) => self.aux.hold_loop = Some((self.region, *on, until)),
+            _ => {}
+        }
+    }
+
+    /// The playhead to show: the engine's, unless a seek just sent has not reached it yet.
+    pub fn take_pos(&mut self, engine_pos: f64) {
+        self.pos = match self.aux.hold_pos {
+            Some((p, until)) if (engine_pos - p).abs() > 0.3 && self.aux.clock < until => p,
+            _ => {
+                self.aux.hold_pos = None;
+                engine_pos
+            }
+        };
+    }
+
+    /// Whether a loop echo is current: it matches the last loop command, or that one is old.
+    pub fn loop_echo_is_current(&mut self, region: Option<LoopRegion>, on: bool) -> bool {
+        match self.aux.hold_loop {
+            Some((r, o, until)) if (r, o) != (region, on) && self.aux.clock < until => false,
+            _ => {
+                self.aux.hold_loop = None;
+                true
+            }
+        }
+    }
+
     pub fn set_region(&mut self, p: f64, q: f64) -> Command {
         let (p, q, d) = (
             Time::from_secs(p),

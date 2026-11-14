@@ -91,6 +91,7 @@ fn apply(ev: Event, view: &mut View) {
                 (view.speed, view.pitch) = (p.speed, p.pitch);
             }
         }
+        Event::LoopChanged(l) if !view.loop_echo_is_current(l.region, l.enabled) => {}
         Event::LoopChanged(l) => {
             view.aux.dirty = true;
             (view.region, view.looping) = (l.region, l.enabled);
@@ -152,7 +153,8 @@ pub fn run_loop(
         view.aux.clock = t0.elapsed().as_secs_f64();
         drain(events, view, Duration::ZERO)?;
         let snap = engine.snapshot();
-        (view.state, view.pos) = (snap.state, snap.position.secs());
+        view.state = snap.state;
+        view.take_pos(snap.position.secs());
         autosave_tick(view, &mut auto, sctx);
         screen.draw(view)?;
         let ended = !keys.interactive()
@@ -179,6 +181,7 @@ pub fn run_loop(
         }
         if view.aux.prompt.is_some() {
             for c in prompt_key(view, key) {
+                view.note_sent(&c);
                 engine.send(c);
             }
             if let Some(c) = view.sync_grid() {
@@ -192,6 +195,7 @@ pub fn run_loop(
         view.msg.clear();
         let p = plan(view, action);
         for c in p.commands {
+            view.note_sent(&c);
             engine.send(c);
         }
         if let Some(c) = view.sync_grid() {

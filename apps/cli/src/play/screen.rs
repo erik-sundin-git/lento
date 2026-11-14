@@ -40,7 +40,7 @@ fn state_name(s: PlayState) -> &'static str {
 }
 
 fn loop_text(v: &View) -> String {
-    match v.region {
+    let mut s = match v.region {
         Some(r) => format!(
             "loop {}-{} {}",
             fmt_time(r.a().secs()),
@@ -48,7 +48,12 @@ fn loop_text(v: &View) -> String {
             if v.looping { "on" } else { "off" }
         ),
         None => "no loop".into(),
+    };
+    // Tab makes the arrows move a loop point instead of the playhead: always say so.
+    if v.aux.sel != super::loopkeys::Sel::None {
+        s += &format!("  arrows move {} (Tab)", v.aux.sel.name());
     }
+    s
 }
 
 fn tempo_text(v: &View) -> String {
