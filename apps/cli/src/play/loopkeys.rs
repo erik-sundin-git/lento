@@ -31,7 +31,7 @@ impl Sel {
 }
 
 impl View {
-    fn dur(&self) -> Time {
+    pub(super) fn dur(&self) -> Time {
         Time::from_secs(if self.duration > 0.0 {
             self.duration
         } else {

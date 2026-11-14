@@ -10,7 +10,7 @@ mod screen;
 mod tests;
 pub mod train;
 
-use std::io::IsTerminal;
+use std::io::{IsTerminal, Write};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
@@ -48,6 +48,8 @@ pub trait Keys {
 
 struct TermKeys {
     interactive: bool,
+    /// Every terminal event as crossterm reports it (`SLOWDOWN_TRACE`).
+    trace: Option<std::fs::File>,
 }
 
 impl Keys for TermKeys {
@@ -60,7 +62,11 @@ impl Keys for TermKeys {
         if !event::poll(timeout).map_err(io)? {
             return Ok(None);
         }
-        Ok(match event::read().map_err(io)? {
+        let ev = event::read().map_err(io)?;
+        if let Some(f) = &mut self.trace {
+            let _ = writeln!(f, "event {ev:?}");
+        }
+        Ok(match ev {
             Term::Key(k) if k.kind == KeyEventKind::Press => Some(k),
             _ => None,
         })
@@ -168,38 +174,21 @@ pub fn run_loop(
         };
         view.aux.clock = t0.elapsed().as_secs_f64(); // taps are timed when the key arrives
         (view.aux.dirty, view.aux.keyed) = (true, true);
-        if view.aux.help {
-            let a = &mut view.aux;
-            match key.code {
-                KeyCode::Up | KeyCode::Char('k') => a.help_scroll = a.help_scroll.saturating_sub(1),
-                KeyCode::Down | KeyCode::Char('j') => {
-                    a.help_scroll = (a.help_scroll + 1).min(a.help_max.get());
-                }
-                _ => a.help = false, // any other key closes the help
+        let before = view.aux.trace.is_some().then(|| trace_state(view));
+        let (p, what) = handle_key(engine, view, key);
+        if let Some(before) = before {
+            let line = format!(
+                "{:.3} key {:?} {:?} -> {what} {:?}\n  before {before}\n  after  {} engine_pos={:.3}",
+                view.aux.clock,
+                key.code,
+                key.modifiers,
+                p.commands,
+                trace_state(view),
+                engine.snapshot().position.secs()
+            );
+            if let Some(f) = &mut view.aux.trace {
+                let _ = writeln!(f, "{line}");
             }
-            continue;
-        }
-        if view.aux.prompt.is_some() {
-            for c in prompt_key(view, key) {
-                view.note_sent(&c);
-                engine.send(c);
-            }
-            if let Some(c) = view.sync_grid() {
-                engine.send(c);
-            }
-            continue;
-        }
-        let Some(action) = from_key(key) else {
-            continue;
-        };
-        view.msg.clear();
-        let p = plan(view, action);
-        for c in p.commands {
-            view.note_sent(&c);
-            engine.send(c);
-        }
-        if let Some(c) = view.sync_grid() {
-            engine.send(c);
         }
         if p.save {
             let w = try_save(view, events, sctx);
@@ -209,6 +198,61 @@ pub fn run_loop(
             view.msg = w.unwrap_or_else(|| "session saved".into());
         }
     }
+}
+
+/// One key: the help overlay, the open prompt, or an action. Sends the commands and returns
+/// the plan (commands already sent) and a short name for the trace.
+fn handle_key(engine: &Engine, view: &mut View, key: KeyEvent) -> (actions::Plan, String) {
+    let mut p = actions::Plan::default();
+    if view.aux.help {
+        let a = &mut view.aux;
+        match key.code {
+            KeyCode::Up | KeyCode::Char('k') => a.help_scroll = a.help_scroll.saturating_sub(1),
+            KeyCode::Down | KeyCode::Char('j') => {
+                a.help_scroll = (a.help_scroll + 1).min(a.help_max.get());
+            }
+            _ => a.help = false, // any other key closes the help
+        }
+        return (p, "help".into());
+    }
+    let what = if view.aux.prompt.is_some() {
+        p.commands = prompt_key(view, key);
+        "prompt".into()
+    } else {
+        let Some(action) = from_key(key) else {
+            return (p, "unbound".into());
+        };
+        view.msg.clear();
+        p = plan(view, action);
+        format!("{action:?}")
+    };
+    for c in &p.commands {
+        view.note_sent(c);
+        engine.send(c.clone());
+    }
+    if let Some(c) = view.sync_grid() {
+        engine.send(c);
+    }
+    (p, what)
+}
+
+/// The view as one trace line: the loop points, the playhead and the UI modes.
+fn trace_state(v: &View) -> String {
+    let r = v
+        .region
+        .map(|r| format!("{:.3}-{:.3}", r.a().secs(), r.b().secs()));
+    format!(
+        "a={:?} b={:?} region={r:?} looping={} pos={:.3} state={:?} sel={:?} snap={} prompt={:?} msg={:?}",
+        v.a,
+        v.b,
+        v.looping,
+        v.pos,
+        v.state,
+        v.aux.sel,
+        actions::snap_text(v),
+        v.aux.prompt.as_ref().map(|p| p.kind),
+        v.msg
+    )
 }
 
 fn wait_loaded(events: Events) -> Result<(), CliError> {
@@ -359,7 +403,10 @@ pub fn run(g: &Global, a: &PlayArgs, cfg: &Config) -> Result<Exit, CliError> {
         looping: false,
         session,
         msg: String::new(),
-        aux: actions::Aux::default(),
+        aux: actions::Aux {
+            trace: actions::Aux::open_trace(),
+            ..actions::Aux::default()
+        },
     };
     let start = a
         .start
@@ -401,7 +448,10 @@ pub fn run(g: &Global, a: &PlayArgs, cfg: &Config) -> Result<Exit, CliError> {
             "--paused needs a terminal to resume from".into(),
         ));
     }
-    let mut keys = TermKeys { interactive };
+    let mut keys = TermKeys {
+        interactive,
+        trace: actions::Aux::open_trace(),
+    };
     let title = a
         .input
         .file_name()
