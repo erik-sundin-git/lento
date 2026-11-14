@@ -1,0 +1,281 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Loop, tempo-grid and marker editing keys of `play`: save and recall named loops, next and
+//! previous loop, nudge, halve and double, loop N beats, grid edits, marker edits
+//! (SPEC-LOOP-003/020/030/031, SPEC-MARK-001). Pure methods on `View`, like `train.rs`.
+
+use slowdown_engine::Command;
+use slowdown_session::Recalled;
+use slowdown_types::{SnapUnit, Speed, Time};
+
+use super::actions::View;
+
+/// What the arrow keys move once Tab has selected something (SPEC-LOOP-003).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Sel {
+    #[default]
+    None,
+    A,
+    B,
+    Whole,
+    Downbeat,
+}
+
+impl Sel {
+    fn name(self) -> &'static str {
+        match self {
+            Sel::None => "none (arrows seek)",
+            Sel::A => "A",
+            Sel::B => "B",
+            Sel::Whole => "whole loop",
+            Sel::Downbeat => "downbeat",
+        }
+    }
+}
+
+impl View {
+    fn dur(&self) -> Time {
+        Time::from_secs(if self.duration > 0.0 {
+            self.duration
+        } else {
+            f64::MAX
+        })
+    }
+
+    /// Tab: A, B, whole loop, downbeat (with a grid), none.
+    pub fn cycle_sel(&mut self) {
+        self.aux.sel = match self.aux.sel {
+            Sel::None if self.region.is_some() => Sel::A,
+            Sel::None | Sel::Whole if self.aux.grid.is_some() => Sel::Downbeat,
+            Sel::None | Sel::Whole | Sel::Downbeat => Sel::None,
+            Sel::A => Sel::B,
+            Sel::B => Sel::Whole,
+        };
+        self.msg = format!("selected: {}", self.aux.sel.name());
+    }
+
+    /// Moves the selection by `delta` seconds (a snap unit per press with snapping on, for
+    /// A, B and the whole loop: SPEC-LOOP-031 AC3). `sign` is the direction.
+    pub fn nudge(&mut self, sign: f64, delta: f64) -> Vec<Command> {
+        let d = sign * delta;
+        if self.aux.sel == Sel::Downbeat {
+            let Some(mut g) = self.aux.grid else {
+                self.aux.sel = Sel::None;
+                return vec![];
+            };
+            g.downbeat = Time::from_secs((g.downbeat.secs() + d).max(0.0));
+            self.msg = format!("downbeat at {:.3} s", g.downbeat.secs());
+            return vec![self.set_grid(g)];
+        }
+        let Some(r) = self.region else {
+            self.msg = "no loop to nudge".into();
+            return vec![];
+        };
+        let dur = self.dur();
+        let n = if sign < 0.0 { -1 } else { 1 };
+        let moved = match (self.snap_grid(), self.aux.sel) {
+            (Some((g, u)), Sel::A) => g.nudge_a_units(r, n, u),
+            (Some((g, u)), Sel::B) => g.nudge_b_units(r, n, u, dur),
+            (Some((g, u)), Sel::Whole) => g.nudge_loop_units(r, n, u, dur),
+            (None, Sel::A) => r.nudge_a(d),
+            (None, Sel::B) => r.nudge_b(d, dur),
+            _ => r.nudge_whole(d, dur),
+        };
+        vec![self.set_region(moved.a().secs(), moved.b().secs())]
+    }
+
+    /// Halves (`factor` 0.5) or doubles (2.0) the loop: B moves, A stays (SPEC-LOOP-031's
+    /// neighbour in SPEC-LOOP-003: doubling stops at the song end).
+    pub fn scale_loop(&mut self, factor: f64) -> Vec<Command> {
+        let Some(r) = self.region else {
+            self.msg = "no loop".into();
+            return vec![];
+        };
+        let (a, len) = (r.a().secs(), r.len_secs());
+        vec![self.set_region(a, a + len * factor)]
+    }
+
+    /// "Loop N beats from A" (A = the loop's start, else the A being set, else the playhead).
+    pub fn loop_beats(&mut self, text: &str) -> Vec<Command> {
+        let (Some((g, _)), Ok(n)) = (self.aux.grid.map(|g| (g, ())), text.trim().parse::<u32>())
+        else {
+            self.msg = if self.aux.grid.is_none() {
+                "no tempo grid: P types a BPM".into()
+            } else {
+                "bad number of beats (1-64)".into()
+            };
+            return vec![];
+        };
+        let a = self
+            .region
+            .map(|r| r.a().secs())
+            .or(self.a)
+            .unwrap_or(self.pos);
+        let c = g.loop_from(Time::from_secs(a), n, SnapUnit::Beat, self.dur());
+        self.msg = c
+            .warning
+            .map_or_else(|| format!("loop {n} beats"), |w| w.to_string());
+        vec![self.set_region(c.value.a().secs(), c.value.b().secs())]
+    }
+
+    /// Halves or doubles the BPM (SPEC-LOOP-030 AC3).
+    pub fn scale_bpm(&mut self, double: bool) -> Vec<Command> {
+        let Some(g) = self.aux.grid else {
+            self.msg = "no tempo: tap (p) or type (P) a BPM first".into();
+            return vec![];
+        };
+        let c = if double { g.doubled() } else { g.halved() };
+        self.msg = format!("tempo {:.2} bpm", c.value.bpm());
+        vec![self.set_grid(c.value)]
+    }
+
+    /// Clears the grid (SPEC-LOOP-030 AC4); `sync_grid` tells the engine.
+    pub fn clear_grid(&mut self) {
+        self.aux.grid = None;
+        self.aux.sel = if self.aux.sel == Sel::Downbeat {
+            Sel::None
+        } else {
+            self.aux.sel
+        };
+        self.session.clear_tempo_grid();
+        self.msg = "tempo cleared".into();
+    }
+
+    /// Saves the loop with the speed in effect (SPEC-LOOP-020 AC1, AC4).
+    pub fn save_loop_key(&mut self) {
+        let Some(r) = self.region else {
+            self.msg = "no loop to save: set A and B first".into();
+            return;
+        };
+        let beat_timed = self.snap_grid().is_some();
+        let (a, b) = (r.a().secs(), r.b().secs());
+        let id = self.session.save_loop(
+            a,
+            b,
+            self.duration,
+            None,
+            Some(self.speed.ratio()),
+            beat_timed,
+        );
+        self.session.active_loop = Some(id.clone());
+        if let Some(l) = self.session.loops.iter().find(|l| l.id == id) {
+            self.msg = format!(
+                "saved \"{}\"{}",
+                l.name,
+                l.slot.map_or(String::new(), |s| format!(" in slot {s}"))
+            );
+        }
+    }
+
+    /// What recalling a loop does (SPEC-LOOP-020 AC3): A and B set, looping on, the playhead at
+    /// A (playing from A when playing, so pre-roll and count-in apply), the stored speed back.
+    fn recalled(&mut self, r: Recalled, name: &str) -> Vec<Command> {
+        let mut c = vec![self.set_region(r.region.value.a().secs(), r.region.value.b().secs())];
+        if let Some(sp) = r.speed {
+            self.speed = Speed::from_ratio(sp).value;
+            self.aux.pending_params += 1;
+            c.push(Command::SetSpeed(self.speed.ratio()));
+        }
+        c.push(if self.state == slowdown_engine::PlayState::Playing {
+            Command::PlayFromA
+        } else {
+            Command::Seek {
+                pos: r.region.value.a(),
+            }
+        });
+        self.msg = format!("loop \"{name}\"");
+        c
+    }
+
+    fn loop_name(&self) -> String {
+        let id = self.session.active_loop.as_deref();
+        self.session
+            .loops
+            .iter()
+            .find(|l| Some(l.id.as_str()) == id)
+            .map_or(String::new(), |l| l.name.clone())
+    }
+
+    pub fn recall_slot_key(&mut self, slot: u8) -> Vec<Command> {
+        match self.session.recall_slot(slot, self.duration) {
+            Some(r) => {
+                let name = self.loop_name();
+                self.recalled(r, &name)
+            }
+            None => {
+                self.msg = format!("no loop in slot {slot}");
+                vec![]
+            }
+        }
+    }
+
+    /// Next or previous named loop (SPEC-LOOP-020 AC6).
+    pub fn step_loop_key(&mut self, forward: bool) -> Vec<Command> {
+        let from = self.region.map_or(self.pos, |r| r.a().secs());
+        match self.session.step_loop(forward, from, self.duration) {
+            Some((_, r)) => {
+                let name = self.loop_name();
+                self.recalled(r, &name)
+            }
+            None => {
+                self.msg = "no saved loops (Ctrl+L or S saves one)".into();
+                vec![]
+            }
+        }
+    }
+
+    /// The marker nearest the playhead: the one `x`, `w` and `v` act on.
+    pub fn nearest_marker(&self) -> Option<(String, String)> {
+        self.session
+            .markers
+            .iter()
+            .min_by(|x, y| (x.t - self.pos).abs().total_cmp(&(y.t - self.pos).abs()))
+            .map(|m| (m.id.clone(), m.label.clone()))
+    }
+
+    pub fn delete_marker_key(&mut self) {
+        self.msg = match self.nearest_marker() {
+            Some((id, label)) => {
+                self.session.delete_marker(&id);
+                format!("deleted marker \"{label}\"")
+            }
+            None => "no marker".into(),
+        };
+    }
+
+    /// Opens the rename or move prompt for the nearest marker.
+    pub fn edit_marker_key(&mut self, kind: super::actions::PromptKind) {
+        match self.nearest_marker() {
+            Some((id, label)) => {
+                self.aux.marker_target = Some(id);
+                self.aux.prompt = Some(super::actions::Prompt {
+                    kind,
+                    buf: if kind == super::actions::PromptKind::MarkerRename {
+                        label
+                    } else {
+                        String::new()
+                    },
+                });
+            }
+            None => self.msg = "no marker".into(),
+        }
+    }
+
+    pub fn rename_marker_commit(&mut self, name: &str) {
+        let (id, name) = (self.aux.marker_target.take(), name.trim());
+        self.msg = match id {
+            Some(id) if !name.is_empty() && self.session.rename_marker(&id, name) => {
+                format!("marker renamed \"{name}\"")
+            }
+            _ => "marker not renamed".into(),
+        };
+    }
+
+    pub fn move_marker_commit(&mut self, t: f64) {
+        self.msg = match self.aux.marker_target.take() {
+            Some(id) if self.session.move_marker(&id, t, self.duration) => {
+                format!("marker moved to {}", super::fmt_time(t))
+            }
+            _ => "marker not moved".into(),
+        };
+    }
+}

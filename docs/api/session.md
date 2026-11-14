@@ -42,6 +42,7 @@ Methods on `Session`; durations are passed in as seconds. Types are mapped to `s
 save_loop(a, b, duration, name: Option<&str>, speed: Option<f64>, beat_timed) -> id   // A/B via LoopRegion::new; default name = marker at/before A else "Loop N"
 assign_slot(id, Option<u8>) -> bool; recall_loop(id, dur) / recall_slot(1..=9, dur) -> Option<Recalled>  // sets active_loop
 Recalled { region: Clamped<LoopRegion>, speed: Option<f64>, beat_timed, pre_roll_s }
+step_loop(forward, from_a, dur) -> Option<(id, Recalled)>  // next/prev named loop in time order (A, then B), wraps; relative to the active loop, else to from_a (LOOP-020 AC6); sets active_loop
 clear_active_loop(); rename_loop(id, name) -> Result<bool, ParseError>; delete_loop(id) -> bool
 add_marker(t, dur, label: Option<&str>) -> id; rename_marker; move_marker(id, t, dur); delete_marker; set_marker_color(id, Option<"#rrggbb">)
 next_marker(pos) / prev_marker(pos) -> Option<f64>; marker_number(1..=9) -> Option<f64>; Session::marker_to_types(&Marker)

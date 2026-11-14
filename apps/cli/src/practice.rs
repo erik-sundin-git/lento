@@ -45,11 +45,14 @@ impl Practice {
     /// Beat length in song seconds: (B - A) / `--beats-per-loop` for an A-B loop, else the
     /// grid's. `None` without either (gaps in beats and the count-in then do nothing).
     pub fn beat_secs(&self) -> Option<f64> {
-        let by_loop = self.loop_.as_ref().and_then(|l| {
-            let n = l.beats.filter(|&n| n > 0)?;
-            Some(l.region.len_secs() / f64::from(n))
-        });
-        by_loop.or(self.grid.map(|g| g.grid.beat_len()))
+        // SPEC-LOOP-012 AC2: the grid wins; beats per loop is the fallback without one.
+        let by_loop = || {
+            self.loop_.as_ref().and_then(|l| {
+                let n = l.beats.filter(|&n| n > 0)?;
+                Some(l.region.len_secs() / f64::from(n))
+            })
+        };
+        self.grid.map(|g| g.grid.beat_len()).or_else(by_loop)
     }
 }
 
@@ -319,6 +322,24 @@ mod tests {
             let e = parse_span(bad, "--gap", None).unwrap_err();
             assert_eq!(e.exit(), Exit::Usage, "{bad}");
         }
+    }
+
+    #[test]
+    fn spec_loop_012_ac2_the_grid_wins_over_beats_per_loop() {
+        let mut pr = run(
+            &flags(|p| {
+                p.loop_ = Some("10-20".into());
+                p.beats_per_loop = Some(4);
+            }),
+            None,
+        )
+        .unwrap();
+        assert_eq!(pr.beat_secs(), Some(2.5));
+        pr.grid = Some(Grid {
+            grid: TempoGrid::new(120.0, Time::ZERO, 4).value,
+            snap: None,
+        });
+        assert_eq!(pr.beat_secs(), Some(0.5));
     }
 
     #[test]

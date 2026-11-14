@@ -43,6 +43,22 @@ pub enum Action {
     ToggleTrainer,
     /// Count-in and pre-roll off / back on.
     ToggleCount,
+    /// Save the loop as a named loop (Ctrl+L, or `S`).
+    SaveLoop,
+    RecallSlot(u8),
+    /// Next / previous named loop.
+    StepLoop(bool),
+    /// Tab: select A, B, the whole loop or the downbeat.
+    CycleSel,
+    /// 1 ms nudge of the selection (Ctrl+Left/Right).
+    NudgeFine(f64),
+    HalveLoop,
+    DoubleLoop,
+    HalveBpm,
+    DoubleBpm,
+    ClearGrid,
+    DeleteMarker,
+    EditMarker(PromptKind),
     Help,
     SaveSession,
     Quit,
@@ -59,6 +75,10 @@ pub enum PromptKind {
     Trainer,
     /// Practice settings: `pre 2 gap 1b count 4 beats 8 every on`.
     Practice,
+    /// Loop N beats from A.
+    LoopBeats,
+    MarkerRename,
+    MarkerMove,
 }
 
 /// The text being typed on the prompt line.
@@ -77,6 +97,9 @@ impl PromptKind {
             Self::Goto => "go to",
             Self::Trainer => "trainer start target step every",
             Self::Practice => "pre/gap/count/beats/every",
+            Self::LoopBeats => "loop beats",
+            Self::MarkerRename => "rename marker",
+            Self::MarkerMove => "move marker to",
         }
     }
 }
@@ -90,6 +113,9 @@ pub fn from_key(k: KeyEvent) -> Option<Action> {
         // Terminals rarely deliver Ctrl+digit, so Alt+digit is the alternative.
         return match k.code {
             KeyCode::Char('c') if m.contains(KeyModifiers::CONTROL) => Some(Action::Quit),
+            KeyCode::Char('l') if m.contains(KeyModifiers::CONTROL) => Some(Action::SaveLoop),
+            KeyCode::Left => Some(Action::NudgeFine(-1.0)),
+            KeyCode::Right => Some(Action::NudgeFine(1.0)),
             KeyCode::Char('0') => Some(Action::SpeedReset),
             KeyCode::Char(c @ '1'..='9') => Some(Action::GotoMarker(c as u8 - b'0')),
             KeyCode::Up => Some(Action::PitchReset),
@@ -111,6 +137,20 @@ pub fn from_key(k: KeyEvent) -> Option<Action> {
         KeyCode::Char(']') => Action::SetB,
         KeyCode::Char('l') => Action::ToggleLoop,
         KeyCode::Char('0') => Action::ClearLoop,
+        KeyCode::Char(c @ '1'..='9') => Action::RecallSlot(c as u8 - b'0'),
+        KeyCode::Char('S') => Action::SaveLoop,
+        KeyCode::Char('>') => Action::StepLoop(true),
+        KeyCode::Char('<') => Action::StepLoop(false),
+        KeyCode::Tab => Action::CycleSel,
+        KeyCode::Char('h') => Action::HalveLoop,
+        KeyCode::Char('H') => Action::DoubleLoop,
+        KeyCode::Char('N') => Action::Prompt(PromptKind::LoopBeats),
+        KeyCode::Char('(') => Action::HalveBpm,
+        KeyCode::Char(')') => Action::DoubleBpm,
+        KeyCode::Char('D') => Action::ClearGrid,
+        KeyCode::Char('x') => Action::DeleteMarker,
+        KeyCode::Char('w') => Action::EditMarker(PromptKind::MarkerRename),
+        KeyCode::Char('v') => Action::EditMarker(PromptKind::MarkerMove),
         KeyCode::Char('m') => Action::AddMarker,
         KeyCode::Char(',') => Action::PrevMarker,
         KeyCode::Char('.') => Action::NextMarker,
@@ -182,6 +222,10 @@ pub struct Aux {
     pub loop_base: Option<(Option<LoopRegion>, bool)>,
     /// Trainer, count-in, pre-roll and gap (`train.rs`).
     pub pr: super::train::Pr,
+    /// What the arrow keys nudge (Tab).
+    pub sel: super::loopkeys::Sel,
+    /// The marker the open rename or move prompt is for.
+    pub marker_target: Option<String>,
 }
 
 impl Default for Aux {
@@ -199,6 +243,8 @@ impl Default for Aux {
             keyed: false,
             loop_base: None,
             pr: super::train::Pr::default(),
+            sel: super::loopkeys::Sel::None,
+            marker_target: None,
         }
     }
 }
@@ -257,7 +303,7 @@ impl View {
         }
     }
 
-    fn snap_grid(&self) -> Option<(TempoGrid, SnapUnit)> {
+    pub(super) fn snap_grid(&self) -> Option<(TempoGrid, SnapUnit)> {
         self.aux
             .grid
             .filter(|_| self.aux.snap_on)
@@ -361,7 +407,42 @@ pub fn plan(v: &mut View, action: Action) -> Plan {
         }
         Action::PlayFromLoopStart | Action::GoStart => seek(0.0),
         Action::GoEnd => seek(v.duration),
+        Action::Seek(d) if v.aux.sel != super::loopkeys::Sel::None => {
+            // Arrows move the selection: 10 ms, Shift 100 ms (SPEC-GUI-020).
+            v.nudge(d.signum(), if d.abs() > 5.0 { 0.1 } else { 0.01 })
+        }
         Action::Seek(d) => seek(v.pos + d),
+        Action::NudgeFine(s) if v.aux.sel != super::loopkeys::Sel::None => v.nudge(s, 0.001),
+        Action::NudgeFine(_) => {
+            v.msg = "Tab selects what to nudge".into();
+            vec![]
+        }
+        Action::SaveLoop => {
+            v.save_loop_key();
+            vec![]
+        }
+        Action::RecallSlot(n) => v.recall_slot_key(n),
+        Action::StepLoop(fwd) => v.step_loop_key(fwd),
+        Action::CycleSel => {
+            v.cycle_sel();
+            vec![]
+        }
+        Action::HalveLoop => v.scale_loop(0.5),
+        Action::DoubleLoop => v.scale_loop(2.0),
+        Action::HalveBpm => v.scale_bpm(false),
+        Action::DoubleBpm => v.scale_bpm(true),
+        Action::ClearGrid => {
+            v.clear_grid();
+            vec![]
+        }
+        Action::DeleteMarker => {
+            v.delete_marker_key();
+            vec![]
+        }
+        Action::EditMarker(kind) => {
+            v.edit_marker_key(kind);
+            vec![]
+        }
         Action::SetA => v.point(true, v.pos, true),
         Action::SetB => v.point(false, v.pos, true),
         Action::ToggleLoop if v.region.is_some() => {
@@ -540,6 +621,11 @@ fn commit(v: &mut View, p: Prompt) -> Vec<Command> {
             return vec![];
         }
         PromptKind::Practice => return v.practice_prompt(&p.buf),
+        PromptKind::LoopBeats => return v.loop_beats(&p.buf),
+        PromptKind::MarkerRename => {
+            v.rename_marker_commit(&p.buf);
+            return vec![];
+        }
         _ => {}
     }
     if p.kind == PromptKind::Bpm {
@@ -565,11 +651,16 @@ fn commit(v: &mut View, p: Prompt) -> Vec<Command> {
     let t = match typed_time(v, &p.buf) {
         Ok(t) => t,
         Err(e) => {
+            v.aux.marker_target = None;
             v.msg = format!("bad time: {e}");
             return vec![];
         }
     };
     match p.kind {
+        PromptKind::MarkerMove => {
+            v.move_marker_commit(t);
+            vec![]
+        }
         PromptKind::A => v.point(true, t, false),
         PromptKind::B => v.point(false, t, false),
         _ => vec![Command::Seek {
@@ -590,6 +681,9 @@ pub const HELP: &[&str] = &[
     "T trainer start/stop  t its settings (60 100 5 2)  C count-in/pre-roll on/off",
     "c pre 2  gap 1b  count 4  beats 8 (beats per loop)  every on (practice)",
     "p tap tempo (playing)  P type BPM  d downbeat at playhead   n snap beat/bar/off",
+    "S/Ctrl+L save loop  1-9 recall slot  < > prev/next loop  N loop N beats from A",
+    "Tab select A/B/whole/downbeat, arrows nudge (Ctrl 1 ms)  h/H halve/double loop",
+    "( ) halve/double BPM  D clear tempo  x delete marker  w rename it  v move it",
     "s save session   q or Ctrl+C quit and save   ? this help",
     "Prompt: Enter accepts, Esc/Ctrl+C cancel. Times: 83, 1:23.5 or a marker name.",
     "Press any key to close.",

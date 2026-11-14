@@ -4,6 +4,7 @@
 //! thread; engine events are drained without blocking.
 
 pub mod actions;
+pub mod loopkeys;
 mod screen;
 #[cfg(test)]
 mod tests;
