@@ -179,19 +179,31 @@ points (0.1–50), every: u32 passes (1–99)}` (`#[non_exhaustive]`, `::new(..)
 - Trainer steps (`stepped.rs`): the chain's engine is a `Stepped` RubberBand that splits one
   `process` block at a scheduled input frame and sets the speed there; the chain is told
   (`set_speed`, a no-op on the engine) after that `process`. A step at read frame W goes at
-  input W + 1.5 × pad (the chain feeds from −pad; R3 times clicks as if a change were heard
-  half a pad behind its input, measured), so it is heard from A on, at a fixed input frame
-  (block-independent), no reset. Each chain carries a `Run{base passes
-  heard, wraps applied}`; it is live while `Shared::trainer` holds its id. Fallbacks, not
-  exact: while the dry lane plays (100%) the step is set when the playhead reaches A (≤ one
-  block + the 15 ms crossfade late); for an engine swapped in mid-chain (quality change)
-  when the wrap is read (about one pad early). The input frame uses the start pad the chain
-  began with (R3: 2048 at 0 and +5 st; its delay does vary with pitch). Not handled: a wrap
-  inside the dry → stretch crossfade (`follow`) can blip (needs a dsp accessor). The chain's position clock learns the step
-  ≤ one `process` call late (display only, ≈ 1 ms per 5-point step).
-  Tested (`rt_tests::trainer_steps_*`, click track): wrap intervals and drift within R3's
-  in-pass jitter + 2 ms at 50 → 75 %, 200 → 150 % and 100 wraps of 150 → 200 %. Not met
-  (follow-up): `SPEC-LOOP-031` AC4's ±2 ms with the trainer stepping at 100 % or 150 %:
-  +4.6 ms 100 → 130 % (dry fallback), +5.5 ms 150 → 120 % and +7.0 ms 120 → 100 % (the
-  step heard ≈ 30 ms of source early; the split-offset calibration does not hold there).
+  input W + 2 × pad: the chain feeds from −pad, and R3 applies a ratio from the next frame
+  it analyses, whose centre is one pad (half a window) behind the newest input. So it is
+  heard from A on, at a fixed input frame (block-independent), no reset. Each chain
+  carries a `Run{base passes heard, wraps applied}`; it is live while `Shared::trainer`
+  holds its id. At 100 % (neutral settings, bypass off) the dry lane plays and the engine
+  follows at 1.0×: the chain is asked for the new speed 2 × pad ahead of the wrap, so its
+  dry → engine crossfade is over at the wrap, the split is scheduled once it has left dry,
+  and `Stepped::set_speed` holds the scheduled speed back for its split. `Live::early`
+  keeps the speed before that request while the split is unfired: a stop, a loop clear or
+  a dropped schedule in that window puts the chain back to it, and the stop reports it
+  (no step that was never rendered is kept). Fallbacks, not exact, set when the wrap is
+  read: bypass, a chain still dry at the wrap, and an engine swapped in mid-chain
+  (quality change; about one pad early). The input frame uses the start pad the chain began with
+  (R3: 2048 at 0 and +5 st; its start delay varies with pitch, on the output side). The
+  chain's position clock learns the step ≤ one `process` call late (display only).
+  Measured (`rt_tests::trainer_steps_*`, click-track peaks, M2-07b3): wrap intervals
+  100 → 130 % +0.3 ms, 120 → 100 % −1.1, 150 → 120 % −0.4, 200 → 180 → 160 → 150 % ≤ 0.9,
+  50 → 65 % +5 st +0.5 (the old 1.5 × pad split gave +13.7, +2.7, +3.2, ≤ 1.2 and −7.2 ms).
+  `SPEC-LOOP-031` AC4's fixed ±2 ms is asserted for steps within 100–150 %. The relative
+  rule (in-pass jitter + 2 ms) stays elsewhere: above 150 % R3 scatters click peaks up to
+  ±2 ms inside a pass; below 100 % it places them a speed-dependent distance from the
+  ideal (≈ −270 frames at 50 %, −140 at 65 %, −64 at 75 %, 0 at 100–150 %, 48 kHz), so a
+  step shows that difference once (15-point step 50 → 65 %: +3.2 ms, of which ≈ 2.7 is
+  placement; 5-point steps < 1 ms). Not compensated: it would mean modelling R3's
+  transient detection. The onset detector in `testkit` fires at the start of R3's
+  transient smear (up to 16 ms before the peak at 50 %, ±3 ms from click to click): the
+  earlier "half a pad" calibration was fitted to that scatter.
 - No sessions, markers or EQ yet (`apply_session` from the t3-a2 sketch is left out).
