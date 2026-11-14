@@ -32,7 +32,8 @@ fn load_reports_progress() {
             _ => {}
         }
     };
-    assert!(fractions.len() >= 2, "{fractions:?}");
+    // A fast decode may finish in one chunk, so only one event is guaranteed.
+    assert!(!fractions.is_empty());
     assert!(fractions.is_sorted(), "{fractions:?}");
     assert_eq!(fractions.last(), Some(&1.0));
     assert_eq!(frames, slowdown_testkit::fixtures::FRAMES as u64);
