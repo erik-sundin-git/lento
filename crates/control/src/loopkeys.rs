@@ -5,7 +5,7 @@
 use slowdown_engine::Command;
 use slowdown_types::{SnapUnit, Time};
 
-use super::actions::View;
+use crate::actions::View;
 
 /// What the arrow keys move once Tab has selected something (SPEC-LOOP-003).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -19,7 +19,7 @@ pub enum Sel {
 }
 
 impl Sel {
-    pub(super) fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Sel::None => "none (arrows seek)",
             Sel::A => "A",
@@ -204,13 +204,13 @@ impl View {
     }
 
     /// Opens the rename or move prompt for the nearest marker.
-    pub fn edit_marker_key(&mut self, kind: super::actions::PromptKind) {
+    pub fn edit_marker_key(&mut self, kind: crate::actions::PromptKind) {
         match self.nearest_marker() {
             Some((id, label)) => {
                 self.aux.marker_target = Some(id);
-                self.aux.prompt = Some(super::actions::Prompt {
+                self.aux.prompt = Some(crate::actions::Prompt {
                     kind,
-                    buf: if kind == super::actions::PromptKind::MarkerRename {
+                    buf: if kind == crate::actions::PromptKind::MarkerRename {
                         label
                     } else {
                         String::new()
@@ -234,7 +234,7 @@ impl View {
     pub fn move_marker_commit(&mut self, t: f64) {
         self.msg = match self.aux.marker_target.take() {
             Some(id) if self.session.move_marker(&id, t, self.duration) => {
-                format!("marker moved to {}", super::fmt_time(t))
+                format!("marker moved to {}", crate::fmt_time(t))
             }
             _ => "marker not moved".into(),
         };

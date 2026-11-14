@@ -2,7 +2,6 @@
 //! The shared action set (SPEC-INPUT-001) as data: key -> `Action` -> engine commands.
 //! `plan` is pure (no I/O), so every front end and test can reuse the names and the map.
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use slowdown_engine::{Command, PlayState};
 use slowdown_session::Session;
 use slowdown_types::{LoopRegion, Pitch, SnapUnit, Speed, TempoGrid, Time, TimeRef, tap_tempo};
@@ -75,6 +74,7 @@ pub enum PromptKind {
 }
 
 /// The text being typed on the prompt line.
+#[derive(Debug)]
 pub struct Prompt {
     pub kind: PromptKind,
     pub buf: String,
@@ -97,90 +97,9 @@ impl PromptKind {
     }
 }
 
-/// Default key map (SPEC-GUI-020 where a terminal can deliver the key; SPEC-INPUT-011
-/// pedals: PageDown toggles play, PageUp plays from the last start point).
-pub fn from_key(k: KeyEvent) -> Option<Action> {
-    let m = k.modifiers;
-    let shift = m.contains(KeyModifiers::SHIFT);
-    // AltGr arrives as Ctrl+Alt on many terminals, or as Alt (an ESC prefix) on some:
-    // `[ ] { } @ \\ |` on Swedish and German layouts. A symbol with Alt has no binding of
-    // its own, so it is the plain symbol.
-    if let KeyCode::Char(c) = k.code
-        && m.contains(KeyModifiers::ALT)
-        && !c.is_ascii_alphanumeric()
-    {
-        return from_key(KeyEvent::new(k.code, m & KeyModifiers::SHIFT));
-    }
-    if m.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) {
-        // Terminals rarely deliver Ctrl+digit, so Alt+digit is the alternative.
-        return match k.code {
-            KeyCode::Char('c') if m.contains(KeyModifiers::CONTROL) => Some(Action::Quit),
-            KeyCode::Left => Some(Action::NudgeFine(-1.0)),
-            KeyCode::Right => Some(Action::NudgeFine(1.0)),
-            KeyCode::Char('0') => Some(Action::SpeedReset),
-            KeyCode::Char(c @ '1'..='9') => Some(Action::GotoMarker(c as u8 - b'0')),
-            KeyCode::Up => Some(Action::PitchReset),
-            _ => None,
-        };
-    }
-    Some(match k.code {
-        KeyCode::Char(' ') | KeyCode::PageDown => Action::TogglePlay,
-        KeyCode::PageUp => Action::PlayFromLastStart,
-        KeyCode::Enter if shift => Action::PlayFromLoopStart,
-        KeyCode::Char('a') => Action::PlayFromLoopStart,
-        KeyCode::Enter => Action::PlayFromLastStart,
-        KeyCode::Home => Action::GoStart,
-        KeyCode::End => Action::GoEnd,
-        KeyCode::Left => Action::Seek(if shift { -10.0 } else { -2.0 }),
-        KeyCode::Right => Action::Seek(if shift { 10.0 } else { 2.0 }),
-        KeyCode::Up => Action::PitchStep(if shift { 5 } else { 100 }),
-        KeyCode::Down => Action::PitchStep(if shift { -5 } else { -100 }),
-        KeyCode::Char('[') => Action::SetA,
-        KeyCode::Char(']') => Action::SetB,
-        KeyCode::Char('l') => Action::ToggleLoop,
-        KeyCode::Char('0') => Action::ClearLoop,
-        KeyCode::Tab => Action::CycleSel,
-        KeyCode::Char('h') => Action::HalveLoop,
-        KeyCode::Char('H') => Action::DoubleLoop,
-        KeyCode::Char('N') => Action::Prompt(PromptKind::LoopBeats),
-        KeyCode::Char('o') => Action::Prompt(PromptKind::LoopMove),
-        KeyCode::Char('(') => Action::HalveBpm,
-        KeyCode::Char(')') => Action::DoubleBpm,
-        KeyCode::Char('D') => Action::ClearGrid,
-        KeyCode::Char('x') => Action::DeleteMarker,
-        KeyCode::Char('w') => Action::EditMarker(PromptKind::MarkerRename),
-        KeyCode::Char('v') => Action::EditMarker(PromptKind::MarkerMove),
-        KeyCode::Char('m') => Action::AddMarker,
-        KeyCode::Char(',') => Action::PrevMarker,
-        KeyCode::Char('.') => Action::NextMarker,
-        KeyCode::Char('-') => Action::SpeedStep(-5.0),
-        KeyCode::Char('=') => Action::SpeedStep(5.0),
-        KeyCode::Char('+') => Action::SpeedStep(5.0),
-        KeyCode::Char('<') => Action::SpeedStep(-1.0),
-        KeyCode::Char('>') => Action::SpeedStep(1.0),
-        KeyCode::Char('r') => Action::SpeedReset,
-        KeyCode::Char('R') => Action::PitchReset,
-        KeyCode::Char('M') => Action::Prompt(PromptKind::Marker),
-        KeyCode::Char('{') => Action::Prompt(PromptKind::A),
-        KeyCode::Char('}') => Action::Prompt(PromptKind::B),
-        KeyCode::Char('g') => Action::Prompt(PromptKind::Goto),
-        // C is the GUI map's count-in toggle; c opens the practice settings.
-        // b/B and e/E stay free for bypass and EQ (SPEC-GUI-020; SPEC-CLI-012 AC2).
-        KeyCode::Char('C') => Action::ToggleCount,
-        KeyCode::Char('c') => Action::Prompt(PromptKind::Practice),
-        KeyCode::Char('p') => Action::Tap,
-        KeyCode::Char('P') => Action::Prompt(PromptKind::Bpm),
-        KeyCode::Char('d') => Action::SetDownbeat,
-        KeyCode::Char('n') => Action::ToggleSnap,
-        KeyCode::Char('?') => Action::Help,
-        KeyCode::Char('s') => Action::SaveSession,
-        KeyCode::Char('q') => Action::Quit,
-        _ => return None,
-    })
-}
-
 /// What the player knows between ticks. Loop, speed and pitch are tracked here as they are
 /// commanded, so planning never waits on the engine.
+#[derive(Debug)]
 pub struct View {
     pub state: PlayState,
     pub pos: f64,
@@ -198,6 +117,7 @@ pub struct View {
 }
 
 /// Player state that is not the engine's: bookkeeping and the UI modes.
+#[derive(Debug)]
 pub struct Aux {
     /// Speed and pitch commands sent whose `ParamsChanged` echo has not been read yet. The
     /// optimistic `View::speed`/`pitch` stay authoritative until it is zero.
@@ -222,9 +142,9 @@ pub struct Aux {
     /// The (region, looping) last written to, or restored from, the session.
     pub loop_base: Option<(Option<LoopRegion>, bool)>,
     /// Trainer, count-in, pre-roll and gap (`train.rs`).
-    pub pr: super::train::Pr,
+    pub pr: crate::train::Pr,
     /// What the arrow keys nudge (Tab).
-    pub sel: super::loopkeys::Sel,
+    pub sel: crate::loopkeys::Sel,
     /// The marker the open rename or move prompt is for.
     pub marker_target: Option<String>,
     /// After a seek: the expected playhead and the clock until which an engine position far
@@ -265,8 +185,8 @@ impl Default for Aux {
             dirty: false,
             keyed: false,
             loop_base: None,
-            pr: super::train::Pr::default(),
-            sel: super::loopkeys::Sel::None,
+            pr: crate::train::Pr::default(),
+            sel: crate::loopkeys::Sel::None,
             marker_target: None,
             hold_pos: None,
             hold_loop: None,
@@ -506,12 +426,12 @@ pub fn plan(v: &mut View, action: Action) -> Plan {
         }
         Action::PlayFromLoopStart | Action::GoStart => seek(0.0),
         Action::GoEnd => seek(v.duration),
-        Action::Seek(d) if v.aux.sel != super::loopkeys::Sel::None => {
+        Action::Seek(d) if v.aux.sel != crate::loopkeys::Sel::None => {
             // Arrows move the selection: 10 ms, Shift 100 ms (SPEC-GUI-020).
             v.nudge(d.signum(), if d.abs() > 5.0 { 0.1 } else { 0.01 })
         }
         Action::Seek(d) => seek(v.pos + d),
-        Action::NudgeFine(s) if v.aux.sel != super::loopkeys::Sel::None => v.nudge(s, 0.001),
+        Action::NudgeFine(s) if v.aux.sel != crate::loopkeys::Sel::None => v.nudge(s, 0.001),
         Action::NudgeFine(_) => {
             v.msg = "Tab selects what to nudge".into();
             vec![]
@@ -624,7 +544,7 @@ pub fn plan(v: &mut View, action: Action) -> Plan {
         Action::SetDownbeat => match v.aux.grid {
             Some(mut g) => {
                 g.downbeat = Time::from_secs(v.pos);
-                v.msg = format!("downbeat at {}", super::fmt_time(v.pos));
+                v.msg = format!("downbeat at {}", crate::fmt_time(v.pos));
                 vec![v.set_grid(g)]
             }
             None => {
@@ -665,30 +585,6 @@ pub fn snap_text(v: &View) -> &'static str {
     }
 }
 
-/// Feeds a key to the open prompt: text edits it, Enter commits, Esc cancels.
-pub fn prompt_key(v: &mut View, k: KeyEvent) -> Vec<Command> {
-    let Some(p) = v.aux.prompt.as_mut() else {
-        return vec![];
-    };
-    match k.code {
-        KeyCode::Esc => v.aux.prompt = None,
-        KeyCode::Char('c') if k.modifiers.contains(KeyModifiers::CONTROL) => v.aux.prompt = None,
-        KeyCode::Backspace => _ = p.buf.pop(),
-        KeyCode::Char(c) if !k.modifiers.contains(KeyModifiers::CONTROL) && p.buf.len() < 60 => {
-            p.buf.push(c);
-        }
-        KeyCode::Enter => {
-            let p = v.aux.prompt.take().unwrap_or(Prompt {
-                kind: PromptKind::Goto,
-                buf: String::new(),
-            });
-            return commit(v, p);
-        }
-        _ => {}
-    }
-    vec![]
-}
-
 /// A typed time (`83`, `1:23.5`, `a`, a marker name...) in source seconds.
 fn typed_time(v: &View, s: &str) -> Result<f64, String> {
     let ctx = Ctx {
@@ -702,7 +598,8 @@ fn typed_time(v: &View, s: &str) -> Result<f64, String> {
         .map_err(|e| e.to_string())
 }
 
-fn commit(v: &mut View, p: Prompt) -> Vec<Command> {
+/// Runs a prompt line the user finished (Enter): the commands it asks for.
+pub fn commit(v: &mut View, p: Prompt) -> Vec<Command> {
     match p.kind {
         PromptKind::Practice => return v.practice_prompt(&p.buf),
         PromptKind::LoopBeats => return v.loop_beats(&p.buf),

@@ -4147,6 +4147,7 @@ dependencies = [
  "serde",
  "serde_json",
  "slowdown-config",
+ "slowdown-control",
  "slowdown-engine",
  "slowdown-render",
  "slowdown-session",
@@ -4172,6 +4173,12 @@ dependencies = [
 [[package]]
 name = "slowdown-control"
 version = "0.0.1"
+dependencies = [
+ "serde_json",
+ "slowdown-engine",
+ "slowdown-session",
+ "slowdown-types",
+]
 
 [[package]]
 name = "slowdown-decode"

@@ -14,12 +14,13 @@ use slowdown_engine::{Engine, Params, PlayState};
 use slowdown_session::{Autosave, Session, Store};
 use slowdown_types::{LoopRegion, Pitch, Speed, TempoGrid, Time};
 
-use super::actions::{Action, PromptKind, View, from_key, plan};
+use super::keys::from_key;
 use super::screen::{LineScreen, PeakSource, Screen, TuiScreen, render, status_line};
 use super::{Init, Keys, autosave_tick, run_loop, start};
 use crate::args::Global;
 use crate::exit::CliError;
 use crate::sess::SessionCtx;
+use slowdown_control::{Action, PromptKind, View, plan};
 
 struct Script(VecDeque<KeyEvent>);
 
@@ -471,7 +472,7 @@ fn prompt_typed_times_set_a_b_and_go_to() {
 #[test]
 fn prompt_line_shows_in_the_status_line_and_the_frame() {
     let mut v = view();
-    plan(&mut v, Action::Prompt(super::actions::PromptKind::A));
+    plan(&mut v, Action::Prompt(PromptKind::A));
     v.aux.prompt.as_mut().unwrap().buf.push_str("1:0");
     assert!(status_line(&v).ends_with("| A at: 1:0_"));
     let rows = screen_rows(&v, &Peaks::default(), 80, 24);
@@ -504,14 +505,14 @@ fn snap_applies_to_set_a_and_b_but_not_typed_times() {
     let r = v.region.unwrap();
     assert_eq!((r.a().secs(), r.b().secs()), (12.5, 20.0));
     // A typed time is exact even with snapping on.
-    plan(&mut v, Action::Prompt(super::actions::PromptKind::A));
+    plan(&mut v, Action::Prompt(PromptKind::A));
     for c in "12.3\n".chars() {
         let code = if c == '\n' {
             KeyCode::Enter
         } else {
             KeyCode::Char(c)
         };
-        super::actions::prompt_key(&mut v, KeyEvent::new(code, KeyModifiers::NONE));
+        super::keys::prompt_key(&mut v, KeyEvent::new(code, KeyModifiers::NONE));
     }
     assert_eq!(v.region.unwrap().a().secs(), 12.3);
 }
@@ -645,7 +646,7 @@ fn help_lists_one_key_per_row_and_scrolls_when_small() {
         v.aux.help_scroll = scroll;
         seen.extend(screen_rows(&v, &Peaks::default(), 80, 24));
     }
-    for (_, group) in super::actions::HELP {
+    for (_, group) in slowdown_control::HELP {
         for (key, action) in group.iter().filter(|r| !r.0.is_empty()) {
             let row = seen
                 .iter()
@@ -900,7 +901,7 @@ fn copy_tree(from: &Path, to: &Path) {
 
 /// Types `text` and Enter into the prompt a key opened.
 fn typed(v: &mut View, key: char, text: &str) -> Vec<slowdown_engine::Command> {
-    use super::actions::prompt_key;
+    use super::keys::prompt_key;
     plan(
         v,
         from_key(KeyEvent::new(KeyCode::Char(key), KeyModifiers::NONE)).unwrap(),
@@ -1019,10 +1020,10 @@ fn beats_per_loop_gives_the_engine_a_beat_without_a_grid() {
         (s.practice.gap_s, s.practice.gap_in_beats()),
         (0.5, Some(2.0))
     );
-    let back = super::train::Pr::from_session(&s);
+    let back = slowdown_control::train::Pr::from_session(&s);
     assert_eq!(
         (back.beats_per_loop, back.gap),
-        (Some(8), super::train::Gap::Beats(2.0))
+        (Some(8), slowdown_control::train::Gap::Beats(2.0))
     );
     // A real grid is used when "beats per loop" is off.
     typed(&mut v, 'c', "beats off");
@@ -1031,11 +1032,11 @@ fn beats_per_loop_gives_the_engine_a_beat_without_a_grid() {
 
 #[test]
 fn practice_flags_override_the_session_and_bad_spans_are_usage() {
-    use super::train::{Flags, check_span};
+    use slowdown_control::train::{Flags, check_span};
     let mut v = looped_view();
     v.session.practice.gap_s = 3.0;
     v.session.practice.count_in_beats = 2;
-    v.aux.pr = super::train::Pr::from_session(&v.session);
+    v.aux.pr = slowdown_control::train::Pr::from_session(&v.session);
     let f = Flags {
         gap: Some("1".into()),
         beats_per_loop: Some(4),
@@ -1043,7 +1044,7 @@ fn practice_flags_override_the_session_and_bad_spans_are_usage() {
         ..Default::default()
     };
     v.apply_flags(&f).unwrap();
-    assert_eq!(v.aux.pr.gap, super::train::Gap::Secs(1.0));
+    assert_eq!(v.aux.pr.gap, slowdown_control::train::Gap::Secs(1.0));
     assert_eq!((v.aux.pr.count_in, v.aux.pr.beats_per_loop), (5, Some(4)));
     assert!(check_span("1.5", "--gap").is_ok() && check_span("2bar", "--gap").is_ok());
     assert!(check_span("soon", "--gap").is_err() && check_span("-1", "--pre-roll").is_err());
@@ -1084,7 +1085,7 @@ fn m2_11_end_to_end_scenario_is_restored_on_reopen() {
     );
     let pr = &r2.view.aux.pr;
     assert_eq!((pr.pre_roll, pr.count_in, pr.every_pass), (1.5, 4, true));
-    assert_eq!(pr.gap, super::train::Gap::Secs(2.0));
+    assert_eq!(pr.gap, slowdown_control::train::Gap::Secs(2.0));
 }
 
 // ---- M2-19: speed keys and the count-in key ----
@@ -1134,7 +1135,7 @@ fn count_key_says_what_it_did_and_the_prompt_opens_filled_in() {
         "pre 1.5 gap 1b count 4 every off"
     );
     // Enter keeps the values.
-    let c = super::actions::prompt_key(&mut v, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    let c = super::keys::prompt_key(&mut v, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     assert_eq!(c.len(), 3);
     assert_eq!((v.aux.pr.pre_roll, v.aux.pr.count_in), (1.5, 4));
 }
@@ -1191,7 +1192,7 @@ fn tab_selects_and_arrows_nudge_with_the_spec_steps() {
     plan(&mut v, Action::Seek(10.0));
     assert!((region(&v).1 - region(&v).0 - len).abs() < 1e-9);
     plan(&mut v, Action::CycleSel); // no grid: back to none
-    assert_eq!(v.aux.sel, super::loopkeys::Sel::None);
+    assert_eq!(v.aux.sel, slowdown_control::Sel::None);
     // Limits (AC3): A stops at 0.
     v.set_region(0.02, 5.0);
     plan(&mut v, Action::CycleSel);
@@ -1211,7 +1212,7 @@ fn with_a_grid_a_nudge_moves_one_snap_unit_and_the_downbeat_uses_ms_steps() {
     plan(&mut v, Action::CycleSel);
     plan(&mut v, Action::CycleSel);
     plan(&mut v, Action::CycleSel); // downbeat
-    assert_eq!(v.aux.sel, super::loopkeys::Sel::Downbeat);
+    assert_eq!(v.aux.sel, slowdown_control::Sel::Downbeat);
     plan(&mut v, Action::Seek(10.0));
     assert!((v.aux.grid.unwrap().downbeat.secs() - 0.1).abs() < 1e-9);
     assert!(

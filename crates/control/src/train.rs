@@ -6,8 +6,7 @@ use slowdown_engine::{Command, GapLen};
 use slowdown_session::Session;
 use slowdown_types::TempoGrid;
 
-use super::actions::View;
-use crate::exit::CliError;
+use crate::actions::View;
 use crate::practice::{Grid, parse_span};
 
 /// A gap as typed: seconds of output, or beats (which follow the tempo and the speed).
@@ -102,15 +101,8 @@ fn is_beats(v: &str) -> bool {
     v.ends_with('b') || v.ends_with("bar")
 }
 
-fn usage_text(e: CliError) -> String {
-    match e {
-        CliError::Usage(m) => m,
-        e => e.to_string(),
-    }
-}
-
 /// Checks a span flag without a tempo (`2`, `1.5`, `2b`, `1bar`) so a typo is exit 2.
-pub fn check_span(v: &str, flag: &str) -> Result<(), CliError> {
+pub fn check_span(v: &str, flag: &str) -> Result<(), String> {
     let t = v.trim();
     let n = t
         .strip_suffix("bar")
@@ -121,7 +113,7 @@ pub fn check_span(v: &str, flag: &str) -> Result<(), CliError> {
         .ok()
         .filter(|n| n.is_finite() && *n >= 0.0)
         .map(|_| ())
-        .ok_or_else(|| CliError::Usage(format!("bad {flag} {v:?}: use SECONDS, Nb or Nbar")))
+        .ok_or_else(|| format!("bad {flag} {v:?}: use SECONDS, Nb or Nbar"))
 }
 
 impl View {
@@ -185,7 +177,7 @@ impl View {
             grid: g,
             snap: None,
         });
-        let span = |flag| parse_span(val, flag, grid.as_ref()).map_err(usage_text);
+        let span = |flag| parse_span(val, flag, grid.as_ref());
         let num = || {
             val.trim()
                 .parse::<u32>()
