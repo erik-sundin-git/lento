@@ -6,12 +6,14 @@ use std::sync::mpsc;
 
 use slowdown_engine::{Command, Engine, EngineConfig, Event, PlayState, Receiver};
 
-use crate::theme::{self, ThemeChoice};
+use crate::theme::{self, Theme, ThemeChoice};
 
 pub struct App {
     engine: Engine,
     events: mpsc::Receiver<Event>,
     theme: ThemeChoice,
+    /// The theme last applied to the context; visuals are only rebuilt when it changes.
+    applied: Option<Theme>,
     scale: f32,
     title: Option<String>,
     play_state: PlayState,
@@ -58,6 +60,7 @@ impl App {
             engine,
             events: rx,
             theme: ThemeChoice::default(),
+            applied: None,
             scale: 1.0,
             title: None,
             play_state: PlayState::Empty,
@@ -155,7 +158,11 @@ impl App {
     pub fn show(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         self.pump();
-        self.theme.resolve(ctx.system_theme()).apply(&ctx);
+        let theme = self.theme.resolve(ctx.system_theme());
+        if self.applied != Some(theme) {
+            theme.apply(&ctx);
+            self.applied = Some(theme);
+        }
         if ctx.zoom_factor() != self.scale {
             ctx.set_zoom_factor(self.scale);
         }
