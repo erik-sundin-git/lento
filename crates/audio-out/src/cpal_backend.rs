@@ -39,10 +39,65 @@ impl HostKind {
     }
 }
 
-/// Real output through cpal. Opens the *default* device and lets the sound server route it.
+/// Real output through cpal. Opens the *default* device and lets the sound server route it,
+/// unless [`AudioOutput::select_device`] named one.
 #[derive(Clone, Debug)]
 pub struct CpalOutput {
     hosts: Vec<HostKind>,
+    device: Option<Named>,
+}
+
+/// A device chosen by name in [`AudioOutput::select_device`].
+#[derive(Clone, Debug)]
+struct Named {
+    name: String,
+    host: HostKind,
+    id: cpal::DeviceId,
+    /// Every device id seen when it was selected, for the error if it disappears.
+    available: Vec<String>,
+}
+
+impl Named {
+    fn unknown(&self) -> OutputError {
+        OutputError::UnknownDevice {
+            name: self.name.clone(),
+            available: self.available.clone(),
+        }
+    }
+}
+
+/// The index of the device called `name`: its id first, else a description name (`desc(i)`,
+/// asked only when no id matches). Descriptions are matched host by host (`hosts[i]`, listed
+/// in host order): the first host with any match decides, so the same sink seen under both
+/// PipeWire and PulseAudio is not ambiguous, but two matches on one host are. Exact and
+/// case-sensitive.
+fn pick<K: PartialEq>(
+    name: &str,
+    ids: &[String],
+    hosts: &[K],
+    mut desc: impl FnMut(usize) -> Option<String>,
+) -> Result<usize, OutputError> {
+    if let Some(i) = ids.iter().position(|id| id == name) {
+        return Ok(i);
+    }
+    let all: Vec<usize> = (0..ids.len())
+        .filter(|&i| desc(i).is_some_and(|d| d == name))
+        .collect();
+    let found: Vec<usize> = match all.first() {
+        Some(&f) => all.into_iter().filter(|&i| hosts[i] == hosts[f]).collect(),
+        None => all,
+    };
+    match found[..] {
+        [i] => Ok(i),
+        [] => Err(OutputError::UnknownDevice {
+            name: name.to_owned(),
+            available: ids.to_vec(),
+        }),
+        _ => Err(OutputError::AmbiguousDevice {
+            name: name.to_owned(),
+            matches: found.iter().map(|&i| ids[i].clone()).collect(),
+        }),
+    }
 }
 
 impl Default for CpalOutput {
@@ -59,23 +114,38 @@ impl Default for CpalOutput {
 impl CpalOutput {
     /// Try exactly these hosts, in this order.
     pub fn with_hosts(hosts: Vec<HostKind>) -> Self {
-        Self { hosts }
+        Self {
+            hosts,
+            device: None,
+        }
     }
 
-    /// Pick the first host with a default device that can run `req` as interleaved f32.
+    /// Our hosts that are compiled in and start, in order.
+    fn hosts(&self) -> impl Iterator<Item = (HostKind, cpal::Host)> + '_ {
+        let available = cpal::available_hosts();
+        self.hosts.iter().filter_map(move |&kind| {
+            let id = kind.id().filter(|id| available.contains(id))?;
+            Some((kind, cpal::host_from_id(id).ok()?))
+        })
+    }
+
+    /// The named device if one was selected (on its own host only), else the first host with
+    /// a default device that can run `req` as interleaved f32.
     fn select(
         &self,
         req: &OutputRequest,
     ) -> Result<(HostKind, cpal::Device, StreamConfig), OutputError> {
-        let available = cpal::available_hosts();
+        if let Some(n) = &self.device {
+            let dev = self
+                .hosts()
+                .find(|(kind, _)| *kind == n.host)
+                .and_then(|(_, h)| h.device_by_id(&n.id))
+                .ok_or_else(|| n.unknown())?;
+            let cfg = stream_config(&dev, req)?;
+            return Ok((n.host, dev, cfg));
+        }
         let mut last = OutputError::NoDevice;
-        for &kind in &self.hosts {
-            let Some(id) = kind.id().filter(|id| available.contains(id)) else {
-                continue;
-            };
-            let Ok(host) = cpal::host_from_id(id) else {
-                continue;
-            };
+        for (kind, host) in self.hosts() {
             let Some(dev) = host.default_output_device() else {
                 continue;
             };
@@ -204,7 +274,44 @@ impl OutputStream for CpalStream {
 impl AudioOutput for CpalOutput {
     type Stream = CpalStream;
 
-    /// Hosts are tried in order until one has a default device that supports the request.
+    /// A name matches a device's id (`alsa:default`) exactly, or else exactly one device's
+    /// description name (case-sensitive). Devices are listed once, here; later opens look the
+    /// matched id up again on its host.
+    fn select_device(&mut self, name: Option<&str>) -> Result<(), OutputError> {
+        let Some(name) = name else {
+            if !self
+                .hosts()
+                .any(|(_, h)| h.default_output_device().is_some())
+            {
+                return Err(OutputError::NoDevice);
+            }
+            self.device = None;
+            return Ok(());
+        };
+        let mut devices = Vec::new();
+        for (kind, host) in self.hosts() {
+            let Ok(list) = host.output_devices() else {
+                continue;
+            };
+            devices.extend(list.filter_map(|d| Some((kind, d.id().ok()?, d))));
+        }
+        let available: Vec<String> = devices.iter().map(|(_, id, _)| id.to_string()).collect();
+        let hosts: Vec<HostKind> = devices.iter().map(|(k, _, _)| *k).collect();
+        let i = pick(name, &available, &hosts, |i| {
+            let d = devices[i].2.description().ok()?;
+            Some(d.name().to_owned())
+        })?;
+        let (host, id, _) = devices.swap_remove(i);
+        self.device = Some(Named {
+            name: name.to_owned(),
+            host,
+            id,
+            available,
+        });
+        Ok(())
+    }
+
+    /// Hosts are tried in order until one has the selected device and it supports the request.
     /// Building the stream itself is not retried on another host.
     fn open(&self, req: OutputRequest, render: RenderFn) -> Result<CpalStream, OutputError> {
         let (host, dev, sc) = self.select(&req)?;
@@ -238,6 +345,50 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::time::Duration;
+
+    /// Review round 1: ids match first, then exactly one description; never a substring.
+    #[test]
+    fn pick_matches_id_then_a_unique_description() {
+        let ids: Vec<String> = ["alsa:a", "alsa:b", "alsa:c"].map(String::from).into();
+        let hosts = [0, 0, 0];
+        let descs = ["Speakers", "USB", "USB"];
+        let desc = |i: usize| Some(descs[i].to_owned());
+        assert_eq!(pick("alsa:b", &ids, &hosts, desc).ok(), Some(1));
+        assert_eq!(pick("Speakers", &ids, &hosts, desc).ok(), Some(0));
+        // An id wins over a description equal to it, and descriptions are not asked.
+        let named_like_id = |_: usize| -> Option<String> { panic!("description asked") };
+        assert_eq!(pick("alsa:c", &ids, &hosts, named_like_id).ok(), Some(2));
+        match pick("USB", &ids, &hosts, desc) {
+            Err(OutputError::AmbiguousDevice { name, matches }) => {
+                assert_eq!(name, "USB");
+                assert_eq!(matches, ["alsa:b", "alsa:c"]);
+            }
+            other => panic!("expected AmbiguousDevice, got {other:?}"),
+        }
+        for missing in ["speakers", "Speak", "alsa:"] {
+            match pick(missing, &ids, &hosts, desc) {
+                Err(OutputError::UnknownDevice { name, available }) => {
+                    assert_eq!(name, missing);
+                    assert_eq!(available, ids);
+                }
+                other => panic!("expected UnknownDevice for {missing}, got {other:?}"),
+            }
+        }
+        // A device without a description can still be named by its id only.
+        assert!(pick("Speakers", &ids, &hosts, |_| None).is_err());
+        // The same sink under two hosts: the first host in order wins, not ambiguous.
+        let ids: Vec<String> = ["pw:1", "pw:2", "pulse:1"].map(String::from).into();
+        let descs = ["Built-in", "USB", "Built-in"];
+        let d = |i: usize| Some(descs[i].to_owned());
+        assert_eq!(pick("Built-in", &ids, &[0, 0, 1], d).ok(), Some(0));
+        // A host with no match is skipped; two matches on the deciding host are ambiguous.
+        assert_eq!(pick("USB", &ids, &[0, 1, 1], d).ok(), Some(1));
+        let r = pick("Built-in", &ids, &[0, 1, 0], d);
+        assert!(
+            matches!(r, Err(OutputError::AmbiguousDevice { .. })),
+            "{r:?}"
+        );
+    }
 
     /// Review #9: the cpal closures, including the xrun path, do not allocate.
     #[test]

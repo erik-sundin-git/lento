@@ -9,7 +9,7 @@ pub struct OutputConfig  { pub sample_rate: u32, pub channels: u16, pub buffer_f
 pub struct Timing { pub frames_before: u64, pub callback_ns: u64, pub playback_ns: u64 }  // Timing::latency_ns(&self) -> u64
 pub enum XrunSource { Backend, FrameClock }
 #[non_exhaustive] pub enum Event { Xrun{source: XrunSource, count: u32}, DeviceChanged, DeviceLost, Backend{count: u32} }
-pub enum OutputError { NoDevice, UnsupportedConfig(String), Backend(String) }
+pub enum OutputError { NoDevice, UnsupportedConfig(String), Backend(String), UnknownDevice{name: String, available: Vec<String>}, AmbiguousDevice{name: String, matches: Vec<String>} }
 pub type RenderFn = Box<dyn FnMut(&mut [f32], &Timing) + Send + 'static>;   // rt-critical
 pub trait OutputStream: Send {
     fn config(&self) -> OutputConfig;
@@ -17,16 +17,17 @@ pub trait OutputStream: Send {
     fn now_ns(&self) -> u64;  fn latency_ns(&self) -> u64;
     fn poll_event(&mut self) -> Option<Event>;
 }
-pub trait AudioOutput { type Stream: OutputStream; fn open(&self, req: OutputRequest, render: RenderFn) -> Result<Self::Stream, OutputError>; }
+pub trait AudioOutput { type Stream: OutputStream; fn open(&self, req: OutputRequest, render: RenderFn) -> Result<Self::Stream, OutputError>;
+    fn select_device(&mut self, name: Option<&str>) -> Result<(), OutputError>; }  // provided: None ok, any name UnknownDevice
 
 // cpal
-CpalOutput::default() /* PipeWire, PulseAudio, ALSA */;  CpalOutput::with_hosts(hosts: Vec<HostKind>) -> Self
+CpalOutput::default() /* PipeWire, PulseAudio, ALSA; default device */;  CpalOutput::with_hosts(hosts: Vec<HostKind>) -> Self
 pub enum HostKind { PipeWire, PulseAudio, Alsa };  CpalStream::host(&self) -> HostKind
 // null (tests)
 pub trait Clock: Send + Sync + 'static { fn now_ns(&self) -> u64; fn wait_until(&self, deadline: u64, stop: &AtomicBool); }
 SystemClock (Default);  ManualClock (Default): advance(&self, d: Duration); advance_and_settle(&self, d: Duration, step: Duration)
-pub struct NullOutput<C: Clock> { pub clock: Arc<C>, pub default_rate: u32, pub latency: Duration, pub xrun_every: u64 }
-NullOutput::new(clock: Arc<C>) -> Self        // 48 kHz, 20 ms latency, no xruns
+pub struct NullOutput<C: Clock> { pub clock: Arc<C>, pub default_rate: u32, pub latency: Duration, pub xrun_every: u64, pub devices: Vec<String> }
+NullOutput::new(clock: Arc<C>) -> Self        // 48 kHz, 20 ms latency, no xruns, devices ["null"] (empty: open/select fail NoDevice)
 NullStream<C>::stall(&self, periods: u32);  NullStream<C>::set_hung(&self, hung: bool)
 // monitor
 XrunDetector::new(rate: u32, period_frames: u32) -> Self;  with_threshold(rate: u32, threshold_ns: i64) -> Self;
@@ -36,6 +37,7 @@ reset(&mut self);  observe(&mut self, callback_ns: u64, frames_before: u64) -> b
 ## Invariants and contracts
 - `RenderFn` runs on the audio thread (`rt-critical`): fill `out` completely (interleaved f32); no alloc, locks, syscalls, logging or panics.
 - Streams start PAUSED; call `play()`.
+- `select_device` checks the device exists now and pins later `open`s to it. cpal matching is exact and case-sensitive: a device id (`alsa:default`, `pipewire:output_default`) first, else a description, matched host by host in host order: the first host with any match decides, so one sink seen under both PipeWire and PulseAudio is not ambiguous (several on that host: `AmbiguousDevice` listing their ids; none on any host: `UnknownDevice` listing all ids). Devices are listed once there and the matched id is cached; `open` looks it up on its own host only. A named device overrides ADR 0003 §6's default-device behaviour: if it has vanished, `open` fails with `UnknownDevice`, with no fallback to the default or to another host.
 - Call `poll_event` regularly from a non-real-time thread: it drains the lock-free event queue AND runs the `DEVICE_LOST_AFTER` watchdog. On `DeviceLost`: rebuild on the default device, pause, notify. On `DeviceChanged`: re-read latency.
 - Read `Timing::latency_ns()` on every callback; it changes with the route (e.g. Bluetooth).
 - Always use the sample rate from `OutputStream::config()`; `sample_rate: None` = device rate (PipeWire graph rate), never assume the file's. Resampling is the caller's job.

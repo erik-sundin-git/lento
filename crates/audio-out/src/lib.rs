@@ -124,6 +124,32 @@ pub enum OutputError {
     /// The backend failed.
     #[error("audio backend error: {0}")]
     Backend(String),
+    /// No output device has this name.
+    #[error("{}", unknown_device(name, available))]
+    UnknownDevice {
+        /// The name asked for.
+        name: String,
+        /// The names that exist (device ids), default first where known.
+        available: Vec<String>,
+    },
+    /// The name is the description of several devices; name one by its id.
+    #[error("audio output device name {name:?} is ambiguous; use one of: {}", matches.join(", "))]
+    AmbiguousDevice {
+        /// The name asked for.
+        name: String,
+        /// The ids of the devices with that description.
+        matches: Vec<String>,
+    },
+}
+
+fn unknown_device(name: &str, available: &[String]) -> String {
+    match available {
+        [] => format!("no audio output device named {name:?}"),
+        _ => format!(
+            "no audio output device named {name:?}; available: {}",
+            available.join(", ")
+        ),
+    }
 }
 
 /// `rt-critical`: called on the audio thread. Fill `out` (interleaved f32) completely.
@@ -153,4 +179,19 @@ pub trait AudioOutput {
     type Stream: OutputStream;
     /// Open a paused stream that calls `render` once it plays.
     fn open(&self, req: OutputRequest, render: RenderFn) -> Result<Self::Stream, OutputError>;
+
+    /// Make later [`AudioOutput::open`]s use the device called `name`, or the default device
+    /// with `None`, after checking that it exists now: [`OutputError::NoDevice`] if there is
+    /// no default device, [`OutputError::UnknownDevice`] if none has that name.
+    ///
+    /// Provided for backends with one device: `None` succeeds, any name is unknown.
+    fn select_device(&mut self, name: Option<&str>) -> Result<(), OutputError> {
+        match name {
+            None => Ok(()),
+            Some(n) => Err(OutputError::UnknownDevice {
+                name: n.to_owned(),
+                available: Vec::new(),
+            }),
+        }
+    }
 }
