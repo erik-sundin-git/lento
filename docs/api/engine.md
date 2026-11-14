@@ -164,8 +164,10 @@ points (0.1–50), every: u32 passes (1–99)}` (`#[non_exhaustive]`, `::new(..)
 - Pre-roll, gap, count-in (M2-07a2): `rt::apply_loop` hands every setting to each new chain
   and through `ToDsp::Loop(LoopSettings)` to the playing one (from the next wrap, as in dsp).
   A `seek_loop_start` marks the pending seek; its chain calls `seek_loop_start` on the reader
-  and `start_count_in` (`rt::start_loop`); a pause or plain seek drops the mark (resume plays
-  no count-in). `LoopSource` forwards `take_seam` and anchors wraps at A − pre-roll with
+  and `start_count_in` (`rt::start_loop`); a pause within 0.5 ms of that target keeps the mark
+  (play counts in again); a plain seek, or a pause anywhere else, drops it (resume plays no
+  count-in). Known limit: with count-in every pass but not pre-roll every pass, a pause in a
+  later gap resumes without the count-in. `LoopSource` forwards `take_seam` and anchors wraps at A − pre-roll with
   "every pass". During a gap rest the source position holds: marks carry `rest` (step 0, not
   starved), which the callback fades in like sound (unlike the start-up hold), and a block's
   first `latency_frames` are marked with the previous block's step, so the position holds and
