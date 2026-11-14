@@ -68,6 +68,23 @@ impl LoopSource {
         self.song = song;
     }
 
+    /// Wraps read so far.
+    pub(crate) fn wrapped(&self) -> u32 {
+        self.wrapped
+    }
+
+    /// Frames read before wrap `n`, i.e. where its jump is (the pass after it starts
+    /// there, with any pre-roll): from the anchors once it is read, else predicted for
+    /// the next one, if the reader is headed for B. Both are the jump: an anchor is set
+    /// where reading goes on after it, and B − song frames are left before it.
+    pub(crate) fn wrap_read(&self, n: u32) -> Option<u64> {
+        if n <= self.wrapped {
+            return self.anchors.iter().filter(|a| a.2 == n).map(|a| a.0).min();
+        }
+        let (_, b) = self.region.filter(|_| n == self.wrapped + 1)?;
+        (self.song < b).then(|| self.read + (b - self.song))
+    }
+
     /// The song frame and wrap count for `read` frames read (fractional), and the read
     /// count of the next jump after it, if any.
     pub(crate) fn map(&self, read: f64) -> (f64, u32, Option<f64>) {

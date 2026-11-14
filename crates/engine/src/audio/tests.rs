@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use slowdown_audio_out::{AudioOutput, Clock, ManualClock, NullOutput};
 use slowdown_decode::Pcm;
-use slowdown_types::{LoopRegion, Quality};
+use slowdown_types::{LoopRegion, Quality, Speed};
 
 use super::rt_tests::{LATENCY_MS, LOOKAHEAD_MS, MS, PERIOD_NS, key, params, song};
 use super::worker;
@@ -419,4 +419,97 @@ fn wraps_from_before_a_seek_are_not_reported() {
     r.settle();
     r.run_to(700.0);
     assert_eq!(wraps(&r.events), before);
+}
+
+/// The trainer 50 → 75 % in one step at the first wrap of [1.0, 1.5), playing from A at
+/// `run_to(10)`; returns the rig and the time (ms) the first wrap is heard.
+fn trainer_rig(settings: TrainerSettings) -> (Rig, f64) {
+    let pcm = song().unwrap();
+    let mut r = Rig::new(pcm, &params(settings.start.ratio() * 100.0));
+    r.pb.set_loop(lp(1.5), 10.0);
+    r.pb.set_trainer(Some(settings));
+    r.pb.seek(Time::from_secs(1.0));
+    r.run_to(10.0);
+    r.pb.play().unwrap();
+    let speed = settings.start.ratio();
+    (
+        r,
+        next_callback_ms(10.0) + LATENCY_MS + LOOKAHEAD_MS + 500.0 / speed,
+    )
+}
+
+/// The position's rate over `ms` from now.
+fn rate(r: &mut Rig, ms: f64) -> f64 {
+    let (t, p) = (r.clock.now_ns() as f64 / 1e6, r.pos_ms());
+    r.run_to(t + ms);
+    (r.pos_ms() - p) / ms
+}
+
+/// Review fix (`SPEC-TRAIN-001` AC7): a stop after the step is rendered, before it is
+/// heard, keeps it (no jump back mid-pass) and reports the speed kept.
+#[test]
+fn stopping_the_trainer_keeps_a_rendered_step() {
+    if song().is_none() {
+        return;
+    }
+    let pct = |p| Speed::from_percent(p).value;
+    let (mut r, wrap) = trainer_rig(TrainerSettings::new(pct(50.0), pct(75.0), 25.0, 1));
+    r.run_to(wrap - 15.0);
+    assert_eq!(wraps(&r.events), 0, "not heard yet");
+    r.pb.set_trainer(None);
+    r.run_to(wrap + 100.0);
+    assert_near(rate(&mut r, 200.0), 0.75, 0.01);
+    let kept = r.events.iter().filter_map(|e| match e {
+        PlaybackEvent::TrainerStopped { speed } => Some(*speed),
+        _ => None,
+    });
+    assert_eq!(kept.collect::<Vec<_>>(), [pct(75.0)]);
+    // A manual speed after the stop applies, and nothing more is reported.
+    r.pb.set_params(&params(60.0));
+    r.run_to(wrap + 550.0);
+    assert_near(rate(&mut r, 150.0), 0.6, 0.01);
+}
+
+/// Review round 2: an explicit speed equal to the old one, sent with the stop, wins over a
+/// step already rendered (only a bare stop keeps it).
+#[test]
+fn an_explicit_speed_with_the_stop_drops_a_rendered_step() {
+    if song().is_none() {
+        return;
+    }
+    let pct = |p| Speed::from_percent(p).value;
+    let (mut r, wrap) = trainer_rig(TrainerSettings::new(pct(50.0), pct(75.0), 25.0, 1));
+    r.run_to(wrap - 15.0);
+    r.pb.cancel_trainer();
+    r.pb.set_params(&params(50.0));
+    // Audio queued at 75% may still play: a speed change is heard within 250 ms
+    // (SPEC-PLAY-020 AC3). A kept step would stay at 75% for the whole pass.
+    r.run_to(wrap + 300.0);
+    assert_near(rate(&mut r, 150.0), 0.5, 0.01);
+    let kept = r
+        .events
+        .iter()
+        .any(|e| matches!(e, PlaybackEvent::TrainerStopped { .. }));
+    assert!(!kept, "nothing kept, nothing reported");
+}
+
+/// Review fix: a seek during a run starts the new chain at the speed reached, and its
+/// first wrap steps on from the passes heard (`speed_after(base + 1)`).
+#[test]
+fn a_seek_during_a_run_goes_on_from_the_passes_heard() {
+    if song().is_none() {
+        return;
+    }
+    let pct = |p| Speed::from_percent(p).value;
+    let (mut r, wrap) = trainer_rig(TrainerSettings::new(pct(50.0), pct(80.0), 10.0, 1));
+    r.run_to(wrap + 500.0 / 0.6 + 50.0);
+    assert_eq!((wraps(&r.events), r.pb.trainer.2), (2, 2));
+    r.pb.seek(Time::from_secs(1.2));
+    r.settle();
+    let t = r.clock.now_ns() as f64 / 1e6;
+    r.run_to(t + 100.0);
+    assert_near(rate(&mut r, 200.0), 0.7, 0.01);
+    r.run_to(t + 550.0);
+    assert_eq!(wraps(&r.events), 3);
+    assert_near(rate(&mut r, 200.0), 0.8, 0.01);
 }

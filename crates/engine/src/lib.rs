@@ -33,7 +33,10 @@ use std::thread::JoinHandle;
 
 use crossbeam_channel::{Receiver, Sender};
 
-pub use api::{Command, EngineError, EngineWarning, Event, LoopSettings, Params, PlayState};
+pub use api::{
+    Command, EngineError, EngineWarning, Event, LoopSettings, Params, PlayState, TrainerProgress,
+    TrainerSettings,
+};
 pub use audio::AudioPlayback;
 pub use playback::{NoAudio, Playback, PlaybackEvent};
 pub use probe::{probe, start_decode};

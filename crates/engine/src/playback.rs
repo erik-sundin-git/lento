@@ -7,9 +7,9 @@
 //! real-time thread, and must not block for long.
 
 use slowdown_decode::Pcm;
-use slowdown_types::{LoopRegion, Time};
+use slowdown_types::{LoopRegion, Speed, Time};
 
-use crate::{EngineError, Params};
+use crate::{EngineError, Params, TrainerSettings};
 
 /// Something the audio side noticed, drained by the control thread with
 /// [`Playback::poll_event`].
@@ -26,6 +26,12 @@ pub enum PlaybackEvent {
     /// The output device is gone. The backend's watchdog and the host may both report the
     /// same loss; the engine handles repeats (M1 review follow-up).
     DeviceLost,
+    /// The trainer was stopped after the audio side had already applied a step not yet
+    /// heard; it keeps that speed (`SPEC-TRAIN-001` AC7), which the engine adopts.
+    TrainerStopped {
+        /// The speed kept.
+        speed: Speed,
+    },
     /// Playback reached the end of the song with the loop off (`SPEC-PLAY-010` AC4).
     EndOfSong,
     /// Loop wraps heard since the last report.
@@ -65,6 +71,17 @@ pub trait Playback: Send + 'static {
     /// Loop the playhead between A and B (`None`: no loop), with this wrap crossfade in
     /// ms. A change applies from the next pass (`SPEC-LOOP-003` AC4). The default ignores it.
     fn set_loop(&mut self, _region: Option<LoopRegion>, _crossfade_ms: f64) {}
+    /// Run the speed trainer (`None`: stop it) from the next seek on, stepping the speed
+    /// exactly at the wraps. The default ignores it: the speed then follows `set_params`,
+    /// which the engine calls as each wrap is heard.
+    fn set_trainer(&mut self, _trainer: Option<TrainerSettings>) {}
+
+    /// Stop the trainer for an explicit speed that follows with `set_params`: unlike
+    /// `set_trainer(None)`, a step already rendered is dropped, even when the new speed equals
+    /// the old one.
+    fn cancel_trainer(&mut self) {
+        self.set_trainer(None);
+    }
 }
 
 /// A [`Playback`] with no audio: it only remembers the playhead. Used until M1-09b and for

@@ -28,7 +28,8 @@ Re-exported: `Peaks` (from analysis, waveform overview for front ends). Re-expor
 `Nudge{delta: f64}`, `SetSpeed(f64 ratio)`, `SetPitch{semitones, cents}`, `SetVolume(f32 dB)`,
 `SetQuality(Quality)`, `SetBypass(bool)`, `SetLoop(Option<LoopRegion>)` (Some turns looping on,
 None clears A/B), `SetLooping(bool)`, `SetLoopCrossfade(f64 ms, clamped 5–20)`,
-`SetTempoGrid(Option<TempoGrid>)`, `PlayFromA` (needs a region; turns looping on), `PlayFromLastStart` (`SPEC-PLAY-011` AC3), `Shutdown`.
+`SetTempoGrid(Option<TempoGrid>)`, `PlayFromA` (needs a region; turns looping on), `PlayFromLastStart` (`SPEC-PLAY-011` AC3),
+`StartTrainer(TrainerSettings)` (needs a region, like `PlayFromA`), `StopTrainer`, `Shutdown`.
 Loop commands work in every state and echo `LoopChanged(LoopSettings{region, enabled,
 crossfade_ms, grid})` (`#[non_exhaustive]`). `SetLoop` is rejected with no song and none
 loading; it is clamped to the song (`Warning(Clamped)`); `None` also turns looping off. `Load`
@@ -37,7 +38,8 @@ clears region and grid at once; loop commands sent while it loads are kept for t
 
 **Event:** `StateChanged(PlayState)`, `LoadStarted{path}`, `Loaded{info: SongInfo}`,
 `LoadProgress{frames, fraction: Option<f32>}`, `Decoded{duration}`, `Position{pos}`,
-`ParamsChanged(Params)`, `LoopChanged(LoopSettings)`, `LoopWrapped{pass}`, `Xrun{count}`, `DeviceChanged`, `DeviceLost`,
+`ParamsChanged(Params)`, `LoopChanged(LoopSettings)`, `LoopWrapped{pass}`,
+`Trainer(TrainerProgress)`, `Xrun{count}`, `DeviceChanged`, `DeviceLost`,
 `Warning(EngineWarning::{Rejected{command, state}, Clamped(RangeWarning), LoadFailed(EngineError),
 Truncated{at: Time, error}})`,
 `Error(EngineError::{Decode(Arc<DecodeError>), Output(String), Thread(&str)})`.
@@ -45,10 +47,18 @@ Truncated{at: Time, error}})`,
 **Playback** (the seam, called only on the control thread): `attach(Pcm)` (on error the old
 song must stay attached and unchanged), `detach()`, `play()`,
 `pause()`, `seek(Time)`, `set_params(&Params)`, `position() -> Time`,
-`poll_event() -> Option<PlaybackEvent::{Xrun, DeviceChanged, DeviceLost, EndOfSong, LoopWrapped{count}}>`,
+`poll_event() -> Option<PlaybackEvent::{Xrun, DeviceChanged, DeviceLost, EndOfSong, LoopWrapped{count}, TrainerStopped{speed}}>`,
 `set_loop(Option<LoopRegion>, crossfade_ms: f64)` (provided, default ignores it; `LoopWrapped` = wraps heard since the last report),
 `wants_poll() -> bool` (provided, default `false`: while true the control thread polls every
-10 ms even with no song, so device events are not late).
+10 ms even with no song, so device events are not late),
+`set_trainer(Option<TrainerSettings>)` (provided, default ignores it: the speed then steps
+by `set_params` as wraps are heard; applies from the next seek on); `cancel_trainer()` (provided: stop for an explicit speed that follows; a bare `set_trainer(None)` keeps a step already rendered and reports `TrainerStopped`, this drops it).
+
+**Trainer** (`SPEC-TRAIN-001`): `TrainerSettings{start: Speed, target: Speed, step: f64
+points (0.1–50), every: u32 passes (1–99)}` (`#[non_exhaustive]`, `::new(..)`, `Default` 60 →
+100, 5, 2; out-of-range step/every are clamped when used), `speed_after(passes) -> Speed`.
+`TrainerProgress{settings, running, speed, passes, pass_in_step (1..=every), progress
+(0..=1)}` (`#[non_exhaustive]`).
 
 ## State machine
 
@@ -83,6 +93,15 @@ song must stay attached and unchanged), `detach()`, `play()`,
 - `LoopWrapped{pass}` is sent as each wrap is heard; `pass` counts wraps since the loop started
   (set or turned on from off, a seek, `PlayFromA`): the first is 1. A nudge (`SetLoop` on an
   active loop) and pause/resume keep counting (`SPEC-LOOP-002` AC5).
+- **Trainer:** `StartTrainer` sends `ParamsChanged` (start speed), `Trainer{running}`, then
+  does `PlayFromA`. Its passes count wraps heard since the start (seeks do not reset them);
+  after each, `ParamsChanged` if the speed stepped, then `Trainer`. `StopTrainer`, `SetSpeed`
+  (AC7), `Load` and `Unload` stop it with `Trainer{running: false}`, keeping the speed.
+  A step already rendered but not yet heard is kept (no jump back mid-pass): the audio side
+  reports `PlaybackEvent::TrainerStopped{speed}` (only while no new speed was set), and the
+  engine adopts it with `ParamsChanged`. A seek during a run starts the new chain at
+  `speed_after(passes heard)`.
+  While it runs, the audio side owns the speed: `set_params` speeds are ignored by the DSP.
 - Seek clamps to `[0, duration]` (`SPEC-PLAY-011` AC4); with the length unknown only the start
   clamps, never to what is decoded (the cursor waits for the decoder). `Stop` returns to where the last
   `Play` began (`SPEC-PLAY-010` AC2). `EndOfSong` while playing → `Paused`.
@@ -103,7 +122,7 @@ song must stay attached and unchanged), `detach()`, `play()`,
   the output callback (only copies, fades ≤ 5 ms, publishes the playhead), and
   `engine-audio-worker` (builds + warms stretchers, drops everything replaced).
 - `rt-critical`: `Dsp::step`, `Render::render`, `write_ring`, `CursorSource::{read, seek}`,
-  `LoopSource::{read, seek, set_loop, map}`,
+  `LoopSource::{read, seek, set_loop, map, wrap_read}`, `Stepped` (all), `rt::train`,
   `StampCell::store`, `History::{push, stamp_at}` (in `src/audio/`). No-alloc test:
   `audio::rt_tests::dsp_step_and_callback_do_not_allocate` (play, seek, swap, speed/pitch/
   volume/bypass, pause, song end). The DSP thread's only syscall is its idle `park_timeout`
@@ -157,4 +176,22 @@ song must stay attached and unchanged), `detach()`, `play()`,
   playhead up to ≈ 0.25 s past the new B can be heard before the wrap (`SPEC-LOOP-003` AC4).
   Wraps of a chain older than the latest seek are not reported.
   Pre-roll, gap, count-in: M2-07a2 (`// M2-07a2:` markers).
+- Trainer steps (`stepped.rs`): the chain's engine is a `Stepped` RubberBand that splits one
+  `process` block at a scheduled input frame and sets the speed there; the chain is told
+  (`set_speed`, a no-op on the engine) after that `process`. A step at read frame W goes at
+  input W + 1.5 × pad (the chain feeds from −pad; R3 times clicks as if a change were heard
+  half a pad behind its input, measured), so it is heard from A on, at a fixed input frame
+  (block-independent), no reset. Each chain carries a `Run{base passes
+  heard, wraps applied}`; it is live while `Shared::trainer` holds its id. Fallbacks, not
+  exact: while the dry lane plays (100%) the step is set when the playhead reaches A (≤ one
+  block + the 15 ms crossfade late); for an engine swapped in mid-chain (quality change)
+  when the wrap is read (about one pad early). The input frame uses the start pad the chain
+  began with (R3: 2048 at 0 and +5 st; its delay does vary with pitch). Not handled: a wrap
+  inside the dry → stretch crossfade (`follow`) can blip (needs a dsp accessor). The chain's position clock learns the step
+  ≤ one `process` call late (display only, ≈ 1 ms per 5-point step).
+  Tested (`rt_tests::trainer_steps_*`, click track): wrap intervals and drift within R3's
+  in-pass jitter + 2 ms at 50 → 75 %, 200 → 150 % and 100 wraps of 150 → 200 %. Not met
+  (follow-up): `SPEC-LOOP-031` AC4's ±2 ms with the trainer stepping at 100 % or 150 %:
+  +4.6 ms 100 → 130 % (dry fallback), +5.5 ms 150 → 120 % and +7.0 ms 120 → 100 % (the
+  step heard ≈ 30 ms of source early; the split-offset calibration does not hold there).
 - No sessions, markers or EQ yet (`apply_session` from the t3-a2 sketch is left out).

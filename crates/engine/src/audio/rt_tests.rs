@@ -436,3 +436,157 @@ fn an_oversized_callback_raises_the_period_only_for_a_while() {
     }
     assert_eq!(period(&t), 1024, "back to the granted period after ~1 s");
 }
+
+/// The 240 BPM click track (clicks 0.25 s apart, half a beat in), 1.5 s, decoded once
+/// (tests run in parallel and would share the temporary file).
+fn click_song() -> Pcm {
+    static SONG: std::sync::OnceLock<Pcm> = std::sync::OnceLock::new();
+    SONG.get_or_init(write_click_song).clone()
+}
+
+fn write_click_song() -> Pcm {
+    let x = slowdown_testkit::seam::bpm_click_track(RATE, 1.5, 240.0, 0, 0.8);
+    let name = format!("slowdown-trainer-{}.wav", std::process::id());
+    let path = std::env::temp_dir().join(name);
+    let spec = hound::WavSpec {
+        channels: 2,
+        sample_rate: RATE,
+        bits_per_sample: 32,
+        sample_format: hound::SampleFormat::Float,
+    };
+    let mut w = hound::WavWriter::create(&path, spec).unwrap();
+    x.iter()
+        .for_each(|&v| (0..2).for_each(|_| w.write_sample(v).unwrap()));
+    w.finalize().unwrap();
+    let pcm = slowdown_decode::open(&path)
+        .unwrap()
+        .decode(|_| {})
+        .unwrap();
+    let _ = std::fs::remove_file(&path);
+    pcm
+}
+
+/// `SPEC-TRAIN-001` AC3–AC5 with `SPEC-LOOP-031` AC4: the click track looped over the two
+/// beats [0.5, 1.0) (clicks at 0.625 and 0.875 s), the trainer going `from` → `to` (%)
+/// by `step` points every pass, for `passes` passes from A. Asserts the speed of each
+/// pass is `want` (then the target), and the beat intervals: inside pass k one beat at
+/// its speed, across wrap k + 1 half a beat at each side's speed: the wrap intervals and
+/// the onsets' drift within the largest in-pass error + 2 ms (as `SPEC-LOOP-031` AC4
+/// below 100%). A
+/// step one block (512 frames) off moves the wrap interval by 5 ms at 50 → 65 %.
+/// Rule 3: the steps (scheduled, split, applied) do not allocate.
+fn trainer_clicks(pcm: &Pcm, (from, to, step): (f64, f64, f64), passes: usize, want: &[f64]) {
+    trainer_clicks_at(pcm, (from, to, step), passes, want, 0);
+}
+
+/// [`trainer_clicks`] with the pitch shifted by `cents`.
+fn trainer_clicks_at(
+    pcm: &Pcm,
+    (from, to, step): (f64, f64, f64),
+    passes: usize,
+    want: &[f64],
+    cents: i32,
+) {
+    let settings = {
+        let pct = |v: f64| Speed::from_percent(v).value;
+        crate::TrainerSettings::new(pct(from), pct(to), step, 1)
+    };
+    let speeds: Vec<f64> = (0..=passes as u32)
+        .map(|k| settings.speed_after(k).ratio())
+        .collect();
+    let target = to / 100.0;
+    for (k, &s) in speeds.iter().enumerate() {
+        let w = want.get(k).map_or(target, |w| w / 100.0);
+        assert!((s - w).abs() < 1e-9, "pass {k}: {s} not {w}");
+    }
+    let p = Params {
+        pitch: slowdown_types::Pitch::from_cents(cents).value,
+        ..params(from)
+    };
+    let mut t = Pipes::new(&p);
+    let mut live = rt::live(pcm, 0.5, worker::build(key(Quality::Best)).unwrap(), &p, 1);
+    let s = slowdown_types::Time::from_secs;
+    let region = slowdown_types::LoopRegion::new(s(0.5), s(1.0), s(1.5)).value;
+    live.chain.source_mut().set_loop(Some(region), 10.0);
+    let (base, id, wraps) = (0, 1, 0);
+    live.trainer = Some(rt::Run {
+        settings,
+        base,
+        id,
+        wraps,
+    });
+    t.shared.trainer.store(1, Ordering::Release);
+    t.seek(live);
+    t.shared.playing.store(true, Ordering::Release);
+    let secs: f64 = speeds.iter().map(|s| 0.5 / s).sum::<f64>() + 0.3;
+    let calls = (secs * f64::from(RATE) / f64::from(DEFAULT_BUFFER_FRAMES)) as usize;
+    let mut out = Vec::with_capacity((calls + 1) * DEFAULT_BUFFER_FRAMES as usize);
+    let (_, allocs) = slowdown_testkit::rt::count_allocs(|| {
+        for _ in 0..calls {
+            t.callback();
+            out.extend(t.buf.iter().step_by(2));
+        }
+    });
+    assert_eq!(allocs, 0);
+    assert_eq!(t.shared.underruns.load(Ordering::Relaxed), 0);
+    let on = slowdown_testkit::onset::onsets(&out, RATE);
+    assert!(on.len() > 2 * passes, "{on:?} from {from}");
+    let want = |i: usize| match (speeds[i / 2], speeds[i / 2 + 1]) {
+        (s, _) if i % 2 == 0 => 0.25 / s,
+        (s, n) => 0.125 / s + 0.125 / n,
+    };
+    let signed: Vec<f64> = (0..2 * passes)
+        .map(|i| on[i + 1] - on[i] - want(i))
+        .collect();
+    let ms: Vec<String> = signed.iter().map(|e| format!("{:+.1}", e * 1e3)).collect();
+    let jitter = signed
+        .iter()
+        .step_by(2)
+        .fold(0.0, |a: f64, &e| a.max(e.abs()));
+    // Each wrap interval, and each onset's drift from the start (a step on the wrong
+    // pass or past the target adds up): R3's jitter + 2 ms.
+    let mut drift = 0.0;
+    for (i, e) in signed.iter().enumerate() {
+        drift += e;
+        let bad = (i % 2 == 1 && e.abs() > jitter + 0.002) || drift.abs() > jitter + 0.002;
+        assert!(!bad, "interval {i} from {from}: errors (ms) {ms:?}");
+    }
+}
+
+/// Up (slow) and down (fast): each step lands on its wrap, never past the target, and
+/// it keeps looping at the target. The loop adds ≤ 2 ms to R3's own jitter, measured
+/// inside the passes: right after a step R3 places clicks up to 2.5 ms off even at
+/// 160–180 %, with no wrap in the interval. Steps from or to 100 % are not exact (the dry
+/// lane, `docs/api/engine.md`); see the M2-07b handoff.
+#[test]
+fn trainer_steps_land_on_the_wraps_without_allocating() {
+    let pcm = click_song();
+    trainer_clicks(&pcm, (50.0, 75.0, 15.0), 4, &[50.0, 65.0, 75.0]);
+    trainer_clicks(&pcm, (200.0, 150.0, 20.0), 5, &[200.0, 180.0, 160.0, 150.0]);
+}
+
+/// Review fix: the same with the pitch up 5 semitones (the step's input frame uses the
+/// start pad the chain began with; R3's pad is 2048 frames at 0 and +5 st, its delay is
+/// not). At 50 → 65 % +5 st the step lands ≈ one R3 hop early (wrap interval −5.3 ms):
+/// M2-07b3.
+#[test]
+fn trainer_steps_land_on_the_wraps_with_pitch() {
+    let pcm = click_song();
+    trainer_clicks_at(
+        &pcm,
+        (200.0, 150.0, 20.0),
+        5,
+        &[200.0, 180.0, 160.0, 150.0],
+        500,
+    );
+}
+
+/// The same over 100 wraps, the trainer stepping at every one (150 → 200 %). R3 places
+/// clicks up to 5.4 ms off inside the passes here; the wrap intervals measure the same
+/// (mean 1.5 ms both).
+#[test]
+fn trainer_steps_land_on_100_wraps() {
+    let pcm = click_song();
+    let want: Vec<f64> = (0..=100).map(|k| 150.0 + 0.5 * f64::from(k)).collect();
+    trainer_clicks(&pcm, (150.0, 200.0, 0.5), 101, &want);
+}
