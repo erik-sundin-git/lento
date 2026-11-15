@@ -4,10 +4,11 @@
 use std::path::PathBuf;
 use std::sync::{Arc, mpsc};
 
-use slowdown_control::WaveSource;
+use slowdown_control::{View, WaveSource};
 use slowdown_engine::{Command, Engine, EngineConfig, Event, PeakPyramid, PlayState, Receiver};
 
 use crate::theme::{self, Theme, ThemeChoice};
+use crate::transport::{self, StatusInfo};
 use crate::waveform::WaveView;
 
 pub struct App {
@@ -20,6 +21,9 @@ pub struct App {
     title: Option<String>,
     play_state: PlayState,
     wave: WaveView,
+    /// What the player knows between frames; every command goes through it (M3-08).
+    view: View,
+    info: StatusInfo,
     /// TEMP (owner try-out, 2026-11-15): feeds the waveform until M3-06b/08a wire it properly.
     source: WaveSource,
     shown: Option<Arc<PeakPyramid>>,
@@ -59,6 +63,8 @@ impl App {
             }
         });
         let (picker, picked) = mpsc::channel();
+        let params = engine.snapshot().params;
+        let no_device = startup.is_some();
         if let Some(path) = file {
             engine.send(Command::Load { path });
         }
@@ -71,6 +77,29 @@ impl App {
             title: None,
             play_state: PlayState::Empty,
             wave: WaveView::default(),
+            view: View {
+                state: PlayState::Empty,
+                pos: 0.0,
+                duration: 0.0,
+                speed: params.speed,
+                pitch: params.pitch,
+                a: None,
+                b: None,
+                region: None,
+                looping: false,
+                session: Default::default(),
+                msg: String::new(),
+                aux: Default::default(),
+            },
+            info: StatusInfo {
+                device: if no_device {
+                    "no audio device"
+                } else {
+                    "default output"
+                }
+                .into(),
+                ..StatusInfo::default()
+            },
             source: WaveSource::new(),
             shown: None,
             status: startup.unwrap_or_default(),
@@ -97,6 +126,11 @@ impl App {
         &mut self.wave
     }
 
+    /// What the player knows: speed, pitch, loop, playhead (optimistic, see `control::View`).
+    pub fn view(&self) -> &View {
+        &self.view
+    }
+
     pub fn play_state(&self) -> PlayState {
         self.play_state
     }
@@ -106,8 +140,10 @@ impl App {
         let mut any = false;
         while let Ok(ev) = self.events.try_recv() {
             any = true;
+            transport::apply_event(&mut self.view, &ev);
             match ev {
                 Event::Loaded { info } => {
+                    self.info.rate = Some(info.sample_rate);
                     self.title = Some(info.title.clone().unwrap_or_else(|| {
                         info.path
                             .file_name()
@@ -158,14 +194,22 @@ impl App {
                 self.wave.show_overview(ui, rect, &tokens);
             });
         egui::Panel::bottom("status").show(ui, |ui| {
-            ui.weak(&self.status);
+            ui.horizontal(|ui| {
+                if !self.status.is_empty() {
+                    ui.weak(&self.status);
+                }
+                let q = self.engine.snapshot().params.quality;
+                ui.weak(transport::status_text(&self.info, q));
+            });
         });
         egui::Panel::bottom("practice")
             .exact_size(64.0)
             .show(ui, |_| {});
         egui::Panel::bottom("transport")
             .exact_size(64.0)
-            .show(ui, |_| {});
+            .show(ui, |ui| {
+                transport::show_deck(ui, &mut self.view, &self.engine, &tokens);
+            });
         egui::CentralPanel::default().show(ui, |ui| {
             let rect = ui.available_rect_before_wrap();
             self.wave.show_detail(ui, rect, &tokens);
@@ -200,6 +244,8 @@ impl App {
         {
             self.engine.send(Command::Load { path });
         }
+        let snap = self.engine.snapshot();
+        transport::sync_view(&mut self.view, &snap, ctx.input(|i| i.time));
         self.temp_wire(&ctx);
         self.regions(ui);
         // Repaint continuously only while playing (dragging joins in M3-06b).

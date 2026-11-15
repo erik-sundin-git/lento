@@ -3,6 +3,7 @@
 
 mod app;
 pub mod theme;
+pub mod transport;
 pub mod waveform;
 
 pub use app::{App, run};
