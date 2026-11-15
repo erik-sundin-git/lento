@@ -67,12 +67,24 @@ pub fn write_edits(path: &Path, edits: &[Edit]) -> Result<(), ConfigError> {
         let Some(table) = slot.as_table_like_mut() else {
             return Err(bad(format!("`{}` is not a table", e.section)));
         };
-        match &e.value {
-            EditValue::Remove => drop(table.remove(e.key)),
-            EditValue::Str(s) => drop(table.insert(e.key, value(s.as_str()))),
-            EditValue::Int(i) => drop(table.insert(e.key, value(*i))),
-            EditValue::Float(f) => drop(table.insert(e.key, value(*f))),
+        let new = match &e.value {
+            EditValue::Remove => {
+                drop(table.remove(e.key));
+                continue;
+            }
+            EditValue::Str(s) => value(s.as_str()),
+            EditValue::Int(i) => value(*i),
+            EditValue::Float(f) => value(*f),
+        };
+        let mut new = new;
+        // Keep the comment on the old line.
+        if let (Some(old), Some(v)) = (
+            table.get(e.key).and_then(Item::as_value),
+            new.as_value_mut(),
+        ) {
+            *v.decor_mut() = old.decor().clone();
         }
+        drop(table.insert(e.key, new));
     }
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(io_err)?;

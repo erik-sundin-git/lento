@@ -134,7 +134,9 @@ fn set(
             config.practice.pre_roll = Some(clamped(v, 0.0, 10.0, dotted, warnings));
         }
         "nudge_ms" | "count_in" => {
-            let v: u32 = text.parse().map_err(|_| "expected a whole number".to_string())?;
+            let v: u32 = text
+                .parse()
+                .map_err(|_| "expected a whole number".to_string())?;
             if key == "nudge_ms" {
                 config.practice.nudge_ms = Some(v.clamp(1, 1000));
             } else {

@@ -9,6 +9,7 @@ use slowdown_control::{PlayheadEstimator, View, WaveSource};
 use slowdown_engine::{Command, Engine, EngineConfig, Event, PeakPyramid, PlayState, Receiver};
 
 use crate::files::Files;
+use crate::settings::{Change, Settings};
 use crate::theme::{self, Theme, ThemeChoice};
 use crate::transport::{self, StatusInfo};
 use crate::waveform::{Gesture, WaveView};
@@ -30,6 +31,7 @@ pub struct App {
     shown: Option<Arc<PeakPyramid>>,
     status: String,
     files: Files,
+    settings: Settings,
 }
 
 impl std::fmt::Debug for App {
@@ -90,6 +92,7 @@ impl App {
             shown: None,
             status: startup.unwrap_or_default(),
             files,
+            settings: Settings::default(),
         }
     }
 
@@ -114,6 +117,61 @@ impl App {
 
     pub fn set_scale(&mut self, scale: f32) {
         self.scale = theme::clamp_scale(scale);
+    }
+
+    /// Opens the settings window (the header button; Ctrl+, from M3-09).
+    pub fn open_settings(&mut self) {
+        self.settings.open = true;
+    }
+
+    /// Whether the settings window is open.
+    pub fn settings_open(&self) -> bool {
+        self.settings.open
+    }
+
+    /// Applies the config at startup: appearance, offset and the practice defaults; settings
+    /// are saved to `path` from then on.
+    pub fn apply_config(&mut self, c: &slowdown_config::Config, path: Option<PathBuf>) {
+        self.settings.load(c);
+        if let Some(p) = path {
+            self.settings.save_to(p);
+        }
+        let s = &self.settings;
+        let all = [
+            Change::Theme(s.theme),
+            Change::Scale(s.scale),
+            Change::OffsetMs(s.offset_ms),
+            Change::CrossfadeMs(s.crossfade_ms),
+            Change::PreRoll(s.pre_roll),
+            Change::CountIn(s.count_in),
+        ];
+        for ch in all.into_iter().chain(c.file.quality.map(Change::Quality)) {
+            self.apply_change(&ch);
+        }
+    }
+
+    /// The playhead offset in use, in ms.
+    pub fn offset_ms(&self) -> i32 {
+        self.head.offset_ms()
+    }
+
+    fn apply_change(&mut self, ch: &Change) {
+        match ch {
+            Change::Theme(t) => self.theme = *t,
+            Change::Scale(s) => self.set_scale(*s),
+            Change::OffsetMs(ms) => self.head.set_offset_ms(*ms),
+            Change::Quality(q) => self.engine.send(Command::SetQuality(*q)),
+            Change::CrossfadeMs(ms) => self.engine.send(Command::SetLoopCrossfade(*ms)),
+            Change::PreRoll(secs) => self.engine.send(Command::SetPreRoll {
+                secs: *secs,
+                every_pass: false,
+            }),
+            Change::CountIn(beats) => self.engine.send(Command::SetCountIn {
+                beats: *beats,
+                every_pass: false,
+            }),
+            Change::NudgeMs(_) | Change::Device(_) => {}
+        }
     }
 
     /// The song title shown in the header, if a song is loaded.
@@ -186,6 +244,9 @@ impl App {
                     self.files.open_dialog();
                 }
                 self.files.recent_menu(ui);
+                if ui.button("Settings").clicked() {
+                    self.settings.open = true;
+                }
                 ui.heading(self.title.as_deref().unwrap_or("No song"));
             });
         });
@@ -250,6 +311,11 @@ impl App {
             self.status = s;
         }
         self.files.dialog(&ctx, &self.engine);
+        let changes = self.settings.show(&ctx);
+        for ch in &changes {
+            self.apply_change(ch);
+        }
+        self.settings.persist(&changes);
         // TEMP until M3-09 (gui_map)
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Space)) {
             self.engine.send(Command::TogglePlay);
@@ -354,7 +420,9 @@ pub fn run(file: Option<PathBuf>) -> eframe::Result {
             // Blocking, but before the first frame.
             let loaded = slowdown_config::load(&slowdown_config::Overrides::default()).ok();
             if let Some(l) = &loaded {
-                app.set_offset_ms(l.config.playhead_offset_ms());
+                let path = l.config.source.clone();
+                let path = path.or_else(|| slowdown_config::Paths::system().map(|p| p.config_file));
+                app.apply_config(&l.config, path);
             }
             app.set_session_dir(loaded.map(|l| l.config.session_dir));
             if let Some(f) = file {

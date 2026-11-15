@@ -3,7 +3,10 @@
 #![allow(clippy::unwrap_used)] // Tests panic on purpose.
 
 use slowdown_config::{Edit, EditValue, Overrides, load_with, write_edits};
-use std::{fs, path::PathBuf};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 fn path(name: &str) -> PathBuf {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("writer-{name}"));
@@ -12,9 +15,9 @@ fn path(name: &str) -> PathBuf {
     dir.join("config.toml")
 }
 
-fn reload(p: &PathBuf) -> slowdown_config::Loaded {
+fn reload(p: &Path) -> slowdown_config::Loaded {
     let flags = Overrides {
-        config: Some(p.clone()),
+        config: Some(p.to_path_buf()),
         ..Overrides::default()
     };
     load_with(&flags, None, |k| {
@@ -58,7 +61,11 @@ fn edits_round_trip_and_keep_comments_and_unknown_keys() {
 #[test]
 fn a_missing_file_is_created_and_remove_deletes_a_key() {
     let p = path("new");
-    write_edits(&p, &[Edit::new("gui", "theme", EditValue::Str("dark".into()))]).unwrap();
+    write_edits(
+        &p,
+        &[Edit::new("gui", "theme", EditValue::Str("dark".into()))],
+    )
+    .unwrap();
     assert_eq!(reload(&p).config.gui.theme.as_deref(), Some("dark"));
     write_edits(&p, &[Edit::new("gui", "theme", EditValue::Remove)]).unwrap();
     assert_eq!(reload(&p).config.gui.theme, None);

@@ -40,6 +40,23 @@ pub struct Tokens {
 }
 
 impl ThemeChoice {
+    /// The config spelling (`[gui] theme`).
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Dark => "dark",
+            Self::Light => "light",
+            Self::HighContrast => "high-contrast",
+        }
+    }
+
+    /// The inverse of [`ThemeChoice::name`].
+    pub fn from_name(name: &str) -> Option<Self> {
+        [Self::System, Self::Dark, Self::Light, Self::HighContrast]
+            .into_iter()
+            .find(|t| t.name() == name)
+    }
+
     /// The concrete theme; `system` is what the desktop reports (dark when unknown).
     pub fn resolve(self, system: Option<SystemTheme>) -> Theme {
         match self {
