@@ -30,16 +30,28 @@ impl View {
     pub fn save_loop_named(&mut self, name: &str) {
         let name = name.trim();
         self.save_loop_key();
-        self.aux.dirty = true;
-        if self.region.is_none() || name.is_empty() {
+        if self.region.is_none() {
             return;
         }
+        self.aux.dirty = true;
         let Some(id) = self.session.active_loop.clone() else {
             return;
         };
-        match self.session.rename_loop(&id, name) {
-            Ok(_) => self.msg = format!("saved \"{name}\""),
-            Err(e) => self.msg = format!("saved, not renamed: {e}"),
+        if !name.is_empty() {
+            match self.session.rename_loop(&id, name) {
+                Ok(_) => self.msg = format!("saved \"{name}\""),
+                Err(e) => self.msg = format!("saved, not renamed: {e}"),
+            }
+        }
+        // Slots 1-9 are full: the loop is saved but has no button (rename or delete it in the
+        // terminal player for now).
+        if self
+            .session
+            .loops
+            .iter()
+            .any(|l| l.id == id && l.slot.is_none())
+        {
+            self.msg = "saved, but slots 1-9 are full: it has no button".into();
         }
     }
 
@@ -73,8 +85,15 @@ impl View {
 
     /// Deletes a saved loop; the temporary A-B loop stays.
     pub fn delete_loop_id(&mut self, id: &str) {
+        let name = self
+            .session
+            .loops
+            .iter()
+            .find(|l| l.id == id)
+            .map(|l| l.name.clone());
         if self.session.delete_loop(id) {
-            self.msg = "loop deleted".into();
+            // The terminal player's wording.
+            self.msg = format!("deleted loop \"{}\"", name.unwrap_or_default());
             self.aux.dirty = true;
         }
     }
@@ -120,6 +139,7 @@ mod tests {
         v.save_loop_named("x");
         assert!(v.session.loops.is_empty());
         assert!(v.msg.contains("no loop"));
+        assert!(!v.aux.dirty, "nothing changed: no autosave");
     }
 
     #[test]

@@ -14,7 +14,9 @@ use crate::transport::dispatch;
 
 /// `60 -> 100 %, +5 every 2` (and `, pass 3` while running).
 pub fn summary(pr: &Pr) -> String {
-    let t = &pr.trainer;
+    // While running, the settings the engine runs; edits apply at the next start.
+    let running = pr.progress.filter(|p| p.running);
+    let t = running.as_ref().map_or(&pr.trainer, |p| &p.settings);
     let mut s = format!(
         "{:.0} -> {:.0} %, +{} every {}",
         t.start.percent(),
@@ -22,7 +24,7 @@ pub fn summary(pr: &Pr) -> String {
         t.step,
         t.every
     );
-    if let Some(p) = pr.progress.filter(|p| p.running) {
+    if let Some(p) = running {
         s += &format!(", pass {}", p.passes + 1);
     }
     s
