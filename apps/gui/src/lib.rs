@@ -3,5 +3,6 @@
 
 mod app;
 pub mod theme;
+pub mod waveform;
 
 pub use app::{App, run};

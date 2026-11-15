@@ -10,11 +10,13 @@ pub mod key;
 pub mod loopkeys;
 pub mod practice;
 pub mod train;
+pub mod viewport;
 
 pub use actions::{Action, Aux, HELP, HelpRow, Plan, Prompt, PromptKind, View, plan, snap_text};
 pub use key::{Code, Key, Mods, prompt_key, tui_map};
 pub use loopkeys::Sel;
 pub use practice::{Ctx, Grid};
+pub use viewport::Viewport;
 
 /// `m:ss.t`.
 pub fn fmt_time(secs: f64) -> String {

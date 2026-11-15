@@ -7,6 +7,7 @@ use std::sync::mpsc;
 use slowdown_engine::{Command, Engine, EngineConfig, Event, PlayState, Receiver};
 
 use crate::theme::{self, Theme, ThemeChoice};
+use crate::waveform::WaveView;
 
 pub struct App {
     engine: Engine,
@@ -17,6 +18,7 @@ pub struct App {
     scale: f32,
     title: Option<String>,
     play_state: PlayState,
+    wave: WaveView,
     status: String,
     picked: mpsc::Receiver<PathBuf>,
     picker: mpsc::Sender<PathBuf>,
@@ -64,6 +66,7 @@ impl App {
             scale: 1.0,
             title: None,
             play_state: PlayState::Empty,
+            wave: WaveView::default(),
             status: startup.unwrap_or_default(),
             picked,
             picker,
@@ -81,6 +84,11 @@ impl App {
     /// The song title shown in the header, if a song is loaded.
     pub fn title(&self) -> Option<&str> {
         self.title.as_deref()
+    }
+
+    /// The waveform inputs: song pyramid, playhead, loop, pre-roll and grid.
+    pub fn wave_mut(&mut self) -> &mut WaveView {
+        &mut self.wave
     }
 
     pub fn play_state(&self) -> PlayState {
@@ -102,7 +110,12 @@ impl App {
                     }));
                     self.status.clear();
                 }
-                Event::StateChanged(s) => self.play_state = s,
+                Event::StateChanged(s) => {
+                    if s == PlayState::Playing {
+                        self.wave.viewport.on_play();
+                    }
+                    self.play_state = s;
+                }
                 Event::Warning(w) => self.status = format!("{w:?}"),
                 Event::Error(e) => self.status = e.to_string(),
                 Event::DeviceLost => self.status = "Audio device lost".into(),
@@ -123,6 +136,7 @@ impl App {
 
     /// The six regions of SPEC-GUI-001, top to bottom. Empty apart from the header.
     fn regions(&mut self, ui: &mut egui::Ui) {
+        let tokens = self.applied.unwrap_or(Theme::Dark).tokens();
         egui::Panel::top("header").show(ui, |ui| {
             ui.horizontal(|ui| {
                 if theme::primary_button(ui, "Open").clicked() {
@@ -133,7 +147,10 @@ impl App {
         });
         egui::Panel::top("overview")
             .exact_size(64.0)
-            .show(ui, |_| {});
+            .show(ui, |ui| {
+                let rect = ui.available_rect_before_wrap();
+                self.wave.show_overview(ui, rect, &tokens);
+            });
         egui::Panel::bottom("status").show(ui, |ui| {
             ui.weak(&self.status);
         });
@@ -143,7 +160,10 @@ impl App {
         egui::Panel::bottom("transport")
             .exact_size(64.0)
             .show(ui, |_| {});
-        egui::CentralPanel::default().show(ui, |_| {});
+        egui::CentralPanel::default().show(ui, |ui| {
+            let rect = ui.available_rect_before_wrap();
+            self.wave.show_detail(ui, rect, &tokens);
+        });
     }
 }
 
@@ -175,6 +195,10 @@ impl App {
             self.engine.send(Command::Load { path });
         }
         self.regions(ui);
+        // Repaint continuously only while playing (dragging joins in M3-06b).
+        if self.play_state == PlayState::Playing {
+            ctx.request_repaint();
+        }
     }
 }
 
