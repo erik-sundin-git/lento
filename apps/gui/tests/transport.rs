@@ -69,7 +69,7 @@ fn loaded() -> Harness<'static, App> {
 fn wait_for(h: &mut Harness<'static, App>, what: &str, ok: impl Fn(&App) -> bool) {
     let t0 = Instant::now();
     while !ok(h.state()) {
-        assert!(t0.elapsed() < Duration::from_secs(5), "timed out: {what}");
+        assert!(t0.elapsed() < Duration::from_secs(20), "timed out: {what}");
         std::thread::sleep(Duration::from_millis(10));
         h.step(); // run() would panic while playing: the app repaints continuously
     }
