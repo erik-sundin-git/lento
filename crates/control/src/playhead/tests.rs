@@ -132,3 +132,43 @@ fn offset_change_may_step_back_once_but_not_stall() {
     e.set_offset_ms(200);
     assert!(e.at(ms(t0, 1000)) < before);
 }
+
+#[test]
+fn offset_applies_when_paused_too() {
+    let t0 = Instant::now();
+    let mut e = PlayheadEstimator::new(t0);
+    e.set_offset_ms(200);
+    e.feed(10.0, Playing, 1.0, None, t0);
+    let playing_line = e.at(t0);
+    e.feed(10.0, Paused, 1.0, None, t0);
+    assert!(
+        close(e.at(t0), playing_line),
+        "play/pause must not move the line"
+    );
+}
+
+#[test]
+fn offset_never_draws_outside_the_loop() {
+    let t0 = Instant::now();
+    let mut e = PlayheadEstimator::new(t0);
+    e.set_offset_ms(-500);
+    e.feed(14.9, Playing, 1.0, Some((10.0, 15.0)), t0);
+    assert!(e.at(ms(t0, 50)) <= 15.0, "not past B");
+    let mut w = PlayheadEstimator::new(t0);
+    w.set_offset_ms(500);
+    w.feed(10.1, Playing, 1.0, Some((10.0, 15.0)), t0);
+    assert!(w.at(t0) >= 10.0, "not before A");
+    // A pre-roll before A is still shown.
+    let mut p = PlayheadEstimator::new(t0);
+    p.feed(8.0, Playing, 1.0, Some((10.0, 15.0)), t0);
+    assert!(close(p.at(t0), 8.0));
+}
+
+#[test]
+fn non_finite_input_does_not_jump_to_the_start() {
+    let (mut e, t0) = playing(10.0, 1.0);
+    let before = e.at(ms(t0, 100));
+    e.feed(f64::NAN, Playing, 1.0, None, ms(t0, 200));
+    assert!(e.at(ms(t0, 300)) >= before);
+    assert!(close(e.at(ms(t0, 1000)), 11.0), "still extrapolating");
+}

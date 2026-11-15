@@ -80,8 +80,14 @@ impl PlayheadEstimator {
         region: Option<(f64, f64)>,
         now: Instant,
     ) {
+        if !pos.is_finite() || !speed.is_finite() {
+            return; // a bad snapshot must not poison the anchor
+        }
         let was = self.playing;
         self.playing = state == PlayState::Playing;
+        if region != self.region {
+            self.floor = f64::NEG_INFINITY;
+        }
         self.region = region;
         if !self.playing || !was || self.snap {
             self.jump(pos, speed, now);
@@ -120,15 +126,29 @@ impl PlayheadEstimator {
     }
 
     /// The position to draw, in seconds of the song, at `now`.
+    /// The offset applies in every state, so play/pause doesn't move the line. While the
+    /// position is inside the loop, the result stays inside it too (the offset never draws
+    /// the line past B or before A); a pre-roll before A is still shown.
     pub fn at(&mut self, now: Instant) -> f64 {
         let raw = self.raw(now);
-        if !self.playing {
-            return raw.max(0.0);
+        if !raw.is_finite() {
+            return if self.floor.is_finite() {
+                self.floor
+            } else {
+                0.0
+            };
         }
-        let v = (raw - f64::from(self.offset_ms) / 1e3)
-            .max(0.0)
-            .max(self.floor);
-        self.floor = v;
+        let mut v = raw - f64::from(self.offset_ms) / 1e3;
+        if let Some((a, b)) = self.region
+            && (a..=b).contains(&raw)
+        {
+            v = v.clamp(a, b);
+        }
+        v = v.max(0.0);
+        if self.playing {
+            v = v.max(self.floor);
+            self.floor = v;
+        }
         v
     }
 
