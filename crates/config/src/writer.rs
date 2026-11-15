@@ -89,7 +89,19 @@ pub fn write_edits(path: &Path, edits: &[Edit]) -> Result<(), ConfigError> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(io_err)?;
     }
-    let tmp = path.with_extension("toml.tmp");
-    fs::write(&tmp, doc.to_string()).map_err(io_err)?;
-    fs::rename(&tmp, path).map_err(io_err)
+    // A temp name per process and call (the GUI and the CLI may both write), synced before the
+    // rename so a crash leaves the old file or the new one, never a short one.
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = path.with_extension(format!("toml.{}.{n}.tmp", std::process::id()));
+    let written = (|| {
+        let mut f = fs::File::create(&tmp)?;
+        io::Write::write_all(&mut f, doc.to_string().as_bytes())?;
+        f.sync_all()?;
+        fs::rename(&tmp, path)
+    })();
+    if written.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    written.map_err(io_err)
 }

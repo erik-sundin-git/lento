@@ -160,18 +160,36 @@ impl App {
             Change::Theme(t) => self.theme = *t,
             Change::Scale(s) => self.set_scale(*s),
             Change::OffsetMs(ms) => self.head.set_offset_ms(*ms),
-            Change::Quality(q) => self.engine.send(Command::SetQuality(*q)),
-            Change::CrossfadeMs(ms) => self.engine.send(Command::SetLoopCrossfade(*ms)),
-            Change::PreRoll(secs) => self.engine.send(Command::SetPreRoll {
-                secs: *secs,
-                every_pass: false,
-            }),
-            Change::CountIn(beats) => self.engine.send(Command::SetCountIn {
-                beats: *beats,
-                every_pass: false,
-            }),
+            Change::Quality(q) => self.send(Command::SetQuality(*q)),
+            Change::CrossfadeMs(ms) => self.send(Command::SetLoopCrossfade(*ms)),
+            // The song's "every pass" choice stays; `PlayFromA` reads the view's values.
+            Change::PreRoll(secs) => {
+                let pr = &mut self.files.view.aux.pr;
+                pr.pre_roll = *secs;
+                let every_pass = pr.every_pass;
+                self.send(Command::SetPreRoll {
+                    secs: *secs,
+                    every_pass,
+                });
+            }
+            Change::CountIn(beats) => {
+                let pr = &mut self.files.view.aux.pr;
+                pr.count_in = *beats;
+                let every_pass = pr.every_pass;
+                self.send(Command::SetCountIn {
+                    beats: *beats,
+                    every_pass,
+                });
+            }
             Change::NudgeMs(_) | Change::Device(_) => {}
         }
+    }
+
+    /// An engine command from outside `plan` (settings): through the view, as every command.
+    fn send(&mut self, c: Command) {
+        self.files.view.aux.clock = self.files.clock();
+        self.files.view.note_sent(&c);
+        self.engine.send(c);
     }
 
     /// The song title shown in the header, if a song is loaded.
@@ -316,6 +334,9 @@ impl App {
             self.apply_change(ch);
         }
         self.settings.persist(&changes);
+        if let Some(e) = self.settings.take_error() {
+            self.status = format!("settings not saved: {e}");
+        }
         // TEMP until M3-09 (gui_map)
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Space)) {
             self.engine.send(Command::TogglePlay);

@@ -32,7 +32,11 @@ impl Change {
     pub fn edit(&self) -> Edit {
         let (section, key, value) = match self {
             Change::Theme(t) => ("gui", "theme", EditValue::Str(t.name().into())),
-            Change::Scale(s) => ("gui", "ui_scale", EditValue::Float(f64::from(*s))),
+            Change::Scale(s) => (
+                "gui",
+                "ui_scale",
+                EditValue::Float((f64::from(*s) * 100.0).round() / 100.0),
+            ),
             Change::OffsetMs(ms) => ("gui", "playhead_offset_ms", EditValue::Int(i64::from(*ms))),
             Change::Quality(q) => ("defaults", "quality", EditValue::Str(q.name().into())),
             Change::CrossfadeMs(ms) => ("practice", "crossfade_ms", EditValue::Float(*ms)),
@@ -63,6 +67,8 @@ pub struct Settings {
     pub count_in: u8,
     pub device: String,
     writer: Option<mpsc::Sender<Vec<Edit>>>,
+    /// Save failures from the writer thread, for the status line.
+    errors: Option<mpsc::Receiver<String>>,
 }
 
 impl Default for Settings {
@@ -79,6 +85,7 @@ impl Default for Settings {
             count_in: 0,
             device: String::new(),
             writer: None,
+            errors: None,
         }
     }
 }
@@ -87,15 +94,23 @@ impl Settings {
     /// Saves to `path` from now on, with a thread that writes the edits in order.
     pub fn save_to(&mut self, path: PathBuf) {
         let (tx, rx) = mpsc::channel::<Vec<Edit>>();
+        let (etx, erx) = mpsc::channel::<String>();
         let spawned = std::thread::Builder::new()
             .name("settings-writer".into())
             .spawn(move || {
                 while let Ok(edits) = rx.recv() {
-                    // Nothing to tell the user from this thread; the next change retries.
-                    drop(write_edits(&path, &edits));
+                    if let Err(e) = write_edits(&path, &edits) {
+                        let _ = etx.send(e.to_string());
+                    }
                 }
             });
         self.writer = spawned.ok().map(|_| tx);
+        self.errors = Some(erx);
+    }
+
+    /// The last save failure since the previous call, if any.
+    pub fn take_error(&mut self) -> Option<String> {
+        self.errors.as_ref().and_then(|r| r.try_iter().last())
     }
 
     /// Takes the values from a loaded config; unset keys keep the defaults.

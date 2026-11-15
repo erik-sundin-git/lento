@@ -88,3 +88,28 @@ fn out_of_range_practice_values_are_clamped_with_a_warning() {
     assert_eq!(l.config.practice.count_in, Some(8));
     assert!(!l.warnings.is_empty());
 }
+
+#[test]
+fn a_scalar_section_is_an_error_and_an_inline_table_is_edited() {
+    let p = path("shapes");
+    fs::write(&p, "gui = 3\n").unwrap();
+    let e = Edit::new("gui", "theme", EditValue::Str("dark".into()));
+    assert!(write_edits(&p, std::slice::from_ref(&e)).is_err());
+    assert_eq!(fs::read_to_string(&p).unwrap(), "gui = 3\n");
+    fs::write(&p, "gui = { ui_scale = 1.5 }\n").unwrap();
+    write_edits(&p, &[e]).unwrap();
+    let c = reload(&p).config;
+    assert_eq!(c.gui.theme.as_deref(), Some("dark"));
+    assert_eq!(c.gui.ui_scale, Some(1.5));
+}
+
+#[test]
+fn a_missing_directory_is_created_and_no_temp_file_is_left() {
+    let p = path("deep").parent().unwrap().join("a/b/config.toml");
+    write_edits(&p, &[Edit::new("practice", "count_in", EditValue::Int(2))]).unwrap();
+    let names: Vec<_> = fs::read_dir(p.parent().unwrap())
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(names, ["config.toml"]);
+}
