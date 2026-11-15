@@ -166,6 +166,30 @@ fn a_bad_file_is_a_message_and_the_old_song_stays() {
         std::thread::sleep(Duration::from_millis(20));
     }
     assert_eq!(h.state().title(), Some("a.wav"));
+    // The old song's session is still the one saved, and the bad file is not recent.
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::S);
+    until(&mut h, "the recent list", |a| {
+        !a.files().recent().is_empty()
+    });
+    let recent = h.state().files().recent();
+    assert_eq!(recent.len(), 1);
+    assert!(recent[0].path.ends_with("a.wav"));
+}
+
+#[test]
+fn closing_the_window_saves_the_session() {
+    let d = tempfile::tempdir().unwrap();
+    let sessions = d.path().join("s");
+    let song = wav(d.path(), "a.wav", 3);
+    let mut h = harness(&sessions);
+    drop_file(&mut h, &song);
+    until(&mut h, "the song loaded", |a| {
+        a.files().view().duration > 0.0
+    });
+    drop(h); // no `on_exit`: `Files` saves on drop
+    let key = slowdown_session::fast_id(&song).unwrap();
+    let path = Store::new(sessions).path_for(&key).unwrap();
+    assert!(path.exists(), "no session at {}", path.display());
 }
 
 #[test]

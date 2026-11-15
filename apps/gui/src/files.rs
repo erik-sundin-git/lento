@@ -12,7 +12,7 @@ use slowdown_control::session::{Init, apply, restore};
 use slowdown_control::{
     Opened, SessionCtx, View, new_view, open_song, param_commands, session::sync,
 };
-use slowdown_engine::{Command, Engine, Event};
+use slowdown_engine::{Command, Engine, EngineWarning, Event};
 use slowdown_session::{Autosave, QUIET_S, Recent, Session, Store};
 
 /// What a helper thread reports back.
@@ -28,6 +28,14 @@ enum Msg {
         manual: bool,
     },
     SaveFailed(String),
+    /// A note for the status line.
+    Status(String),
+}
+
+/// A song asked of the engine; its session takes over only when the engine has it.
+struct Pending {
+    init: Init,
+    ctx: Option<SessionCtx>,
 }
 
 /// What the writer thread is asked to do, in order.
@@ -55,8 +63,9 @@ pub struct Files {
     view: View,
     auto: Autosave,
     t0: Instant,
-    /// The song is loading: restore its session when `Loaded` arrives.
-    pending: Option<Init>,
+    /// The song is loading: switch to its session when its `Loaded` arrives. Until then
+    /// (and if the load fails) the old song and its session stay.
+    pending: Option<Pending>,
     ask: Option<Ask>,
     recent: Vec<Recent>,
     status: Option<String>,
@@ -148,7 +157,10 @@ impl Files {
                 Ok(_) => match store.as_ref().map(|s| open_song(s, &path)).transpose() {
                     Ok(o) => Msg::Opened(path, o),
                     // A broken store must not stop the song: play without a session.
-                    Err(_) => Msg::Opened(path, None),
+                    Err(e) => {
+                        let _ = tx.send(Msg::Status(format!("sessions unavailable: {e}")));
+                        Msg::Opened(path, None)
+                    }
                 },
             };
             let _ = tx.send(msg);
@@ -198,6 +210,7 @@ impl Files {
                 Msg::Opened(p, Some(Opened::Ready(c))) => self.commit(engine, p, Some(*c)),
                 Msg::Opened(p, None) => self.commit(engine, p, None),
                 Msg::Recent(r) => self.recent = r,
+                Msg::Status(m) => self.status = Some(m),
                 Msg::Saved { manual } => {
                     if manual {
                         self.status = Some("Session saved".into());
@@ -226,23 +239,28 @@ impl Files {
         }
     }
 
-    /// An engine event: the loaded song restores its session; the rest is the engine's echo.
+    /// An engine event: the loaded song switches to its session and restores it; a failed
+    /// load keeps the old one; the rest is the engine's echo.
     pub fn on_event(&mut self, engine: &Engine, ev: &Event) {
         match ev {
-            Event::Loaded { .. } => {
-                if let Some(init) = self.pending.take() {
-                    self.song_loaded = true;
-                    self.view.duration = engine.snapshot().duration.map_or(0.0, |d| d.secs());
-                    if self.view.session != Session::default() {
-                        // M3-08 View: speed and pitch go through the shared view.
-                        param_commands(&mut self.view)
-                            .into_iter()
-                            .for_each(|c| engine.send(c));
-                    }
-                    restore(engine, &mut self.view, &init);
-                    if !self.view.msg.is_empty() {
-                        self.status = Some(std::mem::take(&mut self.view.msg));
-                    }
+            Event::Loaded { info }
+                if self
+                    .pending
+                    .as_ref()
+                    .is_some_and(|p| p.init.path == info.path) =>
+            {
+                if let Some(p) = self.pending.take() {
+                    self.switch(engine, p);
+                }
+            }
+            // A song superseded by a later open: its session is not the one to restore.
+            Event::Loaded { .. } if self.pending.is_some() => {}
+            Event::Warning(EngineWarning::LoadFailed(_)) | Event::Error(_)
+                if self.pending.is_some() =>
+            {
+                self.pending = None;
+                if self.song_loaded {
+                    apply(ev.clone(), &mut self.view);
                 }
             }
             e if self.song_loaded => apply(e.clone(), &mut self.view),
@@ -250,8 +268,24 @@ impl Files {
         }
     }
 
-    /// The song switches: save the old session, start the new one, load.
+    /// The song was probed: ask the engine for it. The session switches on `Loaded`.
     fn commit(&mut self, engine: &Engine, path: PathBuf, ctx: Option<SessionCtx>) {
+        self.pending = Some(Pending {
+            init: Init {
+                path: path.clone(),
+                start: None,
+                paused: false,
+                flags: Default::default(),
+                loop_name: None,
+                offset_ms: 0,
+            },
+            ctx,
+        });
+        engine.send(Command::Load { path });
+    }
+
+    /// The engine has the new song: save the old session, start and restore the new one.
+    fn switch(&mut self, engine: &Engine, Pending { init, ctx }: Pending) {
         if self.song_loaded {
             self.queue_save(engine, false);
         }
@@ -265,7 +299,6 @@ impl Files {
             pitch,
         );
         self.has_session = ctx.is_some();
-        self.song_loaded = false;
         self.auto = Autosave::new();
         if let Some(w) = &self.writer {
             let _ = w.send(Job::Switch(ctx.map(Box::new)));
@@ -273,15 +306,18 @@ impl Files {
         if let Some(w) = warnings.filter(|w| !w.is_empty()) {
             self.status = Some(format!("session: {w}"));
         }
-        self.pending = Some(Init {
-            path: path.clone(),
-            start: None,
-            paused: false,
-            flags: Default::default(),
-            loop_name: None,
-            offset_ms: 0,
-        });
-        engine.send(Command::Load { path });
+        self.song_loaded = true;
+        self.view.duration = engine.snapshot().duration.map_or(0.0, |d| d.secs());
+        if self.view.session != Session::default() {
+            // M3-08 View: speed and pitch go through the shared view.
+            param_commands(&mut self.view)
+                .into_iter()
+                .for_each(|c| engine.send(c));
+        }
+        restore(engine, &mut self.view, &init);
+        if !self.view.msg.is_empty() {
+            self.status = Some(std::mem::take(&mut self.view.msg));
+        }
     }
 
     /// Syncs the view into the session and hands it to the writer.
@@ -374,6 +410,13 @@ impl Files {
         if let Some(t) = self.writer_thread.take() {
             let _ = t.join();
         }
+    }
+}
+
+impl Drop for Files {
+    /// The last save also happens when the window goes away without `on_exit`.
+    fn drop(&mut self) {
+        self.finish();
     }
 }
 
