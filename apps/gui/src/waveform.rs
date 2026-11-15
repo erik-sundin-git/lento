@@ -41,17 +41,10 @@ enum Kind {
 struct Drag {
     kind: Kind,
     x0: f32,
+    /// The last pointer x seen, for a release outside the window.
+    x: f32,
     t0: f64,
     base: Option<(f64, f64)>,
-}
-
-/// The loop `base` extended to `t`: past an edge moves that edge, inside the nearer one.
-fn extended((a, b): (f64, f64), t: f64) -> (f64, f64) {
-    if t < a || (t <= b && t - a < b - t) {
-        (t.min(b), t.max(b))
-    } else {
-        (a.min(t), a.max(t))
-    }
 }
 
 /// Everything the two waveform widgets draw and scroll.
@@ -187,6 +180,7 @@ impl WaveView {
             self.drag = Some(Drag {
                 kind,
                 x0,
+                x: x0,
                 t0,
                 base: self.loop_ab,
             });
@@ -198,7 +192,10 @@ impl WaveView {
             }
             return;
         };
-        let x = pos.map_or(d.x0, |p| p.x - rect.left());
+        let x = pos.map_or(d.x, |p| p.x - rect.left());
+        if let Some(live) = self.drag.as_mut() {
+            live.x = x;
+        }
         let t = self.viewport.time_at(x);
         let moved = (x - d.x0).abs() >= CLICK_PX;
         let done = !down;
@@ -220,13 +217,15 @@ impl WaveView {
             Kind::Extend | Kind::New => {
                 if moved {
                     self.loop_ab = match (d.kind, d.base) {
-                        (Kind::Extend, Some(b)) => Some(extended(b, t)),
+                        (Kind::Extend, Some(b)) => {
+                            Some(slowdown_control::mouse::extended_region(b, t))
+                        }
                         _ => Some((d.t0.min(t), d.t0.max(t))),
                     };
                 }
                 if done {
                     self.gesture = Some(match (moved, d.kind) {
-                        (false, _) => Gesture::Click(t),
+                        (false, _) => Gesture::Click(d.t0), // the press, not the drift
                         (true, Kind::Extend) => Gesture::Extend { to: t, free },
                         (true, _) => Gesture::NewLoop {
                             from: d.t0,
