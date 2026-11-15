@@ -194,8 +194,18 @@ fn pitch_semitones_and_cents() {
     assert_eq!(pitch(&h), (-3, 20));
     type_into(&mut h, "Semitones", "40");
     assert_eq!(pitch(&h).0, 12);
+    // Reset sets semitones and cents to 0 (SPEC-PLAY-030 AC3).
     double_click(&mut h, "Semitones value");
-    assert_eq!(pitch(&h).0, 0);
+    assert_eq!(pitch(&h), (0, 0));
+}
+
+#[test]
+fn double_click_on_the_dial_resets_speed() {
+    let mut h = harness();
+    h.get_by_label("75%").click();
+    h.run_steps(5);
+    double_click(&mut h, "Speed dial");
+    assert!((speed(&h) - 100.0).abs() < 1e-9, "{}", speed(&h));
 }
 
 #[test]

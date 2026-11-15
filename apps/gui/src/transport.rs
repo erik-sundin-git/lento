@@ -4,9 +4,9 @@
 //! Every command goes through `control::plan` and `View` (optimistic): `dispatch` notes each
 //! command with `note_sent`, so the next frame already shows the change.
 
+use slowdown_control::Quality;
 use slowdown_control::{Action, View, plan};
 use slowdown_engine::{Command, Engine, Event, PlayState, PlayerSnapshot};
-use slowdown_types::Quality;
 
 use crate::theme::{MIN_CONTROL, Tokens};
 

@@ -17,7 +17,6 @@ path = "src/main.rs"
 [dependencies]
 slowdown-engine = { path = "../../crates/engine" }
 slowdown-control = { path = "../../crates/control" }
-slowdown-types = { path = "../../crates/types" }
 eframe = { version = "0.37.0", default-features = false, features = ["wgpu", "wayland", "x11", "default_fonts", "accesskit"] }
 egui = "0.37.0"
 rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal"] }
@@ -26,4 +25,5 @@ rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal"] 
 workspace = true
 
 [dev-dependencies]
+slowdown-types = { path = "../../crates/types" }
 egui_kittest = { version = "0.37.0", features = ["wgpu", "snapshot"] }

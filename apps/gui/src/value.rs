@@ -10,14 +10,15 @@
 
 use slowdown_control::actions::commit;
 use slowdown_control::{Action, Prompt, PromptKind, View};
+use slowdown_control::{Pitch, Speed};
 use slowdown_engine::Engine;
-use slowdown_types::{Pitch, Speed};
 
 use crate::theme::{MIN_CONTROL, Tokens};
 use crate::transport::{dispatch, send_all};
 
 /// The speed scale is logarithmic and symmetric about 100%: 20% and 500% are its two ends, so
-/// 100% is in the middle and 50% and 200% are equally far from it (SPEC-PLAY-020 AC5).
+/// 100% is in the middle and 50% and 200% are equally far from it (SPEC-PLAY-020 AC5). Speeds
+/// clamp to 20–200% (AC1), so the top ~28% of the dial is never reached.
 const SPAN: f64 = 5.0;
 /// Pointer travel for the whole scale (points).
 const DRAG_PX: f64 = 300.0;
@@ -105,8 +106,12 @@ pub struct Field<'a> {
     pub dial: Option<f64>,
 }
 
-fn dial(ui: &mut egui::Ui, unit: f64, is_default: bool, t: &Tokens) -> egui::Response {
-    let (rect, r) = ui.allocate_exact_size(egui::Vec2::splat(MIN_CONTROL), egui::Sense::drag());
+fn dial(ui: &mut egui::Ui, name: &str, unit: f64, is_default: bool, t: &Tokens) -> egui::Response {
+    let (rect, r) = ui.allocate_exact_size(
+        egui::Vec2::splat(MIN_CONTROL),
+        egui::Sense::click_and_drag(),
+    );
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, true, format!("{name} dial")));
     let (c, rad) = (rect.center(), MIN_CONTROL / 2.0 - 4.0);
     let at = |u: f64, k: f32| {
         let a = ((u - 0.5) * 270.0).to_radians() as f32;
@@ -147,13 +152,24 @@ pub fn field(ui: &mut egui::Ui, f: &Field, t: &Tokens) -> Vec<Gesture> {
     let shift = ui.input(|i| i.modifiers.shift);
     ui.horizontal(|ui| {
         if let Some(u) = f.dial {
-            let r = dial(ui, u, f.is_default, t);
+            let r = dial(ui, f.name, u, f.is_default, t);
             if r.dragged() {
                 let d = r.drag_delta();
-                out.push(Gesture::Drag(d.x - d.y));
+                if d.x != d.y {
+                    out.push(Gesture::Drag(d.x - d.y));
+                }
             }
-            if r.double_clicked() {
-                out.push(Gesture::Reset);
+            // Two clicks within `DOUBLE_CLICK_SECS`, as on the number.
+            if r.clicked() {
+                let key = r.id.with("last_click");
+                let now = ui.input(|i| i.time);
+                let last = ui.data(|d| d.get_temp::<f64>(key)).unwrap_or(f64::MIN);
+                if r.double_clicked() || now - last < DOUBLE_CLICK_SECS {
+                    out.push(Gesture::Reset);
+                    ui.data_mut(|d| d.remove_temp::<f64>(key));
+                } else {
+                    ui.data_mut(|d| d.insert_temp(key, now));
+                }
             }
         }
         if step_btn(ui, "-", "down").clicked() {
@@ -242,14 +258,20 @@ pub fn field(ui: &mut egui::Ui, f: &Field, t: &Tokens) -> Vec<Gesture> {
                 }
             }
             if r.hovered() {
-                let wheel: f32 = ui.input(|i| {
-                    i.events
-                        .iter()
-                        .map(|e| match e {
-                            egui::Event::MouseWheel { delta, .. } => delta.y,
-                            _ => 0.0,
-                        })
-                        .sum()
+                // Consumed, so a scroll area around the field does not scroll too.
+                let wheel: f32 = ui.input_mut(|i| {
+                    let mut sum = 0.0;
+                    i.events.retain(|e| match e {
+                        egui::Event::MouseWheel { delta, .. } => {
+                            sum += delta.y;
+                            false
+                        }
+                        _ => true,
+                    });
+                    if sum != 0.0 {
+                        i.smooth_scroll_delta = egui::Vec2::ZERO;
+                    }
+                    sum
                 });
                 if wheel != 0.0 {
                     let dir = if wheel > 0.0 { 1 } else { -1 };
@@ -258,7 +280,9 @@ pub fn field(ui: &mut egui::Ui, f: &Field, t: &Tokens) -> Vec<Gesture> {
             }
             if r.dragged() {
                 let d = r.drag_delta();
-                out.push(Gesture::Drag(d.x - d.y));
+                if d.x != d.y {
+                    out.push(Gesture::Drag(d.x - d.y));
+                }
             }
             if r.double_clicked() {
                 out.push(Gesture::Reset);
@@ -311,7 +335,9 @@ fn speed_field(ui: &mut egui::Ui, view: &mut View, engine: &Engine, t: &Tokens) 
         match g {
             Gesture::Drag(px) => {
                 let to = Speed::from_percent(speed_after_drag(cur, f64::from(px))).value;
-                acts.push(Action::SpeedStep(to.percent() - cur));
+                if to.percent() != cur {
+                    acts.push(Action::SpeedStep(to.percent() - cur));
+                }
             }
             Gesture::Step { dir, fine } => {
                 acts.push(Action::SpeedStep(f64::from(dir) * speed_step_size(fine)));
@@ -368,10 +394,8 @@ fn pitch_field(ui: &mut egui::Ui, view: &mut View, engine: &Engine, t: &Tokens, 
                 }
             }
             Gesture::Step { dir, .. } => acts.push(Action::PitchStep(dir * step)),
-            Gesture::Reset => {
-                // Reset the part this field shows (SPEC-PLAY-030 AC3 resets both from the key).
-                acts.push(Action::PitchStep(-part * if cents { 1 } else { 100 }));
-            }
+            // Semitones and cents both go to 0 (SPEC-PLAY-030 AC3).
+            Gesture::Reset => acts.push(Action::PitchReset),
             Gesture::Typed(text) => {
                 let (d, msg) = pitch_typed(view.pitch, &text, cents);
                 acts.extend(d.filter(|d| *d != 0).map(Action::PitchStep));
@@ -402,7 +426,7 @@ fn bpm_field(ui: &mut egui::Ui, view: &mut View, engine: &Engine, t: &Tokens) {
             Gesture::Step { dir, fine } => {
                 bpm.map(|b| b + f64::from(dir) * if fine { 0.1 } else { 1.0 })
             }
-            Gesture::Typed(text) => text.trim().parse::<f64>().ok(),
+            Gesture::Typed(text) => text.trim().parse::<f64>().ok().filter(|b| b.is_finite()),
             Gesture::Reset => {
                 acts.push(Action::ClearGrid);
                 None

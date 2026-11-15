@@ -19,6 +19,8 @@ pub use key::{Code, Key, Mods, prompt_key, tui_map};
 pub use loopkeys::Sel;
 pub use playhead::PlayheadEstimator;
 pub use practice::{Ctx, Grid};
+/// The value types the frontends show and type (`Speed`, `Pitch`, `Quality`).
+pub use slowdown_types::{Pitch, Quality, Speed};
 pub use viewport::Viewport;
 pub use wave::{WaveColumns, WaveSource};
 
