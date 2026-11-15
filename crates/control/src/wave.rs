@@ -249,7 +249,8 @@ fn fill(pcm: &Pcm, shared: &Shared) {
             if ended {
                 return;
             }
-            std::thread::sleep(POLL);
+            // Sleeps until the decoder publishes more (or POLL passes, so stop is seen).
+            let _ = pcm.wait_ready(pos + 1, POLL);
             continue;
         }
         if py.fill(pos, &buf[..got * ch]) < got as u64 {

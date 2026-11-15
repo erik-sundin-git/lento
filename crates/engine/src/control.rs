@@ -558,13 +558,15 @@ impl<P: Playback> Control<P> {
         self.snap.duration = song_length(&song.pcm);
         self.snap.position = Time::ZERO;
         self.last_start = Time::ZERO;
+        // Before the song number changes: `set_loop` below publishes the snapshot, and a
+        // reader that sees the new number must get the new song from `song_pcm()`.
+        self.set_current(Some(song.pcm.clone()));
         self.snap.song += 1;
         // A loop set while it loaded applies now, fitted to its length.
         if self.loops.region.is_some() {
             let r = self.fit(self.loops.region);
             self.set_loop(|l| l.region = r);
         }
-        self.set_current(Some(song.pcm.clone()));
         self.song = Some(song);
         // A new song always starts stopped, even when the old one was playing, and
         // `StateChanged(Ready)` is sent even when the old one was `Ready` too.
