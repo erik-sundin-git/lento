@@ -472,7 +472,10 @@ mod tests {
         // machine oversleeps, and the driver catches up.
         let periods = t0.elapsed().as_secs_f64() / 0.010;
         let n = f64::from(calls.load(Ordering::Relaxed));
-        assert!(n > 0.0 && (n - periods).abs() <= 4.0, "got {n} in {periods:.1} periods");
+        assert!(
+            n > 0.0 && (n - periods).abs() <= 4.0,
+            "got {n} in {periods:.1} periods"
+        );
     }
 
     #[test]
