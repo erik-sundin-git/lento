@@ -57,10 +57,14 @@ fn digit_or_letter(k: egui::Key) -> Option<char> {
 /// Takes this frame's handled key presses out of the input, so no widget sees them twice.
 /// `bound` says whether a key has a binding. Nothing is taken while a text field has focus.
 pub fn take(ctx: &egui::Context, bound: impl Fn(Key) -> bool) -> Vec<Key> {
-    if ctx.egui_wants_keyboard_input() {
+    // Only a text field blocks shortcuts: a focused button or slider must not.
+    if ctx.text_edit_focused() {
         return vec![];
     }
-    ctx.input_mut(|i| {
+    // A focused widget (a value field) keeps its plain arrows; other shortcuts still work.
+    let focused = ctx.memory(|m| m.focused().is_some());
+    let mut tab = false;
+    let out = ctx.input_mut(|i| {
         let mut out = vec![];
         i.events.retain(|e| {
             if let egui::Event::Key {
@@ -69,16 +73,34 @@ pub fn take(ctx: &egui::Context, bound: impl Fn(Key) -> bool) -> Vec<Key> {
                 modifiers,
                 ..
             } = e
+                && !(focused && is_arrow(*key) && modifiers.is_none())
                 && let Some(k) = to_key(*key, *modifiers)
                 && bound(k)
             {
+                tab |= *key == egui::Key::Tab;
                 out.push(k);
                 return false;
             }
             true
         });
         out
-    })
+    });
+    // egui reads Tab and the arrows as focus moves before the frame runs; here they are the
+    // loop-edge selection and nudges, so cancel the move (and drop focus on Tab).
+    if !out.is_empty() {
+        ctx.memory_mut(|m| {
+            m.move_focus(egui::FocusDirection::None);
+            if let Some(id) = m.focused().filter(|_| tab) {
+                m.surrender_focus(id);
+            }
+        });
+    }
+    out
+}
+
+fn is_arrow(k: egui::Key) -> bool {
+    use egui::Key as K;
+    matches!(k, K::ArrowLeft | K::ArrowRight | K::ArrowUp | K::ArrowDown)
 }
 
 /// The `?` overlay. Returns false when it asks to close (Esc or the button).

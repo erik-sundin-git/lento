@@ -3,6 +3,7 @@
 //! `VK_DRIVER_FILES=$LAVAPIPE_ICD` and are recorded on the vps renderer.
 
 use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable as _;
 use slowdown_engine::{Engine, EngineConfig};
 use slowdown_gui::App;
 
@@ -91,4 +92,27 @@ fn question_mark_opens_help_and_escape_closes_it() {
     h.step();
     h.step();
     assert!(!h.state().app.help_open());
+}
+
+#[test]
+fn a_focused_button_does_not_block_shortcuts() {
+    let mut h = harness(false);
+    h.get_by_label("75%").click();
+    h.step();
+    h.get_by_label("75%").focus();
+    h.step();
+    h.key_press(egui::Key::Equals);
+    h.step();
+    assert_eq!(speed(&h), 80.0);
+}
+
+#[test]
+fn tab_selects_a_loop_edge_and_leaves_no_widget_focused() {
+    let mut h = harness(false);
+    h.key_press(egui::Key::Tab);
+    h.step();
+    assert!(h.ctx.memory(|m| m.focused()).is_none());
+    h.key_press(egui::Key::Equals);
+    h.step();
+    assert_eq!(speed(&h), 105.0);
 }

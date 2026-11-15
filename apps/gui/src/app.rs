@@ -29,6 +29,8 @@ pub struct App {
     source: WaveSource,
     shown: Option<Arc<PeakPyramid>>,
     status: String,
+    /// `status` holds a key's message (cleared by the next key).
+    status_from_key: bool,
     files: Files,
     help: bool,
     settings_requested: bool,
@@ -91,6 +93,7 @@ impl App {
             source: WaveSource::new(),
             shown: None,
             status: startup.unwrap_or_default(),
+            status_from_key: false,
             files,
             help: false,
             settings_requested: false,
@@ -295,8 +298,12 @@ impl App {
                 if let Some(c) = v.sync_grid() {
                     self.engine.send(c);
                 }
+                // A key's message replaces the last one; the next key clears it again.
                 if !v.msg.is_empty() {
                     self.status = v.msg.clone();
+                    self.status_from_key = true;
+                } else if std::mem::take(&mut self.status_from_key) {
+                    self.status.clear();
                 }
             } else if let Some(u) = gui_ui(k) {
                 self.ui_action(u);
