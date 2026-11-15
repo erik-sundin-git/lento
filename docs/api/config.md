@@ -8,7 +8,10 @@ pub struct Layer { pub speed: Option<Speed>, pub pitch: Option<Pitch>, pub quali
 pub enum Source { Default, File, Session, Env, Flag }
 pub struct Setting<T> { pub value: T, pub source: Source }
 pub struct Settings { pub speed: Setting<Speed>, pub pitch: Setting<Pitch>, pub quality: Setting<Quality>, pub device: Setting<Option<String>> }
-pub struct Gui { pub playhead_offset_ms: Option<i32> }   // `[gui]`; clamped to -500..=500 (warning); Config::playhead_offset_ms() -> i32 (0 if unset)
+pub struct Gui { pub playhead_offset_ms: Option<i32>, pub theme: Option<String>, pub ui_scale: Option<f64> }   // `[gui]`; clamped to -500..=500 (warning); Config::playhead_offset_ms() -> i32 (0 if unset)
+pub struct Practice { pub crossfade_ms: Option<f64>, pub nudge_ms: Option<u32>, pub pre_roll: Option<f64>, pub count_in: Option<u8> }   // `[practice]`; clamped 5..=20, 1..=1000, 0..=10, 0..=8 (warning); Config.practice
+pub struct Edit { section, key, value: EditValue::{Str,Int,Float,Remove} }  // Edit::new
+pub fn write_edits(path, &[Edit]) -> Result<(), ConfigError>   // toml_edit: keeps comments/unknown keys, creates the file, tmp+rename; blocking (call off the UI thread)
 pub struct Render { pub bits: Option<String>, pub dither: Option<String> }   // unchecked strings: "16"|"24"|"32f", "tpdf"|"none"
 pub struct Config { pub file: Layer, pub env: Layer, pub flags: Layer, pub render: Render, pub gui: Gui,
     pub keys: BTreeMap<String,String>, pub eq_presets: BTreeMap<String, toml::Table>,

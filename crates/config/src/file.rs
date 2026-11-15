@@ -38,7 +38,8 @@ fn apply(config: &mut Config, root: &Table, warnings: &mut Vec<Warning>) {
             "defaults" => &["speed", "pitch", "quality"],
             "audio" => &["device"],
             "render" => &["bits", "dither"],
-            "gui" => &["playhead_offset_ms"],
+            "gui" => &["playhead_offset_ms", "theme", "ui_scale"],
+            "practice" => &["crossfade_ms", "nudge_ms", "pre_roll", "count_in"],
             "keys" | "eq" => &[],
             _ => {
                 warnings.push(Warning::UnknownKey(name.clone()));
@@ -119,10 +120,43 @@ fn set(
             }
             config.gui.playhead_offset_ms = Some(c);
         }
+        "theme" => config.gui.theme = Some(text),
+        "ui_scale" => {
+            let v: f64 = text.parse().map_err(|_| "expected a number".to_string())?;
+            config.gui.ui_scale = Some(clamped(v, 0.75, 2.0, dotted, warnings));
+        }
+        "crossfade_ms" => {
+            let v: f64 = text.parse().map_err(|_| "expected a number".to_string())?;
+            config.practice.crossfade_ms = Some(clamped(v, 5.0, 20.0, dotted, warnings));
+        }
+        "pre_roll" => {
+            let v: f64 = text.parse().map_err(|_| "expected seconds".to_string())?;
+            config.practice.pre_roll = Some(clamped(v, 0.0, 10.0, dotted, warnings));
+        }
+        "nudge_ms" | "count_in" => {
+            let v: u32 = text.parse().map_err(|_| "expected a whole number".to_string())?;
+            if key == "nudge_ms" {
+                config.practice.nudge_ms = Some(v.clamp(1, 1000));
+            } else {
+                config.practice.count_in = Some(v.min(8) as u8);
+            }
+        }
         "bits" => config.render.bits = Some(text),
         _ => config.render.dither = Some(text),
     }
     Ok(())
+}
+
+/// `v` limited to `lo..=hi`, with a warning when it moved (NaN becomes `lo`).
+fn clamped(v: f64, lo: f64, hi: f64, dotted: &str, warnings: &mut Vec<Warning>) -> f64 {
+    let c = if v.is_nan() { lo } else { v.clamp(lo, hi) };
+    if c != v {
+        warnings.push(Warning::Invalid(
+            dotted.to_owned(),
+            format!("clamped to {lo}..={hi}"),
+        ));
+    }
+    c
 }
 
 /// `value` as a table, or a warning naming `key`.

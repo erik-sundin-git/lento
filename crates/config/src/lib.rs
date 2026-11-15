@@ -7,6 +7,9 @@
 //! flag > env > session > file > built-in default.
 
 mod file;
+mod writer;
+
+pub use writer::{Edit, EditValue, write_edits};
 
 use slowdown_types::{Pitch, Quality, RangeWarning, Speed};
 use std::{collections::BTreeMap, fmt, io, path::PathBuf};
@@ -97,6 +100,23 @@ pub struct Gui {
     /// `playhead_offset_ms`: manual output offset for the drawn playhead, -500..=500
     /// (`SPEC-PLAY-012` AC2). Out-of-range values are clamped with a warning.
     pub playhead_offset_ms: Option<i32>,
+    /// `theme`: `system`, `dark`, `light` or `high-contrast`.
+    pub theme: Option<String>,
+    /// `ui_scale` as a factor, 0.75..=2.0.
+    pub ui_scale: Option<f64>,
+}
+
+/// The `[practice]` section: defaults for new songs.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Practice {
+    /// `crossfade_ms`: loop wrap crossfade, 5..=20.
+    pub crossfade_ms: Option<f64>,
+    /// `nudge_ms`: the fine nudge step, 1..=1000.
+    pub nudge_ms: Option<u32>,
+    /// `pre_roll`: seconds before A, 0..=10.
+    pub pre_roll: Option<f64>,
+    /// `count_in`: clicks, 0..=8 (0: off).
+    pub count_in: Option<u8>,
 }
 
 /// The loaded configuration, with each settings layer kept apart.
@@ -112,6 +132,8 @@ pub struct Config {
     pub render: Render,
     /// The `[gui]` section.
     pub gui: Gui,
+    /// The `[practice]` section.
+    pub practice: Practice,
     /// `[keys]`: action name to key, used from v1.
     pub keys: BTreeMap<String, String>,
     /// `[eq.presets.NAME]` tables, used from v1.
@@ -215,6 +237,14 @@ pub enum ConfigError {
         /// The cause.
         source: Box<toml::de::Error>,
     },
+    /// The file could not be updated (it is not valid TOML, or a section is not a table).
+    #[error("cannot update config {}: {why}", path.display())]
+    Write {
+        /// The file.
+        path: PathBuf,
+        /// The cause.
+        why: String,
+    },
     /// No home directory, and a default path was needed.
     #[error("cannot find the home directory for the config paths")]
     NoHome,
@@ -254,6 +284,7 @@ pub fn load_with(
         flags: flags.flags.clone(),
         render: Render::default(),
         gui: Gui::default(),
+        practice: Practice::default(),
         keys: BTreeMap::new(),
         eq_presets: BTreeMap::new(),
         session_dir: session_dir.ok_or(ConfigError::NoHome)?,
