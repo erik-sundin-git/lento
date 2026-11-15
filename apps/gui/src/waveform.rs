@@ -169,26 +169,27 @@ impl WaveView {
             )
         });
         let free = mods.ctrl || mods.command;
-        if self.drag.is_none() && pressed {
-            if let Some(o) = origin.filter(|o| rect.contains(*o)) {
-                let x0 = o.x - rect.left();
-                let kind = if mods.alt {
-                    Kind::Pan
-                } else if let Some(is_a) = self.flag_at(x0) {
-                    Kind::Flag(is_a)
-                } else if mods.shift && self.loop_ab.is_some() {
-                    Kind::Extend
-                } else {
-                    Kind::New
-                };
-                let t0 = self.viewport.time_at(x0);
-                self.drag = Some(Drag {
-                    kind,
-                    x0,
-                    t0,
-                    base: self.loop_ab,
-                });
-            }
+        if self.drag.is_none()
+            && pressed
+            && let Some(o) = origin.filter(|o| rect.contains(*o))
+        {
+            let x0 = o.x - rect.left();
+            let kind = if mods.alt {
+                Kind::Pan
+            } else if let Some(is_a) = self.flag_at(x0) {
+                Kind::Flag(is_a)
+            } else if mods.shift && self.loop_ab.is_some() {
+                Kind::Extend
+            } else {
+                Kind::New
+            };
+            let t0 = self.viewport.time_at(x0);
+            self.drag = Some(Drag {
+                kind,
+                x0,
+                t0,
+                base: self.loop_ab,
+            });
         }
         let hover = pos.filter(|p| rect.contains(*p));
         let Some(d) = self.drag else {
@@ -282,10 +283,11 @@ impl WaveView {
         if down {
             self.press = origin.or(pos).filter(|o| rect.contains(*o));
         }
-        if up && let (Some(o), Some(q)) = (self.press.take(), pos) {
-            if (q.x - o.x).abs() < CLICK_PX {
-                self.gesture = Some(Gesture::Click(whole.time_at(q.x - rect.left())));
-            }
+        if up
+            && let (Some(o), Some(q)) = (self.press.take(), pos)
+            && (q.x - o.x).abs() < CLICK_PX
+        {
+            self.gesture = Some(Gesture::Click(whole.time_at(q.x - rect.left())));
         }
         let p = ui.painter_at(rect);
         p.rect_filled(rect, 0.0, t.bg);
