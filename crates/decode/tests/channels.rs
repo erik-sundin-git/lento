@@ -42,7 +42,10 @@ fn wav(ch: u16, mask: Option<u32>, hot: usize) -> std::path::PathBuf {
             b.extend((if c == hot { AMP } else { 0 }).to_le_bytes());
         }
     }
-    let name = format!("slowdown-ch{ch}-{hot}-{}.wav", std::process::id());
+    // Unique per call: tests run in parallel and each deletes its file after decoding.
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let name = format!("slowdown-ch{ch}-{hot}-{}-{n}.wav", std::process::id());
     let p = std::env::temp_dir().join(name);
     std::fs::write(&p, b).unwrap();
     p
