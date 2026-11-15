@@ -61,9 +61,9 @@ fn render(
 
     crate::signal::install();
     let (info, job) = slowdown_engine::start_decode(&r.input)?;
-    let sctx = SessionCtx::open(g, cfg, &r.input)?;
+    let sctx = sess::open(g, cfg, &r.input)?;
     let session = sctx.as_ref().map(|c| &c.session);
-    let eff = cfg.resolve(sctx.as_ref().and_then(SessionCtx::layer).as_ref());
+    let eff = cfg.resolve(sctx.as_ref().and_then(sess::layer).as_ref());
     let bypass = p.bypass
         || sctx
             .as_ref()
@@ -244,7 +244,7 @@ fn save_session(
     s.media.title = info.title.clone().or(s.media.title);
     s.media.duration_s = Some(duration.secs());
     s.media.sample_rate = Some(info.sample_rate);
-    c.save(&s)
+    sess::save(c, &s)
 }
 
 /// Flags that are parsed but cannot do anything yet are refused, never ignored.

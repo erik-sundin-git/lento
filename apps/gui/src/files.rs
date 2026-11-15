@@ -1,0 +1,453 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Open, drop, recent files and per-song sessions in the window (SPEC-GUI-012, SPEC-SESS-001,
+//! SPEC-SESS-020/023). All file I/O (probing, the session lookup, saving, the recent list)
+//! runs on helper threads; results come back through a channel and wake the UI.
+
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use slowdown_control::session::{Init, apply, restore};
+use slowdown_control::{
+    Opened, SessionCtx, View, new_view, open_song, param_commands, session::sync,
+};
+use slowdown_engine::{Command, Engine, EngineWarning, Event};
+use slowdown_session::{Autosave, QUIET_S, Recent, Session, Store};
+
+/// What a helper thread reports back.
+enum Msg {
+    /// A file was chosen in the dialog.
+    Picked(PathBuf),
+    /// The file decodes; `None` = no session store.
+    Opened(PathBuf, Option<Opened>),
+    /// The file cannot be opened: the reason for the user.
+    Failed(PathBuf, String),
+    Recent(Vec<Recent>),
+    Saved {
+        manual: bool,
+    },
+    SaveFailed(String),
+    /// A note for the status line.
+    Status(String),
+}
+
+/// A song asked of the engine; its session takes over only when the engine has it.
+struct Pending {
+    init: Init,
+    ctx: Option<SessionCtx>,
+}
+
+/// What the writer thread is asked to do, in order.
+enum Job {
+    Switch(Option<Box<SessionCtx>>),
+    Save { session: Box<Session>, manual: bool },
+    Refresh,
+}
+
+/// A changed file whose old session may be reused (SPEC-SESS-023).
+struct Ask {
+    path: PathBuf,
+    yes: SessionCtx,
+    no: SessionCtx,
+}
+
+pub struct Files {
+    store: Option<Store>,
+    wake: egui::Context,
+    tx: mpsc::Sender<Msg>,
+    rx: mpsc::Receiver<Msg>,
+    writer: Option<mpsc::Sender<Job>>,
+    writer_thread: Option<JoinHandle<()>>,
+    /// The one player view: the session wiring here, the waveform and gestures in `App`.
+    pub(crate) view: View,
+    auto: Autosave,
+    t0: Instant,
+    /// The song is loading: switch to its session when its `Loaded` arrives. Until then
+    /// (and if the load fails) the old song and its session stay.
+    pending: Option<Pending>,
+    ask: Option<Ask>,
+    recent: Vec<Recent>,
+    status: Option<String>,
+    /// There is a session to save to.
+    has_session: bool,
+    song_loaded: bool,
+}
+
+impl std::fmt::Debug for Files {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Files").finish_non_exhaustive()
+    }
+}
+
+impl Files {
+    pub fn new(wake: egui::Context) -> Self {
+        let (tx, rx) = mpsc::channel();
+        Self {
+            store: None,
+            wake,
+            tx,
+            rx,
+            writer: None,
+            writer_thread: None,
+            view: new_view(Session::default(), Default::default(), Default::default()),
+            auto: Autosave::new(),
+            t0: Instant::now(),
+            pending: None,
+            ask: None,
+            recent: Vec::new(),
+            status: None,
+            has_session: false,
+            song_loaded: false,
+        }
+    }
+
+    /// Where sessions are kept (`None` = no sessions, no recent list). Starts the writer.
+    pub fn set_session_dir(&mut self, dir: Option<PathBuf>) {
+        self.finish();
+        self.store = dir.map(Store::new);
+        let Some(store) = self.store.clone() else {
+            return;
+        };
+        let (jtx, jrx) = mpsc::channel::<Job>();
+        let (tx, wake) = (self.tx.clone(), self.wake.clone());
+        self.writer_thread = Some(std::thread::spawn(move || writer(store, jrx, tx, wake)));
+        let _ = jtx.send(Job::Refresh);
+        self.writer = Some(jtx);
+    }
+
+    /// Seconds since start: `View::aux.clock` for the autosave and the loop keys.
+    pub(crate) fn clock(&self) -> f64 {
+        self.t0.elapsed().as_secs_f64()
+    }
+
+    /// The recent songs, newest first.
+    pub fn recent(&self) -> &[Recent] {
+        &self.recent
+    }
+
+    /// The session view of the open song (what is saved).
+    pub fn view(&self) -> &View {
+        &self.view
+    }
+
+    /// A message for the status line, once.
+    pub fn take_status(&mut self) -> Option<String> {
+        self.status.take()
+    }
+
+    /// The relink question is showing.
+    pub fn asking(&self) -> bool {
+        self.ask.is_some()
+    }
+
+    /// The file dialog (portal) runs on its own thread.
+    pub fn open_dialog(&self) {
+        let (tx, wake) = (self.tx.clone(), self.wake.clone());
+        std::thread::spawn(move || {
+            if let Some(p) = rfd::FileDialog::new().pick_file() {
+                let _ = tx.send(Msg::Picked(p));
+                wake.request_repaint();
+            }
+        });
+    }
+
+    /// Opens `path`: probe and session lookup off the UI thread. A file that cannot be
+    /// opened is a message and the current song keeps playing (SPEC-PLAY-001 AC4).
+    pub fn open(&self, path: PathBuf) {
+        let (tx, wake, store) = (self.tx.clone(), self.wake.clone(), self.store.clone());
+        std::thread::spawn(move || {
+            let msg = match slowdown_engine::probe(&path) {
+                Err(e) => Msg::Failed(path, e.to_string()),
+                Ok(_) => match store.as_ref().map(|s| open_song(s, &path)).transpose() {
+                    Ok(o) => Msg::Opened(path, o),
+                    // A broken store must not stop the song: play without a session.
+                    Err(e) => {
+                        let _ = tx.send(Msg::Status(format!("sessions unavailable: {e}")));
+                        Msg::Opened(path, None)
+                    }
+                },
+            };
+            let _ = tx.send(msg);
+            wake.request_repaint();
+        });
+    }
+
+    /// Keys and dropped files for this frame: Ctrl+O, Ctrl+S and a file dropped on the window.
+    pub fn handle_input(&mut self, ctx: &egui::Context, engine: &Engine) {
+        let (open, save, dropped) = ctx.input_mut(|i| {
+            (
+                i.consume_key(egui::Modifiers::COMMAND, egui::Key::O),
+                i.consume_key(egui::Modifiers::COMMAND, egui::Key::S),
+                i.raw.dropped_files.first().map(|f| f.path().to_path_buf()),
+            )
+        });
+        if open {
+            self.open_dialog();
+        }
+        if save {
+            self.queue_save(engine, true);
+        }
+        if let Some(p) = dropped {
+            self.open(p);
+        }
+    }
+
+    /// Once per frame: helper results, the clock, the autosave.
+    pub fn tick(&mut self, engine: &Engine) {
+        while let Ok(m) = self.rx.try_recv() {
+            match m {
+                Msg::Picked(p) => self.open(p),
+                Msg::Failed(p, why) => {
+                    let name = p.file_name().map_or_else(
+                        || p.display().to_string(),
+                        |n| n.to_string_lossy().into_owned(),
+                    );
+                    self.status = Some(format!("Cannot open {name}: {why}"));
+                }
+                Msg::Opened(p, Some(Opened::Relink { yes, no })) => {
+                    self.ask = Some(Ask {
+                        path: p,
+                        yes: *yes,
+                        no: *no,
+                    });
+                }
+                Msg::Opened(p, Some(Opened::Ready(c))) => self.commit(engine, p, Some(*c)),
+                Msg::Opened(p, None) => self.commit(engine, p, None),
+                Msg::Recent(r) => self.recent = r,
+                Msg::Status(m) => self.status = Some(m),
+                Msg::Saved { manual } => {
+                    if manual {
+                        self.status = Some("Session saved".into());
+                    }
+                }
+                Msg::SaveFailed(e) => {
+                    self.auto.failed(self.t0.elapsed().as_secs_f64());
+                    self.status = Some(format!("session not saved: {e}"));
+                }
+            }
+        }
+        if !self.song_loaded {
+            return;
+        }
+        self.view.aux.clock = self.clock();
+        // `view.pos` is the estimated playhead, set by `App::feed`.
+        if std::mem::take(&mut self.view.aux.dirty) {
+            self.auto.changed(self.view.aux.clock);
+        }
+        if self.auto.due(self.view.aux.clock) {
+            self.queue_save(engine, false);
+            self.auto.saved();
+        } else if self.auto.dirty() {
+            self.wake
+                .request_repaint_after(Duration::from_secs_f64(QUIET_S));
+        }
+    }
+
+    /// An engine event: the loaded song switches to its session and restores it; a failed
+    /// load keeps the old one; the rest is the engine's echo.
+    pub fn on_event(&mut self, engine: &Engine, ev: &Event) {
+        match ev {
+            Event::Loaded { info }
+                if self
+                    .pending
+                    .as_ref()
+                    .is_some_and(|p| p.init.path == info.path) =>
+            {
+                if let Some(p) = self.pending.take() {
+                    self.switch(engine, p);
+                }
+            }
+            // A song superseded by a later open: its session is not the one to restore.
+            Event::Loaded { .. } if self.pending.is_some() => {}
+            Event::Warning(EngineWarning::LoadFailed(_)) | Event::Error(_)
+                if self.pending.is_some() =>
+            {
+                self.pending = None;
+                if self.song_loaded {
+                    apply(ev.clone(), &mut self.view);
+                }
+            }
+            e if self.song_loaded => apply(e.clone(), &mut self.view),
+            _ => {}
+        }
+    }
+
+    /// The song was probed: ask the engine for it. The session switches on `Loaded`.
+    fn commit(&mut self, engine: &Engine, path: PathBuf, ctx: Option<SessionCtx>) {
+        self.pending = Some(Pending {
+            init: Init {
+                path: path.clone(),
+                start: None,
+                paused: false,
+                flags: Default::default(),
+                loop_name: None,
+                offset_ms: 0,
+            },
+            ctx,
+        });
+        engine.send(Command::Load { path });
+    }
+
+    /// The engine has the new song: save the old session, start and restore the new one.
+    fn switch(&mut self, engine: &Engine, Pending { init, ctx }: Pending) {
+        if self.song_loaded {
+            self.queue_save(engine, false);
+        }
+        let warnings = ctx.as_ref().map(|c| c.warnings.join("; "));
+        let existed = ctx.as_ref().is_some_and(|c| c.existed);
+        let session = ctx.as_ref().map(|c| c.session.clone()).unwrap_or_default();
+        let (speed, pitch) = (self.view.speed, self.view.pitch);
+        self.view = new_view(
+            if existed { session } else { Session::default() },
+            speed,
+            pitch,
+        );
+        self.has_session = ctx.is_some();
+        self.auto = Autosave::new();
+        if let Some(w) = &self.writer {
+            let _ = w.send(Job::Switch(ctx.map(Box::new)));
+        }
+        if let Some(w) = warnings.filter(|w| !w.is_empty()) {
+            self.status = Some(format!("session: {w}"));
+        }
+        self.song_loaded = true;
+        self.view.duration = engine.snapshot().duration.map_or(0.0, |d| d.secs());
+        if self.view.session != Session::default() {
+            // Speed and pitch: `param_commands` updates the view and returns the commands.
+            param_commands(&mut self.view)
+                .into_iter()
+                .for_each(|c| engine.send(c));
+        }
+        restore(engine, &mut self.view, &init);
+        if !self.view.msg.is_empty() {
+            self.status = Some(std::mem::take(&mut self.view.msg));
+        }
+    }
+
+    /// Syncs the view into the session and hands it to the writer.
+    fn queue_save(&mut self, _engine: &Engine, manual: bool) {
+        if !self.has_session {
+            if manual {
+                self.status = Some("Sessions are off".into());
+            }
+            return;
+        }
+        if !self.song_loaded {
+            return;
+        }
+        sync(&mut self.view);
+        self.view.session.position_s = self.view.pos;
+        if let Some(w) = &self.writer {
+            let session = Box::new(self.view.session.clone());
+            let _ = w.send(Job::Save { session, manual });
+        }
+    }
+
+    /// The small relink dialog ("Is this the same song?").
+    pub fn dialog(&mut self, ctx: &egui::Context, engine: &Engine) {
+        let Some(ask) = &self.ask else { return };
+        let name = ask
+            .path
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        let mut answer = None;
+        egui::Window::new("Is this the same song?")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .show(ctx, |ui| {
+                ui.label(format!(
+                    "{name} changed since its settings were saved. Use the saved speed, loops and markers?"
+                ));
+                ui.horizontal(|ui| {
+                    if ui.button("Yes").clicked() {
+                        answer = Some(true);
+                    }
+                    if ui.button("No").clicked() {
+                        answer = Some(false);
+                    }
+                });
+            });
+        if let Some(yes) = answer
+            && let Some(ask) = self.ask.take()
+        {
+            let c = if yes { ask.yes } else { ask.no };
+            self.commit(engine, ask.path, Some(c));
+        }
+    }
+
+    /// The recent-files menu; returns nothing, a click opens the file.
+    pub fn recent_menu(&self, ui: &mut egui::Ui) {
+        ui.menu_button("Recent", |ui| {
+            if self.recent.is_empty() {
+                ui.weak("No recent songs");
+            }
+            for r in &self.recent {
+                let name = r.title.clone().unwrap_or_else(|| {
+                    Path::new(&r.path)
+                        .file_name()
+                        .map_or_else(|| r.path.clone(), |n| n.to_string_lossy().into_owned())
+                });
+                let b = ui.add_enabled(!r.missing, egui::Button::new(name));
+                if b.on_hover_text(&r.path).clicked() {
+                    self.open(PathBuf::from(&r.path));
+                    ui.close();
+                }
+            }
+        });
+    }
+
+    /// Saves the open song's session and stops the writer (the window is closing).
+    pub fn finish(&mut self) {
+        if self.song_loaded && self.has_session {
+            sync(&mut self.view);
+            self.view.session.position_s = self.view.pos;
+            if let Some(w) = &self.writer {
+                let session = Box::new(self.view.session.clone());
+                let _ = w.send(Job::Save {
+                    session,
+                    manual: false,
+                });
+            }
+        }
+        self.writer = None;
+        if let Some(t) = self.writer_thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+impl Drop for Files {
+    /// The last save also happens when the window goes away without `on_exit`.
+    fn drop(&mut self) {
+        self.finish();
+    }
+}
+
+/// The session writer: owns the `SessionCtx` of the open song.
+fn writer(store: Store, jobs: mpsc::Receiver<Job>, tx: mpsc::Sender<Msg>, wake: egui::Context) {
+    let mut ctx: Option<SessionCtx> = None;
+    let send = |m: Msg| {
+        let _ = tx.send(m);
+        wake.request_repaint();
+    };
+    while let Ok(job) = jobs.recv() {
+        match job {
+            Job::Switch(c) => ctx = c.map(|c| *c),
+            Job::Refresh => send(Msg::Recent(store.recent().unwrap_or_default())),
+            Job::Save { session, manual } => {
+                let Some(c) = ctx.as_mut() else { continue };
+                match c.save(&session) {
+                    Ok(()) => {
+                        // The relink and the set-aside happened with this save.
+                        (c.relink, c.corrupt, c.existed) = (None, false, true);
+                        send(Msg::Saved { manual });
+                        send(Msg::Recent(store.recent().unwrap_or_default()));
+                    }
+                    Err(e) => send(Msg::SaveFailed(e)),
+                }
+            }
+        }
+    }
+}

@@ -69,6 +69,17 @@ v.follow_playhead(t)       // keeps t at 1/3 of the width when follow is active
 - Gotcha: the estimator has no clock; pass any monotonic `Instant`. Tests map a manual stream clock onto `Instant`s.
 - `[gui] playhead_offset_ms` comes from `Config::playhead_offset_ms()`. The TUI gets it through `Init::offset_ms` and does not call `wrapped` (a wrap is a jump > 50 ms, so it snaps).
 
+## Session wiring
+
+`control::session` (M3-10a; moved from the CLI's `play/mod.rs` and `sess.rs`; used by both frontends).
+
+- `SessionCtx { target, session, existed, warnings, relink, corrupt }` (`SessionCtx::new`), `Target::{Song{store,song,key}, Key, File}`. `save(&Session) -> Result<(), String>` writes through `Store::save_for` (plus a pending relink or corrupt-file set-aside, and `touch_recent`). Opening (`--session`, `--relink`, config) stays in `apps/cli/src/sess.rs`.
+- View side: `apply(ev, &mut View)` (engine echoes into the view, sets `aux.dirty`), `restore(&Engine, &mut View, &Init)` (loop, grid, practice, flags, position, play), `sync(&mut View)` (view -> `Session`), `save(&mut View, Option<&SessionCtx>)`, `autosave_tick(&mut View, &mut Autosave, Option<&SessionCtx>)` (debounce on `view.aux.clock`).
+- `Init { path, start, paused, flags, loop_name, offset_ms }`; `restore` sends `Play` unless `paused`.
+- GUI helpers (M3-10b): `open_song(&Store, &Path) -> Result<Opened, String>` (`Opened::Ready(ctx)` or `Opened::Relink{yes, no}`; read-only, does file I/O, call off the UI thread), `new_view(session, speed, pitch) -> View`, `param_commands(&mut View) -> Vec<Command>` (speed, pitch, quality of the session; `restore` does not send these).
+- `SessionCtx::save` does a pending relink or corrupt-file set-aside on every call: after the first successful save the caller clears `relink` and `corrupt`.
+- GUI use (`apps/gui/src/files.rs`, `gui::Files`): Open (rfd), Ctrl+O, drop, a Recent menu and the relink dialog all end in `open_song` on a helper thread, then `Load`; `Loaded` runs `param_commands` and `restore`. Saves (autosave with the `Autosave` debounce, Ctrl+S, song switch, exit) go to a writer thread that owns the `SessionCtx`. `Files` owns the GUI's one `View` (`App` feeds it the estimated playhead and applies gestures to it).
+
 ## Mouse loops
 
 `mouse.rs` (M3-06b, SPEC-GUI-010, SPEC-LOOP-001/031): pure `View` methods that return the commands; the frontend calls `note_sent` for each. Times are song seconds, clamped to the song; `free` is Ctrl held (no grid snapping, also off without a grid).

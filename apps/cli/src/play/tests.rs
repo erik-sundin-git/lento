@@ -19,7 +19,7 @@ use super::screen::{LineScreen, PeakSource, Screen, TuiScreen, render, status_li
 use super::{Init, Keys, autosave_tick, run_loop, start};
 use crate::args::Global;
 use crate::exit::CliError;
-use crate::sess::SessionCtx;
+use crate::sess::{self, SessionCtx};
 use slowdown_control::{Action, PromptKind, View, plan};
 
 struct Script(VecDeque<KeyEvent>);
@@ -138,7 +138,7 @@ fn play_with(keys: &str, no_session: bool, prep: impl FnOnce(&Path, &Path)) -> R
         progress: crate::args::Progress::Never,
         no_color: true,
     };
-    let sctx = SessionCtx::open(&g, &cfg, &song).unwrap();
+    let sctx = sess::open(&g, &cfg, &song).unwrap();
     let (engine, mut events) = start(Params::default()).unwrap();
     let mut v = view();
     v.session = sctx.as_ref().map(|c| c.session.clone()).unwrap_or_default();
@@ -722,7 +722,7 @@ fn spec_sess_020_ac1_open_restores_loop_position_and_grid_on_the_engine() {
     assert!(r.view.looping && r.view.aux.snap_on);
     assert!(r.view.aux.grid.is_some());
     // Speed and pitch reach the engine as its start parameters, through the config layer.
-    let layer = r.sctx.as_ref().unwrap().layer().unwrap();
+    let layer = sess::layer(r.sctx.as_ref().unwrap()).unwrap();
     assert_eq!(layer.speed, Some(Speed::from_ratio(0.8).value));
 }
 
