@@ -22,6 +22,8 @@ pub use loopkeys::Sel;
 pub use playhead::PlayheadEstimator;
 pub use practice::{Ctx, Grid};
 pub use session::{Init, Opened, SessionCtx, Target, new_view, open_song, param_commands};
+/// The value types the frontends show and type (`Speed`, `Pitch`, `Quality`).
+pub use slowdown_types::{Pitch, Quality, Speed};
 pub use viewport::Viewport;
 pub use wave::{WaveColumns, WaveSource};
 

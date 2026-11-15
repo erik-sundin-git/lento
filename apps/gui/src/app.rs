@@ -10,6 +10,7 @@ use slowdown_engine::{Command, Engine, EngineConfig, Event, PeakPyramid, PlaySta
 
 use crate::files::Files;
 use crate::theme::{self, Theme, ThemeChoice};
+use crate::transport::{self, StatusInfo};
 use crate::waveform::{Gesture, WaveView};
 
 pub struct App {
@@ -22,6 +23,7 @@ pub struct App {
     title: Option<String>,
     play_state: PlayState,
     wave: WaveView,
+    info: StatusInfo,
     head: PlayheadEstimator,
     /// Feeds the waveform from the engine's song.
     source: WaveSource,
@@ -60,6 +62,7 @@ impl App {
                 wake.request_repaint();
             }
         });
+        let no_device = startup.is_some();
         let files = Files::new(ctx.clone());
         if let Some(path) = file {
             files.open(path);
@@ -73,6 +76,15 @@ impl App {
             title: None,
             play_state: PlayState::Empty,
             wave: WaveView::default(),
+            info: StatusInfo {
+                device: if no_device {
+                    "no audio device"
+                } else {
+                    "default output"
+                }
+                .into(),
+                ..StatusInfo::default()
+            },
             head: PlayheadEstimator::new(Instant::now()),
             source: WaveSource::new(),
             shown: None,
@@ -114,6 +126,11 @@ impl App {
         &mut self.wave
     }
 
+    /// What the player knows: speed, pitch, loop, playhead (optimistic, see `control::View`).
+    pub fn view(&self) -> &View {
+        &self.files.view
+    }
+
     /// The player view (loop, estimated playhead, tempo grid); tests set the grid here.
     pub fn view_mut(&mut self) -> &mut View {
         &mut self.files.view
@@ -136,6 +153,7 @@ impl App {
             self.files.on_event(&self.engine, &ev);
             match ev {
                 Event::Loaded { info } => {
+                    self.info.rate = Some(info.sample_rate);
                     self.title = Some(info.title.clone().unwrap_or_else(|| {
                         info.path
                             .file_name()
@@ -178,14 +196,24 @@ impl App {
                 self.wave.show_overview(ui, rect, &tokens);
             });
         egui::Panel::bottom("status").show(ui, |ui| {
-            ui.weak(&self.status);
+            ui.horizontal(|ui| {
+                if !self.status.is_empty() {
+                    ui.weak(&self.status);
+                }
+                let q = self.engine.snapshot().params.quality;
+                ui.weak(transport::status_text(&self.info, q));
+            });
         });
         egui::Panel::bottom("practice")
             .exact_size(64.0)
-            .show(ui, |_| {});
+            .show(ui, |ui| {
+                crate::value::show_practice(ui, &mut self.files.view, &self.engine, &tokens);
+            });
         egui::Panel::bottom("transport")
             .exact_size(64.0)
-            .show(ui, |_| {});
+            .show(ui, |ui| {
+                transport::show_deck(ui, &mut self.files.view, &self.engine, &tokens);
+            });
         egui::CentralPanel::default().show(ui, |ui| {
             let rect = ui.available_rect_before_wrap();
             self.wave.show_detail(ui, rect, &tokens);
@@ -241,6 +269,11 @@ impl App {
     /// view and the playhead estimator, then the estimated playhead and the loop into the
     /// waveform. Without a song the view is left as it is (tests feed it directly).
     fn feed(&mut self, ctx: &egui::Context) {
+        let snap = self.engine.snapshot();
+        let clock = self.files.clock();
+        let v = &mut self.files.view;
+        v.aux.clock = clock;
+        v.state = snap.state;
         self.source.sync(&self.engine);
         if self.source.pcm().is_none() {
             return;
@@ -251,14 +284,11 @@ impl App {
             self.wave.set_song(py.clone(), pcm.sample_rate());
             self.shown = Some(py);
         }
-        let snap = self.engine.snapshot();
         let now = Instant::now();
         if let Some(d) = snap.duration {
             self.wave.viewport.set_duration(d.secs());
             self.files.view.duration = d.secs();
         }
-        self.files.view.aux.clock = self.files.clock();
-        self.files.view.state = snap.state;
         let region = self.files.view.region.filter(|_| self.files.view.looping);
         self.head.feed(
             snap.position.secs(),
