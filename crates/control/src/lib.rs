@@ -8,6 +8,7 @@
 pub mod actions;
 pub mod key;
 pub mod loopkeys;
+pub mod mouse;
 pub mod playhead;
 pub mod practice;
 pub mod train;

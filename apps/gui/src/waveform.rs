@@ -13,6 +13,47 @@ use slowdown_engine::PeakPyramid;
 
 use crate::theme::Tokens;
 
+/// Pointer travel (points) under which a release is a click (SPEC-GUI-010 AC2).
+const CLICK_PX: f32 = 3.0;
+/// How close (points) the pointer must be to a flag's line to grab it.
+const FLAG_GRAB_PX: f32 = 6.0;
+
+/// What a pointer gesture on the waveform asks for. Times are seconds of the song; `free`
+/// is Ctrl held (no grid snapping). The app applies it through `control::View`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Gesture {
+    Click(f64),
+    NewLoop { from: f64, to: f64, free: bool },
+    Flag { is_a: bool, to: f64, free: bool },
+    Extend { to: f64, free: bool },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Kind {
+    New,
+    Flag(bool),
+    Extend,
+    Pan,
+}
+
+/// A drag in progress: where and when it began, and the loop as it was.
+#[derive(Debug, Clone, Copy)]
+struct Drag {
+    kind: Kind,
+    x0: f32,
+    t0: f64,
+    base: Option<(f64, f64)>,
+}
+
+/// The loop `base` extended to `t`: past an edge moves that edge, inside the nearer one.
+fn extended((a, b): (f64, f64), t: f64) -> (f64, f64) {
+    if t < a || (t <= b && t - a < b - t) {
+        (t.min(b), t.max(b))
+    } else {
+        (a.min(t), a.max(t))
+    }
+}
+
 /// Everything the two waveform widgets draw and scroll.
 #[derive(Debug)]
 pub struct WaveView {
@@ -28,6 +69,13 @@ pub struct WaveView {
     /// Tempo grid lines in seconds.
     pub grid: Vec<f64>,
     cols: Vec<(f32, f32)>,
+    drag: Option<Drag>,
+    /// Where the button went down on the overview.
+    press: Option<Pos2>,
+    gesture: Option<Gesture>,
+    /// Where the two views were last drawn (screen points), for hit tests in tests.
+    pub overview_rect: Rect,
+    pub detail_rect: Rect,
 }
 
 impl Default for WaveView {
@@ -41,6 +89,11 @@ impl Default for WaveView {
             pre_roll: 0.0,
             grid: Vec::new(),
             cols: Vec::new(),
+            drag: None,
+            press: None,
+            gesture: None,
+            overview_rect: Rect::NOTHING,
+            detail_rect: Rect::NOTHING,
         }
     }
 }
@@ -81,6 +134,117 @@ impl WaveView {
         self.viewport.duration()
     }
 
+    /// A pointer drag is in progress (the app repaints continuously).
+    pub fn dragging(&self) -> bool {
+        self.drag.is_some()
+    }
+
+    /// The gesture completed this frame, if any.
+    pub fn take_gesture(&mut self) -> Option<Gesture> {
+        self.gesture.take()
+    }
+
+    /// The flag under `x` (points from the left edge): `true` is A.
+    fn flag_at(&self, x: f32) -> Option<bool> {
+        let (a, b) = self.loop_ab?;
+        let (da, db) = (
+            (self.viewport.x_at(a) - x).abs(),
+            (self.viewport.x_at(b) - x).abs(),
+        );
+        (da.min(db) <= FLAG_GRAB_PX).then_some(da <= db)
+    }
+
+    /// Pointer input on the detail view: press, drag (with a live preview of the loop),
+    /// release. The press position is the pointer's press origin, not where egui decided
+    /// a drag began, so the loop starts exactly where the button went down.
+    fn detail_input(&mut self, ui: &egui::Ui, rect: Rect) {
+        let (pressed, down, pos, origin, mods, delta) = ui.input(|i| {
+            (
+                i.pointer.primary_pressed(),
+                i.pointer.primary_down(),
+                i.pointer.latest_pos(),
+                i.pointer.press_origin(),
+                i.modifiers,
+                i.pointer.delta().x,
+            )
+        });
+        let free = mods.ctrl || mods.command;
+        if self.drag.is_none() && pressed {
+            if let Some(o) = origin.filter(|o| rect.contains(*o)) {
+                let x0 = o.x - rect.left();
+                let kind = if mods.alt {
+                    Kind::Pan
+                } else if let Some(is_a) = self.flag_at(x0) {
+                    Kind::Flag(is_a)
+                } else if mods.shift && self.loop_ab.is_some() {
+                    Kind::Extend
+                } else {
+                    Kind::New
+                };
+                let t0 = self.viewport.time_at(x0);
+                self.drag = Some(Drag {
+                    kind,
+                    x0,
+                    t0,
+                    base: self.loop_ab,
+                });
+            }
+        }
+        let hover = pos.filter(|p| rect.contains(*p));
+        let Some(d) = self.drag else {
+            if hover.is_some_and(|p| self.flag_at(p.x - rect.left()).is_some()) {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+            }
+            return;
+        };
+        let x = pos.map_or(d.x0, |p| p.x - rect.left());
+        let t = self.viewport.time_at(x);
+        let moved = (x - d.x0).abs() >= CLICK_PX;
+        let done = !down;
+        match d.kind {
+            Kind::Pan => {
+                self.viewport.pan_px(-delta);
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+            }
+            Kind::Flag(is_a) => {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                if let (true, Some((a, b))) = (moved, d.base) {
+                    let o = if is_a { b } else { a };
+                    self.loop_ab = Some((t.min(o), t.max(o)));
+                }
+                if done && moved {
+                    self.gesture = Some(Gesture::Flag { is_a, to: t, free });
+                }
+            }
+            Kind::Extend | Kind::New => {
+                if moved {
+                    self.loop_ab = match (d.kind, d.base) {
+                        (Kind::Extend, Some(b)) => Some(extended(b, t)),
+                        _ => Some((d.t0.min(t), d.t0.max(t))),
+                    };
+                }
+                if done {
+                    self.gesture = Some(match (moved, d.kind) {
+                        (false, _) => Gesture::Click(t),
+                        (true, Kind::Extend) => Gesture::Extend { to: t, free },
+                        (true, _) => Gesture::NewLoop {
+                            from: d.t0,
+                            to: t,
+                            free,
+                        },
+                    });
+                }
+            }
+        }
+        self.viewport.pause_follow();
+        if done {
+            self.drag = None;
+            if self.gesture.is_none() {
+                self.loop_ab = d.base; // a cancelled drag leaves the loop as it was
+            }
+        }
+    }
+
     /// Queries the pyramid for `view` and builds the bar mesh over `rect`.
     fn column_mesh(&mut self, view: &Viewport, rect: Rect, ppp: f32, color: Color32) -> Mesh {
         let Some(py) = &self.pyramid else {
@@ -105,6 +269,24 @@ impl WaveView {
     pub fn show_overview(&mut self, ui: &mut egui::Ui, rect: Rect, t: &Tokens) {
         let ppp = ui.pixels_per_point();
         let whole = Viewport::new(self.duration(), rect.width());
+        ui.allocate_rect(rect, Sense::click());
+        self.overview_rect = rect;
+        let (down, up, pos, origin) = ui.input(|i| {
+            (
+                i.pointer.primary_pressed(),
+                i.pointer.primary_released(),
+                i.pointer.latest_pos(),
+                i.pointer.press_origin(),
+            )
+        });
+        if down {
+            self.press = origin.or(pos).filter(|o| rect.contains(*o));
+        }
+        if up && let (Some(o), Some(q)) = (self.press.take(), pos) {
+            if (q.x - o.x).abs() < CLICK_PX {
+                self.gesture = Some(Gesture::Click(whole.time_at(q.x - rect.left())));
+            }
+        }
         let p = ui.painter_at(rect);
         p.rect_filled(rect, 0.0, t.bg);
         let mesh = self.column_mesh(&whole, rect, ppp, t.text_dim);
@@ -138,8 +320,10 @@ impl WaveView {
     /// Wheel scrolls; Ctrl+wheel and pinch zoom around the pointer. Follow is paused while
     /// the user scrolls or zooms and resumes on play ([`Viewport::on_play`]).
     pub fn show_detail(&mut self, ui: &mut egui::Ui, rect: Rect, t: &Tokens) -> egui::Response {
-        let resp = ui.allocate_rect(rect, Sense::hover());
+        let resp = ui.allocate_rect(rect, Sense::click_and_drag());
         self.viewport.set_width(rect.width());
+        self.detail_rect = rect;
+        self.detail_input(ui, rect);
         if resp.hovered() {
             let (scroll, zoom, ctrl, ptr) = ui.input(|i| {
                 (
