@@ -259,7 +259,7 @@ pub fn autosave_tick(view: &mut View, auto: &mut Autosave, sctx: Option<&Session
 #[derive(Debug)]
 pub enum Opened {
     /// Found or fresh: use this one.
-    Ready(SessionCtx),
+    Ready(Box<SessionCtx>),
     /// The file changed since an older session was saved ("Is this the same song?"): `yes`
     /// reuses and moves the old session on the next save, `no` starts a fresh one.
     Relink {
@@ -293,8 +293,8 @@ pub fn open_song(store: &Store, song: &Path) -> Result<Opened, String> {
         ))
     };
     match store.lookup(song).map_err(e)? {
-        Lookup::Found { key } => Ok(Opened::Ready(mk(key.clone(), Some(&key), None)?)),
-        Lookup::Fresh { key } => Ok(Opened::Ready(mk(key, None, None)?)),
+        Lookup::Found { key } => Ok(Opened::Ready(Box::new(mk(key.clone(), Some(&key), None)?))),
+        Lookup::Fresh { key } => Ok(Opened::Ready(Box::new(mk(key, None, None)?))),
         Lookup::RelinkCandidate { key, old_key } => Ok(Opened::Relink {
             yes: Box::new(mk(
                 key.clone(),
@@ -351,6 +351,7 @@ pub fn param_commands(view: &mut View) -> Vec<Command> {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 

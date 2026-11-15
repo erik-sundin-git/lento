@@ -32,7 +32,7 @@ enum Msg {
 
 /// What the writer thread is asked to do, in order.
 enum Job {
-    Switch(Option<SessionCtx>),
+    Switch(Option<Box<SessionCtx>>),
     Save { session: Box<Session>, manual: bool },
     Refresh,
 }
@@ -195,7 +195,7 @@ impl Files {
                         no: *no,
                     });
                 }
-                Msg::Opened(p, Some(Opened::Ready(c))) => self.commit(engine, p, Some(c)),
+                Msg::Opened(p, Some(Opened::Ready(c))) => self.commit(engine, p, Some(*c)),
                 Msg::Opened(p, None) => self.commit(engine, p, None),
                 Msg::Recent(r) => self.recent = r,
                 Msg::Saved { manual } => {
@@ -268,7 +268,7 @@ impl Files {
         self.song_loaded = false;
         self.auto = Autosave::new();
         if let Some(w) = &self.writer {
-            let _ = w.send(Job::Switch(ctx));
+            let _ = w.send(Job::Switch(ctx.map(Box::new)));
         }
         if let Some(w) = warnings.filter(|w| !w.is_empty()) {
             self.status = Some(format!("session: {w}"));
@@ -386,7 +386,7 @@ fn writer(store: Store, jobs: mpsc::Receiver<Job>, tx: mpsc::Sender<Msg>, wake: 
     };
     while let Ok(job) = jobs.recv() {
         match job {
-            Job::Switch(c) => ctx = c,
+            Job::Switch(c) => ctx = c.map(|c| *c),
             Job::Refresh => send(Msg::Recent(store.recent().unwrap_or_default())),
             Job::Save { session, manual } => {
                 let Some(c) = ctx.as_mut() else { continue };

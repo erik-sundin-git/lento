@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#![allow(clippy::unwrap_used)]
 //! Open, drop, restore, relink and save (M3-10b; SPEC-GUI-012, SPEC-SESS-020/023, SPEC-PLAY-001 AC4).
 
 use std::path::{Path, PathBuf};
