@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, clippy::field_reassign_with_default)]
 //! The trainer in the practice row (M3-15b; SPEC-TRAIN-001 AC7, SPEC-GUI-001 AC1).
 
 use std::path::{Path, PathBuf};

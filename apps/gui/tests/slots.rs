@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, clippy::field_reassign_with_default)]
 //! Saved-loop slots in the header (M3-15a; SPEC-LOOP-020, SPEC-GUI-001 AC1).
 
 use std::path::{Path, PathBuf};
