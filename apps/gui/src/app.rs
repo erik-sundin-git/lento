@@ -204,7 +204,9 @@ impl App {
         });
         egui::Panel::bottom("practice")
             .exact_size(64.0)
-            .show(ui, |_| {});
+            .show(ui, |ui| {
+                crate::value::show_practice(ui, &mut self.view, &self.engine, &tokens);
+            });
         egui::Panel::bottom("transport")
             .exact_size(64.0)
             .show(ui, |ui| {
