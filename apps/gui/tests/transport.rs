@@ -46,18 +46,23 @@ fn harness(file: Option<std::path::PathBuf>) -> Harness<'static, App> {
             },
             app,
         );
-    h.run();
+    h.step(); // not `run`: a song opened here starts playing and repaints continuously
     h
 }
 
+/// A loaded song, paused at 0. Opening a song starts it (S1), so this pauses and rewinds.
 fn loaded() -> Harness<'static, App> {
     let mut h = harness(Some(silent_wav("a.wav")));
-    let t0 = Instant::now();
-    while h.state().title().is_none() {
-        assert!(t0.elapsed() < Duration::from_secs(10), "song did not load");
-        std::thread::sleep(Duration::from_millis(10));
-        h.run();
-    }
+    wait_for(&mut h, "song loaded", |a| a.title().is_some());
+    wait_for(&mut h, "auto-play", |a| {
+        a.play_state() == PlayState::Playing
+    });
+    h.step();
+    h.get_by_label("Pause").click();
+    wait_for(&mut h, "paused", |a| a.play_state() == PlayState::Paused);
+    h.get_by_label("Go to start").click();
+    wait_for(&mut h, "at 0", |a| a.view().pos < 0.001);
+    h.run();
     h
 }
 

@@ -6,7 +6,7 @@
 
 use slowdown_control::Quality;
 use slowdown_control::{Action, View, plan};
-use slowdown_engine::{Command, Engine, Event, PlayState, PlayerSnapshot};
+use slowdown_engine::{Command, Engine, PlayState};
 
 use crate::theme::{MIN_CONTROL, Tokens};
 
@@ -25,39 +25,6 @@ pub fn send_all(view: &mut View, engine: &Engine, commands: Vec<Command>) {
         view.note_sent(&c);
         engine.send(c);
     }
-}
-
-/// Folds an engine event into the view (as the terminal player does, so echoes of older
-/// commands cannot undo a change that is still in flight).
-pub fn apply_event(view: &mut View, ev: &Event) {
-    match ev {
-        Event::ParamsChanged(p) => {
-            view.aux.pending_params = view.aux.pending_params.saturating_sub(1);
-            if view.aux.pending_params == 0 {
-                (view.speed, view.pitch) = (p.speed, p.pitch);
-            }
-        }
-        Event::LoopChanged(l) if !view.loop_echo_is_current(l.region, l.enabled) => {}
-        Event::LoopChanged(l) => {
-            match l.region {
-                Some(r) => (view.a, view.b) = (Some(r.a().secs()), Some(r.b().secs())),
-                None if view.region.is_some() => (view.a, view.b) = (None, None),
-                None => {}
-            }
-            (view.region, view.looping) = (l.region, l.enabled);
-        }
-        Event::Trainer(p) => view.aux.pr.progress = Some(*p),
-        _ => {}
-    }
-}
-
-/// Per frame: the clock, and state, length and playhead from the engine snapshot.
-/// The playhead lives behind this one function so the estimator can replace it (M3-06b).
-pub fn sync_view(view: &mut View, snap: &PlayerSnapshot, now_secs: f64) {
-    view.aux.clock = now_secs;
-    view.state = snap.state;
-    view.duration = snap.duration.map_or(0.0, |d| d.secs());
-    view.take_pos(snap.position.secs());
 }
 
 /// `m:ss.fff`.

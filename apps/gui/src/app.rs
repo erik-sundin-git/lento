@@ -3,13 +3,15 @@
 
 use std::path::PathBuf;
 use std::sync::{Arc, mpsc};
+use std::time::Instant;
 
-use slowdown_control::{View, WaveSource};
+use slowdown_control::{PlayheadEstimator, View, WaveSource};
 use slowdown_engine::{Command, Engine, EngineConfig, Event, PeakPyramid, PlayState, Receiver};
 
+use crate::files::Files;
 use crate::theme::{self, Theme, ThemeChoice};
 use crate::transport::{self, StatusInfo};
-use crate::waveform::WaveView;
+use crate::waveform::{Gesture, WaveView};
 
 pub struct App {
     engine: Engine,
@@ -21,15 +23,13 @@ pub struct App {
     title: Option<String>,
     play_state: PlayState,
     wave: WaveView,
-    /// What the player knows between frames; every command goes through it (M3-08).
-    view: View,
     info: StatusInfo,
-    /// TEMP (owner try-out, 2026-11-15): feeds the waveform until M3-06b/08a wire it properly.
+    head: PlayheadEstimator,
+    /// Feeds the waveform from the engine's song.
     source: WaveSource,
     shown: Option<Arc<PeakPyramid>>,
     status: String,
-    picked: mpsc::Receiver<PathBuf>,
-    picker: mpsc::Sender<PathBuf>,
+    files: Files,
 }
 
 impl std::fmt::Debug for App {
@@ -62,11 +62,10 @@ impl App {
                 wake.request_repaint();
             }
         });
-        let (picker, picked) = mpsc::channel();
-        let params = engine.snapshot().params;
         let no_device = startup.is_some();
+        let files = Files::new(ctx.clone());
         if let Some(path) = file {
-            engine.send(Command::Load { path });
+            files.open(path);
         }
         Self {
             engine,
@@ -77,20 +76,6 @@ impl App {
             title: None,
             play_state: PlayState::Empty,
             wave: WaveView::default(),
-            view: View {
-                state: PlayState::Empty,
-                pos: 0.0,
-                duration: 0.0,
-                speed: params.speed,
-                pitch: params.pitch,
-                a: None,
-                b: None,
-                region: None,
-                looping: false,
-                session: Default::default(),
-                msg: String::new(),
-                aux: Default::default(),
-            },
             info: StatusInfo {
                 device: if no_device {
                     "no audio device"
@@ -100,12 +85,27 @@ impl App {
                 .into(),
                 ..StatusInfo::default()
             },
+            head: PlayheadEstimator::new(Instant::now()),
             source: WaveSource::new(),
             shown: None,
             status: startup.unwrap_or_default(),
-            picked,
-            picker,
+            files,
         }
+    }
+
+    /// Where per-song sessions and the recent list live (`None`: no sessions).
+    pub fn set_session_dir(&mut self, dir: Option<PathBuf>) {
+        self.files.set_session_dir(dir);
+    }
+
+    /// Opens a song: its session is looked up and restored (SPEC-GUI-012).
+    pub fn open_file(&self, path: PathBuf) {
+        self.files.open(path);
+    }
+
+    /// The open/recent/session state (read-only).
+    pub fn files(&self) -> &Files {
+        &self.files
     }
 
     pub fn set_theme(&mut self, choice: ThemeChoice) {
@@ -128,7 +128,17 @@ impl App {
 
     /// What the player knows: speed, pitch, loop, playhead (optimistic, see `control::View`).
     pub fn view(&self) -> &View {
-        &self.view
+        &self.files.view
+    }
+
+    /// The player view (loop, estimated playhead, tempo grid); tests set the grid here.
+    pub fn view_mut(&mut self) -> &mut View {
+        &mut self.files.view
+    }
+
+    /// `[gui] playhead_offset_ms` (clamped to -500..=500).
+    pub fn set_offset_ms(&mut self, ms: i32) {
+        self.head.set_offset_ms(ms);
     }
 
     pub fn play_state(&self) -> PlayState {
@@ -140,7 +150,7 @@ impl App {
         let mut any = false;
         while let Ok(ev) = self.events.try_recv() {
             any = true;
-            transport::apply_event(&mut self.view, &ev);
+            self.files.on_event(&self.engine, &ev);
             match ev {
                 Event::Loaded { info } => {
                     self.info.rate = Some(info.sample_rate);
@@ -167,23 +177,15 @@ impl App {
         any
     }
 
-    fn open_dialog(&self) {
-        let tx = self.picker.clone();
-        std::thread::spawn(move || {
-            if let Some(p) = rfd::FileDialog::new().pick_file() {
-                let _ = tx.send(p);
-            }
-        });
-    }
-
     /// The six regions of SPEC-GUI-001, top to bottom. Empty apart from the header.
     fn regions(&mut self, ui: &mut egui::Ui) {
         let tokens = self.applied.unwrap_or(Theme::Dark).tokens();
         egui::Panel::top("header").show(ui, |ui| {
             ui.horizontal(|ui| {
                 if theme::primary_button(ui, "Open").clicked() {
-                    self.open_dialog();
+                    self.files.open_dialog();
                 }
+                self.files.recent_menu(ui);
                 ui.heading(self.title.as_deref().unwrap_or("No song"));
             });
         });
@@ -205,12 +207,12 @@ impl App {
         egui::Panel::bottom("practice")
             .exact_size(64.0)
             .show(ui, |ui| {
-                crate::value::show_practice(ui, &mut self.view, &self.engine, &tokens);
+                crate::value::show_practice(ui, &mut self.files.view, &self.engine, &tokens);
             });
         egui::Panel::bottom("transport")
             .exact_size(64.0)
             .show(ui, |ui| {
-                transport::show_deck(ui, &mut self.view, &self.engine, &tokens);
+                transport::show_deck(ui, &mut self.files.view, &self.engine, &tokens);
             });
         egui::CentralPanel::default().show(ui, |ui| {
             let rect = ui.available_rect_before_wrap();
@@ -222,6 +224,10 @@ impl App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.show(ui);
+    }
+
+    fn on_exit(&mut self) {
+        self.files.finish();
     }
 }
 
@@ -238,35 +244,39 @@ impl App {
         if ctx.zoom_factor() != self.scale {
             ctx.set_zoom_factor(self.scale);
         }
-        while let Ok(path) = self.picked.try_recv() {
-            self.engine.send(Command::Load { path });
+        self.files.handle_input(&ctx, &self.engine);
+        self.files.tick(&self.engine);
+        if let Some(s) = self.files.take_status() {
+            self.status = s;
         }
-        if let Some(path) =
-            ctx.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf()))
-        {
-            self.engine.send(Command::Load { path });
+        self.files.dialog(&ctx, &self.engine);
+        // TEMP until M3-09 (gui_map)
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Space)) {
+            self.engine.send(Command::TogglePlay);
         }
-        let snap = self.engine.snapshot();
-        transport::sync_view(&mut self.view, &snap, ctx.input(|i| i.time));
-        self.temp_wire(&ctx);
+        self.feed(&ctx);
         self.regions(ui);
-        // Repaint continuously only while playing (dragging joins in M3-06b).
-        if self.play_state == PlayState::Playing {
+        if let Some(g) = self.wave.take_gesture() {
+            self.apply(g);
+        }
+        // Repaint continuously only while playing or dragging.
+        if self.play_state == PlayState::Playing || self.wave.dragging() {
             ctx.request_repaint();
         }
     }
 
-    /// TEMP (owner try-out, 2026-11-15), replaced by M3-06b/08a: the song's waveform from
-    /// `WaveSource`, the playhead from the engine snapshot, and Space toggles play (consumed
-    /// before the panels draw, so a focused button never takes it).
-    fn temp_wire(&mut self, ctx: &egui::Context) {
-        // Space works with or without a song (the engine ignores it when empty).
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Space)) {
-            self.engine.send(Command::TogglePlay);
-        }
+    /// Per frame: the song's waveform from `WaveSource`, the engine snapshot into the player
+    /// view and the playhead estimator, then the estimated playhead and the loop into the
+    /// waveform. Without a song the view is left as it is (tests feed it directly).
+    fn feed(&mut self, ctx: &egui::Context) {
+        let snap = self.engine.snapshot();
+        let clock = self.files.clock();
+        let v = &mut self.files.view;
+        v.aux.clock = clock;
+        v.state = snap.state;
         self.source.sync(&self.engine);
         if self.source.pcm().is_none() {
-            return; // no song: leave the view as it is (tests feed it directly)
+            return;
         }
         if let (Some(py), Some(pcm)) = (self.source.pyramid(), self.source.pcm())
             && !self.shown.as_ref().is_some_and(|s| Arc::ptr_eq(s, &py))
@@ -274,14 +284,44 @@ impl App {
             self.wave.set_song(py.clone(), pcm.sample_rate());
             self.shown = Some(py);
         }
-        let snap = self.engine.snapshot();
+        let now = Instant::now();
         if let Some(d) = snap.duration {
             self.wave.viewport.set_duration(d.secs());
+            self.files.view.duration = d.secs();
         }
-        self.wave.playhead = snap.position.secs();
+        let region = self.files.view.region.filter(|_| self.files.view.looping);
+        self.head.feed(
+            snap.position.secs(),
+            snap.state,
+            snap.params.speed.ratio(),
+            region.map(|r| (r.a().secs(), r.b().secs())),
+            now,
+        );
+        self.files.view.take_pos(self.head.at(now));
+        self.wave.playhead = self.files.view.pos;
+        self.wave.loop_ab = self.files.view.region.map(|r| (r.a().secs(), r.b().secs()));
         if self.source.is_filling() {
             ctx.request_repaint(); // the overview fills in while decoding
         }
+    }
+
+    /// A finished pointer gesture, through the same `View` as the keys. `[` after a dragged
+    /// loop starts a new one (SPEC-LOOP-001 AC2).
+    fn apply(&mut self, g: Gesture) {
+        self.files.view.aux.clock = self.files.clock();
+        let v = &mut self.files.view;
+        let cmds = match g {
+            Gesture::Click(t) => v.click_seek(t),
+            Gesture::NewLoop { from, to, free } => v.drag_loop(from, to, free),
+            Gesture::Flag { is_a, to, free } => v.drag_flag(is_a, to, free),
+            Gesture::Extend { to, free } => v.extend_loop(to, free),
+        };
+        for c in cmds {
+            v.note_sent(&c);
+            self.engine.send(c);
+        }
+        self.wave.loop_ab = v.region.map(|r| (r.a().secs(), r.b().secs()));
+        self.wave.playhead = v.pos;
     }
 }
 
@@ -310,7 +350,17 @@ pub fn run(file: Option<PathBuf>) -> eframe::Result {
                     )
                 }
             };
-            Ok(Box::new(App::new(&cc.egui_ctx, engine, rx, startup, file)))
+            let mut app = App::new(&cc.egui_ctx, engine, rx, startup, None);
+            // Blocking, but before the first frame.
+            let loaded = slowdown_config::load(&slowdown_config::Overrides::default()).ok();
+            if let Some(l) = &loaded {
+                app.set_offset_ms(l.config.playhead_offset_ms());
+            }
+            app.set_session_dir(loaded.map(|l| l.config.session_dir));
+            if let Some(f) = file {
+                app.open_file(f);
+            }
+            Ok(Box::new(app))
         }),
     )
 }

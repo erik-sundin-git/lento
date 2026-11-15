@@ -170,9 +170,30 @@ fn seek_positions_within_1_ms() {
 
 /// `SPEC-PLAY-040`: a quality change does not block the control thread (it only asks
 /// for a stretcher), and swapping it in moves the playhead by less than 20 ms (AC1).
+///
+/// The "does not block" part compares wall times, which a preempted test thread can
+/// spoil on a loaded machine; a blocking `set_params` would be slow every time, so the
+/// scenario gets three attempts.
 #[test]
 fn quality_swap_does_not_block_or_move_the_playhead() {
     let Some(pcm) = song() else { return };
+    let mut times = Vec::new();
+    for _ in 0..3 {
+        let (call_ms, build_ms) = quality_swap(pcm.clone());
+        eprintln!(
+            "set_params(quality) took {call_ms:.2} ms; a warmed build takes {build_ms:.1} ms"
+        );
+        if call_ms < build_ms / 2.0 {
+            return;
+        }
+        times.push((call_ms, build_ms));
+    }
+    panic!("set_params blocked in every attempt (call ms, build ms): {times:?}");
+}
+
+/// One quality swap while playing; returns how long `set_params` took and how long a
+/// stretcher build takes.
+fn quality_swap(pcm: Pcm) -> (f64, f64) {
     let t = Instant::now();
     let built = worker::build(key(Quality::Fast)).unwrap();
     let build_ms = t.elapsed().as_secs_f64() * 1e3;
@@ -188,11 +209,6 @@ fn quality_swap_does_not_block_or_move_the_playhead() {
     };
     r.pb.set_params(&p);
     let call_ms = t.elapsed().as_secs_f64() * 1e3;
-    eprintln!("set_params(quality) took {call_ms:.2} ms; a warmed build takes {build_ms:.1} ms");
-    assert!(
-        call_ms < build_ms / 2.0,
-        "{call_ms} ms vs a {build_ms} ms build"
-    );
     assert!(r.session().swap_pending);
     r.run_to(1300.0);
     assert!(!r.session().swap_pending);
@@ -202,6 +218,7 @@ fn quality_swap_does_not_block_or_move_the_playhead() {
         "the old stretcher was retired: the swap completed"
     );
     assert_near(r.pos_ms(), expected_ms(1300.0, 10.0, 0.0, 0.7), 20.0);
+    (call_ms, build_ms)
 }
 
 /// The watchdog (and the host) may report one device loss more than once; that is

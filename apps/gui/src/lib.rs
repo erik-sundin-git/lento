@@ -2,9 +2,11 @@
 //! `slowdown-gui`: a thin egui layer over the engine. No planner or action logic lives here.
 
 mod app;
+mod files;
 pub mod theme;
 pub mod transport;
 pub mod value;
 pub mod waveform;
 
 pub use app::{App, run};
+pub use files::Files;

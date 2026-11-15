@@ -4229,10 +4229,14 @@ dependencies = [
  "eframe",
  "egui",
  "egui_kittest",
+ "hound",
  "rfd",
+ "slowdown-config",
  "slowdown-control",
  "slowdown-engine",
+ "slowdown-session",
  "slowdown-types",
+ "tempfile",
 ]
 
 [[package]]

@@ -8,8 +8,10 @@
 pub mod actions;
 pub mod key;
 pub mod loopkeys;
+pub mod mouse;
 pub mod playhead;
 pub mod practice;
+pub mod session;
 pub mod train;
 pub mod viewport;
 pub mod wave;
@@ -21,6 +23,7 @@ pub use playhead::PlayheadEstimator;
 pub use practice::{Ctx, Grid};
 /// The value types the frontends show and type (`Speed`, `Pitch`, `Quality`).
 pub use slowdown_types::{Pitch, Quality, Speed};
+pub use session::{Init, Opened, SessionCtx, Target, new_view, open_song, param_commands};
 pub use viewport::Viewport;
 pub use wave::{WaveColumns, WaveSource};
 
