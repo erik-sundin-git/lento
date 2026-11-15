@@ -7,6 +7,7 @@ use std::sync::{Arc, mpsc};
 use slowdown_control::WaveSource;
 use slowdown_engine::{Command, Engine, EngineConfig, Event, PeakPyramid, PlayState, Receiver};
 
+use crate::files::Files;
 use crate::theme::{self, Theme, ThemeChoice};
 use crate::waveform::WaveView;
 
@@ -24,8 +25,7 @@ pub struct App {
     source: WaveSource,
     shown: Option<Arc<PeakPyramid>>,
     status: String,
-    picked: mpsc::Receiver<PathBuf>,
-    picker: mpsc::Sender<PathBuf>,
+    files: Files,
 }
 
 impl std::fmt::Debug for App {
@@ -58,9 +58,9 @@ impl App {
                 wake.request_repaint();
             }
         });
-        let (picker, picked) = mpsc::channel();
+        let files = Files::new(ctx.clone());
         if let Some(path) = file {
-            engine.send(Command::Load { path });
+            files.open(path);
         }
         Self {
             engine,
@@ -74,9 +74,23 @@ impl App {
             source: WaveSource::new(),
             shown: None,
             status: startup.unwrap_or_default(),
-            picked,
-            picker,
+            files,
         }
+    }
+
+    /// Where per-song sessions and the recent list live (`None`: no sessions).
+    pub fn set_session_dir(&mut self, dir: Option<PathBuf>) {
+        self.files.set_session_dir(dir);
+    }
+
+    /// Opens a song: its session is looked up and restored (SPEC-GUI-012).
+    pub fn open_file(&self, path: PathBuf) {
+        self.files.open(path);
+    }
+
+    /// The open/recent/session state (read-only).
+    pub fn files(&self) -> &Files {
+        &self.files
     }
 
     pub fn set_theme(&mut self, choice: ThemeChoice) {
@@ -106,6 +120,7 @@ impl App {
         let mut any = false;
         while let Ok(ev) = self.events.try_recv() {
             any = true;
+            self.files.on_event(&self.engine, &ev);
             match ev {
                 Event::Loaded { info } => {
                     self.title = Some(info.title.clone().unwrap_or_else(|| {
@@ -131,23 +146,15 @@ impl App {
         any
     }
 
-    fn open_dialog(&self) {
-        let tx = self.picker.clone();
-        std::thread::spawn(move || {
-            if let Some(p) = rfd::FileDialog::new().pick_file() {
-                let _ = tx.send(p);
-            }
-        });
-    }
-
     /// The six regions of SPEC-GUI-001, top to bottom. Empty apart from the header.
     fn regions(&mut self, ui: &mut egui::Ui) {
         let tokens = self.applied.unwrap_or(Theme::Dark).tokens();
         egui::Panel::top("header").show(ui, |ui| {
             ui.horizontal(|ui| {
                 if theme::primary_button(ui, "Open").clicked() {
-                    self.open_dialog();
+                    self.files.open_dialog();
                 }
+                self.files.recent_menu(ui);
                 ui.heading(self.title.as_deref().unwrap_or("No song"));
             });
         });
@@ -177,6 +184,10 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.show(ui);
     }
+
+    fn on_exit(&mut self) {
+        self.files.finish();
+    }
 }
 
 impl App {
@@ -192,14 +203,12 @@ impl App {
         if ctx.zoom_factor() != self.scale {
             ctx.set_zoom_factor(self.scale);
         }
-        while let Ok(path) = self.picked.try_recv() {
-            self.engine.send(Command::Load { path });
+        self.files.handle_input(&ctx, &self.engine);
+        self.files.tick(&self.engine);
+        if let Some(s) = self.files.take_status() {
+            self.status = s;
         }
-        if let Some(path) =
-            ctx.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf()))
-        {
-            self.engine.send(Command::Load { path });
-        }
+        self.files.dialog(&ctx, &self.engine);
         self.temp_wire(&ctx);
         self.regions(ui);
         // Repaint continuously only while playing (dragging joins in M3-06b).
@@ -262,7 +271,13 @@ pub fn run(file: Option<PathBuf>) -> eframe::Result {
                     )
                 }
             };
-            Ok(Box::new(App::new(&cc.egui_ctx, engine, rx, startup, file)))
+            let mut app = App::new(&cc.egui_ctx, engine, rx, startup, None);
+            let loaded = slowdown_config::load(&slowdown_config::Overrides::default());
+            app.set_session_dir(loaded.ok().map(|l| l.config.session_dir));
+            if let Some(f) = file {
+                app.open_file(f);
+            }
+            Ok(Box::new(app))
         }),
     )
 }
