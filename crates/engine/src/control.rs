@@ -148,6 +148,11 @@ impl<P: Playback> Control<P> {
                 recv(internal) -> m => if let Ok(m) = m { self.internal(m) },
                 default(timeout) => {}
             }
+            // The decode thread sends its last progress before it exits: report that
+            // progress before `tick` reports `Decoded`.
+            if self.decode_finished() {
+                internal.try_iter().for_each(|m| self.internal(m));
+            }
             self.tick();
         }
         self.shutdown();
@@ -588,6 +593,14 @@ impl<P: Playback> Control<P> {
             self.emit(Event::Error(e));
             self.set_state(PlayState::Error);
         }
+    }
+
+    /// True once the current song's decode thread has exited.
+    fn decode_finished(&self) -> bool {
+        self.song
+            .as_ref()
+            .and_then(|s| s.job.as_ref())
+            .is_some_and(DecodeJob::is_finished)
     }
 
     /// Periodic work: decode completion, audio-side events, the snapshot.
