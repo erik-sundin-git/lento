@@ -50,7 +50,9 @@ fn scene() -> (tempfile::TempDir, Harness<'static, App>, PathBuf) {
         enabled: true,
         ..Default::default()
     });
-    Store::new(sessions.clone()).save_for(&song, &key, &s).unwrap();
+    Store::new(sessions.clone())
+        .save_for(&song, &key, &s)
+        .unwrap();
     let (engine, rx) = Engine::new(EngineConfig::default()).unwrap();
     let ctx = egui::Context::default();
     let mut app = App::new(&ctx, engine, rx, None, None);
@@ -129,7 +131,8 @@ fn rename_through_the_context_menu() {
     // Replace the text: select all, then type.
     h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
     h.step();
-    h.get_by_role(egui::accesskit::Role::TextInput).type_text("Solo");
+    h.get_by_role(egui::accesskit::Role::TextInput)
+        .type_text("Solo");
     h.step();
     h.get_by_label("OK").click();
     h.step();
@@ -181,7 +184,9 @@ fn saved_loops_come_back_after_reopening() {
         .wgpu()
         .build_ui_state(|ui, app: &mut App| app.show(ui), app);
     h.state().open_file(song);
-    until(&mut h, "the restore", |a| !a.view().session.loops.is_empty());
+    until(&mut h, "the restore", |a| {
+        !a.view().session.loops.is_empty()
+    });
     h.step();
     let _ = h.get_by_label("1 Loop 1");
 }

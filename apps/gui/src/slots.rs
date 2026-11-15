@@ -49,7 +49,9 @@ impl Slots {
             self.begin_save(view);
         }
         for slot in 1..=9u8 {
-            let full = view.slot_loop(slot).map(|(id, name)| (id.to_owned(), name.to_owned()));
+            let full = view
+                .slot_loop(slot)
+                .map(|(id, name)| (id.to_owned(), name.to_owned()));
             let text = slot_text(view, slot);
             let active = full
                 .as_ref()

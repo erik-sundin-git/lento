@@ -214,6 +214,13 @@ impl App {
             .show(ui, |ui| {
                 crate::value::show_practice(ui, &mut self.files.view, &self.engine, &tokens);
             });
+        egui::Panel::bottom("trainer")
+            .exact_size(52.0)
+            .show(ui, |ui| {
+                ui.horizontal_centered(|ui| {
+                    crate::trainer::show(ui, &mut self.files.view, &self.engine, &tokens);
+                });
+            });
         egui::Panel::bottom("transport")
             .exact_size(64.0)
             .show(ui, |ui| {

@@ -83,11 +83,15 @@ impl View {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use slowdown_types::{Pitch, Speed};
     use super::*;
+    use slowdown_types::{Pitch, Speed};
 
     fn view_with_loop() -> View {
-        let mut v = crate::new_view(slowdown_session::Session::default(), Speed::NORMAL, Pitch::default());
+        let mut v = crate::new_view(
+            slowdown_session::Session::default(),
+            Speed::NORMAL,
+            Pitch::default(),
+        );
         v.duration = 30.0;
         let c = v.set_region(2.0, 6.0);
         v.note_sent(&c);
@@ -108,7 +112,11 @@ mod tests {
 
     #[test]
     fn save_without_a_loop_does_nothing() {
-        let mut v = crate::new_view(slowdown_session::Session::default(), Speed::NORMAL, Pitch::default());
+        let mut v = crate::new_view(
+            slowdown_session::Session::default(),
+            Speed::NORMAL,
+            Pitch::default(),
+        );
         v.save_loop_named("x");
         assert!(v.session.loops.is_empty());
         assert!(v.msg.contains("no loop"));
