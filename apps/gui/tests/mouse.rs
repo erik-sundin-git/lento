@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#![allow(clippy::unwrap_used)]
 //! Loops by mouse (SPEC-GUI-010, SPEC-LOOP-001 AC2, SPEC-LOOP-031 AC1): pointer drags on the
 //! detail view and clicks on the overview, headless. The song is fed straight to the view
 //! (no engine song), so the checks read the app's `View`.
