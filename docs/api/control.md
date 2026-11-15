@@ -93,3 +93,13 @@ v.follow_playhead(t)       // keeps t at 1/3 of the width when follow is active
 
 - `default_loop_name()` (`Loop n`), `slot_loop(slot) -> Option<(id, name)>`, `save_loop_named(name)` (empty name: the session default; needs a loop), `overwrite_loop(id)` (A, B, speed and grid flag from the current loop), `rename_loop_id(id, name)`, `delete_loop_id(id)` (the temporary A-B loop stays).
 - Recall is still `Action::RecallSlot(n)` through `plan`. The GUI row is `apps/gui/src/slots.rs`; the trainer card is `apps/gui/src/trainer.rs` (toggle = `Action::ToggleTrainer`, settings edit `view.aux.pr.trainer`).
+
+## GUI key map
+
+`gui_keys.rs` (M3-09, SPEC-GUI-020 `[MVP]`, SPEC-INPUT-011). One table, `gui_bindings() -> Vec<Binding{key, to: Bound, group, keys, what}>`, feeds lookup and help.
+
+- `gui_map(Key) -> Option<Action>`: player actions (play, seek, loop, markers, speed/pitch, `Ctrl+L`, `1`-`9`, `0`, `T`, `C`, pedals PgUp/PgDn). `gui_ui(Key) -> Option<UiAction>`: window things that are not `Action`s (`Open`, `Save`, `Settings`, `ZoomLoop`, `ZoomSong`, `ToggleFollow`, `Help`).
+- `gui_help() -> Vec<(group, Vec<(keys, what)>)>` for the `?` overlay. Letters are lower case; Shift is part of the key (`Shift+-` is -1 point), except for `?`.
+- GUI adapter: `apps/gui/src/keys.rs` (egui to `Key`, `Key::Plus` is shifted `=`, AltGr symbols are plain). `App::take_settings_request()` is true once after `Ctrl+,`.
+- Not mapped yet: `B`/`E` (bypass, SPEC-GUI-020 `[MVP]`): there is no bypass `Action`; the processing bypass needs engine work (M3 backlog).
+- Focus (`apps/gui/src/keys.rs::take`): only a focused text field blocks shortcuts; a focused button or value field keeps its plain arrows. Taken keys cancel egui's Tab/arrow focus move; Tab also drops focus. `+` is read as Shift+`=` (US layout); on layouts with a separate `+` key it steps ±1, not ±5.
