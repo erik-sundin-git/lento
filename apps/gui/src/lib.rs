@@ -3,6 +3,7 @@
 
 mod app;
 mod files;
+mod keys;
 pub mod theme;
 pub mod transport;
 pub mod value;
