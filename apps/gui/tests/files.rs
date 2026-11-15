@@ -105,7 +105,7 @@ fn reopening_restores_speed_pitch_loop_markers_and_grid() {
     drop_file(&mut h, &song);
     until(&mut h, "the restore", |a| {
         let v = a.files().view();
-        v.region.is_some() && (v.speed.ratio() - 0.7).abs() < 1e-6
+        v.region.is_some() && (v.speed.ratio() - 0.7).abs() < 1e-6 && v.pitch.semitones() == 2
     });
     let v = h.state().files().view();
     assert_eq!(v.pitch.semitones(), 2);
