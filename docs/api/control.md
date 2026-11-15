@@ -68,3 +68,10 @@ v.follow_playhead(t)       // keeps t at 1/3 of the width when follow is active
 - Behaviour: extrapolates at the speed; snaps on a start/stop transition or a snapshot more than 50 ms from the estimate; otherwise corrects 20% per new snapshot (snapshots are up to 10 ms old, unstamped); never moves back while playing (except one step when the offset changes); stops at B; holds when paused or when the position has not changed for 40 ms (gap rest, count-in hold).
 - Gotcha: the estimator has no clock; pass any monotonic `Instant`. Tests map a manual stream clock onto `Instant`s.
 - `[gui] playhead_offset_ms` comes from `Config::playhead_offset_ms()`. The TUI gets it through `Init::offset_ms` and does not call `wrapped` (a wrap is a jump > 50 ms, so it snaps).
+
+## Mouse loops
+
+`mouse.rs` (M3-06b, SPEC-GUI-010, SPEC-LOOP-001/031): pure `View` methods that return the commands; the frontend calls `note_sent` for each. Times are song seconds, clamped to the song; `free` is Ctrl held (no grid snapping, also off without a grid).
+
+- `click_seek(t)`: `Seek` only, sets `pos`. `drag_loop(p, q, free)`: new loop (any order; a whole number of snap units with a grid), looping on, then `PlayFromA`. `drag_flag(is_a, t, free)`: moves one edge, swaps if crossed. `extend_loop(t, free)`: Shift+drag, moves the edge past which `t` lies, or the nearer one. The last two do nothing without a loop.
+- A dragged loop is in `View::a/b/region` like a keyed one, so `[` after it starts a new loop (SPEC-LOOP-001 AC2).

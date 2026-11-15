@@ -4230,8 +4230,10 @@ dependencies = [
  "egui",
  "egui_kittest",
  "rfd",
+ "slowdown-config",
  "slowdown-control",
  "slowdown-engine",
+ "slowdown-types",
 ]
 
 [[package]]
