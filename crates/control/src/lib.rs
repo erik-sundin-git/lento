@@ -3,7 +3,7 @@
 //! Toolkit-free control layer shared by `slowdown-gui` and the terminal player (ADR 0006).
 //!
 //! Actions, the view state, the planner (`plan`: action -> engine commands), the loop-key
-//! rules, the key help and the practice helpers. No UI toolkit here.
+//! rules, the key help, the practice helpers and the waveform source. No UI toolkit here.
 
 pub mod actions;
 pub mod key;
@@ -11,12 +11,14 @@ pub mod loopkeys;
 pub mod practice;
 pub mod train;
 pub mod viewport;
+pub mod wave;
 
 pub use actions::{Action, Aux, HELP, HelpRow, Plan, Prompt, PromptKind, View, plan, snap_text};
 pub use key::{Code, Key, Mods, prompt_key, tui_map};
 pub use loopkeys::Sel;
 pub use practice::{Ctx, Grid};
 pub use viewport::Viewport;
+pub use wave::{WaveColumns, WaveSource};
 
 /// `m:ss.t`.
 pub fn fmt_time(secs: f64) -> String {
@@ -26,3 +28,5 @@ pub fn fmt_time(secs: f64) -> String {
 
 #[cfg(test)]
 mod key_tests;
+#[cfg(test)]
+mod wave_tests;

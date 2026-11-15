@@ -514,7 +514,7 @@ pub fn run(g: &Global, a: &PlayArgs, cfg: &Config) -> Result<Exit, CliError> {
         r
     } else {
         let _guard = screen::Guard::new(true).map_err(|e| CliError::Other(e.to_string()))?;
-        let mut screen = TuiScreen::stdout(title, PeakSource::open(&a.input))
+        let mut screen = TuiScreen::stdout(title, PeakSource::new(&engine))
             .map_err(|e| CliError::Other(e.to_string()))?;
         run_loop(
             &engine,

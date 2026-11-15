@@ -387,3 +387,28 @@ fn a_failed_attach_with_a_stuck_decoder_does_not_block_commands() {
     drop(go_tx);
     writer.join().unwrap();
 }
+
+/// `song_pcm` is the current song's audio from `Loaded` on, `None` after `Unload` (M3-05).
+#[test]
+fn song_pcm_follows_load_and_unload() {
+    let Some(path) = song() else { return };
+    let h = Harness::new();
+    assert!(h.engine.song_pcm().is_none());
+    h.engine.send(Command::Load { path });
+    loop {
+        if let Event::Loaded { info } = h.events.recv_timeout(Duration::from_secs(10)).unwrap() {
+            let pcm = h.engine.song_pcm().expect("set before Loaded");
+            assert_eq!(pcm.sample_rate(), info.sample_rate);
+            assert!(pcm.frames_ready() > 0);
+            break;
+        }
+    }
+    h.wait_decoded();
+    let pcm = h.engine.song_pcm().unwrap();
+    assert_eq!(
+        pcm.length(),
+        Some(slowdown_testkit::fixtures::FRAMES as u64)
+    );
+    h.run_until(Command::Unload, "Empty");
+    assert!(h.engine.song_pcm().is_none());
+}

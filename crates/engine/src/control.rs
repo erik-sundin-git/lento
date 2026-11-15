@@ -2,7 +2,7 @@
 //! The control thread: owns the state machine, the settings and the current song.
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -79,7 +79,15 @@ pub(crate) struct Control<P> {
     reaper: Reaper,
     /// The last position sent and when, for the playing position stream.
     sent: (Time, Instant),
+    /// The current song's audio, shared read-only with front ends ([`Engine::song_pcm`]).
+    ///
+    /// [`Engine::song_pcm`]: crate::Engine::song_pcm
+    current: SongSlot,
 }
+
+/// The current song's audio for front ends: set before `Loaded` is sent, cleared on unload.
+/// Only the control thread and front ends lock it, never an audio thread.
+pub(crate) type SongSlot = Arc<Mutex<Option<Pcm>>>;
 
 impl<P: Playback> Control<P> {
     pub(crate) fn new(
@@ -106,7 +114,17 @@ impl<P: Playback> Control<P> {
             openers: Vec::new(),
             reaper: Reaper::new("engine-reaper"),
             sent: (Time::ZERO, Instant::now()),
+            current: SongSlot::default(),
         }
+    }
+
+    /// The slot that holds the current song's audio.
+    pub(crate) fn song_slot(&self) -> SongSlot {
+        self.current.clone()
+    }
+
+    fn set_current(&self, pcm: Option<Pcm>) {
+        *self.current.lock().unwrap_or_else(PoisonError::into_inner) = pcm;
     }
 
     /// The thread body: runs until `Shutdown` or until every `Engine` handle is gone.
@@ -420,6 +438,7 @@ impl<P: Playback> Control<P> {
     }
 
     fn unload(&mut self) {
+        self.set_current(None);
         if let Some(song) = self.song.take() {
             self.playback.detach();
             self.reaper.bury(song);
@@ -539,6 +558,9 @@ impl<P: Playback> Control<P> {
         self.snap.duration = song_length(&song.pcm);
         self.snap.position = Time::ZERO;
         self.last_start = Time::ZERO;
+        // Before the song number changes: `set_loop` below publishes the snapshot, and a
+        // reader that sees the new number must get the new song from `song_pcm()`.
+        self.set_current(Some(song.pcm.clone()));
         self.snap.song += 1;
         // A loop set while it loaded applies now, fitted to its length.
         if self.loops.region.is_some() {

@@ -15,14 +15,16 @@ engine.send(Command)            // never blocks; ignored after shutdown
 engine.snapshot() -> PlayerSnapshot   // lock-free (seqlock): state, loading, params, position, duration, song
                                       // retries without bound while a write is in progress: not for RT threads
 engine.try_snapshot() -> Option<PlayerSnapshot>   // bounded retries; None if every try overlapped a write
+engine.song_pcm() -> Option<Pcm>   // current song's audio (read-only, grows while decoding); set before
+                                   // `Loaded`, None after `Unload`; short lock: not for RT threads (M3-05)
 EngineConfig { params: Params }       // #[non_exhaustive]; EngineConfig::with_params(p)
 Params { speed: Speed, pitch: Pitch, volume_db: f32 /* -inf..=0 */, quality: Quality, bypass: bool }
 ```
 
 `probe(path: &Path) -> Result<SongInfo, DecodeError>`: opens the file, reads its properties,
 decodes nothing. `start_decode(path) -> Result<(SongInfo, DecodeJob), DecodeError>`: opens the file and spawns a background decode (offline front ends; `DecodeJob::{pcm, cancel, is_finished, join}`).
-Re-exported: `PeakPyramid` and `Peaks` (from analysis, waveform overview for front ends), `GapLen` (from dsp:
-`Seconds(f64)` of output time or `Beats(f64)` of the grid). Re-exported from decode: `SongInfo`, `DecodeJob`, `DecodeError`, `DecodeErrorKind` (= `ErrorKind`).
+Re-exported: `Peaks` and `PeakPyramid` (from analysis, waveform data for front ends), `GapLen` (from dsp:
+`Seconds(f64)` of output time or `Beats(f64)` of the grid). Re-exported from decode: `Pcm`, `SongInfo`, `DecodeJob`, `DecodeError`, `DecodeErrorKind` (= `ErrorKind`).
 
 `Receiver` is `crossbeam_channel::Receiver` (unbounded), re-exported so front ends need no channel crate.
 

@@ -22,7 +22,14 @@ Moved from `apps/cli/src/play/` in M3-03a (no behaviour change):
   (the terminal map; saved loops: `S`/Ctrl+L, `1`-`9`, `;` `'` prev/next, `W`/`X` rename/delete; `T`/`t` trainer; incl. AltGr and Alt+digit rules) and `prompt_key(&mut View, Key) -> Vec<Command>` (prompt line editor).
   The CLI converts crossterm events in `apps/cli/src/play/keys.rs`.
 
-Planned: `gui_map`, `WaveSource`, `PlayheadEstimator`, session wiring.
+- `wave` (M3-05): `WaveSource` (`new`, `sync(&Engine)` once per frame: follows the engine's song, restarts on a new one,
+  stops after `Unload`; `set_song(Option<Pcm>)`; `pcm`, `pyramid() -> Option<Arc<PeakPyramid>>`, `valid_frames` (redraw
+  when it changes), `is_filling`, `rebuilds`) and `columns(&mut self, view: Range<f64> /* song secs */, width, out: &mut Vec<(f32, f32)>) -> WaveColumns`:
+  `Bars(n)` (`width` (min, max) columns, the first `n` with data) from the pyramid at ≥ 64 frames/px, from raw `Pcm::read`
+  (exact) below that; `Samples{first}` below 1 frame/px: `out[k]` is frame `first + k`, one extra frame each side for the polyline.
+  Min/max is over all channels. The terminal player's overview uses it (no second decode).
+
+Planned: `gui_map`, `PlayheadEstimator` (M3-07), session wiring.
 
 ## Invariants and gotchas
 
@@ -47,3 +54,7 @@ v.follow_playhead(t)       // keeps t at 1/3 of the width when follow is active
 
 - Zoom range: whole song down to `MIN_SECS_PER_PX` = 1 ms per pixel.
 - Dragging or scrolling calls `pause_follow()`; `on_play()` resumes it. `set_follow` clears the pause.
+- `WaveSource` starts one `wave-fill` thread per song: it follows `Pcm::frames_ready` (10 ms sleeps when caught up) and
+  folds ~1 s chunks into the pyramid. A short `fill` (length hint low, e.g. VBR) builds a larger pyramid, catches it up
+  and swaps it in (no flat tail). A new song, `set_song(None)` or drop stops and joins it (≤ ~10 ms plus one chunk).
+  Nothing here runs on an audio thread.

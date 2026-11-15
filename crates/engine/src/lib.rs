@@ -47,11 +47,11 @@ pub use audio::AudioPlayback;
 pub use playback::{NoAudio, Playback, PlaybackEvent};
 pub use probe::{probe, start_decode};
 pub use slowdown_analysis::{PeakPyramid, Peaks};
-pub use slowdown_decode::{DecodeError, DecodeJob, ErrorKind as DecodeErrorKind, SongInfo};
+pub use slowdown_decode::{DecodeError, DecodeJob, ErrorKind as DecodeErrorKind, Pcm, SongInfo};
 pub use slowdown_dsp::GapLen;
 pub use snapshot::PlayerSnapshot;
 
-use control::Control;
+use control::{Control, SongSlot};
 use snapshot::SnapshotCell;
 
 /// How an [`Engine`] starts.
@@ -77,6 +77,7 @@ impl EngineConfig {
 pub struct Engine {
     commands: Sender<Command>,
     cell: Arc<SnapshotCell>,
+    song: SongSlot,
     _thread: Arc<ControlThread>,
 }
 
@@ -131,6 +132,7 @@ impl Engine {
         };
         let cell = Arc::new(SnapshotCell::new(&snap));
         let control = Control::new(playback, event_tx, int_tx, cell.clone(), snap);
+        let song = control.song_slot();
         let handle = std::thread::Builder::new()
             .name("engine-control".into())
             .spawn(move || control.run(cmd_rx, int_rx))
@@ -142,6 +144,7 @@ impl Engine {
         let engine = Engine {
             commands: cmd_tx,
             cell,
+            song,
             _thread: Arc::new(thread),
         };
         Ok((engine, event_rx))
@@ -163,6 +166,17 @@ impl Engine {
     /// each one overlapped a write. Its running time is bounded.
     pub fn try_snapshot(&self) -> Option<PlayerSnapshot> {
         self.cell.try_load(SNAPSHOT_ATTEMPTS)
+    }
+
+    /// The current song's decoded audio: a read-only shared handle that keeps growing while
+    /// the song decodes (waveform drawing, ADR 0004). Set before [`Event::Loaded`] is sent,
+    /// `None` after `Unload`; a new song replaces it when it is loaded. Takes a short lock
+    /// shared with the control thread: not for real-time threads.
+    pub fn song_pcm(&self) -> Option<Pcm> {
+        self.song
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 }
 
