@@ -38,6 +38,7 @@ fn apply(config: &mut Config, root: &Table, warnings: &mut Vec<Warning>) {
             "defaults" => &["speed", "pitch", "quality"],
             "audio" => &["device"],
             "render" => &["bits", "dither"],
+            "gui" => &["playhead_offset_ms"],
             "keys" | "eq" => &[],
             _ => {
                 warnings.push(Warning::UnknownKey(name.clone()));
@@ -104,6 +105,20 @@ fn set(
         }
         "quality" => file.quality = Some(text.parse().map_err(|e| format!("{e}"))?),
         "device" => file.device = Some(text),
+        "playhead_offset_ms" => {
+            let ms: i32 = match value {
+                Value::Integer(i) => (*i).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
+                _ => return Err("expected a whole number of milliseconds".into()),
+            };
+            let c = ms.clamp(-500, 500);
+            if c != ms {
+                warnings.push(Warning::Invalid(
+                    dotted.to_owned(),
+                    "clamped to -500..=500 ms".into(),
+                ));
+            }
+            config.gui.playhead_offset_ms = Some(c);
+        }
         "bits" => config.render.bits = Some(text),
         _ => config.render.dither = Some(text),
     }

@@ -16,6 +16,8 @@ slowdown-types = { path = "../types" }
 [dev-dependencies]
 hound = "3.5.1"
 tempfile = "3"
+slowdown-audio-out = { path = "../audio-out" }
+slowdown-testkit = { path = "../testkit" }
 
 [lints]
 workspace = true

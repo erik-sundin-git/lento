@@ -29,7 +29,7 @@ Moved from `apps/cli/src/play/` in M3-03a (no behaviour change):
   (exact) below that; `Samples{first}` below 1 frame/px: `out[k]` is frame `first + k`, one extra frame each side for the polyline.
   Min/max is over all channels. The terminal player's overview uses it (no second decode).
 
-Planned: `gui_map`, `PlayheadEstimator` (M3-07), session wiring.
+Planned: `gui_map`, session wiring.
 
 ## Invariants and gotchas
 
@@ -58,3 +58,13 @@ v.follow_playhead(t)       // keeps t at 1/3 of the width when follow is active
   folds ~1 s chunks into the pyramid. A short `fill` (length hint low, e.g. VBR) builds a larger pyramid, catches it up
   and swaps it in (no flat tail). A new song, `set_song(None)` or drop stops and joins it (≤ ~10 ms plus one chunk).
   Nothing here runs on an audio thread.
+## PlayheadEstimator
+
+`playhead::PlayheadEstimator` (M3-07, SPEC-PLAY-012, SPEC-GUI-002 AC6): the drawn playhead between engine snapshots. Used by the GUI and the terminal player.
+
+- `new(now)`, `set_offset_ms(i32)` (clamped to -500..=500, positive = sound arrives later, so the line is drawn earlier; applied only while playing), `offset_ms()`.
+- `feed(pos_secs, state, speed_ratio, region: Option<(a, b)>, now)`: call on every snapshot (every frame is fine). Pass the loop only while looping is on.
+- `wrapped(now)`: on `Event::LoopWrapped`; moves to A at once. `at(&mut now) -> secs`: the position to draw.
+- Behaviour: extrapolates at the speed; snaps on a start/stop transition or a snapshot more than 50 ms from the estimate; otherwise corrects 20% per new snapshot (snapshots are up to 10 ms old, unstamped); never moves back while playing (except one step when the offset changes); stops at B; holds when paused or when the position has not changed for 40 ms (gap rest, count-in hold).
+- Gotcha: the estimator has no clock; pass any monotonic `Instant`. Tests map a manual stream clock onto `Instant`s.
+- `[gui] playhead_offset_ms` comes from `Config::playhead_offset_ms()`. The TUI gets it through `Init::offset_ms` and does not call `wrapped` (a wrap is a jump > 50 ms, so it snaps).
