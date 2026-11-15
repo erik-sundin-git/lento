@@ -173,24 +173,17 @@ impl Files {
         });
     }
 
-    /// Keys and dropped files for this frame: Ctrl+O, Ctrl+S and a file dropped on the window.
-    pub fn handle_input(&mut self, ctx: &egui::Context, engine: &Engine) {
-        let (open, save, dropped) = ctx.input_mut(|i| {
-            (
-                i.consume_key(egui::Modifiers::COMMAND, egui::Key::O),
-                i.consume_key(egui::Modifiers::COMMAND, egui::Key::S),
-                i.raw.dropped_files.first().map(|f| f.path().to_path_buf()),
-            )
-        });
-        if open {
-            self.open_dialog();
-        }
-        if save {
-            self.queue_save(engine, true);
-        }
+    /// A file dropped on the window. Ctrl+O and Ctrl+S come through the key map (`keys`).
+    pub fn handle_input(&mut self, ctx: &egui::Context) {
+        let dropped = ctx.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf()));
         if let Some(p) = dropped {
             self.open(p);
         }
+    }
+
+    /// Ctrl+S: save the session now.
+    pub fn save_now(&mut self, engine: &Engine) {
+        self.queue_save(engine, true);
     }
 
     /// Once per frame: helper results, the clock, the autosave.
