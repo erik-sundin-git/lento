@@ -5,8 +5,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, mpsc};
 use std::time::Instant;
 
-use slowdown_control::{PlayheadEstimator, View, WaveSource};
-use slowdown_engine::{Command, Engine, EngineConfig, Event, PeakPyramid, PlayState, Receiver};
+use slowdown_control::{PlayheadEstimator, UiAction, View, WaveSource, gui_map, gui_ui, plan};
+use slowdown_engine::{Engine, EngineConfig, Event, PeakPyramid, PlayState, Receiver};
 
 use crate::files::Files;
 use crate::theme::{self, Theme, ThemeChoice};
@@ -30,6 +30,8 @@ pub struct App {
     shown: Option<Arc<PeakPyramid>>,
     status: String,
     files: Files,
+    help: bool,
+    settings_requested: bool,
 }
 
 impl std::fmt::Debug for App {
@@ -90,7 +92,19 @@ impl App {
             shown: None,
             status: startup.unwrap_or_default(),
             files,
+            help: false,
+            settings_requested: false,
         }
+    }
+
+    /// True once after Ctrl+, was pressed; the settings dialog (M3-11) takes the request.
+    pub fn take_settings_request(&mut self) -> bool {
+        std::mem::take(&mut self.settings_requested)
+    }
+
+    /// The `?` overlay is open.
+    pub fn help_open(&self) -> bool {
+        self.help
     }
 
     /// Where per-song sessions and the recent list live (`None`: no sessions).
@@ -244,16 +258,13 @@ impl App {
         if ctx.zoom_factor() != self.scale {
             ctx.set_zoom_factor(self.scale);
         }
-        self.files.handle_input(&ctx, &self.engine);
+        self.files.handle_input(&ctx);
         self.files.tick(&self.engine);
         if let Some(s) = self.files.take_status() {
             self.status = s;
         }
         self.files.dialog(&ctx, &self.engine);
-        // TEMP until M3-09 (gui_map)
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Space)) {
-            self.engine.send(Command::TogglePlay);
-        }
+        self.keys(&ctx);
         self.feed(&ctx);
         self.regions(ui);
         if let Some(g) = self.wave.take_gesture() {
@@ -262,6 +273,50 @@ impl App {
         // Repaint continuously only while playing or dragging.
         if self.play_state == PlayState::Playing || self.wave.dragging() {
             ctx.request_repaint();
+        }
+    }
+
+    /// Shortcuts (SPEC-GUI-020): egui key presses through `control::gui_map`/`gui_ui`.
+    fn keys(&mut self, ctx: &egui::Context) {
+        if self.help && !crate::keys::help_window(ctx) {
+            self.help = false;
+        }
+        let keys = crate::keys::take(ctx, |k| gui_map(k).is_some() || gui_ui(k).is_some());
+        for k in keys {
+            if let Some(a) = gui_map(k) {
+                self.files.view.aux.clock = self.files.clock();
+                let v = &mut self.files.view;
+                v.msg.clear();
+                let p = plan(v, a);
+                for c in p.commands {
+                    v.note_sent(&c);
+                    self.engine.send(c);
+                }
+                if let Some(c) = v.sync_grid() {
+                    self.engine.send(c);
+                }
+                if !v.msg.is_empty() {
+                    self.status = v.msg.clone();
+                }
+            } else if let Some(u) = gui_ui(k) {
+                self.ui_action(u);
+            }
+        }
+    }
+
+    fn ui_action(&mut self, u: UiAction) {
+        let vp = &mut self.wave.viewport;
+        match u {
+            UiAction::Open => self.files.open_dialog(),
+            UiAction::Save => self.files.save_now(&self.engine),
+            UiAction::Settings => self.settings_requested = true,
+            UiAction::Help => self.help = !self.help,
+            UiAction::ToggleFollow => vp.toggle_follow(),
+            UiAction::ZoomSong => vp.zoom_to_song(),
+            UiAction::ZoomLoop => match self.files.view.region {
+                Some(r) => vp.zoom_to_loop(r.a().secs(), r.b().secs()),
+                None => vp.zoom_to_song(),
+            },
         }
     }
 
