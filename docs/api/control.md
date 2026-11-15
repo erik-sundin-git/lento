@@ -78,4 +78,11 @@ v.follow_playhead(t)       // keeps t at 1/3 of the width when follow is active
 - `Init { path, start, paused, flags, loop_name, offset_ms }`; `restore` sends `Play` unless `paused`.
 - GUI helpers (M3-10b): `open_song(&Store, &Path) -> Result<Opened, String>` (`Opened::Ready(ctx)` or `Opened::Relink{yes, no}`; read-only, does file I/O, call off the UI thread), `new_view(session, speed, pitch) -> View`, `param_commands(&mut View) -> Vec<Command>` (speed, pitch, quality of the session; `restore` does not send these).
 - `SessionCtx::save` does a pending relink or corrupt-file set-aside on every call: after the first successful save the caller clears `relink` and `corrupt`.
-- GUI use (`apps/gui/src/files.rs`, `gui::Files`): Open (rfd), Ctrl+O, drop, a Recent menu and the relink dialog all end in `open_song` on a helper thread, then `Load`; `Loaded` runs `param_commands` and `restore`. Saves (autosave with the `Autosave` debounce, Ctrl+S, song switch, exit) go to a writer thread that owns the `SessionCtx`. M3-08 View: `Files` keeps its own `View`; fold it into `App`'s.
+- GUI use (`apps/gui/src/files.rs`, `gui::Files`): Open (rfd), Ctrl+O, drop, a Recent menu and the relink dialog all end in `open_song` on a helper thread, then `Load`; `Loaded` runs `param_commands` and `restore`. Saves (autosave with the `Autosave` debounce, Ctrl+S, song switch, exit) go to a writer thread that owns the `SessionCtx`. `Files` owns the GUI's one `View` (`App` feeds it the estimated playhead and applies gestures to it).
+
+## Mouse loops
+
+`mouse.rs` (M3-06b, SPEC-GUI-010, SPEC-LOOP-001/031): pure `View` methods that return the commands; the frontend calls `note_sent` for each. Times are song seconds, clamped to the song; `free` is Ctrl held (no grid snapping, also off without a grid).
+
+- `click_seek(t)`: `Seek` only, sets `pos`. `drag_loop(p, q, free)`: new loop (any order; a whole number of snap units with a grid), looping on, then `PlayFromA`. `drag_flag(is_a, t, free)`: moves one edge, swaps if crossed. `extend_loop(t, free)`: Shift+drag, moves the edge past which `t` lies, or the nearer one. The last two do nothing without a loop.
+- A dragged loop is in `View::a/b/region` like a keyed one, so `[` after it starts a new loop (SPEC-LOOP-001 AC2).

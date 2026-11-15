@@ -113,6 +113,9 @@ fn reopening_restores_speed_pitch_loop_markers_and_grid() {
     assert!(v.looping);
     assert!(v.session.tempo.is_some());
     assert!(v.aux.grid.is_some());
+    // The waveform draws the restored loop: one view for the session and the window.
+    h.step();
+    assert_eq!(h.state_mut().wave_mut().loop_ab, Some((2.0, 6.0)));
 }
 
 fn relink_scene() -> (tempfile::TempDir, Harness<'static, App>, PathBuf) {

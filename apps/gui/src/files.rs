@@ -59,8 +59,8 @@ pub struct Files {
     rx: mpsc::Receiver<Msg>,
     writer: Option<mpsc::Sender<Job>>,
     writer_thread: Option<JoinHandle<()>>,
-    // M3-08 View: this is a private view for the session wiring; fold it into `App`'s view.
-    view: View,
+    /// The one player view: the session wiring here, the waveform and gestures in `App`.
+    pub(crate) view: View,
     auto: Autosave,
     t0: Instant,
     /// The song is loading: switch to its session when its `Loaded` arrives. Until then
@@ -114,6 +114,11 @@ impl Files {
         self.writer_thread = Some(std::thread::spawn(move || writer(store, jrx, tx, wake)));
         let _ = jtx.send(Job::Refresh);
         self.writer = Some(jtx);
+    }
+
+    /// Seconds since start: `View::aux.clock` for the autosave and the loop keys.
+    pub(crate) fn clock(&self) -> f64 {
+        self.t0.elapsed().as_secs_f64()
     }
 
     /// The recent songs, newest first.
@@ -225,8 +230,8 @@ impl Files {
         if !self.song_loaded {
             return;
         }
-        self.view.aux.clock = self.t0.elapsed().as_secs_f64();
-        self.view.pos = engine.snapshot().position.secs();
+        self.view.aux.clock = self.clock();
+        // `view.pos` is the estimated playhead, set by `App::feed`.
         if std::mem::take(&mut self.view.aux.dirty) {
             self.auto.changed(self.view.aux.clock);
         }
@@ -309,7 +314,7 @@ impl Files {
         self.song_loaded = true;
         self.view.duration = engine.snapshot().duration.map_or(0.0, |d| d.secs());
         if self.view.session != Session::default() {
-            // M3-08 View: speed and pitch go through the shared view.
+            // Speed and pitch: `param_commands` updates the view and returns the commands.
             param_commands(&mut self.view)
                 .into_iter()
                 .for_each(|c| engine.send(c));
