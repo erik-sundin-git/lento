@@ -88,7 +88,7 @@ fn run_info(
     let mut entries = Vec::new(); // one per input, in order
     let mut first_err: Option<CliError> = None;
     for f in &a.files {
-        match info::read(f, sess::SessionCtx::open(g, cfg, f).ok().flatten().as_ref()) {
+        match info::read(f, sess::open(g, cfg, f).ok().flatten().as_ref()) {
             Ok(i) => entries.push(Ok(i)),
             Err(e) => {
                 eprintln!("slowdown: {e}");

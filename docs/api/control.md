@@ -68,3 +68,11 @@ v.follow_playhead(t)       // keeps t at 1/3 of the width when follow is active
 - Behaviour: extrapolates at the speed; snaps on a start/stop transition or a snapshot more than 50 ms from the estimate; otherwise corrects 20% per new snapshot (snapshots are up to 10 ms old, unstamped); never moves back while playing (except one step when the offset changes); stops at B; holds when paused or when the position has not changed for 40 ms (gap rest, count-in hold).
 - Gotcha: the estimator has no clock; pass any monotonic `Instant`. Tests map a manual stream clock onto `Instant`s.
 - `[gui] playhead_offset_ms` comes from `Config::playhead_offset_ms()`. The TUI gets it through `Init::offset_ms` and does not call `wrapped` (a wrap is a jump > 50 ms, so it snaps).
+
+## Session wiring
+
+`control::session` (M3-10a; moved from the CLI's `play/mod.rs` and `sess.rs`; used by both frontends).
+
+- `SessionCtx { target, session, existed, warnings, relink, corrupt }` (`SessionCtx::new`), `Target::{Song{store,song,key}, Key, File}`. `save(&Session) -> Result<(), String>` writes through `Store::save_for` (plus a pending relink or corrupt-file set-aside, and `touch_recent`). Opening (`--session`, `--relink`, config) stays in `apps/cli/src/sess.rs`.
+- View side: `apply(ev, &mut View)` (engine echoes into the view, sets `aux.dirty`), `restore(&Engine, &mut View, &Init)` (loop, grid, practice, flags, position, play), `sync(&mut View)` (view -> `Session`), `save(&mut View, Option<&SessionCtx>)`, `autosave_tick(&mut View, &mut Autosave, Option<&SessionCtx>)` (debounce on `view.aux.clock`).
+- `Init { path, start, paused, flags, loop_name, offset_ms }`; `restore` sends `Play` unless `paused`.

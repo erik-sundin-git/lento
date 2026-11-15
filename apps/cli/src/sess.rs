@@ -5,37 +5,14 @@
 use std::path::{Path, PathBuf};
 
 use slowdown_config::{Config, Layer, Settings};
+pub use slowdown_control::session::SessionCtx;
+use slowdown_control::session::Target;
 use slowdown_session::{Lookup, Session, Status, Store};
 use slowdown_types::{Pitch, Quality, Speed};
 
 use crate::args::Global;
 use crate::exit::CliError;
 use crate::practice::{Practice, unit_name};
-
-enum Target {
-    /// The song's own session, found by content key.
-    Song {
-        store: Store,
-        song: PathBuf,
-        key: String,
-    },
-    /// `--session KEY`: a store key, no song identity.
-    Key { store: Store, key: String },
-    /// `--session PATH`: a session file.
-    File(PathBuf),
-}
-
-pub struct SessionCtx {
-    target: Target,
-    pub session: Session,
-    /// A session was found on disk (a fresh default does not take part in precedence).
-    pub existed: bool,
-    pub warnings: Vec<String>,
-    /// `--relink`: (old key, new key), moved by `save` only.
-    relink: Option<(String, String)>,
-    /// The file on disk is unparsable; `save` sets it aside first.
-    corrupt: bool,
-}
 
 fn other(e: impl std::fmt::Display) -> CliError {
     CliError::Other(format!("session: {e}"))
@@ -47,141 +24,98 @@ fn is_key(v: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
-impl SessionCtx {
-    /// `None` with `--no-session` (the store is never touched) or when `song` is not a file.
-    /// Opening is read-only (`Store::peek`); a relink and a corrupt-file rename wait for `save`.
-    pub fn open(g: &Global, cfg: &Config, song: &Path) -> Result<Option<Self>, CliError> {
-        if g.no_session {
-            return Ok(None);
+/// `None` with `--no-session` (the store is never touched) or when `song` is not a file.
+/// Opening is read-only (`Store::peek`); a relink and a corrupt-file rename wait for `save`.
+pub fn open(g: &Global, cfg: &Config, song: &Path) -> Result<Option<SessionCtx>, CliError> {
+    if g.no_session {
+        return Ok(None);
+    }
+    let store = Store::new(cfg.session_dir.clone());
+    let mut warnings = Vec::new();
+    let mut relink = None;
+    let (target, session, existed, corrupt) = match g.session.as_deref() {
+        Some(v) if is_key(v) && !Path::new(v).exists() => {
+            let o = store.peek(v).map_err(other)?;
+            let existed = !matches!(o.status, Status::Fresh | Status::Corrupt);
+            recovered(&o.status, &mut warnings);
+            let key = v.to_string();
+            (
+                Target::Key { store, key },
+                o.session,
+                existed,
+                o.status == Status::Corrupt,
+            )
         }
-        let store = Store::new(cfg.session_dir.clone());
-        let mut warnings = Vec::new();
-        let mut relink = None;
-        let (target, session, existed, corrupt) = match g.session.as_deref() {
-            Some(v) if is_key(v) && !Path::new(v).exists() => {
-                let o = store.peek(v).map_err(other)?;
-                let existed = !matches!(o.status, Status::Fresh | Status::Corrupt);
-                recovered(&o.status, &mut warnings);
-                let key = v.to_string();
-                (
-                    Target::Key { store, key },
-                    o.session,
-                    existed,
-                    o.status == Status::Corrupt,
-                )
+        Some(v) => {
+            let path = PathBuf::from(v);
+            let found = path.exists();
+            let s = if found {
+                let text = std::fs::read_to_string(&path).map_err(other)?;
+                serde_json::from_str(&text).map_err(other)?
+            } else {
+                Session::default()
+            };
+            (Target::File(path), s, found, false)
+        }
+        None => {
+            if !song.is_file() {
+                return Ok(None);
             }
-            Some(v) => {
-                let path = PathBuf::from(v);
-                let found = path.exists();
-                let s = if found {
-                    let text = std::fs::read_to_string(&path).map_err(other)?;
-                    serde_json::from_str(&text).map_err(other)?
-                } else {
-                    Session::default()
-                };
-                (Target::File(path), s, found, false)
-            }
-            None => {
-                if !song.is_file() {
-                    return Ok(None);
+            let (key, open_key) = match store.lookup(song).map_err(other)? {
+                Lookup::Found { key } => (key.clone(), Some(key)),
+                Lookup::Fresh { key } => (key, None),
+                Lookup::RelinkCandidate { key, old_key } if g.relink => {
+                    relink = Some((old_key.clone(), key.clone()));
+                    (key, Some(old_key))
                 }
-                let (key, open_key) = match store.lookup(song).map_err(other)? {
-                    Lookup::Found { key } => (key.clone(), Some(key)),
-                    Lookup::Fresh { key } => (key, None),
-                    Lookup::RelinkCandidate { key, old_key } if g.relink => {
-                        relink = Some((old_key.clone(), key.clone()));
-                        (key, Some(old_key))
-                    }
-                    Lookup::RelinkCandidate { key, .. } => {
-                        warnings.push(format!(
-                            "{} changed since its session was saved; an older session exists. \
+                Lookup::RelinkCandidate { key, .. } => {
+                    warnings.push(format!(
+                        "{} changed since its session was saved; an older session exists. \
                              Pass --relink to reuse it",
-                            song.display()
-                        ));
-                        (key, None)
-                    }
-                };
-                let o = open_key
-                    .map(|k| store.peek(&k).map_err(other))
-                    .transpose()?;
-                let (session, existed, corrupt) = match o {
-                    Some(o) => {
-                        recovered(&o.status, &mut warnings);
-                        let bad = o.status == Status::Corrupt;
-                        (o.session, !bad, bad)
-                    }
-                    None => (Session::default(), false, false),
-                };
-                let song = song.to_path_buf();
-                (Target::Song { store, song, key }, session, existed, corrupt)
-            }
-        };
-        Ok(Some(SessionCtx {
-            target,
-            session,
-            existed,
-            warnings,
-            relink,
-            corrupt,
-        }))
-    }
-
-    /// The session as a precedence layer (below env and flags, above the config file).
-    pub fn layer(&self) -> Option<Layer> {
-        if !self.existed {
-            return None;
+                        song.display()
+                    ));
+                    (key, None)
+                }
+            };
+            let o = open_key
+                .map(|k| store.peek(&k).map_err(other))
+                .transpose()?;
+            let (session, existed, corrupt) = match o {
+                Some(o) => {
+                    recovered(&o.status, &mut warnings);
+                    let bad = o.status == Status::Corrupt;
+                    (o.session, !bad, bad)
+                }
+                None => (Session::default(), false, false),
+            };
+            let song = song.to_path_buf();
+            (Target::Song { store, song, key }, session, existed, corrupt)
         }
-        let p = &self.session.playback;
-        let cents = p
-            .pitch_semitones
-            .saturating_mul(100)
-            .saturating_add(p.cents);
-        Some(Layer {
-            speed: Some(Speed::from_ratio(p.speed).value),
-            pitch: Some(Pitch::from_cents(cents).value),
-            quality: p
-                .stretch_quality
-                .as_deref()
-                .and_then(|n| Quality::ALL.into_iter().find(|q| q.name() == n)),
-            device: None,
-        })
-    }
+    };
+    Ok(Some(SessionCtx::new(
+        target, session, existed, warnings, relink, corrupt,
+    )))
+}
 
-    pub fn save(&self, s: &Session) -> Result<(), CliError> {
-        self.write(s)
-            .map_err(|e| CliError::Output(format!("cannot write the session: {e}")))
+/// The session as a precedence layer (below env and flags, above the config file).
+pub fn layer(c: &SessionCtx) -> Option<Layer> {
+    if !c.existed {
+        return None;
     }
-
-    fn write(&self, s: &Session) -> Result<(), String> {
-        match &self.target {
-            Target::Song { store, song, key } => {
-                if self.corrupt {
-                    store.open(key).map_err(|e| e.to_string())?; // sets the bad file aside
-                }
-                if let Some((old, new)) = &self.relink {
-                    store.relink(song, old, new).map_err(|e| e.to_string())?;
-                }
-                store.save_for(song, key, s).map_err(|e| e.to_string())?;
-                let _ = store.touch_recent(song, s.media.title.as_deref());
-                Ok(())
-            }
-            Target::Key { store, key } => {
-                if self.corrupt {
-                    store.open(key).map_err(|e| e.to_string())?;
-                }
-                store.save(key, s).map_err(|e| e.to_string())
-            }
-            Target::File(path) => {
-                let tmp = path.with_extension("json.tmp");
-                let text = serde_json::to_string_pretty(s).map_err(|e| e.to_string())?;
-                if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
-                    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-                }
-                std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
-                std::fs::rename(&tmp, path).map_err(|e| e.to_string())
-            }
-        }
-    }
+    let p = &c.session.playback;
+    let cents = p
+        .pitch_semitones
+        .saturating_mul(100)
+        .saturating_add(p.cents);
+    Some(Layer {
+        speed: Some(Speed::from_ratio(p.speed).value),
+        pitch: Some(Pitch::from_cents(cents).value),
+        quality: p
+            .stretch_quality
+            .as_deref()
+            .and_then(|n| Quality::ALL.into_iter().find(|q| q.name() == n)),
+        device: None,
+    })
 }
 
 fn recovered(status: &Status, warnings: &mut Vec<String>) {
@@ -228,4 +162,9 @@ pub fn record_practice(s: &mut Session, pr: &Practice) {
         }
         s.temp_loop = Some(t);
     }
+}
+
+/// Saves the session; a failure is an output error (exit 8 family).
+pub fn save(c: &SessionCtx, s: &Session) -> Result<(), CliError> {
+    c.save(s).map_err(CliError::Output)
 }

@@ -26,7 +26,7 @@ fn open(g: &Global, cfg: &slowdown_config::Config, file: &Path) -> Result<Sessio
         slowdown_engine::probe(file)?; // exit 3 with the usual message
         return Err(CliError::Other(format!("{} is not a file", file.display())));
     }
-    SessionCtx::open(g, cfg, file)?
+    sess::open(g, cfg, file)?
         .ok_or_else(|| CliError::Usage("session commands cannot be used with --no-session".into()))
 }
 
@@ -138,7 +138,7 @@ fn set(
             eprintln!("slowdown: warning: {w}");
         }
     }
-    c.save(&s)?;
+    sess::save(&c, &s)?;
     if g.json {
         let d = serde_json::to_string_pretty(&doc(&s, true))
             .map_err(|e| CliError::Other(e.to_string()))?;

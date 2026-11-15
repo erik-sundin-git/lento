@@ -10,6 +10,7 @@ pub mod key;
 pub mod loopkeys;
 pub mod playhead;
 pub mod practice;
+pub mod session;
 pub mod train;
 pub mod viewport;
 pub mod wave;
@@ -19,6 +20,7 @@ pub use key::{Code, Key, Mods, prompt_key, tui_map};
 pub use loopkeys::Sel;
 pub use playhead::PlayheadEstimator;
 pub use practice::{Ctx, Grid};
+pub use session::{Init, SessionCtx, Target};
 pub use viewport::Viewport;
 pub use wave::{WaveColumns, WaveSource};
 
