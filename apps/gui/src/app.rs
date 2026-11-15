@@ -2,9 +2,10 @@
 //! The eframe app: window regions of SPEC-GUI-001 and the engine event pump.
 
 use std::path::PathBuf;
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 
-use slowdown_engine::{Command, Engine, EngineConfig, Event, PlayState, Receiver};
+use slowdown_control::WaveSource;
+use slowdown_engine::{Command, Engine, EngineConfig, Event, PeakPyramid, PlayState, Receiver};
 
 use crate::theme::{self, Theme, ThemeChoice};
 use crate::waveform::WaveView;
@@ -19,6 +20,9 @@ pub struct App {
     title: Option<String>,
     play_state: PlayState,
     wave: WaveView,
+    /// TEMP (owner try-out, 2026-11-15): feeds the waveform until M3-06b/08a wire it properly.
+    source: WaveSource,
+    shown: Option<Arc<PeakPyramid>>,
     status: String,
     picked: mpsc::Receiver<PathBuf>,
     picker: mpsc::Sender<PathBuf>,
@@ -67,6 +71,8 @@ impl App {
             title: None,
             play_state: PlayState::Empty,
             wave: WaveView::default(),
+            source: WaveSource::new(),
+            shown: None,
             status: startup.unwrap_or_default(),
             picked,
             picker,
@@ -194,10 +200,39 @@ impl App {
         {
             self.engine.send(Command::Load { path });
         }
+        self.temp_wire(&ctx);
         self.regions(ui);
         // Repaint continuously only while playing (dragging joins in M3-06b).
         if self.play_state == PlayState::Playing {
             ctx.request_repaint();
+        }
+    }
+
+    /// TEMP (owner try-out, 2026-11-15), replaced by M3-06b/08a: the song's waveform from
+    /// `WaveSource`, the playhead from the engine snapshot, and Space toggles play (consumed
+    /// before the panels draw, so a focused button never takes it).
+    fn temp_wire(&mut self, ctx: &egui::Context) {
+        // Space works with or without a song (the engine ignores it when empty).
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Space)) {
+            self.engine.send(Command::TogglePlay);
+        }
+        self.source.sync(&self.engine);
+        if self.source.pcm().is_none() {
+            return; // no song: leave the view as it is (tests feed it directly)
+        }
+        if let (Some(py), Some(pcm)) = (self.source.pyramid(), self.source.pcm())
+            && !self.shown.as_ref().is_some_and(|s| Arc::ptr_eq(s, &py))
+        {
+            self.wave.set_song(py.clone(), pcm.sample_rate());
+            self.shown = Some(py);
+        }
+        let snap = self.engine.snapshot();
+        if let Some(d) = snap.duration {
+            self.wave.viewport.set_duration(d.secs());
+        }
+        self.wave.playhead = snap.position.secs();
+        if self.source.is_filling() {
+            ctx.request_repaint(); // the overview fills in while decoding
         }
     }
 }
