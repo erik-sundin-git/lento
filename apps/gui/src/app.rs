@@ -9,6 +9,7 @@ use slowdown_control::{PlayheadEstimator, View, WaveSource};
 use slowdown_engine::{Command, Engine, EngineConfig, Event, PeakPyramid, PlayState, Receiver};
 
 use crate::files::Files;
+use crate::slots::Slots;
 use crate::theme::{self, Theme, ThemeChoice};
 use crate::transport::{self, StatusInfo};
 use crate::waveform::{Gesture, WaveView};
@@ -30,6 +31,7 @@ pub struct App {
     shown: Option<Arc<PeakPyramid>>,
     status: String,
     files: Files,
+    slots: Slots,
 }
 
 impl std::fmt::Debug for App {
@@ -90,6 +92,7 @@ impl App {
             shown: None,
             status: startup.unwrap_or_default(),
             files,
+            slots: Slots::default(),
         }
     }
 
@@ -187,6 +190,8 @@ impl App {
                 }
                 self.files.recent_menu(ui);
                 ui.heading(self.title.as_deref().unwrap_or("No song"));
+                ui.separator();
+                self.slots.show(ui, &mut self.files.view, &self.engine);
             });
         });
         egui::Panel::top("overview")
@@ -250,6 +255,7 @@ impl App {
             self.status = s;
         }
         self.files.dialog(&ctx, &self.engine);
+        self.slots.prompts(&ctx, &mut self.files.view);
         // TEMP until M3-09 (gui_map)
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Space)) {
             self.engine.send(Command::TogglePlay);

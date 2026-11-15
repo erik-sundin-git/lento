@@ -11,6 +11,7 @@ pub mod loopkeys;
 pub mod mouse;
 pub mod playhead;
 pub mod practice;
+pub mod slots;
 pub mod session;
 pub mod train;
 pub mod viewport;
