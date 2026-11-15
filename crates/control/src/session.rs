@@ -3,11 +3,11 @@
 //! (SPEC-SESS-001), what the engine echoes back into the view, restore on open
 //! (SPEC-SESS-020), the sync into the session and the autosave (SPEC-SESS-021).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use slowdown_engine::{Command, Engine, EngineWarning, Event};
-use slowdown_session::{Autosave, Session, Store};
-use slowdown_types::Time;
+use slowdown_engine::{Command, Engine, EngineWarning, Event, PlayState};
+use slowdown_session::{Autosave, Lookup, Session, Status, Store};
+use slowdown_types::{Pitch, Quality, Speed, Time};
 
 use crate::View;
 
@@ -252,5 +252,158 @@ pub fn autosave_tick(view: &mut View, auto: &mut Autosave, sctx: Option<&Session
                 view.msg = format!("session not saved: {e}");
             }
         }
+    }
+}
+
+/// The result of looking a song up in the store (SPEC-SESS-001, SPEC-SESS-023).
+#[derive(Debug)]
+pub enum Opened {
+    /// Found or fresh: use this one.
+    Ready(SessionCtx),
+    /// The file changed since an older session was saved ("Is this the same song?"): `yes`
+    /// reuses and moves the old session on the next save, `no` starts a fresh one.
+    Relink {
+        yes: Box<SessionCtx>,
+        no: Box<SessionCtx>,
+    },
+}
+
+/// Opens the session of `song` read-only (nothing is moved or renamed until the first `save`).
+/// A store that cannot be read is an error. Runs file I/O: keep it off the UI thread.
+pub fn open_song(store: &Store, song: &Path) -> Result<Opened, String> {
+    let e = |e: slowdown_session::SessionError| format!("session: {e}");
+    let mk = |key: String, from: Option<&str>, relink: Option<(String, String)>| {
+        let (session, existed, corrupt, warn) = match from {
+            Some(k) => {
+                let o = store.peek(k).map_err(e)?;
+                let bad = o.status == Status::Corrupt;
+                let w = bad.then(|| "the session file is unreadable; it is ignored".to_string());
+                (o.session, !bad && o.status != Status::Fresh, bad, w)
+            }
+            None => (Session::default(), false, false, None),
+        };
+        let target = Target::Song {
+            store: store.clone(),
+            song: song.to_path_buf(),
+            key,
+        };
+        let warnings = warn.into_iter().collect();
+        Ok::<_, String>(SessionCtx::new(
+            target, session, existed, warnings, relink, corrupt,
+        ))
+    };
+    match store.lookup(song).map_err(e)? {
+        Lookup::Found { key } => Ok(Opened::Ready(mk(key.clone(), Some(&key), None)?)),
+        Lookup::Fresh { key } => Ok(Opened::Ready(mk(key, None, None)?)),
+        Lookup::RelinkCandidate { key, old_key } => Ok(Opened::Relink {
+            yes: Box::new(mk(
+                key.clone(),
+                Some(&old_key),
+                Some((old_key.clone(), key.clone())),
+            )?),
+            no: Box::new(mk(key, None, None)?),
+        }),
+    }
+}
+
+/// A view for a song about to load, with the speed and pitch the engine has now.
+pub fn new_view(session: Session, speed: Speed, pitch: Pitch) -> View {
+    View {
+        state: PlayState::Empty,
+        pos: 0.0,
+        duration: 0.0,
+        speed,
+        pitch,
+        a: None,
+        b: None,
+        region: None,
+        looping: false,
+        session,
+        msg: String::new(),
+        aux: crate::Aux::default(),
+    }
+}
+
+/// The commands that put the session's speed, pitch and quality on the engine; the view gets
+/// them too (the engine starts a song with whatever it had; `restore` handles the rest).
+pub fn param_commands(view: &mut View) -> Vec<Command> {
+    let p = &view.session.playback;
+    let speed = Speed::from_ratio(p.speed).value;
+    let cents = p
+        .pitch_semitones
+        .saturating_mul(100)
+        .saturating_add(p.cents);
+    let pitch = Pitch::from_cents(cents).value;
+    let quality = p
+        .stretch_quality
+        .as_deref()
+        .and_then(|n| Quality::ALL.into_iter().find(|q| q.name() == n));
+    let mut v = vec![
+        Command::SetSpeed(speed.ratio()),
+        Command::SetPitch {
+            semitones: pitch.semitones(),
+            cents: pitch.cents(),
+        },
+    ];
+    v.extend(quality.map(Command::SetQuality));
+    (view.speed, view.pitch) = (speed, pitch);
+    v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn song(dir: &Path, byte: u8) -> PathBuf {
+        let p = dir.join("a.bin");
+        std::fs::write(&p, vec![byte; 4096]).unwrap();
+        p
+    }
+
+    #[test]
+    fn fresh_then_saved_then_found() {
+        let d = tempfile::tempdir().unwrap();
+        let store = Store::new(d.path().join("s"));
+        let f = song(d.path(), 1);
+        let Opened::Ready(c) = open_song(&store, &f).unwrap() else {
+            panic!("fresh is ready");
+        };
+        assert!(!c.existed);
+        let mut s = c.session.clone();
+        s.playback.speed = 0.7;
+        c.save(&s).unwrap();
+        let Opened::Ready(c) = open_song(&store, &f).unwrap() else {
+            panic!("found is ready");
+        };
+        assert!(c.existed);
+        assert_eq!(c.session.playback.speed, 0.7);
+        let mut v = new_view(c.session, Speed::default(), Pitch::default());
+        let cmds = param_commands(&mut v);
+        assert!(matches!(cmds[0], Command::SetSpeed(r) if (r - 0.7).abs() < 1e-9));
+        assert!((v.speed.ratio() - 0.7).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_changed_file_offers_relink_and_yes_moves_the_session() {
+        let d = tempfile::tempdir().unwrap();
+        let store = Store::new(d.path().join("s"));
+        let f = song(d.path(), 1);
+        let Opened::Ready(c) = open_song(&store, &f).unwrap() else {
+            panic!()
+        };
+        let mut s = c.session.clone();
+        s.playback.speed = 0.6;
+        c.save(&s).unwrap();
+        song(d.path(), 2); // same path, new content
+        let Opened::Relink { yes, no } = open_song(&store, &f).unwrap() else {
+            panic!("relink candidate");
+        };
+        assert!(!no.existed);
+        assert_eq!(yes.session.playback.speed, 0.6);
+        yes.save(&yes.session).unwrap();
+        let Opened::Ready(c) = open_song(&store, &f).unwrap() else {
+            panic!("found after relink");
+        };
+        assert_eq!(c.session.playback.speed, 0.6);
     }
 }
