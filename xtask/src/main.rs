@@ -275,8 +275,9 @@ fn dist() -> Result<(), String> {
             let (Some(lib), Some("=>"), Some(path)) = (it.next(), it.next(), it.next()) else {
                 continue;
             };
-            if lib.starts_with("libfftw3") || lib.starts_with("libsamplerate") {
-                copy(Path::new(path), &bin.join("lib").join(lib))?;
+            let target = bin.join("lib").join(lib);
+            if (lib.starts_with("libfftw3") || lib.starts_with("libsamplerate")) && !target.exists() {
+                copy(Path::new(path), &target)?;
             }
         }
         sh(Command::new("patchelf")
