@@ -4,7 +4,9 @@
 mod app;
 mod files;
 mod keys;
+pub mod slots;
 pub mod theme;
+pub mod trainer;
 pub mod transport;
 pub mod value;
 pub mod waveform;

@@ -9,6 +9,7 @@ use slowdown_control::{PlayheadEstimator, UiAction, View, WaveSource, gui_map, g
 use slowdown_engine::{Engine, EngineConfig, Event, PeakPyramid, PlayState, Receiver};
 
 use crate::files::Files;
+use crate::slots::Slots;
 use crate::theme::{self, Theme, ThemeChoice};
 use crate::transport::{self, StatusInfo};
 use crate::waveform::{Gesture, WaveView};
@@ -32,6 +33,7 @@ pub struct App {
     /// `status` holds a key's message (cleared by the next key).
     status_from_key: bool,
     files: Files,
+    slots: Slots,
     help: bool,
     settings_requested: bool,
 }
@@ -95,6 +97,7 @@ impl App {
             status: startup.unwrap_or_default(),
             status_from_key: false,
             files,
+            slots: Slots::default(),
             help: false,
             settings_requested: false,
         }
@@ -204,6 +207,8 @@ impl App {
                 }
                 self.files.recent_menu(ui);
                 ui.heading(self.title.as_deref().unwrap_or("No song"));
+                ui.separator();
+                self.slots.show(ui, &mut self.files.view, &self.engine);
             });
         });
         egui::Panel::top("overview")
@@ -225,6 +230,13 @@ impl App {
             .exact_size(64.0)
             .show(ui, |ui| {
                 crate::value::show_practice(ui, &mut self.files.view, &self.engine, &tokens);
+            });
+        egui::Panel::bottom("trainer")
+            .exact_size(52.0)
+            .show(ui, |ui| {
+                ui.horizontal_centered(|ui| {
+                    crate::trainer::show(ui, &mut self.files.view, &self.engine, &tokens);
+                });
             });
         egui::Panel::bottom("transport")
             .exact_size(64.0)
@@ -267,6 +279,7 @@ impl App {
             self.status = s;
         }
         self.files.dialog(&ctx, &self.engine);
+        self.slots.prompts(&ctx, &mut self.files.view);
         self.keys(&ctx);
         self.feed(&ctx);
         self.regions(ui);

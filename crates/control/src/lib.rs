@@ -13,6 +13,7 @@ pub mod mouse;
 pub mod playhead;
 pub mod practice;
 pub mod session;
+pub mod slots;
 pub mod train;
 pub mod viewport;
 pub mod wave;

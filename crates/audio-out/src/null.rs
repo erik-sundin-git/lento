@@ -464,11 +464,18 @@ mod tests {
                 }),
             )
             .expect("open");
+        let t0 = std::time::Instant::now();
         s.play().expect("play");
         std::thread::sleep(Duration::from_millis(105));
         drop(s);
-        let n = calls.load(Ordering::Relaxed);
-        assert!((8..=14).contains(&n), "got {n}");
+        // One 10 ms period per callback, against the time that really passed: a loaded
+        // machine oversleeps, and the driver catches up.
+        let periods = t0.elapsed().as_secs_f64() / 0.010;
+        let n = f64::from(calls.load(Ordering::Relaxed));
+        assert!(
+            n > 0.0 && (n - periods).abs() <= 4.0,
+            "got {n} in {periods:.1} periods"
+        );
     }
 
     #[test]
