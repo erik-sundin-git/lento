@@ -84,6 +84,8 @@ fn deck_has_all_controls_at_44px() {
         "Play",
         "Forward 2 s",
         "Go to end",
+        "Set A",
+        "Set B",
         "Loop",
         "Count-in",
     ] {
@@ -136,4 +138,21 @@ fn loop_without_a_region_is_refused_with_a_message() {
     h.get_by_label("Loop").click();
     h.run();
     assert_eq!(h.state().view().msg, "no loop: set A and B first");
+}
+
+/// SPEC-GUI-010 AC7: the A and B buttons set the loop at the playhead, like `[` and `]`.
+#[test]
+fn a_and_b_buttons_set_the_loop_at_the_playhead() {
+    let mut h = loaded();
+    h.get_by_label("Forward 2 s").click();
+    wait_for(&mut h, "at 2 s", |a| (a.view().pos - 2.0).abs() < 0.05);
+    h.get_by_label("Set A").click();
+    h.get_by_label("Forward 2 s").click();
+    wait_for(&mut h, "at 4 s", |a| (a.view().pos - 4.0).abs() < 0.05);
+    h.get_by_label("Set B").click();
+    wait_for(&mut h, "loop 2-4 s", |a| {
+        a.view()
+            .region
+            .is_some_and(|r| (r.a().secs() - 2.0).abs() < 0.05 && (r.b().secs() - 4.0).abs() < 0.05)
+    });
 }
