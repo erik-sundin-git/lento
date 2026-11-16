@@ -4123,11 +4123,11 @@ dependencies = [
 
 [[package]]
 name = "slowdown-analysis"
-version = "0.0.1"
+version = "0.1.0"
 
 [[package]]
 name = "slowdown-audio-out"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "cpal",
  "rtrb",
@@ -4137,7 +4137,7 @@ dependencies = [
 
 [[package]]
 name = "slowdown-cli"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -4161,7 +4161,7 @@ dependencies = [
 
 [[package]]
 name = "slowdown-config"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "directories",
  "slowdown-types",
@@ -4172,7 +4172,7 @@ dependencies = [
 
 [[package]]
 name = "slowdown-control"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "hound",
  "serde_json",
@@ -4186,7 +4186,7 @@ dependencies = [
 
 [[package]]
 name = "slowdown-decode"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "slowdown-testkit",
  "symphonia",
@@ -4196,7 +4196,7 @@ dependencies = [
 
 [[package]]
 name = "slowdown-dsp"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "bindgen",
  "pkg-config",
@@ -4207,7 +4207,7 @@ dependencies = [
 
 [[package]]
 name = "slowdown-engine"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "crossbeam-channel",
  "hound",
@@ -4224,7 +4224,7 @@ dependencies = [
 
 [[package]]
 name = "slowdown-gui"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "eframe",
  "egui",
@@ -4241,11 +4241,11 @@ dependencies = [
 
 [[package]]
 name = "slowdown-platform"
-version = "0.0.1"
+version = "0.1.0"
 
 [[package]]
 name = "slowdown-render"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "criterion",
  "flacenc",
@@ -4260,7 +4260,7 @@ dependencies = [
 
 [[package]]
 name = "slowdown-session"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "blake3",
  "serde",
@@ -4270,14 +4270,14 @@ dependencies = [
 
 [[package]]
 name = "slowdown-testkit"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "realfft",
 ]
 
 [[package]]
 name = "slowdown-types"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "proptest",
  "thiserror 2.0.21",

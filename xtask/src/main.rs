@@ -7,6 +7,7 @@
 //! - `golden-update`: regenerate `crates/render/tests/golden/references.txt` (PR needs the
 //!   `golden-update` label).
 //! - `bench-check`: release-mode performance budgets (live CPU, render speed).
+//! - `dist`: release tarball and Corresponding Source tarball into `dist/` (needs patchelf).
 //! - `fixtures`: encode the format fixture set into `target/fixtures/` (needs ffmpeg).
 
 use std::path::{Path, PathBuf};
@@ -20,8 +21,9 @@ fn main() -> ExitCode {
         "fixtures" => fixtures(),
         "golden-update" => golden_update(),
         "bench-check" => bench_check(),
+        "dist" => dist(),
         _ => {
-            eprintln!("usage: cargo xtask <check|names|fixtures|golden-update|bench-check>");
+            eprintln!("usage: cargo xtask <check|names|fixtures|golden-update|bench-check|dist>");
             return ExitCode::from(2);
         }
     };
@@ -201,6 +203,112 @@ fn bench_check() -> Result<(), String> {
     } else {
         Err("bench-check: a budget was missed".into())
     }
+}
+
+/// The release version (workspace `package.version`).
+fn version() -> Result<String, String> {
+    let toml = std::fs::read_to_string(root().join("Cargo.toml")).map_err(|e| e.to_string())?;
+    toml.lines()
+        .find_map(|l| l.strip_prefix("version = \""))
+        .and_then(|l| l.strip_suffix('"'))
+        .map(str::to_owned)
+        .ok_or_else(|| "no version in Cargo.toml".to_string())
+}
+
+/// Run a command to completion and fail with its stderr tail.
+fn sh(cmd: &mut Command) -> Result<(), String> {
+    let out = cmd.output().map_err(|e| format!("{cmd:?}: {e}"))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let err = String::from_utf8_lossy(&out.stderr);
+    let tail: Vec<&str> = err.lines().rev().take(15).collect();
+    Err(format!("{cmd:?} failed:\n{}", tail.into_iter().rev().collect::<Vec<_>>().join("\n")))
+}
+
+fn copy(from: &Path, to: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(to.parent().expect("has parent")).map_err(|e| e.to_string())?;
+    std::fs::copy(from, to).map(drop).map_err(|e| format!("{}: {e}", from.display()))
+}
+
+/// Reproducible gzip tarball of `dir/<name>` written to `out`.
+fn tar_gz(dir: &Path, name: &str, out: &Path) -> Result<(), String> {
+    sh(Command::new("tar")
+        .args(["--sort=name", "--owner=0", "--group=0", "--numeric-owner", "--mtime=@0"])
+        .arg("-czf")
+        .arg(out)
+        .arg("-C")
+        .arg(dir)
+        .arg(name))
+}
+
+/// `cargo xtask dist`: the CLI/GUI tarball (Nix-built, interpreter reset to the system loader;
+/// ADR 0006 item 7) and the Corresponding Source tarball with `cargo vendor` output.
+fn dist() -> Result<(), String> {
+    let v = version()?;
+    let root = root();
+    let out = root.join("dist");
+    let stage = out.join("stage");
+    let _ = std::fs::remove_dir_all(&stage);
+    std::fs::create_dir_all(&stage).map_err(|e| e.to_string())?;
+
+    // Binaries: Rubber Band linked statically so no Nix store path stays referenced.
+    sh(Command::new("cargo")
+        .args(["build", "--release", "--locked", "-p", "slowdown-cli", "-p", "slowdown-gui"])
+        .args(["--features", "slowdown-dsp/static"])
+        .current_dir(&root))?;
+    let (arch, loader) = match std::env::consts::ARCH {
+        "x86_64" => ("x86_64", "/lib64/ld-linux-x86-64.so.2"),
+        "aarch64" => ("aarch64", "/lib/ld-linux-aarch64.so.1"),
+        other => return Err(format!("dist: unsupported architecture {other}")),
+    };
+    let name = format!("slowdown-{v}-linux-{arch}");
+    let bin = stage.join(&name);
+    for exe in ["slowdown", "slowdown-gui"] {
+        let dst = bin.join(exe);
+        copy(&root.join("target/release").join(exe), &dst)?;
+        sh(Command::new("patchelf").args(["--set-interpreter", loader, "--remove-rpath"]).arg(&dst))?;
+    }
+    for f in ["LICENSE", "README.md", "CHANGELOG.md"] {
+        copy(&root.join(f), &bin.join(f))?;
+    }
+    let lic = root.join("packaging/licenses");
+    copy(&lic.join("THIRD-PARTY.txt"), &bin.join("THIRD-PARTY.txt"))?;
+    for f in std::fs::read_dir(lic.join("fonts")).map_err(|e| e.to_string())?.flatten() {
+        copy(&f.path(), &bin.join("fonts").join(f.file_name()))?;
+    }
+    let bin_tar = out.join(format!("{name}.tar.gz"));
+    tar_gz(&stage, &name, &bin_tar)?;
+
+    // Corresponding Source: tracked files at HEAD plus every vendored crate.
+    let src_name = format!("slowdown-{v}-src");
+    let src = stage.join(&src_name);
+    std::fs::create_dir_all(&src).map_err(|e| e.to_string())?;
+    let archive = stage.join("tree.tar");
+    sh(Command::new("git")
+        .args(["archive", "HEAD", "-o"])
+        .arg(&archive)
+        .current_dir(&root))?;
+    sh(Command::new("tar").arg("-xf").arg(&archive).arg("-C").arg(&src))?;
+    let cfg = Command::new("cargo")
+        .args(["vendor", "--locked", "--versioned-dirs"])
+        .arg(src.join("vendor"))
+        .current_dir(&root)
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !cfg.status.success() {
+        return Err("cargo vendor failed".into());
+    }
+    std::fs::create_dir_all(src.join(".cargo")).map_err(|e| e.to_string())?;
+    std::fs::write(src.join(".cargo/config.toml"), &cfg.stdout).map_err(|e| e.to_string())?;
+    let src_tar = out.join(format!("{src_name}.tar.gz"));
+    tar_gz(&stage, &src_name, &src_tar)?;
+    let _ = std::fs::remove_dir_all(&stage);
+    for t in [&bin_tar, &src_tar] {
+        let size = std::fs::metadata(t).map(|m| m.len()).unwrap_or(0);
+        eprintln!("dist: {} ({} KiB)", t.display(), size / 1024);
+    }
+    Ok(())
 }
 
 /// Generate every format fixture (see `slowdown_testkit::fixtures`).
