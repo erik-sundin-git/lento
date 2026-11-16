@@ -148,7 +148,11 @@ fn check() -> Result<(), String> {
         "sources",
     ])?;
     // Skipped when desktop-file-utils is not in the shell.
-    if Command::new("desktop-file-validate").arg("--help").output().is_ok() {
+    if Command::new("desktop-file-validate")
+        .arg("--help")
+        .output()
+        .is_ok()
+    {
         run(&[
             "desktop-file-validate",
             "packaging/nix/slowdown-gui.desktop",
