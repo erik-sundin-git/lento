@@ -473,6 +473,11 @@ impl App {
     /// The marker rename prompt (double-click or the context menu).
     fn marker_prompt(&mut self, ctx: &egui::Context) {
         if let Some((id, text)) = &mut self.renaming {
+            // The marker went away (deleted by a key) while the prompt was open.
+            if self.files.view.marker_label(id).is_none() {
+                self.renaming = None;
+                return;
+            }
             match crate::slots::name_prompt(ctx, "Rename marker", text) {
                 Some(true) => {
                     self.files.view.rename_marker_id(id, text);

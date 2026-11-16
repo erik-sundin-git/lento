@@ -140,6 +140,7 @@ fn drag_moves_and_keeps_time_order() {
         (t[0] - 20.0).abs() < 1e-9 && (t[1] - 25.0).abs() < 0.1,
         "{t:?}"
     );
+    assert!(h.state().view().aux.dirty);
     // A drag on a marker makes no loop and leaves the playhead alone.
     assert!(h.state().view().region.is_none());
 }
@@ -203,6 +204,9 @@ fn navigation_through_the_planner_and_the_half_second_rule() {
     assert_eq!(seek(12.0, Action::NextMarker), Some(20.0));
     // Within 0.5 s after a marker, previous goes to the one before it.
     assert_eq!(seek(10.3, Action::PrevMarker), Some(5.0));
+    assert_eq!(seek(10.5, Action::PrevMarker), Some(5.0));
+    assert_eq!(seek(10.51, Action::PrevMarker), Some(10.0));
+    assert_eq!(seek(5.2, Action::PrevMarker), None);
     assert_eq!(seek(3.0, Action::PrevMarker), None);
     assert_eq!(seek(0.0, Action::GotoMarker(2)), Some(10.0));
     assert_eq!(seek(0.0, Action::GotoMarker(4)), None);
