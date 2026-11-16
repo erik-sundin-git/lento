@@ -72,7 +72,8 @@ fn deck_button(ui: &mut egui::Ui, text: &str, label: &str, on: bool, t: &Tokens)
     r
 }
 
-/// The transport deck: start, back, play/pause, forward, end, loop, count-in, readout.
+/// The transport deck: start, back, play/pause, forward, end, set A, set B, loop, count-in,
+/// readout.
 pub fn show_deck(ui: &mut egui::Ui, view: &mut View, engine: &Engine, t: &Tokens) {
     let playing = view.state == PlayState::Playing;
     let counting = view.aux.pr.count_in > 0 || view.aux.pr.pre_roll > 0.0;
@@ -99,6 +100,13 @@ pub fn show_deck(ui: &mut egui::Ui, view: &mut View, engine: &Engine, t: &Tokens
             acts.push(Action::GoEnd);
         }
         ui.add_space(8.0);
+        // SPEC-GUI-010 AC7: the same actions as `[` and `]`.
+        if deck_button(ui, "A", "Set A", false, t).clicked() {
+            acts.push(Action::SetA);
+        }
+        if deck_button(ui, "B", "Set B", false, t).clicked() {
+            acts.push(Action::SetB);
+        }
         if deck_button(ui, "Loop", "Loop", view.looping, t).clicked() {
             acts.push(Action::ToggleLoop);
         }

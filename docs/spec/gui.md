@@ -39,6 +39,7 @@ Hides sidebar and drawer and scales waveform, transport and readouts to about 2Ã
 - AC4: Shift+drag extends the existing loop to the drag end. Alt+drag pans.
 - AC5: edges snap to the tempo grid when one is set (`SPEC-LOOP-031`); [v1] otherwise to markers, then zero crossings within 8 px; holding Ctrl while dragging disables snapping.
 - AC6: [v1] Shift-click on two markers makes a loop between them.
+- AC7: the transport has **A** and **B** buttons beside Loop; they set A / B at the playhead exactly as `[` / `]` do (same action, same estimated playhead, same rules as `SPEC-LOOP-001`). (Owner, 2026-11-16.)
 
 ### SPEC-GUI-011 [MVP] Value controls
 Every speed and pitch control accepts drag, wheel, arrow keys when focused, Â± buttons, double-click (reset to default) and typed entry (click the number; any value syntax from `playback.md`). A value differing from its default shows a coloured ring *and* a text badge.
