@@ -100,4 +100,4 @@ AC1: an explicit flag overrides the session value for this run only; `--save` wr
 ### SPEC-CLI-031 [v1] Stability
 Flags, exit codes and the JSON schemas are frozen at 1.0 and follow semantic versioning afterwards.
 
-Sources: `docs/research/t4-a2-cli.md` (§1–§6), `docs/research/t1-a3-stories-scope.md` (P5, S8, S19, CLI use cases), `docs/research/t3-a2-architecture.md` (§2, §4), `PLAN.md` (M1, M2, M5, M6); clap (https://docs.rs/clap); JSON-RPC 2.0 (https://www.jsonrpc.org/specification); sysexits(3) conventions.
+Sources: `docs/research/t4-a2-cli.md` (§1–§6), `docs/research/t1-a3-stories-scope.md` (P5, S8, S19, CLI use cases), `docs/research/t3-a2-architecture.md` (§2, §4), `PLAN.md` (M1, M2, M6, M7); clap (https://docs.rs/clap); JSON-RPC 2.0 (https://www.jsonrpc.org/specification); sysexits(3) conventions.

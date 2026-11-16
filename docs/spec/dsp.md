@@ -8,7 +8,7 @@ Behaviour of the effects. Live playback and export run the same chain and MUST g
 The audio passes through these stages in this order:
 
 1. decode (encoder delay removed)
-2. [post-1.0, M7] stem mixer
+2. [M5] stem mixer
 3. loop / transport reader (A-B wrap crossfade, pre-roll, gap)
 4. [v1] channel matrix (balance and channel mode, `playback.md`)
 5. time-stretch and pitch shift
@@ -80,7 +80,7 @@ With the limiter switched off, output samples are clamped to ±1.0 instead.
 ### SPEC-DSP-040 [v1] Loudness normalisation
 Optional per-song gain so songs play at about −16 LUFS, measured during the waveform scan (EBU R128). Off by default.
 
-### SPEC-DSP-041 [v2] Stem separation and mixer (milestone M7, after 1.0)
-Offline separation into **four stems: vocals, drums, bass, other** (the default model is htdemucs_ft), run as a background job and cached per song. Each stem has mute, solo and gain, and the mix feeds the normal chain (speed, pitch, loops, EQ). The model is downloaded on demand, never bundled. Design: `docs/research/stems.md`. Detailed acceptance criteria are written at the start of M7.
+### SPEC-DSP-041 [v2] Stem separation and mixer (milestone M5, before 1.0)
+Offline separation into **four stems: vocals, drums, bass, other** (the default model is htdemucs_ft), run as a background job and cached per song. Each stem has mute, solo and gain, and the mix feeds the normal chain (speed, pitch, loops, EQ). The model is downloaded on demand, never bundled. Design: `docs/research/stems.md`. Detailed acceptance criteria are written at the start of M5.
 
 Sources: `docs/research/t2-a3-dsp-chain.md` (§1–§4, §7), `docs/research/t1-a1-feature-inventory.md` (§2), `docs/research/t1-a3-stories-scope.md` (S12, S13, S20), `docs/research/t4-a1-gui-ux.md` (EQ & Mix tab), `PLAN.md` (§2 DSP order, M4); RBJ Audio EQ Cookbook (https://www.w3.org/TR/audio-eq-cookbook/); ITU-R BS.1770 / EBU R128 (https://tech.ebu.ch/publications/r128).

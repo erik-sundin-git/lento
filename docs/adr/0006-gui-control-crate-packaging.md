@@ -26,8 +26,8 @@ egui/eframe with a wgpu waveform, but the crates were never added. M3 also needs
 - **CI:** the linux job runs kittest on lavapipe (`VK_DRIVER_FILES=$LAVAPIPE_ICD`). A Flatpak job runs on changes to `packaging/` or `Cargo.lock`.
 - **Release 0.1:**
   - `dist/` holds the CLI tarball, a GPL source tarball (`cargo vendor`) and `slowdown-0.1.0.flatpak`. Nothing is uploaded, because there is no remote yet.
-  - The CLI binary is a Nix build with its interpreter set back to the system `ld-linux`. Its glibc floor is nixpkgs glibc, so only recent distros are supported. Broader portability waits for M6.
-  - The Flatpak app id is the placeholder `io.github.slowdown.Slowdown` until the M6 rename.
+  - The CLI binary is a Nix build with its interpreter set back to the system `ld-linux`. Its glibc floor is nixpkgs glibc, so only recent distros are supported. Broader portability waits for M7 (was M6; milestones renumbered 2026-11-16).
+  - The Flatpak app id is the placeholder `io.github.slowdown.Slowdown` until the M7 rename.
   - The `v0.1.0` tag waits for the owner's exit test.
 
 ## Consequences
