@@ -335,6 +335,7 @@ impl View {
         self.msg = match self.nearest_marker() {
             Some((id, label)) => {
                 self.session.delete_marker(&id);
+                self.aux.dirty = true;
                 format!("deleted marker \"{label}\"")
             }
             None => "no marker".into(),
@@ -363,6 +364,7 @@ impl View {
         let (id, name) = (self.aux.marker_target.take(), name.trim());
         self.msg = match id {
             Some(id) if !name.is_empty() && self.session.rename_marker(&id, name) => {
+                self.aux.dirty = true;
                 format!("marker renamed \"{name}\"")
             }
             _ => "marker not renamed".into(),
@@ -372,9 +374,40 @@ impl View {
     pub fn move_marker_commit(&mut self, t: f64) {
         self.msg = match self.aux.marker_target.take() {
             Some(id) if self.session.move_marker(&id, t, self.duration) => {
+                self.aux.dirty = true;
                 format!("marker moved to {}", crate::fmt_time(t))
             }
             _ => "marker not moved".into(),
         };
+    }
+
+    /// The label of marker `id`.
+    pub fn marker_label(&self, id: &str) -> Option<String> {
+        self.session
+            .markers
+            .iter()
+            .find(|m| m.id == id)
+            .map(|m| m.label.clone())
+    }
+
+    /// Renames marker `id` (the window's double-click); an empty name changes nothing.
+    pub fn rename_marker_id(&mut self, id: &str, name: &str) {
+        self.aux.marker_target = Some(id.to_owned());
+        self.rename_marker_commit(name);
+    }
+
+    /// Moves marker `id` to `t` seconds (the window's drag).
+    pub fn move_marker_id(&mut self, id: &str, t: f64) {
+        self.aux.marker_target = Some(id.to_owned());
+        self.move_marker_commit(t);
+    }
+
+    /// Deletes marker `id` (the window's context menu).
+    pub fn delete_marker_id(&mut self, id: &str) {
+        if let Some(label) = self.marker_label(id) {
+            self.session.delete_marker(id);
+            self.aux.dirty = true;
+            self.msg = format!("deleted marker \"{label}\"");
+        }
     }
 }
