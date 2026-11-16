@@ -94,6 +94,9 @@ Each milestone ends with something that can be demoed. Issues are sized at one P
 - Dark, light and high-contrast themes. Controls are at least 44 px.
 - **Exit:** MVP user stories S1–S8 from `t1-a3` pass. Tag 0.1 and ship CLI binaries plus a test Flatpak.
 
+### M3B: GUI fixes after 0.1
+- The owner's first hands-on findings: saved-loop delete, more than 9 loops, Open file, popover drags reaching the waveform. Issues in `docs/milestones/M3B.md`.
+
 ### M4: Matching the original's features
 - 10-band EQ with presets, the channel matrix (L/R/mono/swap/invert), and the limiter.
 - Export to WAV, FLAC, Ogg, Opus and optionally MP3 (LAME), as a loop only or the whole song. `slowdown batch -j`.

@@ -503,6 +503,7 @@ pub fn plan(v: &mut View, action: Action) -> Plan {
         }
         Action::AddMarker => {
             v.session.add_marker(v.pos, v.duration, None);
+            v.aux.dirty = true;
             v.msg = "marker added".into();
             vec![]
         }
