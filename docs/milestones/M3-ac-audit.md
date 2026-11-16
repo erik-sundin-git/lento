@@ -78,7 +78,17 @@ CT = crates/control/src/ (unit tests in the same file); CTT = crates/control/tes
 
 Measured by `apps/gui/tests/timings.rs::snappy_timings` (`#[ignore]`), run with `cargo test --release -p slowdown-gui --test timings -- --ignored --nocapture` on the vps (4 cores, Debian, lavapipe software Vulkan, null audio backend, release profile). The song is a generated 5-minute stereo 44.1 kHz WAV, the window 1920×1080. A frame is `Harness::step`: layout, widgets and the engine pump, **without GPU submission**.
 
-TIMINGS_PLACEHOLDER
+Two runs on 2026-11-16, the vps shared with other agents' builds and checks (4 cores; load average 15 to 19 during run 1, 4 to 7 during run 2). The vps cannot give a quiet-machine number, so the criterion is **not signed off**: only the first three rows pass, and the p99 row needs the owner's machine.
+
+| criterion (M3.md) | target | run 1 (heavy load) | run 2 (load 4 to 7) | verdict |
+|---|---|---|---|---|
+| cold start to the first frame (engine, app, renderer, one frame; no window or compositor) | < 500 ms | 254 ms | 215 ms | pass (headless; a real window adds the compositor and the GPU device: owner) |
+| drop to `Playing` for a 5-minute song (null backend; decode, session lookup, engine load, start) | < 1 s | 124 ms | 37 ms | pass (headless; real device start-up: owner) |
+| key to changed frame (kittest) | within 1 frame | 1 frame (worst of 100 presses) | 1 frame | pass; the frame itself took p99 31 ms / 14 ms under load |
+| frame time p99, 1920 px, playing, 600 frames | < 4 ms | mean 7.3, p99 114, max 904 ms | mean 2.0, p99 19, max 43 ms | **not shown**: the mean is under 4 ms in run 2, but contention spikes dominate p99. Needs the owner's machine, or a quiet vps (rerun the ignored test); note that `step` excludes GPU submission |
+
+The frame-time spikes may also be real work (a frame that rebuilds the whole waveform mesh each frame is a known nit, M3.md backlog under M3-06a). If the owner's p99 is over 4 ms, profile before the release.
+
 
 ## Manual checklist for the owner
 
