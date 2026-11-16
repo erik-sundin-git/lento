@@ -116,7 +116,7 @@ impl Slots {
 }
 
 /// A one-line name prompt: `Some(true)` on OK or Enter, `Some(false)` on Cancel or Esc.
-fn name_prompt(ctx: &egui::Context, title: &str, text: &mut String) -> Option<bool> {
+pub(crate) fn name_prompt(ctx: &egui::Context, title: &str, text: &mut String) -> Option<bool> {
     let mut out = None;
     egui::Window::new(title)
         .collapsible(false)
