@@ -254,7 +254,7 @@ fn dist() -> Result<(), String> {
 
     // Binaries: Rubber Band linked statically so no Nix store path stays referenced.
     sh(Command::new("cargo")
-        .args(["build", "--release", "--locked", "-p", "slowdown-cli", "-p", "slowdown-gui"])
+        .args(["build", "--release", "--locked", "-p", "slowdown-cli", "-p", "slowdown-gui", "-p", "slowdown-dsp"])
         .args(["--features", "slowdown-dsp/static"])
         .current_dir(&root))?;
     let (arch, loader) = match std::env::consts::ARCH {
