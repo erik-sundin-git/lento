@@ -29,8 +29,9 @@
             cargoLock.lockFile = ./Cargo.lock;
             cargoBuildFlags = [ "-p" "slowdown-cli" "-p" "slowdown-gui" ];
             doCheck = false; # `cargo xtask check` is the test gate
-            nativeBuildInputs = [ pkgs.pkg-config pkgs.rustPlatform.bindgenHook pkgs.makeWrapper ];
-            buildInputs = [ pkgs.rubberband pkgs.alsa-lib ];
+            nativeBuildInputs = [ pkgs.pkg-config pkgs.cmake pkgs.rustPlatform.bindgenHook pkgs.makeWrapper ];
+            dontUseCmakeConfigure = true; # cmake is only for a -sys crate build script
+            buildInputs = [ pkgs.rubberband pkgs.alsa-lib pkgs.pipewire pkgs.libjack2 ];
             postInstall = ''
               for b in slowdown slowdown-gui; do
                 wrapProgram $out/bin/$b \
