@@ -223,18 +223,29 @@ fn sh(cmd: &mut Command) -> Result<(), String> {
     }
     let err = String::from_utf8_lossy(&out.stderr);
     let tail: Vec<&str> = err.lines().rev().take(15).collect();
-    Err(format!("{cmd:?} failed:\n{}", tail.into_iter().rev().collect::<Vec<_>>().join("\n")))
+    Err(format!(
+        "{cmd:?} failed:\n{}",
+        tail.into_iter().rev().collect::<Vec<_>>().join("\n")
+    ))
 }
 
 fn copy(from: &Path, to: &Path) -> Result<(), String> {
     std::fs::create_dir_all(to.parent().expect("has parent")).map_err(|e| e.to_string())?;
-    std::fs::copy(from, to).map(drop).map_err(|e| format!("{}: {e}", from.display()))
+    std::fs::copy(from, to)
+        .map(drop)
+        .map_err(|e| format!("{}: {e}", from.display()))
 }
 
 /// Reproducible gzip tarball of `dir/<name>` written to `out`.
 fn tar_gz(dir: &Path, name: &str, out: &Path) -> Result<(), String> {
     sh(Command::new("tar")
-        .args(["--sort=name", "--owner=0", "--group=0", "--numeric-owner", "--mtime=@0"])
+        .args([
+            "--sort=name",
+            "--owner=0",
+            "--group=0",
+            "--numeric-owner",
+            "--mtime=@0",
+        ])
         .arg("-czf")
         .arg(out)
         .arg("-C")
@@ -254,7 +265,17 @@ fn dist() -> Result<(), String> {
 
     // Binaries: Rubber Band linked statically so no Nix store path stays referenced.
     sh(Command::new("cargo")
-        .args(["build", "--release", "--locked", "-p", "slowdown-cli", "-p", "slowdown-gui", "-p", "slowdown-dsp"])
+        .args([
+            "build",
+            "--release",
+            "--locked",
+            "-p",
+            "slowdown-cli",
+            "-p",
+            "slowdown-gui",
+            "-p",
+            "slowdown-dsp",
+        ])
         .args(["--features", "slowdown-dsp/static"])
         .current_dir(&root))?;
     let (arch, loader) = match std::env::consts::ARCH {
@@ -269,19 +290,25 @@ fn dist() -> Result<(), String> {
         copy(&root.join("target/release").join(exe), &dst)?;
         // Rubber Band's private deps (FFT, resampler) stay dynamic in its static .pc file:
         // bundle them next to the binary. Everything else comes from the system.
-        let ldd = Command::new("ldd").arg(&dst).output().map_err(|e| e.to_string())?;
+        let ldd = Command::new("ldd")
+            .arg(&dst)
+            .output()
+            .map_err(|e| e.to_string())?;
         for line in String::from_utf8_lossy(&ldd.stdout).lines() {
             let mut it = line.split_whitespace();
             let (Some(lib), Some("=>"), Some(path)) = (it.next(), it.next(), it.next()) else {
                 continue;
             };
             let target = bin.join("lib").join(lib);
-            if (lib.starts_with("libfftw3") || lib.starts_with("libsamplerate")) && !target.exists() {
+            if (lib.starts_with("libfftw3") || lib.starts_with("libsamplerate")) && !target.exists()
+            {
                 copy(Path::new(path), &target)?;
                 use std::os::unix::fs::PermissionsExt;
                 std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755))
                     .map_err(|e| e.to_string())?;
-                sh(Command::new("patchelf").args(["--set-rpath", "$ORIGIN"]).arg(&target))?;
+                sh(Command::new("patchelf")
+                    .args(["--set-rpath", "$ORIGIN"])
+                    .arg(&target))?;
             }
         }
         sh(Command::new("patchelf")
@@ -293,7 +320,10 @@ fn dist() -> Result<(), String> {
     }
     let lic = root.join("packaging/licenses");
     copy(&lic.join("THIRD-PARTY.txt"), &bin.join("THIRD-PARTY.txt"))?;
-    for f in std::fs::read_dir(lic.join("fonts")).map_err(|e| e.to_string())?.flatten() {
+    for f in std::fs::read_dir(lic.join("fonts"))
+        .map_err(|e| e.to_string())?
+        .flatten()
+    {
         copy(&f.path(), &bin.join("fonts").join(f.file_name()))?;
     }
     let bin_tar = out.join(format!("{name}.tar.gz"));
@@ -308,7 +338,11 @@ fn dist() -> Result<(), String> {
         .args(["archive", "HEAD", "-o"])
         .arg(&archive)
         .current_dir(&root))?;
-    sh(Command::new("tar").arg("-xf").arg(&archive).arg("-C").arg(&src))?;
+    sh(Command::new("tar")
+        .arg("-xf")
+        .arg(&archive)
+        .arg("-C")
+        .arg(&src))?;
     let cfg = Command::new("cargo")
         .args(["vendor", "--locked", "--versioned-dirs"])
         .arg(src.join("vendor"))
