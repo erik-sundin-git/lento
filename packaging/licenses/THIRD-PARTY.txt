@@ -11,7 +11,11 @@ It is licensed GPL-2.0-or-later, which is compatible with GPL-3.0-or-later.
 Source: https://breakfastquay.com/rubberband/
 The exact release tarball and its SHA-256 are pinned in
 packaging/flatpak/io.github.slowdown.Slowdown.yml of the source tarball.
-The binaries in this archive link it statically.
+The binaries in this archive link it statically. Its FFT and resampler
+dependencies, FFTW (GPL-2.0-or-later) and libsamplerate (BSD-2-Clause), are
+bundled as shared libraries in lib/. Their sources are at fftw.org and
+github.com/libsndfile/libsamplerate. The binaries need glibc 2.43 or newer and
+the system's libasound, libpipewire and libstdc++.
 
 Symphonia (audio decoding) is MPL-2.0. Its source is in vendor/ of the
 source tarball (slowdown-<version>-src.tar.gz), together with the source of

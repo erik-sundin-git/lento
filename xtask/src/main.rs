@@ -267,7 +267,21 @@ fn dist() -> Result<(), String> {
     for exe in ["slowdown", "slowdown-gui"] {
         let dst = bin.join(exe);
         copy(&root.join("target/release").join(exe), &dst)?;
-        sh(Command::new("patchelf").args(["--set-interpreter", loader, "--remove-rpath"]).arg(&dst))?;
+        // Rubber Band's private deps (FFT, resampler) stay dynamic in its static .pc file:
+        // bundle them next to the binary. Everything else comes from the system.
+        let ldd = Command::new("ldd").arg(&dst).output().map_err(|e| e.to_string())?;
+        for line in String::from_utf8_lossy(&ldd.stdout).lines() {
+            let mut it = line.split_whitespace();
+            let (Some(lib), Some("=>"), Some(path)) = (it.next(), it.next(), it.next()) else {
+                continue;
+            };
+            if lib.starts_with("libfftw3") || lib.starts_with("libsamplerate") {
+                copy(Path::new(path), &bin.join("lib").join(lib))?;
+            }
+        }
+        sh(Command::new("patchelf")
+            .args(["--set-interpreter", loader, "--set-rpath", "$ORIGIN/lib"])
+            .arg(&dst))?;
     }
     for f in ["LICENSE", "README.md", "CHANGELOG.md"] {
         copy(&root.join(f), &bin.join(f))?;

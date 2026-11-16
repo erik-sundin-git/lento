@@ -26,7 +26,7 @@
               # Audio / DSP
               rubberband
               # Tooling
-              git-lfs reuse jq
+              git git-lfs reuse jq
               # Test-fixture generation only (spikes, xtask fixtures). Never linked.
               ffmpeg fdk-aac-encoder
               # Software Vulkan (lavapipe) for headless egui_kittest snapshots. Not forced:
