@@ -72,12 +72,12 @@ fn no_shortcuts_while_a_text_field_has_focus() {
 }
 
 #[test]
-fn ctrl_comma_requests_settings() {
+fn ctrl_comma_opens_settings() {
     let mut h = harness(false);
+    assert!(!h.state().app.settings_open());
     h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::Comma);
     h.step();
-    assert!(h.state_mut().app.take_settings_request());
-    assert!(!h.state_mut().app.take_settings_request());
+    assert!(h.state().app.settings_open());
 }
 
 #[test]

@@ -6,9 +6,10 @@ use std::sync::{Arc, mpsc};
 use std::time::Instant;
 
 use slowdown_control::{PlayheadEstimator, UiAction, View, WaveSource, gui_map, gui_ui, plan};
-use slowdown_engine::{Engine, EngineConfig, Event, PeakPyramid, PlayState, Receiver};
+use slowdown_engine::{Command, Engine, EngineConfig, Event, PeakPyramid, PlayState, Receiver};
 
 use crate::files::Files;
+use crate::settings::{Change, Settings};
 use crate::slots::Slots;
 use crate::theme::{self, Theme, ThemeChoice};
 use crate::transport::{self, StatusInfo};
@@ -33,9 +34,9 @@ pub struct App {
     /// `status` holds a key's message (cleared by the next key).
     status_from_key: bool,
     files: Files,
+    settings: Settings,
     slots: Slots,
     help: bool,
-    settings_requested: bool,
 }
 
 impl std::fmt::Debug for App {
@@ -97,15 +98,10 @@ impl App {
             status: startup.unwrap_or_default(),
             status_from_key: false,
             files,
+            settings: Settings::default(),
             slots: Slots::default(),
             help: false,
-            settings_requested: false,
         }
-    }
-
-    /// True once after Ctrl+, was pressed; the settings dialog (M3-11) takes the request.
-    pub fn take_settings_request(&mut self) -> bool {
-        std::mem::take(&mut self.settings_requested)
     }
 
     /// The `?` overlay is open.
@@ -134,6 +130,79 @@ impl App {
 
     pub fn set_scale(&mut self, scale: f32) {
         self.scale = theme::clamp_scale(scale);
+    }
+
+    /// Opens the settings window (the header button; Ctrl+, from M3-09).
+    pub fn open_settings(&mut self) {
+        self.settings.open = true;
+    }
+
+    /// Whether the settings window is open.
+    pub fn settings_open(&self) -> bool {
+        self.settings.open
+    }
+
+    /// Applies the config at startup: appearance, offset and the practice defaults; settings
+    /// are saved to `path` from then on.
+    pub fn apply_config(&mut self, c: &slowdown_config::Config, path: Option<PathBuf>) {
+        self.settings.load(c);
+        if let Some(p) = path {
+            self.settings.save_to(p);
+        }
+        let s = &self.settings;
+        let all = [
+            Change::Theme(s.theme),
+            Change::Scale(s.scale),
+            Change::OffsetMs(s.offset_ms),
+            Change::CrossfadeMs(s.crossfade_ms),
+            Change::PreRoll(s.pre_roll),
+            Change::CountIn(s.count_in),
+        ];
+        for ch in all.into_iter().chain(c.file.quality.map(Change::Quality)) {
+            self.apply_change(&ch);
+        }
+    }
+
+    /// The playhead offset in use, in ms.
+    pub fn offset_ms(&self) -> i32 {
+        self.head.offset_ms()
+    }
+
+    fn apply_change(&mut self, ch: &Change) {
+        match ch {
+            Change::Theme(t) => self.theme = *t,
+            Change::Scale(s) => self.set_scale(*s),
+            Change::OffsetMs(ms) => self.head.set_offset_ms(*ms),
+            Change::Quality(q) => self.send(Command::SetQuality(*q)),
+            Change::CrossfadeMs(ms) => self.send(Command::SetLoopCrossfade(*ms)),
+            // The song's "every pass" choice stays; `PlayFromA` reads the view's values.
+            Change::PreRoll(secs) => {
+                let pr = &mut self.files.view.aux.pr;
+                pr.pre_roll = *secs;
+                let every_pass = pr.every_pass;
+                self.send(Command::SetPreRoll {
+                    secs: *secs,
+                    every_pass,
+                });
+            }
+            Change::CountIn(beats) => {
+                let pr = &mut self.files.view.aux.pr;
+                pr.count_in = *beats;
+                let every_pass = pr.every_pass;
+                self.send(Command::SetCountIn {
+                    beats: *beats,
+                    every_pass,
+                });
+            }
+            Change::NudgeMs(_) | Change::Device(_) => {}
+        }
+    }
+
+    /// An engine command from outside `plan` (settings): through the view, as every command.
+    fn send(&mut self, c: Command) {
+        self.files.view.aux.clock = self.files.clock();
+        self.files.view.note_sent(&c);
+        self.engine.send(c);
     }
 
     /// The song title shown in the header, if a song is loaded.
@@ -206,6 +275,9 @@ impl App {
                     self.files.open_dialog();
                 }
                 self.files.recent_menu(ui);
+                if ui.button("Settings").clicked() {
+                    self.settings.open = true;
+                }
                 ui.heading(self.title.as_deref().unwrap_or("No song"));
                 ui.separator();
                 self.slots.show(ui, &mut self.files.view, &self.engine);
@@ -279,6 +351,14 @@ impl App {
             self.status = s;
         }
         self.files.dialog(&ctx, &self.engine);
+        let changes = self.settings.show(&ctx);
+        for ch in &changes {
+            self.apply_change(ch);
+        }
+        self.settings.persist(&changes);
+        if let Some(e) = self.settings.take_error() {
+            self.status = format!("settings not saved: {e}");
+        }
         self.slots.prompts(&ctx, &mut self.files.view);
         self.keys(&ctx);
         self.feed(&ctx);
@@ -329,7 +409,7 @@ impl App {
         match u {
             UiAction::Open => self.files.open_dialog(),
             UiAction::Save => self.files.save_now(&self.engine),
-            UiAction::Settings => self.settings_requested = true,
+            UiAction::Settings => self.open_settings(),
             UiAction::Help => self.help = !self.help,
             UiAction::ToggleFollow => vp.toggle_follow(),
             UiAction::ZoomSong => vp.zoom_to_song(),
@@ -429,7 +509,9 @@ pub fn run(file: Option<PathBuf>) -> eframe::Result {
             // Blocking, but before the first frame.
             let loaded = slowdown_config::load(&slowdown_config::Overrides::default()).ok();
             if let Some(l) = &loaded {
-                app.set_offset_ms(l.config.playhead_offset_ms());
+                let path = l.config.source.clone();
+                let path = path.or_else(|| slowdown_config::Paths::system().map(|p| p.config_file));
+                app.apply_config(&l.config, path);
             }
             app.set_session_dir(loaded.map(|l| l.config.session_dir));
             if let Some(f) = file {

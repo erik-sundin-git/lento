@@ -4,6 +4,7 @@
 mod app;
 mod files;
 mod keys;
+pub mod settings;
 pub mod slots;
 pub mod theme;
 pub mod trainer;
