@@ -87,6 +87,13 @@ v.follow_playhead(t)       // keeps t at 1/3 of the width when follow is active
 - `click_seek(t)`: `Seek` only, sets `pos`. `drag_loop(p, q, free)`: new loop (any order; a whole number of snap units with a grid), looping on, then `PlayFromA`. `drag_flag(is_a, t, free)`: moves one edge, swaps if crossed. `extend_loop(t, free)`: Shift+drag, moves the edge past which `t` lies, or the nearer one. The last two do nothing without a loop.
 - A dragged loop is in `View::a/b/region` like a keyed one, so `[` after it starts a new loop (SPEC-LOOP-001 AC2).
 
+## Saved loops by id
+
+`slots.rs` (M3-15a, SPEC-LOOP-020): `View` methods for the window's slot buttons, which name their loop (the terminal's `W`/`X` act on the active one). Each sets `msg` and `aux.dirty`.
+
+- `default_loop_name()` (`Loop n`), `slot_loop(slot) -> Option<(id, name)>`, `save_loop_named(name)` (empty name: the session default; needs a loop), `overwrite_loop(id)` (A, B, speed and grid flag from the current loop), `rename_loop_id(id, name)`, `delete_loop_id(id)` (the temporary A-B loop stays).
+- Recall is still `Action::RecallSlot(n)` through `plan`. The GUI row is `apps/gui/src/slots.rs`; the trainer card is `apps/gui/src/trainer.rs` (toggle = `Action::ToggleTrainer`, settings edit `view.aux.pr.trainer`).
+
 ## GUI key map
 
 `gui_keys.rs` (M3-09, SPEC-GUI-020 `[MVP]`, SPEC-INPUT-011). One table, `gui_bindings() -> Vec<Binding{key, to: Bound, group, keys, what}>`, feeds lookup and help.

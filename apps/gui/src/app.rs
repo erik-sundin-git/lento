@@ -10,6 +10,7 @@ use slowdown_engine::{Command, Engine, EngineConfig, Event, PeakPyramid, PlaySta
 
 use crate::files::Files;
 use crate::settings::{Change, Settings};
+use crate::slots::Slots;
 use crate::theme::{self, Theme, ThemeChoice};
 use crate::transport::{self, StatusInfo};
 use crate::waveform::{Gesture, WaveView};
@@ -34,6 +35,7 @@ pub struct App {
     status_from_key: bool,
     files: Files,
     settings: Settings,
+    slots: Slots,
     help: bool,
 }
 
@@ -97,6 +99,7 @@ impl App {
             status_from_key: false,
             files,
             settings: Settings::default(),
+            slots: Slots::default(),
             help: false,
         }
     }
@@ -276,6 +279,8 @@ impl App {
                     self.settings.open = true;
                 }
                 ui.heading(self.title.as_deref().unwrap_or("No song"));
+                ui.separator();
+                self.slots.show(ui, &mut self.files.view, &self.engine);
             });
         });
         egui::Panel::top("overview")
@@ -297,6 +302,13 @@ impl App {
             .exact_size(64.0)
             .show(ui, |ui| {
                 crate::value::show_practice(ui, &mut self.files.view, &self.engine, &tokens);
+            });
+        egui::Panel::bottom("trainer")
+            .exact_size(52.0)
+            .show(ui, |ui| {
+                ui.horizontal_centered(|ui| {
+                    crate::trainer::show(ui, &mut self.files.view, &self.engine, &tokens);
+                });
             });
         egui::Panel::bottom("transport")
             .exact_size(64.0)
@@ -347,6 +359,7 @@ impl App {
         if let Some(e) = self.settings.take_error() {
             self.status = format!("settings not saved: {e}");
         }
+        self.slots.prompts(&ctx, &mut self.files.view);
         self.keys(&ctx);
         self.feed(&ctx);
         self.regions(ui);
