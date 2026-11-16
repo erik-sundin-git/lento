@@ -278,6 +278,10 @@ fn dist() -> Result<(), String> {
             let target = bin.join("lib").join(lib);
             if (lib.starts_with("libfftw3") || lib.starts_with("libsamplerate")) && !target.exists() {
                 copy(Path::new(path), &target)?;
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755))
+                    .map_err(|e| e.to_string())?;
+                sh(Command::new("patchelf").args(["--set-rpath", "$ORIGIN"]).arg(&target))?;
             }
         }
         sh(Command::new("patchelf")
