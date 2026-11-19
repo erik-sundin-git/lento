@@ -8,5 +8,5 @@ Icon=slowdown
 Terminal=false
 Categories=AudioVideo;Audio;Player;Music;
 MimeType=audio/mpeg;audio/flac;audio/x-flac;audio/ogg;audio/x-wav;audio/mp4;audio/aac;audio/x-aiff;
-StartupWMClass=slowdown
+StartupWMClass=slowdown-gui
 Keywords=practice;loop;pitch;transcribe;

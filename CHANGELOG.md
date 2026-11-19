@@ -12,6 +12,6 @@ First release: core engine, command-line tool and a minimal GUI.
 - GUI (M3): `slowdown-gui` with a zoomable waveform, transport, speed and pitch controls,
   drag-to-loop, saved loops and trainer, keyboard shortcuts, drag-and-drop, settings window,
   dark/light/high-contrast themes and a playhead offset for latency compensation.
-- Packaging: CLI/GUI tarball, Corresponding Source tarball (with vendored crates) and a Flatpak
-  bundle. App id and name are placeholders until the M6 rename.
+- Packaging: CLI/GUI tarball, Corresponding Source tarball (with vendored crates) and a Nix flake
+  package (`nix build`, `nix run`). App id and name are placeholders until the M6 rename.
 - Deferred past 0.1: the playhead-offset test click and the B/E bypass keys.

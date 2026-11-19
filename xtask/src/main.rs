@@ -284,7 +284,10 @@ fn native_sources(root: &Path, dest: &Path) -> Result<String, String> {
             .output()
             .map_err(|e| format!("nix: {e}"))?;
         if !out.status.success() {
-            return Err(format!("nix {args:?} failed"));
+            return Err(format!(
+                "nix {args:?} failed (needs nix with flakes and the repo's flake.lock): {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ));
         }
         Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
     };
@@ -397,6 +400,18 @@ fn dist() -> Result<(), String> {
         sh(Command::new("patchelf")
             .args(["--set-interpreter", loader, "--set-rpath", "$ORIGIN/lib"])
             .arg(&dst))?;
+        // Nothing may still resolve into the Nix store (an unbundled library or the loader).
+        let ldd = Command::new("ldd")
+            .arg(&dst)
+            .output()
+            .map_err(|e| e.to_string())?;
+        let ldd = String::from_utf8_lossy(&ldd.stdout);
+        if let Some(l) = ldd.lines().find(|l| l.contains("/nix/store/")) {
+            return Err(format!(
+                "{exe} still links into the Nix store: {}",
+                l.trim()
+            ));
+        }
     }
     for f in ["LICENSE", "README.md", "CHANGELOG.md"] {
         copy(&root.join(f), &bin.join(f))?;
@@ -437,16 +452,24 @@ fn dist() -> Result<(), String> {
     std::fs::write(src.join("packaging/licenses/THIRD-PARTY.txt"), &notice)
         .map_err(|e| e.to_string())?;
     let cfg = Command::new("cargo")
-        .args(["vendor", "--locked", "--versioned-dirs"])
-        .arg(src.join("vendor"))
-        .current_dir(&root)
+        .args(["vendor", "--locked", "--versioned-dirs", "vendor"])
+        .current_dir(&src) // a relative `directory = "vendor"`, so the tarball builds offline
         .output()
         .map_err(|e| e.to_string())?;
     if !cfg.status.success() {
         return Err("cargo vendor failed".into());
     }
     std::fs::create_dir_all(src.join(".cargo")).map_err(|e| e.to_string())?;
-    std::fs::write(src.join(".cargo/config.toml"), &cfg.stdout).map_err(|e| e.to_string())?;
+    let printed = String::from_utf8_lossy(&cfg.stdout);
+    if !printed.contains("directory = \"vendor\"") {
+        return Err(format!(
+            "cargo vendor printed an unexpected config:\n{printed}"
+        ));
+    }
+    // Keep the tracked config (the `xtask` alias) and add the vendor source after it.
+    let cfg_path = src.join(".cargo/config.toml");
+    let tracked = std::fs::read_to_string(&cfg_path).unwrap_or_default();
+    std::fs::write(&cfg_path, format!("{tracked}\n{printed}")).map_err(|e| e.to_string())?;
     let src_tar = out.join(format!("{src_name}.tar.gz"));
     tar_gz(&stage, &src_name, &src_tar)?;
     let _ = std::fs::remove_dir_all(&stage);
