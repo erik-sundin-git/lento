@@ -39,6 +39,9 @@ _Created 2026-11-16 from the owner's first hands-on notes on the M3 GUI. **Start
 - Fix: the waveform ignores presses that start over another layer (`ctx.layer_id_at(pos)` / `is_pointer_over_area`, or use its `Response` instead of raw input).
 - Tests: kittest: a drag on a trainer popover value changes the value and leaves `view.region` unchanged; the same for the settings window over the waveform.
 
+### M3B-06 `slowdown-gui --version` (Sonnet; with 03)
+- The GUI reads its first argument as a file, so `--version` tries to open a file. Add `--version`/`--help` handling (no clap needed for two flags, or clap if the GUI already pulls it).
+
 ### M3B-05 `audio-out` timing test flaky on a loaded vps (Sonnet; test-only, orchestrator checks)
 - Added by the orchestrator: `null::tests::system_clock_smoke` failed twice in full checks while the vps load was 12–15 (passes on rerun). Make its tolerance hold under load (assert progress and an upper bound, not a tight rate), then 20 runs under load on the vps.
 
@@ -57,3 +60,4 @@ Wave 1  01+02 saved loops (one agent)   03 open file   04 popover drag   05 flak
 | M3B-03 | Sonnet | – |
 | M3B-04 | Sonnet | – |
 | M3B-05 | orchestrator | – |
+| M3B-06 | Sonnet | – |
