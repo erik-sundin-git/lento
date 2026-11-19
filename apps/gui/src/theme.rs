@@ -147,6 +147,9 @@ impl Theme {
         ctx.set_visuals_of(self.base(), v);
         ctx.style_mut_of(self.base(), |s| {
             s.spacing.interact_size = egui::vec2(MIN_CONTROL, MIN_CONTROL);
+            // SPEC-GUI-030 AC4: no hover or fade animations (only the playhead and the trainer
+            // progress move, and those are drawn per frame, not animated by egui).
+            s.animation_time = 0.0;
         });
         ctx.set_theme(self.base());
     }
@@ -187,6 +190,15 @@ mod tests {
     fn dark_is_deep_grey_not_black() {
         let bg = Theme::Dark.tokens().bg;
         assert!(bg.r() > 0x10 && bg.r() < 0x40);
+    }
+
+    #[test]
+    fn no_widget_animations() {
+        let ctx = egui::Context::default();
+        for t in [Theme::Light, Theme::Dark, Theme::HighContrast] {
+            t.apply(&ctx);
+            assert_eq!(ctx.style_of(t.base()).animation_time, 0.0, "{t:?}");
+        }
     }
 
     #[test]

@@ -82,11 +82,8 @@ fn s1_to_s7_open_slow_loop_nudge_pitch_keys_close_reopen() {
     scenario(false);
 }
 
-/// The same story, also checking that the loop comes back. It fails today: the window never sets
-/// `aux.keyed` (nor `aux.dirty` for keys and drags), so `control::sync` never stores a loop
-/// that was made in the GUI. Audit gap G1; remove `ignore` when it is fixed.
+/// The same story, also checking that the loop comes back (audit gap G1, fixed).
 #[test]
-#[ignore = "GAP G1: the GUI does not store the loop in the session (aux.keyed never set)"]
 fn s7_the_loop_is_restored_after_reopening() {
     scenario(true);
 }
