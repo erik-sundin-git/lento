@@ -17,15 +17,46 @@ use crate::theme::Tokens;
 const CLICK_PX: f32 = 3.0;
 /// How close (points) the pointer must be to a flag's line to grab it.
 const FLAG_GRAB_PX: f32 = 6.0;
+/// A marker's diamond is grabbed within this many points of its line, in the bottom strip.
+const MARKER_GRAB_PX: f32 = 8.0;
+const MARKER_STRIP_PX: f32 = 26.0;
 
 /// What a pointer gesture on the waveform asks for. Times are seconds of the song; `free`
 /// is Ctrl held (no grid snapping). The app applies it through `control::View`.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Gesture {
     Click(f64),
-    NewLoop { from: f64, to: f64, free: bool },
-    Flag { is_a: bool, to: f64, free: bool },
-    Extend { to: f64, free: bool },
+    NewLoop {
+        from: f64,
+        to: f64,
+        free: bool,
+    },
+    Flag {
+        is_a: bool,
+        to: f64,
+        free: bool,
+    },
+    Extend {
+        to: f64,
+        free: bool,
+    },
+    /// A marker was dragged to `to` (SPEC-GUI-013 AC1).
+    MarkerMove {
+        id: String,
+        to: f64,
+    },
+    /// Double-click on a marker: ask for a new label.
+    MarkerRename(String),
+    /// Context menu: delete.
+    MarkerDelete(String),
+}
+
+/// A marker as drawn: session id, time in seconds, label.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MarkerFlag {
+    pub id: String,
+    pub t: f64,
+    pub label: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -34,6 +65,8 @@ enum Kind {
     Flag(bool),
     Extend,
     Pan,
+    /// The marker named in `WaveView::grab`.
+    Marker,
 }
 
 /// A drag in progress: where and when it began, and the loop as it was.
@@ -66,6 +99,10 @@ pub struct WaveView {
     /// Where the button went down on the overview.
     press: Option<Pos2>,
     gesture: Option<Gesture>,
+    /// Markers to draw, in time order.
+    pub markers: Vec<MarkerFlag>,
+    /// The id of the marker being dragged.
+    grab: Option<String>,
     /// Where the two views were last drawn (screen points), for hit tests in tests.
     pub overview_rect: Rect,
     pub detail_rect: Rect,
@@ -85,6 +122,8 @@ impl Default for WaveView {
             drag: None,
             press: None,
             gesture: None,
+            markers: Vec::new(),
+            grab: None,
             overview_rect: Rect::NOTHING,
             detail_rect: Rect::NOTHING,
         }
@@ -137,6 +176,35 @@ impl WaveView {
         self.gesture.take()
     }
 
+    /// Replaces the markers from the session. A marker being dragged keeps its preview time.
+    pub fn set_markers(&mut self, from: impl Iterator<Item = MarkerFlag>) {
+        let held = self
+            .grab
+            .as_ref()
+            .and_then(|g| self.markers.iter().find(|m| &m.id == g))
+            .map(|m| (m.id.clone(), m.t));
+        self.markers.clear();
+        self.markers.extend(from);
+        if let Some((id, t)) = held
+            && let Some(m) = self.markers.iter_mut().find(|m| m.id == id)
+        {
+            m.t = t;
+        }
+    }
+
+    /// The marker whose diamond is under `p` (detail view, points from its top left).
+    fn marker_at(&self, p: egui::Vec2, height: f32) -> Option<&MarkerFlag> {
+        if p.y < height - MARKER_STRIP_PX {
+            return None;
+        }
+        self.markers
+            .iter()
+            .map(|m| (m, (self.viewport.x_at(m.t) - p.x).abs()))
+            .filter(|(_, d)| *d <= MARKER_GRAB_PX)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(m, _)| m)
+    }
+
     /// The flag under `x` (points from the left edge): `true` is A.
     fn flag_at(&self, x: f32) -> Option<bool> {
         let (a, b) = self.loop_ab?;
@@ -167,8 +235,14 @@ impl WaveView {
             && let Some(o) = origin.filter(|o| rect.contains(*o))
         {
             let x0 = o.x - rect.left();
+            let hit = self
+                .marker_at(o - rect.min, rect.height())
+                .map(|m| m.id.clone());
             let kind = if mods.alt {
                 Kind::Pan
+            } else if hit.is_some() {
+                self.grab = hit;
+                Kind::Marker
             } else if let Some(is_a) = self.flag_at(x0) {
                 Kind::Flag(is_a)
             } else if mods.shift && self.loop_ab.is_some() {
@@ -187,7 +261,10 @@ impl WaveView {
         }
         let hover = pos.filter(|p| rect.contains(*p));
         let Some(d) = self.drag else {
-            if hover.is_some_and(|p| self.flag_at(p.x - rect.left()).is_some()) {
+            if hover.is_some_and(|p| {
+                self.flag_at(p.x - rect.left()).is_some()
+                    || self.marker_at(p - rect.min, rect.height()).is_some()
+            }) {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
             }
             return;
@@ -200,6 +277,24 @@ impl WaveView {
         let moved = (x - d.x0).abs() >= CLICK_PX;
         let done = !down;
         match d.kind {
+            Kind::Marker => {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                let to = t.clamp(0.0, self.duration());
+                if moved
+                    && let Some(m) = self
+                        .markers
+                        .iter_mut()
+                        .find(|m| Some(&m.id) == self.grab.as_ref())
+                {
+                    m.t = to;
+                }
+                if done
+                    && moved
+                    && let Some(id) = self.grab.clone()
+                {
+                    self.gesture = Some(Gesture::MarkerMove { id, to });
+                }
+            }
             Kind::Pan => {
                 self.viewport.pan_px(-delta);
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
@@ -239,6 +334,7 @@ impl WaveView {
         self.viewport.pause_follow();
         if done {
             self.drag = None;
+            self.grab = None;
             if self.gesture.is_none() {
                 self.loop_ab = d.base; // a cancelled drag leaves the loop as it was
             }
@@ -286,7 +382,17 @@ impl WaveView {
             && let (Some(o), Some(q)) = (self.press.take(), pos)
             && (q.x - o.x).abs() < CLICK_PX
         {
-            self.gesture = Some(Gesture::Click(whole.time_at(q.x - rect.left())));
+            let x = q.x - rect.left();
+            let near = self
+                .markers
+                .iter()
+                .map(|m| (m.t, (whole.x_at(m.t) - x).abs()))
+                .filter(|(_, d)| *d <= MARKER_GRAB_PX)
+                .min_by(|a, b| a.1.total_cmp(&b.1));
+            // A click on a marker seeks to the marker itself (SPEC-GUI-013 AC2).
+            self.gesture = Some(Gesture::Click(
+                near.map_or_else(|| whole.time_at(x), |n| n.0),
+            ));
         }
         let p = ui.painter_at(rect);
         p.rect_filled(rect, 0.0, t.bg);
@@ -299,6 +405,23 @@ impl WaveView {
                 0.0,
                 alpha(t.accent, 70),
             );
+        }
+        for m in &self.markers {
+            marker_mark(&p, pos2(x(m.t), rect.bottom() - 7.0), 4.0, t);
+        }
+        let mut next_free = f32::MIN;
+        for m in &self.markers {
+            let xm = x(m.t) + 6.0;
+            if xm >= next_free {
+                let g = p.text(
+                    pos2(xm, rect.top() + 2.0),
+                    Align2::LEFT_TOP,
+                    &m.label,
+                    FontId::proportional(10.0),
+                    t.text,
+                );
+                next_free = g.right() + 4.0;
+            }
         }
         let d = Rect::from_x_y_ranges(
             x(self.viewport.start())..=x(self.viewport.end()),
@@ -315,6 +438,59 @@ impl WaveView {
             [pos2(xp, rect.top()), pos2(xp, rect.bottom())],
             Stroke::new(1.0, t.text),
         );
+    }
+
+    /// Diamond flags with labels along the bottom of the detail view; each has a hit box for
+    /// the double-click (rename) and the context menu (delete).
+    fn show_markers(&mut self, ui: &mut egui::Ui, rect: Rect, t: &Tokens) {
+        let p = ui.painter_at(rect);
+        let mut out = None;
+        for m in &self.markers {
+            let x = rect.left() + self.viewport.x_at(m.t);
+            if x < rect.left() - 200.0 || x > rect.right() + 8.0 {
+                continue;
+            }
+            p.line_segment(
+                [pos2(x, rect.top()), pos2(x, rect.bottom())],
+                Stroke::new(1.0, alpha(t.text, 110)),
+            );
+            marker_mark(&p, pos2(x, rect.bottom() - 13.0), 6.0, t);
+            p.text(
+                pos2(x + 9.0, rect.bottom() - 13.0),
+                Align2::LEFT_CENTER,
+                &m.label,
+                FontId::proportional(12.0),
+                t.text,
+            );
+            let hit = Rect::from_min_max(
+                pos2(x - MARKER_GRAB_PX, rect.bottom() - MARKER_STRIP_PX),
+                pos2(x + MARKER_GRAB_PX, rect.bottom()),
+            );
+            let r = ui.interact(
+                hit,
+                ui.make_persistent_id(("marker", &m.id)),
+                Sense::click(),
+            );
+            r.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::Role::Button, true, format!("marker {}", m.label))
+            });
+            if r.double_clicked() {
+                out = Some(Gesture::MarkerRename(m.id.clone()));
+            }
+            r.context_menu(|ui| {
+                if ui.button("Rename").clicked() {
+                    out = Some(Gesture::MarkerRename(m.id.clone()));
+                    ui.close();
+                }
+                if ui.button("Delete marker").clicked() {
+                    out = Some(Gesture::MarkerDelete(m.id.clone()));
+                    ui.close();
+                }
+            });
+        }
+        if out.is_some() {
+            self.gesture = out;
+        }
     }
 
     /// The detail waveform: bars, tempo grid, pre-roll, loop with A/B flags, playhead.
@@ -384,6 +560,7 @@ impl WaveView {
             [pos2(xp, rect.top()), pos2(xp, rect.bottom())],
             Stroke::new(2.0, t.text),
         );
+        self.show_markers(ui, rect, t);
         resp
     }
 }
@@ -409,4 +586,18 @@ fn flag(p: &egui::Painter, top: Pos2, label: &str, left: bool, t: &Tokens) {
         FontId::proportional(12.0),
         t.on_accent,
     );
+}
+
+/// A diamond of radius `r`, filled and outlined so it reads on any bars.
+fn marker_mark(p: &egui::Painter, c: Pos2, r: f32, t: &Tokens) {
+    p.add(Shape::convex_polygon(
+        vec![
+            c + vec2(0.0, -r),
+            c + vec2(r, 0.0),
+            c + vec2(0.0, r),
+            c + vec2(-r, 0.0),
+        ],
+        t.text,
+        Stroke::new(1.0, t.bg),
+    ));
 }

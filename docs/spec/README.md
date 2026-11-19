@@ -30,7 +30,7 @@ Statement of the behaviour.
 - **IDs** are `SPEC-<AREA>-<NNN>`, three digits, never reused. A removed requirement keeps its ID, marked *withdrawn*.
 - **Priority tags:**
   - `[MVP]`: required for release 0.1 (milestones M1–M3 in `PLAN.md`).
-  - `[v1]`: required for release 1.0 (milestones M4–M6).
+  - `[v1]`: required for release 1.0 (milestones M4, M6 and M7).
   - `[v2]`: after 1.0. Listed so the design leaves room for it; not to be implemented yet.
 - A requirement tagged `[MVP]` may contain an individual criterion tagged `[v1]`; that criterion is deferred.
 - **Acceptance criteria** (AC) are written so a test can check them, headless where possible (null audio backend, generated test signals). Criteria marked *(manual)* need a human listener or a real device.

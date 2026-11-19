@@ -13,7 +13,7 @@ use crate::settings::{Change, Settings};
 use crate::slots::Slots;
 use crate::theme::{self, Theme, ThemeChoice};
 use crate::transport::{self, StatusInfo};
-use crate::waveform::{Gesture, WaveView};
+use crate::waveform::{Gesture, MarkerFlag, WaveView};
 
 pub struct App {
     engine: Engine,
@@ -36,6 +36,8 @@ pub struct App {
     files: Files,
     settings: Settings,
     slots: Slots,
+    /// The open marker rename prompt: marker id and text.
+    renaming: Option<(String, String)>,
     help: bool,
 }
 
@@ -100,6 +102,7 @@ impl App {
             files,
             settings: Settings::default(),
             slots: Slots::default(),
+            renaming: None,
             help: false,
         }
     }
@@ -360,6 +363,13 @@ impl App {
             self.status = format!("settings not saved: {e}");
         }
         self.slots.prompts(&ctx, &mut self.files.view);
+        self.marker_prompt(&ctx);
+        self.wave
+            .set_markers(self.files.view.session.markers.iter().map(|m| MarkerFlag {
+                id: m.id.clone(),
+                t: m.t,
+                label: m.label.clone(),
+            }));
         self.keys(&ctx);
         self.feed(&ctx);
         self.regions(ui);
@@ -460,12 +470,45 @@ impl App {
         }
     }
 
+    /// The marker rename prompt (double-click or the context menu).
+    fn marker_prompt(&mut self, ctx: &egui::Context) {
+        if let Some((id, text)) = &mut self.renaming {
+            // The marker went away (deleted by a key) while the prompt was open.
+            if self.files.view.marker_label(id).is_none() {
+                self.renaming = None;
+                return;
+            }
+            match crate::slots::name_prompt(ctx, "Rename marker", text) {
+                Some(true) => {
+                    self.files.view.rename_marker_id(id, text);
+                    self.renaming = None;
+                }
+                Some(false) => self.renaming = None,
+                None => {}
+            }
+        }
+    }
+
     /// A finished pointer gesture, through the same `View` as the keys. `[` after a dragged
     /// loop starts a new one (SPEC-LOOP-001 AC2).
     fn apply(&mut self, g: Gesture) {
         self.files.view.aux.clock = self.files.clock();
         let v = &mut self.files.view;
         let cmds = match g {
+            Gesture::MarkerMove { id, to } => {
+                v.move_marker_id(&id, to);
+                vec![]
+            }
+            Gesture::MarkerRename(id) => {
+                if let Some(label) = v.marker_label(&id) {
+                    self.renaming = Some((id, label));
+                }
+                vec![]
+            }
+            Gesture::MarkerDelete(id) => {
+                v.delete_marker_id(&id);
+                vec![]
+            }
             Gesture::Click(t) => v.click_seek(t),
             Gesture::NewLoop { from, to, free } => v.drag_loop(from, to, free),
             Gesture::Flag { is_a, to, free } => v.drag_flag(is_a, to, free),

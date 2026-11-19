@@ -33,7 +33,7 @@ The test signal is a synthetic, deterministic 10-minute 48 kHz stereo song. Mach
 - New dependencies: `eframe`/`egui` 0.37 (MIT/Apache-2.0), plus `egui_kittest` (MIT/Apache-2.0) as a dev-dependency. They pull in wgpu 30, winit and AccessKit, all with permissive licences. These need the human's approval (CLAUDE.md rule 5). egui breaks its API about every quarter, which `t4-a3` risk 5 already covers. The spike hit three renames between 0.3x versions: `CentralPanel::show(ui)`, `Ui::scope_id` and `App::ui`.
 - `flake.nix` gains `mesa` and a `LAVAPIPE_ICD` variable. It is *not* forced: `VK_DRIVER_FILES=$LAVAPIPE_ICD` restricts Vulkan to lavapipe for deterministic snapshots, while the GUI keeps using the real GPU.
 - The deep-zoom path reads raw PCM, so the GUI needs read access to the decoded song buffer (an `Arc<[f32]>` or a read-only view from `decode`). The pyramid alone isn't enough below 64 frames per pixel.
-- Some things are still unmeasured: 4K or HiDPI at fractional scale, spectrogram tiles, AccessKit roles for the loop handles (M5), and frame times on a weaker GPU or with llvmpipe as the *display* renderer.
+- Some things are still unmeasured: 4K or HiDPI at fractional scale, spectrogram tiles, AccessKit roles for the loop handles (M6), and frame times on a weaker GPU or with llvmpipe as the *display* renderer.
 
 ## Evidence
 All numbers come from `cargo run --release --bin measure` (headless, egui `Context::run_ui` plus `Context::tessellate` at 1920×400 logical px, ppp = 1, 280 measured frames after 20 warm-up frames), except where noted.

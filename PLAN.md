@@ -34,7 +34,7 @@ This plan combines 15 research drafts written by 5 agent teams. The drafts are i
 | Sessions | One JSON file per song in `$XDG_DATA_HOME`, keyed by BLAKE3 `fast_id` (first and last MiB plus file size). An optional sidecar file sits next to the song. Times are stored as seconds of the original song. | `t3-a2`; the CLI and GUI share the same files. |
 | Platform | `souvlaki` (MPRIS media keys), `directories` (XDG paths), `rfd` (portal file dialogs), `midir` (MIDI), `ashpd` (Wayland global shortcuts portal), Fluent (i18n), AccessKit (screen readers) | `t3-a3` |
 | Packaging | GUI on **Flathub**. CLI as GitHub release binaries and `cargo install`, plus a Nix flake and an AUR package. | `t5-a2`. No telemetry, crash reports stay on the user's machine, and no AAC encoder is shipped. |
-| Stems (M7, after 1.0) | HTDemucs **htdemucs_ft, 4 stems** (vocals, drums, bass, other) over ONNX Runtime via `ort`; external `audio-separator` / `demucs` backends | See `docs/research/stems.md`. |
+| Stems (M5) | HTDemucs **htdemucs_ft, 4 stems** (vocals, drums, bass, other) over ONNX Runtime via `ort`; external `audio-separator` / `demucs` backends | See `docs/research/stems.md`. |
 | Analysis (later) | aubio (beats), qm-dsp (downbeats), libKeyFinder (key) | Avoid Essentia (AGPL) and madmom (non-commercial models). |
 
 ## 3. Step-by-step plan
@@ -94,6 +94,9 @@ Each milestone ends with something that can be demoed. Issues are sized at one P
 - Dark, light and high-contrast themes. Controls are at least 44 px.
 - **Exit:** MVP user stories S1–S8 from `t1-a3` pass. Tag 0.1 and ship CLI binaries plus a test Flatpak.
 
+### M3B: GUI fixes after 0.1
+- The owner's first hands-on findings: saved-loop delete, more than 9 loops, Open file, popover drags reaching the waveform. Issues in `docs/milestones/M3B.md`.
+
 ### M4: Matching the original's features
 - 10-band EQ with presets, the channel matrix (L/R/mono/swap/invert), and the limiter.
 - Export to WAV, FLAC, Ogg, Opus and optionally MP3 (LAME), as a loop only or the whole song. `slowdown batch -j`.
@@ -101,7 +104,20 @@ Each milestone ends with something that can be demoed. Issues are sized at one P
 - Playlists. Video files through the FFmpeg feature, and audio CDs (later).
 - **Exit:** user stories S9–S19 pass, and every v1 item in the feature inventory is checked off.
 
-### M5: Hands-free control and desktop integration
+### M5: Built-in stem splitter and mixer (moved before 1.0 by the owner, 2026-11-16)
+Design and options: [`docs/research/stems.md`](docs/research/stems.md).
+- **Four stems: vocals, drums, bass, other.** The default model is **htdemucs_ft** (best 4-stem quality). htdemucs (faster) is also offered.
+- A `StemSeparator` trait. The built-in backend is HTDemucs ONNX graphs run through `ort` (`load-dynamic` with the system onnxruntime from the flake), with chunking and overlap-add.
+- Optional external backends run the user's installed `audio-separator` (RoFormer models) or `demucs` CLI as a subprocess.
+- Separation is a background job with progress and cancel. On a CPU it takes about 0.2–0.4× the song's length. Stems are cached per song as FLAC in `$XDG_CACHE_HOME`, keyed by `fast_id` and model.
+- The models are downloaded on demand and checked by SHA-256, never bundled, and listed in `docs/legal/MODELS.md` (licence review: the training data was MUSDB18).
+- The stem mixer sits right after decode: a gain, mute and solo per stem, then one sum into the existing chain. There is still one stretcher, and stems are held in RAM as 16-bit.
+- Mix presets are saved in the session ("no bass", "drums + bass", "bass only", "no drums" and others), plus a mixer strip in the GUI.
+- CLI: `slowdown stems split`, `render --stems "bass=0,drums=-6dB"`.
+- Optional: import and export NI `.stem.mp4` files (the format Mixxx and Traktor use).
+- **Exit:** a bassist can mute the bass on a song, slow it to 70% and play along, and export that mix.
+
+### M6: Hands-free control and desktop integration
 - One shared `Command` type that every input maps to:
   - MIDI learn with templates (`midir`)
   - remappable keys, which covers keyboard-style page-turner pedals
@@ -112,24 +128,11 @@ Each milestone ends with something that can be demoed. Issues are sized at one P
 - Accessibility: the waveform and loop handles expose roles and values, tested with Orca. Fluent translations.
 - **Exit:** a full practice session can be run with a foot pedal, without touching the laptop.
 
-### M6: Packaging and **release 1.0**
+### M7: Packaging and **release 1.0**
 - Flathub submission, AppStream metadata, .desktop file and MIME types, the AUR package and Nix flake.
 - release-please plus `dist`, an SBOM, and a GPL source tarball for each release.
 - User docs and man pages. Freeze the CLI flags and session format version 1.
 - **Exit:** 1.0 is on Flathub.
-
-### M7: Built-in stem splitter and mixer (first milestone after 1.0)
-Design and options: [`docs/research/stems.md`](docs/research/stems.md).
-- **Four stems: vocals, drums, bass, other.** The default model is **htdemucs_ft** (best 4-stem quality). htdemucs (faster) is also offered.
-- A `StemSeparator` trait. The built-in backend is HTDemucs ONNX graphs run through `ort` (`load-dynamic` with the system onnxruntime from the flake or Flatpak), with chunking and overlap-add.
-- Optional external backends run the user's installed `audio-separator` (RoFormer models) or `demucs` CLI as a subprocess.
-- Separation is a background job with progress and cancel. On a CPU it takes about 0.2–0.4× the song's length. Stems are cached per song as FLAC in `$XDG_CACHE_HOME`, keyed by `fast_id` and model.
-- The models are downloaded on demand and checked by SHA-256, never bundled, and listed in `docs/legal/MODELS.md` (licence review: the training data was MUSDB18).
-- The stem mixer sits right after decode: a gain, mute and solo per stem, then one sum into the existing chain. There is still one stretcher, and stems are held in RAM as 16-bit.
-- Mix presets are saved in the session ("no bass", "drums + bass", "bass only", "no drums" and others), plus a mixer strip in the GUI.
-- CLI: `slowdown stems split`, `render --stems "bass=0,drums=-6dB"`.
-- Optional: import and export NI `.stem.mp4` files (the format Mixxx and Traktor use).
-- **Exit:** a bassist can mute the bass on a song, slow it to 70% and play along, and export that mix.
 
 ### M8+: Further beyond the original (v2)
 - BPM, beat and bar detection that fills the M2 tempo grid (loops already snap to it). Key detection, with the key shown before and after the pitch shift.

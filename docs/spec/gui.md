@@ -39,6 +39,7 @@ Hides sidebar and drawer and scales waveform, transport and readouts to about 2�
 - AC4: Shift+drag extends the existing loop to the drag end. Alt+drag pans.
 - AC5: edges snap to the tempo grid when one is set (`SPEC-LOOP-031`); [v1] otherwise to markers, then zero crossings within 8 px; holding Ctrl while dragging disables snapping.
 - AC6: [v1] Shift-click on two markers makes a loop between them.
+- AC7: the transport has **A** and **B** buttons beside Loop; they set A / B at the playhead exactly as `[` / `]` do (same action, same estimated playhead, same rules as `SPEC-LOOP-001`). (Owner, 2026-11-16.)
 
 ### SPEC-GUI-011 [MVP] Value controls
 Every speed and pitch control accepts drag, wheel, arrow keys when focused, ± buttons, double-click (reset to default) and typed entry (click the number; any value syntax from `playback.md`). A value differing from its default shows a coloured ring *and* a text badge.
@@ -117,4 +118,4 @@ Output device, buffer size, quality mode, loop crossfade, nudge steps, pre-roll 
 ### SPEC-GUI-031 [v1] Accessibility and language
 Screen readers get roles, names and values for all controls, including the waveform, playhead and loop handles (tested with Orca). All UI strings are translatable. A three-step first-run hint ("drag to loop", "set A/B while playing", "try the trainer") can be dismissed for good.
 
-Sources: `docs/research/t4-a1-gui-ux.md` (§1–§5), `docs/research/t4-a3-waveform.md`, `docs/research/t1-a3-stories-scope.md` (S1–S7, P4), `docs/research/t3-a3-platform.md` (portals, accessibility), `PLAN.md` (M3, M4, M5); XDG Desktop Portal (https://flatpak.github.io/xdg-desktop-portal/).
+Sources: `docs/research/t4-a1-gui-ux.md` (§1–§5), `docs/research/t4-a3-waveform.md`, `docs/research/t1-a3-stories-scope.md` (S1–S7, P4), `docs/research/t3-a3-platform.md` (portals, accessibility), `PLAN.md` (M3, M4, M6); XDG Desktop Portal (https://flatpak.github.io/xdg-desktop-portal/).
