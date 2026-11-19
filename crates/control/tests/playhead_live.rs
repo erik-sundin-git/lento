@@ -101,10 +101,14 @@ fn run(speed: f64) {
             pos: slowdown_types::Time::from_secs(1.0),
         });
         // Start-up reports the seek target until the first block is heard: run until it moves.
+        // After a restart the snapshot can still show the old position for a frame or two, so
+        // first wait for the seek itself (the target, or a position just after it).
         let mut p = 1.0;
+        let mut seeked = false;
         for _ in 0..60 {
             p = rig.frame(f64::NEG_INFINITY).0.position.secs();
-            if p > 1.05 && p < 2.0 {
+            seeked |= p < 1.05;
+            if seeked && p > 1.05 && p < 2.0 {
                 break;
             }
         }
