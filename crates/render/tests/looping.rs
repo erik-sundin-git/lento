@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use lento_dsp::GapLen;
 use lento_dsp::stretch::{Stretcher, build_live};
-use lento_render::{LoopExport, Rendered, Settings, TrainerExport, render};
+use lento_render::{LoopExport, MAX_PASSES, Rendered, Settings, TrainerExport, render};
 use lento_testkit::{audible_onsets, seam::bpm_click_track, signal::interleave};
 use lento_types::{LoopRegion, Speed, Time};
 
@@ -284,4 +284,35 @@ fn spec_loop_002_the_exported_wraps_have_no_click() {
         let period = ((b - a) / (pct / 100.0) * f64::from(SR)).round() as usize;
         lento_testkit::seam::assert_no_seam_clicks(&left, SR, period, period, 11);
     }
+}
+
+#[test]
+fn a_trainer_ramp_over_999_passes_is_refused() {
+    // 50 points in 0.1 steps every 99 passes is far over the cap: passes() says so.
+    let t = trainer(50.0, 100.0, 0.1, 99);
+    assert!(t.passes() > MAX_PASSES);
+    let c = bpm_click_track(SR, 2.0, 240.0, 0, 0.8);
+    let pcm = pcm_of(&interleave(&[&c, &c]), "loop-export-trainer-cap");
+    let mut l = LoopExport::new(region(), 1);
+    l.trainer = Some(t);
+    let s = Settings {
+        loop_export: Some(l),
+        ..Settings::default()
+    };
+    assert!(render(&pcm, &s, &AtomicBool::new(false), &mut |_| {}).is_err());
+}
+
+#[test]
+fn pre_roll_plays_under_the_count_in_so_the_count_in_adds_count_times_beat_minus_pre_roll() {
+    let mut l = LoopExport::new(region(), 2);
+    l.pre_roll = 0.25;
+    near(secs(&run(1.0, l)), 0.25 + 2.0, "pre-roll only");
+    l.beat_secs = Some(0.25);
+    l.count_in = 2;
+    // 2 beats x 0.25 s - 0.25 s of pre-roll = +0.25 s.
+    near(
+        secs(&run(1.0, l)),
+        0.25 + 2.0 + 0.25,
+        "pre-roll and count-in",
+    );
 }

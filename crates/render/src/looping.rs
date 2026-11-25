@@ -85,12 +85,13 @@ impl TrainerExport {
         Speed::from_tenths(v as i32).value
     }
 
-    /// Passes in the export: the ramp, then `at_target` passes at the target.
+    /// Passes in the export: the ramp, then `at_target` passes at the target. Not capped:
+    /// a count over [`MAX_PASSES`] is refused by `render`.
     pub fn passes(&self) -> u32 {
         let d = (i64::from(self.target.tenths()) - i64::from(self.start.tenths())).abs();
         let steps = (d + self.step_tenths() - 1) / self.step_tenths();
         let n = steps as u64 * u64::from(self.every()) + u64::from(self.at_target.max(1));
-        n.min(u64::from(MAX_PASSES)) as u32
+        u32::try_from(n).unwrap_or(u32::MAX)
     }
 }
 

@@ -64,7 +64,7 @@ pub fn split_regions(markers: &[Marker], duration: Time) -> Vec<SplitRegion> {
 }
 
 /// File names for `regions` from `template`, numbered `n` = 1.., with `{marker}` the label.
-/// Equal names get `-2`, `-3` ... before the extension, so no region overwrites another.
+/// Equal names (ignoring case) get `-2`, `-3` ... before the extension, so no region overwrites another.
 pub fn split_names(
     regions: &[SplitRegion],
     template: &str,
@@ -79,7 +79,10 @@ pub fn split_names(
         let base = expand_name(template, &f)?;
         let mut name = base.clone();
         let mut k = 2;
-        while names.contains(&name) {
+        while names
+            .iter()
+            .any(|n| n.to_lowercase() == name.to_lowercase())
+        {
             name = match base.rsplit_once('.') {
                 Some((s, e)) => format!("{s}-{k}.{e}"),
                 None => format!("{base}-{k}"),
@@ -118,6 +121,11 @@ pub fn export_split(
     }
     let ext = job.format.extension();
     let names = split_names(&regions, out.template, out.stem, ext, &job.settings)?;
+    if !job.overwrite
+        && let Some(p) = names.iter().map(|n| out.dir.join(n)).find(|p| p.exists())
+    {
+        return Err(RenderError::Exists(p));
+    }
     let mut done = Vec::new();
     for (i, (r, name)) in regions.iter().zip(&names).enumerate() {
         let path = out.dir.join(name);

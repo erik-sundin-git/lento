@@ -182,3 +182,67 @@ fn one_file_per_region_with_the_right_content_and_length() {
     );
     assert!(matches!(again, Err(RenderError::Exists(_))));
 }
+
+#[test]
+fn names_differing_only_in_case_or_unsafe_characters_do_not_collide() {
+    let regions = split_regions(
+        &[mk("Verse", 2.0), mk("verse", 5.0), mk("a:b*c?", 8.0)],
+        t(10.0),
+    );
+    let n = split_names(&regions, "{marker}.{ext}", "s", "wav", &Settings::default()).unwrap();
+    assert_eq!(n, ["start.wav", "Verse.wav", "verse-2.wav", "a_b_c_.wav"]);
+    let n = split_names(&regions, "{marker}", "s", "wav", &Settings::default()).unwrap();
+    assert_eq!(n[2], "verse-2");
+    let f = NameFields {
+        marker: Some("x\"<>|\u{1}y".into()),
+        ..NameFields::for_settings("s", "wav", &Settings::default(), 1)
+    };
+    assert_eq!(expand_name("{marker}", &f).unwrap(), "x_____y");
+}
+
+#[test]
+fn an_existing_target_stops_the_split_before_anything_is_written() {
+    let d = dir("exists");
+    let pcm = {
+        let path = d.join("in.wav");
+        let spec = hound::WavSpec {
+            channels: 2,
+            sample_rate: SR,
+            bits_per_sample: 32,
+            sample_format: hound::SampleFormat::Float,
+        };
+        let mut w = hound::WavWriter::create(&path, spec).unwrap();
+        for _ in 0..SR * 4 * 2 {
+            w.write_sample(0.1f32).unwrap();
+        }
+        w.finalize().unwrap();
+        open(&path).unwrap().decode(|_| {}).unwrap()
+    };
+    let job = ExportJob {
+        pcm: &pcm,
+        input_path: None,
+        output: &d.join("unused.wav"),
+        settings: Settings::default(),
+        format: Format::Wav16,
+        dither: Dither::Tpdf,
+        tags: None,
+        overwrite: false,
+    };
+    let out = SplitOutput {
+        template: "{marker}.{ext}",
+        stem: "in",
+        dir: &d,
+    };
+    // The LAST region's file exists: nothing may be written for the earlier ones.
+    std::fs::write(d.join("b.wav"), b"x").unwrap();
+    let r = export_split(
+        &job,
+        &[mk("a", 1.0), mk("b", 2.0)],
+        t(4.0),
+        out,
+        &AtomicBool::new(false),
+        &mut |_, _| {},
+    );
+    assert!(matches!(r, Err(RenderError::Exists(_))));
+    assert!(!d.join("a.wav").exists() && !d.join("start.wav").exists());
+}
