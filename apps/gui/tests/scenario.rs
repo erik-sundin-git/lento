@@ -166,7 +166,11 @@ fn scenario(check_loop: bool) {
     drop_file(&mut h, &song);
     until(&mut h, "the restore", |a| {
         let v = a.view();
-        (v.region.is_some() || !check_loop) && (v.speed.percent() - 70.0).abs() < 1e-6
+        // Wait for every restored value: they reach the view in separate steps.
+        (v.region.is_some() || !check_loop)
+            && (v.speed.percent() - 70.0).abs() < 1e-6
+            && (v.pitch.semitones(), v.pitch.cents()) == (2, 5)
+            && v.session.markers.len() == 1
     });
     let v = h.state().view();
     assert_eq!((v.pitch.semitones(), v.pitch.cents()), (2, 5));
