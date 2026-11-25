@@ -9,7 +9,7 @@
       forAll = f: nixpkgs.lib.genAttrs systems (s: f nixpkgs.legacyPackages.${s});
       # Libraries loaded at runtime by winit/wgpu/cpal (dlopen'd, so they must be on LD_LIBRARY_PATH).
       runtimeLibsOf = pkgs: with pkgs; [
-        alsa-lib pipewire libjack2
+        alsa-lib pipewire libjack2 dbus
         libxkbcommon wayland vulkan-loader libGL
         libx11 libxcursor libxi libxrandr
       ];

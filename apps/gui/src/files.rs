@@ -32,6 +32,14 @@ enum Msg {
     Status(String),
 }
 
+/// What the dialog's outcome means: a file, a message, or nothing (cancelled).
+fn dialog_msg(r: crate::dialog::Picked) -> Option<Msg> {
+    match r {
+        Ok(p) => p.map(Msg::Picked),
+        Err(e) => Some(Msg::Status(e)),
+    }
+}
+
 /// A song asked of the engine; its session takes over only when the engine has it.
 struct Pending {
     init: Init,
@@ -145,8 +153,8 @@ impl Files {
     pub fn open_dialog(&self) {
         let (tx, wake) = (self.tx.clone(), self.wake.clone());
         std::thread::spawn(move || {
-            if let Some(p) = rfd::FileDialog::new().pick_file() {
-                let _ = tx.send(Msg::Picked(p));
+            if let Some(m) = dialog_msg(crate::dialog::pick_file()) {
+                let _ = tx.send(m);
                 wake.request_repaint();
             }
         });
@@ -442,5 +450,21 @@ fn writer(store: Store, jobs: mpsc::Receiver<Job>, tx: mpsc::Sender<Msg>, wake: 
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dialog_error_is_a_status_message() {
+        let err = dialog_msg(Err("no dialog".into()));
+        assert!(matches!(err, Some(Msg::Status(m)) if m == "no dialog"));
+        assert!(dialog_msg(Ok(None)).is_none());
+        assert!(matches!(
+            dialog_msg(Ok(Some("/a.wav".into()))),
+            Some(Msg::Picked(_))
+        ));
     }
 }

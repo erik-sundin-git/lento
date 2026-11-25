@@ -2,6 +2,7 @@
 //! `slowdown-gui`: a thin egui layer over the engine. No planner or action logic lives here.
 
 mod app;
+mod dialog;
 mod files;
 mod keys;
 pub mod settings;
