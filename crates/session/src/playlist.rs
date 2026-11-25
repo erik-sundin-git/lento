@@ -21,7 +21,10 @@ pub struct Track {
 
 impl Track {
     pub fn new(path: impl Into<String>) -> Self {
-        Track { path: path.into(), ..Self::default() }
+        Track {
+            path: path.into(),
+            ..Self::default()
+        }
     }
 }
 
@@ -39,7 +42,12 @@ pub struct Playlist {
 
 impl Default for Playlist {
     fn default() -> Self {
-        Playlist { name: String::new(), tracks: vec![], auto_advance: true, loop_playlist: false }
+        Playlist {
+            name: String::new(),
+            tracks: vec![],
+            auto_advance: true,
+            loop_playlist: false,
+        }
     }
 }
 
@@ -52,7 +60,9 @@ impl Playlist {
 
     /// Removes track `i`; false if out of range.
     pub fn remove(&mut self, i: usize) -> bool {
-        (i < self.tracks.len()).then(|| self.tracks.remove(i)).is_some()
+        (i < self.tracks.len())
+            .then(|| self.tracks.remove(i))
+            .is_some()
     }
 
     /// Moves track `from` so that it ends up at index `to` (clamped); false if `from` is bad.
@@ -95,7 +105,11 @@ impl Playlist {
         };
         let mut pl = Playlist::default();
         let mut title: Option<String> = None;
-        for line in text.split(['\n', '\r']).map(str::trim).filter(|l| !l.is_empty()) {
+        for line in text
+            .split(['\n', '\r'])
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+        {
             if let Some(info) = line.strip_prefix("#EXTINF:") {
                 title = info
                     .split_once(',')
@@ -105,7 +119,11 @@ impl Playlist {
                 continue;
             } else {
                 let p = Path::new(line);
-                let full = if p.is_absolute() { p.to_path_buf() } else { base.join(p) };
+                let full = if p.is_absolute() {
+                    p.to_path_buf()
+                } else {
+                    base.join(p)
+                };
                 let i = pl.add(full.to_string_lossy().into_owned());
                 pl.tracks[i].title = title.take();
             }
@@ -128,20 +146,27 @@ impl Playlist {
         if utf8 {
             s.into_bytes()
         } else {
-            s.chars().map(|c| u8::try_from(u32::from(c)).unwrap_or(b'?')).collect()
+            s.chars()
+                .map(|c| u8::try_from(u32::from(c)).unwrap_or(b'?'))
+                .collect()
         }
     }
 
     /// Reads a playlist file; relative entries resolve against the file's directory.
     pub fn load_m3u(file: &Path) -> io::Result<Playlist> {
         let mut pl = Self::from_m3u(&fs::read(file)?, file.parent().unwrap_or(Path::new("")));
-        pl.name = file.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        pl.name = file
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
         Ok(pl)
     }
 
     /// Writes a playlist file (UTF-8 for `.m3u8`, Latin-1 for anything else), via a temp file.
     pub fn save_m3u(&self, file: &Path) -> io::Result<()> {
-        let utf8 = file.extension().is_some_and(|e| e.eq_ignore_ascii_case("m3u8"));
+        let utf8 = file
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("m3u8"));
         let data = self.to_m3u(file.parent().unwrap_or(Path::new("")), utf8);
         let tmp = file.with_extension("tmp-write");
         fs::write(&tmp, data)?;
@@ -217,7 +242,10 @@ mod tests {
         let text = String::from_utf8(out.clone()).unwrap();
         assert!(text.starts_with("#EXTM3U\n#EXTINF:-1,Ünï\na/one.flac\n"));
         assert!(text.contains("\n/other/two.flac\n")); // only the root in common: stays absolute
-        assert_eq!(relative_to(Path::new("/m/b/x"), Path::new("/m/a/c")), Path::new("../../b/x"));
+        assert_eq!(
+            relative_to(Path::new("/m/b/x"), Path::new("/m/a/c")),
+            Path::new("../../b/x")
+        );
         let back = Playlist::from_m3u(&out, Path::new("/music"));
         assert_eq!(back.tracks[0].path, "/music/a/one.flac");
         assert_eq!(back.tracks[0].title.as_deref(), Some("Ünï"));

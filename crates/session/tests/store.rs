@@ -314,7 +314,10 @@ fn v1_fields_round_trip() {
     s.eq.preamp_db = -3.0;
     s.loop_owns_settings = true;
     s.save_loop(1.0, 2.0, 50.0, None, None, false);
-    s.loops[0].eq = Some(Eq { bypass: true, ..Default::default() });
+    s.loops[0].eq = Some(Eq {
+        bypass: true,
+        ..Default::default()
+    });
     s.loops[0].trainer_reached = Some(0.85);
     s.loops[0].personal_best = Some(0.9);
     st.save("abcdef", &s).unwrap();
