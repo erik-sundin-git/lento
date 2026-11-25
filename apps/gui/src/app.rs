@@ -46,6 +46,9 @@ pub struct App {
     /// Loop undo and the audition after a nudge (M4-16b).
     undo: lento_control::Undo,
     audition: lento_control::Audition,
+    /// The trainer panel and its extras (M4-17).
+    trainer_panel: crate::trainer_panel::TrainerPanel,
+    driver: lento_control::TrainerDriver,
     /// The open marker rename prompt: marker id and text.
     renaming: Option<(String, String)>,
     help: bool,
@@ -118,6 +121,8 @@ impl App {
             loops: Default::default(),
             undo: Default::default(),
             audition: Default::default(),
+            trainer_panel: Default::default(),
+            driver: Default::default(),
             renaming: None,
             help: false,
             shell: Shell::default(),
@@ -315,6 +320,12 @@ impl App {
                     self.play_state = s;
                 }
                 Event::LoopChanged(l) => self.loop_echo = Some(l),
+                Event::LoopWrapped { .. } => {
+                    for c in self.driver.on_wrap(&mut self.files.view) {
+                        self.files.view.note_sent(&c);
+                        self.engine.send(c);
+                    }
+                }
                 Event::Warning(w) => self.status = format!("{w:?}"),
                 Event::Error(e) => self.status = e.to_string(),
                 Event::DeviceLost => self.status = "Audio device lost".into(),
@@ -373,7 +384,13 @@ impl App {
             .exact_size(52.0)
             .show(ui, |ui| {
                 ui.horizontal_centered(|ui| {
-                    crate::trainer::show(ui, &mut self.files.view, &self.engine, &tokens);
+                    crate::trainer::show(
+                        ui,
+                        &mut self.files.view,
+                        &self.engine,
+                        &tokens,
+                        &mut self.driver,
+                    );
                 });
             });
         egui::Panel::bottom("transport")
@@ -390,6 +407,8 @@ impl App {
             tokens: &tokens,
             loops: &mut self.loops,
             undo: &mut self.undo,
+            trainer: &mut self.trainer_panel,
+            driver: &mut self.driver,
         };
         crate::drawer::show(ui, &mut self.shell, screen.width(), &mut panels);
         egui::CentralPanel::default().show(ui, |ui| {
@@ -486,6 +505,15 @@ impl App {
     /// Runs what a key or a menu entry is bound to.
     fn run(&mut self, to: Bound) {
         match to {
+            Bound::Act(Action::ToggleTrainer) => {
+                let v = &mut self.files.view;
+                v.msg.clear();
+                let c = self.driver.toggle(v);
+                for c in c {
+                    self.send(c);
+                }
+                self.status = self.files.view.msg.clone();
+            }
             Bound::Act(a) => {
                 self.files.view.aux.clock = self.files.clock();
                 let v = &mut self.files.view;
@@ -548,6 +576,7 @@ impl App {
             UiAction::Help => self.help = !self.help,
             UiAction::ToggleSidebar => self.shell.toggle_sidebar(),
             UiAction::ToggleDrawer => self.shell.toggle_drawer(),
+            UiAction::TrainerConfirm => self.driver.confirm(&mut self.files.view),
             UiAction::Undo => {
                 let c = self.undo.undo(&mut self.files.view);
                 for c in c {
@@ -578,6 +607,13 @@ impl App {
         self.files.view.aux.clock = self.files.clock();
         for c in self.audition.tick(&mut self.files.view) {
             self.send(c);
+        }
+        for c in self.driver.observe(&mut self.files.view) {
+            self.send(c);
+        }
+        // No engine path plays the chime yet (it needs an engine command): say so in the status.
+        while self.driver.take_chime() {
+            self.status = "Trainer reached its target".into();
         }
     }
 
