@@ -646,7 +646,7 @@ fn help_lists_one_key_per_row_and_scrolls_when_small() {
     // Scrolling through the 80x24 help, every binding appears on a row of its own, key left
     // of its action.
     let mut seen = Vec::new();
-    for scroll in 0..=30 {
+    for scroll in 0..=40 {
         v.aux.help_scroll = scroll;
         seen.extend(screen_rows(&v, &Peaks::default(), 80, 24));
     }
