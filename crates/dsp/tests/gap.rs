@@ -345,3 +345,64 @@ fn a_count_in_inside_the_pre_roll_is_not_dropped() {
         }
     }
 }
+
+/// M4-17c: a cue is mixed once after the stretcher, before volume and the limiter: the
+/// output minus the same chain's output without it is the cue at the volume, behind the
+/// limiter's delay, at any speed; a new cue restarts it; mixing allocates nothing.
+#[test]
+fn a_cue_is_mixed_once_at_the_volume_and_restarts() {
+    let cue: Vec<f32> = sine(SR, 0.1, 3000.0, 0.1);
+    let (at, n) = (9_600usize, cue.len());
+    // Blocks of 512: each cue starts on the first block edge at or after its frame.
+    let (s1, s2) = (
+        at.div_ceil(BLOCK) * BLOCK,
+        (at + n / 2).div_ceil(BLOCK) * BLOCK,
+    );
+    let run = |with: bool| {
+        let s = warmed(RubberBandEngine::R3Short);
+        let mut c = Chain::new(VecSource::new(chain_util::tone(2.0)), s);
+        c.set_speed(Speed::from_percent(80.0).value);
+        c.set_volume_db(-6.0);
+        let lat = c.latency_frames();
+        let mut cues = [Some(cue.clone().into()), Some(cue.clone().into())];
+        let mut old = Vec::with_capacity(2);
+        let mut out = vec![0.0f32; 2 * 48_000];
+        let (first, rest) = out.split_at_mut(2 * BLOCK);
+        lento_testkit::rt::permit_alloc(|| c.process(first));
+        assert_no_alloc(|| {
+            for (k, buf) in rest.chunks_mut(2 * BLOCK).enumerate() {
+                let f = (k + 1) * BLOCK;
+                let pcm = match f {
+                    _ if !with => None,
+                    _ if f == s1 => cues[0].take(),
+                    _ if f == s2 => cues[1].take(),
+                    _ => None,
+                };
+                // The second cue cuts the first after half of it.
+                old.extend(pcm.and_then(|p| c.play_cue(p)));
+                c.process(buf);
+            }
+        });
+        (channel(&out, 2, 0), lat, old.len())
+    };
+    let ((x, lat, old), (y, _, _)) = (run(true), run(false));
+    assert_eq!(old, 1, "the first cue came back to be dropped");
+    let g = 10f32.powf(-6.0 / 20.0);
+    let mut heard = 0;
+    for (i, (p, q)) in x.iter().zip(&y).enumerate() {
+        let j = i as i64 - lat as i64;
+        let want = match j {
+            j if j >= s2 as i64 && j < (s2 + n) as i64 => cue[j as usize - s2],
+            j if j >= s1 as i64 && j < s2 as i64 => cue[j as usize - s1],
+            _ => 0.0,
+        };
+        heard += usize::from(want != 0.0);
+        assert!(
+            (p - q - want * g).abs() < 1e-4,
+            "frame {i}: {} vs {}",
+            p - q,
+            want * g
+        );
+    }
+    assert!(heard > n, "both cues were checked");
+}

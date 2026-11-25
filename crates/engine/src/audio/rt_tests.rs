@@ -215,6 +215,7 @@ fn dsp_step_and_callback_do_not_allocate() {
         match x {
             Trash::Chain(_) => back.0 += 1,
             Trash::Stretcher(_) => back.1 += 1,
+            Trash::Cue(_) => {}
         }
     }
     assert_eq!(back, (2, 1));

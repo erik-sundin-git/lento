@@ -796,6 +796,9 @@ pub struct Chain<Src, S> {
     rate: u32,
     /// Source frame the history is read to while a gap or count-in is set (per grid cell).
     read_to: i64,
+    /// A cue being mixed in (mono, at the chain's rate) and its next frame.
+    cue: Option<Box<[f32]>>,
+    cue_at: usize,
 }
 
 impl<Src: Source, S: Stretcher> Chain<Src, S> {
@@ -856,6 +859,8 @@ impl<Src: Source, S: Stretcher> Chain<Src, S> {
             eq: Eq::new(cfg.sample_rate, ch),
             eq_bypass: false,
             gap: Gap::new(cfg.sample_rate),
+            cue: None,
+            cue_at: 0,
             rate: cfg.sample_rate,
             read_to: 0,
         };
@@ -1060,6 +1065,17 @@ impl<Src: Source, S: Stretcher> Chain<Src, S> {
     /// from before the seek plays first, without a fade-out: the caller fades its seek.
     pub fn start_count_in(&mut self) {
         self.gap.arm_count_in();
+    }
+
+    /// Mix `pcm` (mono, at the chain's rate) into every channel from the next output frame,
+    /// once, after the stretcher, the EQ and the count-in and before volume and the
+    /// limiter (like the count-in clicks): speed, pitch and EQ never touch it. A cue still
+    /// playing is cut and `pcm` starts over. Returns the buffer it replaces, to be dropped
+    /// off the real-time thread (`rt-critical`: neither allocates nor frees). Never set by
+    /// an export.
+    pub fn play_cue(&mut self, pcm: Box<[f32]>) -> Option<Box<[f32]>> {
+        self.cue_at = 0;
+        self.cue.replace(pcm)
     }
 
     /// Speed of the audible output (1.0 while the dry lane plays).
@@ -1780,13 +1796,16 @@ impl<Src: Source, S: Stretcher> Chain<Src, S> {
     /// frame `at`.
     fn post(&mut self, out: &mut [f32], at: usize, k: usize) {
         let ch = self.channels;
+        let cue = self.cue.as_deref().unwrap_or(&[]);
         for i in 0..k {
             let g = self.volume.next();
+            let q = cue.get(self.cue_at + i).copied().unwrap_or(0.0);
             let frame = &mut out[(at + i) * ch..(at + i + 1) * ch];
             for (c, o) in frame.iter_mut().enumerate() {
-                *o = self.work[c * self.block + i] * g;
+                *o = (self.work[c * self.block + i] + q) * g;
             }
             self.limiter.process(frame);
         }
+        self.cue_at = (self.cue_at + k).min(cue.len());
     }
 }

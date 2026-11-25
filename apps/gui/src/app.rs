@@ -671,9 +671,9 @@ impl App {
         for c in self.driver.observe(&mut self.files.view) {
             self.send(c);
         }
-        // No engine path plays the chime yet (it needs an engine command): say so in the status.
+        // One chime per target reached (TRAIN-002 AC4); the setting is checked by the driver.
         while self.driver.take_chime() {
-            self.status = "Trainer reached its target".into();
+            self.send(lento_control::trainer_ui::chime());
         }
     }
 

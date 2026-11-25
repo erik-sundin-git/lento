@@ -51,7 +51,10 @@ None clears A/B), `SetLooping(bool)`, `SetLoopCrossfade(f64 ms, clamped 5–20)`
 `SetGap(Option<GapLen>)` (seconds 0–10, beats 0–256), `SetCountIn{beats: u8 (0–8, 0 = off),
 every_pass}`, `PlayFromA` (needs a region; turns looping on; starts at A − pre-roll, clamped to
 0, and counts in), `PlayFromLastStart` (`SPEC-PLAY-011` AC3),
-`StartTrainer(TrainerSettings)` (needs a region, like `PlayFromA`), `StopTrainer`, `Shutdown`.
+`StartTrainer(TrainerSettings)` (needs a region, like `PlayFromA`), `StopTrainer`,
+`PlayCue{samples: Arc<[f32]>, rate: u32}` (M4-17c, the trainer chime: a mono sound ≤ 2 s mixed once
+over the music like the count-in clicks, volume and limiter apply; ignored unless `Playing`, silently;
+a new cue restarts it; a pause, seek or new song cuts one already playing; never exported), `Shutdown`.
 Loop commands work in every state and echo `LoopChanged(LoopSettings{region, enabled,
 crossfade_ms, grid, pre_roll, pre_roll_every_pass, gap, count_in, count_in_every_pass})`
 (`#[non_exhaustive]`). `SetLoop` is rejected with no song and none loading; it is clamped to
@@ -211,6 +214,12 @@ points (0.1–50), every: u32 passes (1–99)}` (`#[non_exhaustive]`, `::new(..)
   song frames (crossfade frames count toward B). A block is split at a jump (≤ 3 `Mark`s); the
   stamp carries the wraps heard, reported per generation as `LoopWrapped`. Each new chain gets
   the loop after its seek: a seek before B loops, one past B plays on.
+- Cue (M4-17c): `Playback::play_cue` (default no-op) converts the samples to the output rate on
+  the control thread (linear, ≤ 2 s, `Box<[f32]>`) and pushes `ToDsp::Cue`; the DSP thread hands it
+  to `Chain::play_cue` and sends a replaced buffer back as `Trash::Cue` (no chain: the cue itself).
+  A cue sent while a seek waits for its stretcher is kept on the session and installed on the new
+  chain in `send_chain` (the trainer's "ramp again" seeks with the chime); `pause` drops it. A
+  chain replaced (seek, pause) takes its cue to the trash with it.
 - Pre-roll, gap, count-in (M2-07a2): `rt::apply_loop` hands every setting to each new chain
   and through `ToDsp::Loop(LoopSettings)` to the playing one (from the next wrap, as in dsp).
   A `seek_loop_start` marks the pending seek; its chain calls `seek_loop_start` on the reader

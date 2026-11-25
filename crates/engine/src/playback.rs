@@ -94,6 +94,11 @@ pub trait Playback: Send + 'static {
 
     /// The limiter's highest gain reduction in dB (≥ 0) since the last call
     /// (`SPEC-DSP-030` AC4). The default is 0.
+    /// Mix a short mono cue (`samples` at `rate` Hz) into the output once, as the count-in
+    /// clicks are mixed: after the stretcher, before volume and the limiter. Ignored unless
+    /// playing; a new cue restarts; a pause, seek or new song cuts it.
+    fn play_cue(&mut self, _samples: &[f32], _rate: u32) {}
+
     fn take_gain_reduction_db(&mut self) -> f32 {
         0.0
     }

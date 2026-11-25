@@ -113,6 +113,8 @@ pub(crate) enum ToDsp {
     Swap(RubberBand),
     /// The loop settings (region `None`: off), as [`apply_loop`] sets them.
     Loop(LoopSettings),
+    /// Mix this cue (mono, at the output rate) into the playing chain (`Chain::play_cue`).
+    Cue(Box<[f32]>),
 }
 
 /// DSP thread → control thread, to be dropped off the real-time threads.
@@ -121,6 +123,7 @@ pub(crate) enum ToDsp {
 pub(crate) enum Trash {
     Chain(Box<Live>),
     Stretcher(Stepped),
+    Cue(Box<[f32]>),
 }
 
 /// A block of rendered frames in the ring and where in the song they came from.
@@ -650,6 +653,16 @@ impl Dsp {
                 ToDsp::Loop(l) => {
                     if let Some(live) = self.live.as_deref_mut() {
                         apply_loop(&mut live.chain, &l);
+                    }
+                }
+                // A cue replaced (or with no chain to play it) is dropped elsewhere.
+                ToDsp::Cue(cue) => {
+                    let old = match self.live.as_deref_mut() {
+                        Some(live) => live.chain.play_cue(cue),
+                        None => Some(cue),
+                    };
+                    if let Some(old) = old {
+                        discard(&mut self.trash, Trash::Cue(old));
                     }
                 }
                 ToDsp::Swap(mut s) => match (self.live.as_deref_mut(), {

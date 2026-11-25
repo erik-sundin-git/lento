@@ -372,6 +372,14 @@ pub enum Command {
     StartTrainer(TrainerSettings),
     /// Stop the trainer, keeping the current speed. `SetSpeed` also stops it (AC7).
     StopTrainer,
+    /// Play a short mono sound (`samples` at `rate` Hz, at most 2 s) once over the music,
+    /// as the count-in clicks are mixed: speed, pitch and EQ do not change it; volume and
+    /// the limiter apply. The trainer's chime (`SPEC-TRAIN-002` AC4). Ignored unless
+    /// playing; a new cue restarts it; a pause, seek or new song cuts it. Never exported.
+    PlayCue {
+        samples: std::sync::Arc<[f32]>,
+        rate: u32,
+    },
     /// Stop the engine threads. Later commands are ignored.
     Shutdown,
 }
@@ -416,6 +424,7 @@ impl Command {
             Command::PlayFromLastStart => "play-from-last-start",
             Command::StartTrainer(_) => "start-trainer",
             Command::StopTrainer => "stop-trainer",
+            Command::PlayCue { .. } => "play-cue",
             Command::Shutdown => "shutdown",
         }
     }

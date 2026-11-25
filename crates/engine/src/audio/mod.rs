@@ -21,6 +21,8 @@ mod stepped;
 mod worker;
 
 #[cfg(test)]
+mod cue_tests;
+#[cfg(test)]
 mod extras_tests;
 #[cfg(test)]
 mod fx_tests;
@@ -131,6 +133,8 @@ struct Session<S: OutputStream> {
     /// Stretchers retired by the chain (swaps completed), for tests.
     #[cfg_attr(not(test), allow(dead_code))]
     retired: usize,
+    /// A cue sent while a seek waits: it starts on the new chain (a pause drops it).
+    cue: Option<Box<[f32]>>,
 }
 
 impl<S: OutputStream> Drop for Session<S> {
@@ -258,6 +262,7 @@ where
             wraps: (0, 0),
             underruns: 0,
             retired: 0,
+            cue: None,
         };
         // The stream runs (silent) for as long as the song is attached, so the callback
         // drops stale audio and the ring is full when play starts.
@@ -361,6 +366,9 @@ where
             self.worker.bury(st);
         }
         rt::apply_loop(&mut live.chain, &self.looping);
+        if let Some(cue) = s.cue.take() {
+            live.chain.play_cue(cue);
+        }
         if s.loop_start {
             rt::start_loop(&mut live.chain, &self.looping);
         }
@@ -458,6 +466,24 @@ fn take_spare(spares: &mut Vec<(Key, RubberBand)>, key: Key) -> Option<RubberBan
 /// A seek is pending: from now on everything in the ring is stale, so the callback fades
 /// it out and plays silence until the new chain (with exactly this generation) arrives,
 /// and the position (the target meanwhile) agrees with what is heard.
+/// The longest cue, in seconds: longer ones are cut.
+const MAX_CUE_SECS: f64 = 2.0;
+
+/// `samples` (mono at `from` Hz) at `to` Hz, linearly interpolated, at most
+/// [`MAX_CUE_SECS`] long. Allocates: control thread only.
+fn cue_at_rate(samples: &[f32], from: u32, to: f64) -> Box<[f32]> {
+    let step = f64::from(from) / to;
+    let n = ((samples.len() as f64 / step) as usize).min((MAX_CUE_SECS * to) as usize);
+    let at = |j: usize| samples.get(j).copied().unwrap_or(0.0);
+    (0..n)
+        .map(|i| {
+            let x = i as f64 * step;
+            let (j, f) = (x as usize, x.fract() as f32);
+            at(j) + (at(j + 1) - at(j)) * f
+        })
+        .collect()
+}
+
 fn flush_now<S: OutputStream>(s: &mut Session<S>) {
     s.seek_pending = true;
     let next = s.generation.wrapping_add(1).max(1);
@@ -517,6 +543,7 @@ where
         s.shared.playing.store(false, Ordering::Release);
         s.shared.delay.store(0, Ordering::Release);
         s.playing = false;
+        s.cue = None;
         // Play resumes exactly where the listener was (`SPEC-PLAY-010` AC1): what is
         // still in the ring and the device buffer lies ahead of that, so start afresh.
         // Sent at the next tick, so a `Stop` (pause, then seek) builds one chain.
@@ -636,6 +663,27 @@ where
 
     fn cancel_trainer(&mut self) {
         self.change_trainer(None, NO_STOP_SPEED);
+    }
+
+    fn play_cue(&mut self, samples: &[f32], rate: u32) {
+        let Some(s) = self.session.as_mut().filter(|s| s.playing) else {
+            return;
+        };
+        if samples.is_empty() || rate == 0 {
+            return;
+        }
+        let cue = cue_at_rate(samples, rate, s.rate);
+        if s.seek_pending {
+            s.cue = Some(cue);
+            return;
+        }
+        match s.to_dsp.push(ToDsp::Cue(cue)) {
+            Ok(()) => {
+                s.sent = s.sent.wrapping_add(1);
+                unpark(s);
+            }
+            Err(PushError::Full(m)) => self.worker.bury(m),
+        }
     }
 
     fn take_gain_reduction_db(&mut self) -> f32 {
