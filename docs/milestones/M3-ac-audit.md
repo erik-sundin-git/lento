@@ -92,7 +92,7 @@ The frame-time spikes may also be real work (a frame that rebuilds the whole wav
 
 ## Manual checklist for the owner
 
-**Owner result 2026-11-25:** the manual checklist and the S1–S8 exit test **passed, except M5 (Ctrl+O / Open does not open a file)**, the known bug M3B-03. Drop and `slowdown-gui FILE` work.
+**Owner result 2026-11-25:** the manual checklist and the S1–S8 exit test **passed, except M5 (Ctrl+O / Open does not open a file)**, the known bug M3B-03. Drop and `slowdown-gui FILE` work. The p99 frame-time measurement is **skipped** (owner, 2026-11-25).
 
 Record the result next to each item (device, numbers, date).
 
