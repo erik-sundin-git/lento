@@ -580,8 +580,8 @@ mod tests {
     fn names_and_files_are_unique() {
         assert_eq!(
             RECIPES.len(),
-            23,
-            "the ADR 0002 set (15) plus 8 decode extras"
+            29,
+            "the ADR 0002 set (15) plus 8 decode extras and 6 input-format fixtures (M4-21)"
         );
         for (i, a) in RECIPES.iter().enumerate() {
             for b in &RECIPES[i + 1..] {
