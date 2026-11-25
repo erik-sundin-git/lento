@@ -76,12 +76,17 @@
 //! (exact once [`Matrix::mono_now`]) and its output goes to every channel. While such an
 //! engine is audible, a stereo target is held back until a full-channel engine has been
 //! swapped in, so the output never collapses to a mono mix; a one-channel engine still
-//! priming when a stereo target arrives is dropped (retired).
+//! priming when a stereo target arrives is dropped (retired). A one-channel engine is
+//! crossfaded in only when the frames around the crossfade (one start pad back) all lie
+//! at or after `mono_from`, the first history frame the settled matrix covers: frames
+//! read before the change or during its ramp hold the channel mean, not the one signal.
+//! Until then its priming retries one grid cell later, staying aligned.
 //!
 //! **EQ** (SPEC-DSP-010, after the stretcher, before the count-in): runs on the mixed
-//! output of the lanes, on all channels (no stale state when the mono path ends). Chain
-//! bypass also bypasses it (SPEC-PLAY-041); flat, it is a bit-exact skip. During a gap's
-//! rest it is fed silence so its tail decays; underrun and end silence skip it.
+//! output of the lanes, on all channels (no stale state when the mono path ends);
+//! [`Chain::reset_effects`] clears its state on a seek. Chain bypass also bypasses it
+//! (SPEC-PLAY-041); flat, it is a bit-exact skip. During a gap's rest it is fed silence
+//! so its tail decays; underrun and end silence skip it.
 
 use crate::eq::{BANDS, Eq, Preset};
 use crate::gap::{Gap, GapLen};
@@ -274,6 +279,10 @@ struct History {
     source_ended: bool,
     /// The channel matrix, applied to frames as they are read (SPEC-DSP-001 stage 4).
     matrix: Matrix,
+    /// The first frame of the current settled one-signal stretch ([`Matrix::mono_now`]
+    /// for it and every frame read since); `i64::MAX` while the matrix is not there.
+    /// Conservative by up to one read (block-aligned, so block-size independent).
+    mono_from: i64,
 }
 
 impl History {
@@ -290,7 +299,13 @@ impl History {
                     for x in read.iter_mut().filter(|x| !x.is_finite()) {
                         *x = 0.0;
                     }
+                    let was = self.matrix.mono_now();
                     self.matrix.process(read);
+                    if !self.matrix.mono_now() {
+                        self.mono_from = i64::MAX;
+                    } else if !was {
+                        self.mono_from = self.end + k as i64;
+                    }
                     for (i, frame) in read.chunks_exact(ch).enumerate() {
                         let slot = (self.end as usize + i) % self.cap;
                         for (c, &x) in frame.iter().enumerate() {
@@ -804,6 +819,7 @@ impl<Src: Source, S: Stretcher> Chain<Src, S> {
                 end: 0,
                 source_ended: false,
                 matrix: Matrix::new(cfg.sample_rate, ch),
+                mono_from: if ch == 1 { 0 } else { i64::MAX },
             },
             channels: ch,
             block: b,
@@ -1182,6 +1198,13 @@ impl<Src: Source, S: Stretcher> Chain<Src, S> {
     /// live changes are real-time safe. A newer swap replaces one not started yet. Every
     /// instance the chain lets go waits in [`Chain::take_retired`]. `rt-critical`.
     ///
+    /// The instance may have the chain's channel count or one channel (see
+    /// [`Chain::stretch_channels_pending`]); a one-channel instance is accepted even when
+    /// the settings want stereo. It is crossfaded in only once the matrix sends one signal
+    /// and every frame it was fed is settled; if the settings are stereo when its priming
+    /// ends, it is retired instead (or, while dry plays, it follows until a full-channel
+    /// instance is swapped in).
+    ///
     /// # Errors
     /// [`SwapError::Mismatch`] (instance retired) if its rate, channels or block size
     /// differ; [`SwapError::RetireFull`] (instance handed back) if the retire queue lacks
@@ -1243,6 +1266,14 @@ impl<Src: Source, S: Stretcher> Chain<Src, S> {
         self.volume_db
     }
 
+    /// Clear the effects' filter state (the EQ's biquad memory; gains, ramps and the
+    /// matrix are kept), so no tail of the old position rings into the new one. The
+    /// engine calls it on a hard seek, together with the stretcher swap. `rt-critical`,
+    /// no allocation.
+    pub fn reset_effects(&mut self) {
+        self.eq.reset();
+    }
+
     /// Whether bypass is requested.
     pub fn bypass(&self) -> bool {
         self.bypass
@@ -1253,8 +1284,10 @@ impl<Src: Source, S: Stretcher> Chain<Src, S> {
         self.limiter.enabled()
     }
 
-    /// The highest limiter gain reduction during the last [`Chain::process`] call, in dB
-    /// (SPEC-DSP-030 AC4; compare with [`crate::limiter::CLIP_INDICATOR_DB`]).
+    /// The highest limiter gain reduction, in dB (≥ 0), over the frames of the last
+    /// [`Chain::process`] call only: each call replaces it, so a meter polling less often
+    /// than the audio callback keeps its own maximum (SPEC-DSP-030 AC4; compare with
+    /// [`crate::limiter::CLIP_INDICATOR_DB`]).
     pub fn gain_reduction_db(&self) -> f32 {
         self.gain_reduction_db
     }
@@ -1478,7 +1511,7 @@ impl<Src: Source, S: Stretcher> Chain<Src, S> {
         } else if self.follow {
             let (pos, dry) = (self.stretch.clock.pos, self.dry.next_pos());
             let ready = !self.stretch.warming() && pos >= dry && pos < dry + 1.0 + 1e-9;
-            if ready {
+            if ready && self.mono_ready(Which::Stretch, dry) == Some(true) {
                 // Crossfade while the engine still runs at 1.0× (coherent with dry); it
                 // gets the user's speed and pitch when the crossfade ends.
                 self.phase = Phase::Xfade(Xfade {
@@ -1544,13 +1577,24 @@ impl<Src: Source, S: Stretcher> Chain<Src, S> {
             self.phase = retry;
             return;
         }
-        if w == Which::Other && self.other.mono() && !self.hist.matrix.mono_source() {
+        let ready = self.mono_ready(w, out_pos);
+        if w == Which::Other && ready.is_none() {
             // The settings went back to stereo while it primed: drop it (room was
             // reserved by `swap_stretcher`).
             if let Some(s) = self.other.s.take() {
                 self.retire(s);
             }
             self.phase = Phase::Steady;
+        } else if w == Which::Stretch && (self.wants_dry() || ready.is_none()) {
+            // Stay on dry; a one-channel engine with a stereo target follows until a
+            // full-channel engine is swapped in (`apply_switches` takes it first).
+            self.follow = self.stretch.rt_safe();
+            self.apply_stretch_params();
+            self.phase = Phase::Steady;
+        } else if ready == Some(false) {
+            // A one-channel engine fed frames from before the matrix settled: they hold
+            // the channel mean, not the one signal. Stay aligned and wait.
+            self.phase = retry;
         } else if w == Which::Other {
             self.phase = Phase::Xfade(Xfade {
                 from: Which::Stretch,
@@ -1558,10 +1602,6 @@ impl<Src: Source, S: Stretcher> Chain<Src, S> {
                 at: 0,
                 rho: None,
             });
-        } else if self.wants_dry() {
-            self.follow = self.stretch.rt_safe();
-            self.apply_stretch_params();
-            self.phase = Phase::Steady;
         } else {
             self.phase = Phase::Xfade(Xfade {
                 from: Which::Dry,
@@ -1599,6 +1639,25 @@ impl<Src: Source, S: Stretcher> Chain<Src, S> {
                 }
             }
         }
+    }
+
+    /// `rt-critical`. Whether lane `w` may be crossfaded in at source frame `at`. Always
+    /// `Some(true)` for a full-channel engine. A one-channel engine is fed the channel
+    /// mean, which is the one signal only for frames the settled matrix covers
+    /// ([`History::mono_from`]): `Some(true)` once its input around `at` (one start pad
+    /// back) is all such frames, `Some(false)` until then, `None` if the target sends two
+    /// signals (it must never play).
+    fn mono_ready(&self, w: Which, at: f64) -> Option<bool> {
+        let lane = self.lane(w);
+        if !lane.mono() {
+            return Some(true);
+        }
+        let m = &self.hist.matrix;
+        if !m.mono_source() {
+            return None;
+        }
+        let from = self.hist.mono_from.saturating_add(lane.latency().0 as i64);
+        Some(m.mono_now() && at >= from as f64)
     }
 
     /// `rt-critical`. Bring the history's matrix to the requested settings, unless a
