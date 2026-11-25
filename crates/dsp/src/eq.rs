@@ -255,8 +255,16 @@ impl Eq {
         self.bands.get(band).is_some_and(|b| b.enabled)
     }
 
+    /// Zero the filter state of every channel; gains, ramps and their targets are kept.
+    /// Use it when a channel that was not passed to `process` comes back (its state is
+    /// stale), or after a seek. `rt-critical`.
+    pub fn reset(&mut self) {
+        self.state.fill([[0.0; 2]; BANDS]);
+    }
+
     /// `rt-critical`. Filter non-interleaved audio in place: one slice per channel (up to
-    /// the EQ's channel count), frames up to the shortest slice.
+    /// the EQ's channel count), frames up to the shortest slice. Channels not passed keep
+    /// their (stale) state: [`Eq::reset`] or crossfade before using them again.
     pub fn process(&mut self, bufs: &mut [&mut [f32]]) {
         let nch = self.channels.min(bufs.len());
         let frames = bufs[..nch].iter().map(|b| b.len()).min().unwrap_or(0);
@@ -269,7 +277,10 @@ impl Eq {
 
     /// `rt-critical`. Filter interleaved audio of the EQ's channel count in place.
     pub fn process_interleaved(&mut self, buf: &mut [f32]) {
-        let nch = self.channels.max(1);
+        let nch = self.channels;
+        if nch == 0 {
+            return;
+        }
         self.run(buf.len() / nch, |eq, k| {
             for (ch, x) in buf[k * nch..(k + 1) * nch].iter_mut().enumerate() {
                 *x = eq.filter(ch, *x);

@@ -85,7 +85,9 @@ fn shelves() {
     }
 }
 
-/// SPEC-DSP-010 AC4: the preamp scales the signal.
+/// SPEC-DSP-010 AC4: the preamp scales the signal. That it comes before the bands is not
+/// observable here: the filters are linear and run in f64, so the order changes nothing
+/// measurable (it matters only for overload, and there is none in f64).
 #[test]
 fn preamp_applies() {
     let mut eq = Eq::new(48_000, 1);
@@ -133,23 +135,69 @@ fn bypass_and_all_zero_are_exact() {
     assert_eq!(run(&mut eq), x, "all zero");
 }
 
-/// SPEC-DSP-002 AC1: each band swept −12 → +12 dB in 100 ms on a sine at its centre.
+/// A sine at `freq` through `eq`, in 64-frame blocks; `change(eq, t)` runs before each
+/// block with `t` going 0 → 1 over 100 ms from 0.5 s. Asserts no clicks.
+fn assert_change_is_smooth(sr: u32, freq: f64, mut eq: Eq, mut change: impl FnMut(&mut Eq, f32)) {
+    let block = 64;
+    let mut y = sine(sr, 1.0, freq, 0.2);
+    let (start, sweep) = (sr as usize / 2, sr as usize / 10);
+    for (i, chunk) in y.chunks_mut(block).enumerate() {
+        let t = (i * block).saturating_sub(start).min(sweep) as f32 / sweep as f32;
+        change(&mut eq, t);
+        eq.process(&mut [chunk]);
+    }
+    assert_no_clicks(&y[sr as usize / 4..], sr);
+}
+
+/// SPEC-DSP-002 AC1: each band swept −12 → +12 dB in 100 ms on a sine at its centre,
+/// and the low shelf at 192 kHz.
 #[test]
 fn band_sweep_has_no_clicks() {
-    let sr = 48_000;
-    let block = 64;
+    let sweep = |band| move |eq: &mut Eq, t: f32| _ = eq.set_band(band, -12.0 + 24.0 * t);
     for (band, &f) in BAND_HZ.iter().enumerate() {
-        let mut eq = eq_with(sr, band, -12.0);
-        let mut y = sine(sr, 1.0, f, 0.2);
-        let sweep = sr as usize / 10;
-        let start = sr as usize / 2;
-        for (i, chunk) in y.chunks_mut(block).enumerate() {
-            let t = (i * block).saturating_sub(start).min(sweep) as f32 / sweep as f32;
-            eq.set_band(band, -12.0 + 24.0 * t);
-            eq.process(&mut [chunk]);
-        }
-        assert_no_clicks(&y[sr as usize / 4..], sr);
+        assert_change_is_smooth(48_000, f, eq_with(48_000, band, -12.0), sweep(band));
     }
+    assert_change_is_smooth(192_000, 31.5, eq_with(192_000, 0, -12.0), sweep(0));
+}
+
+/// SPEC-DSP-002 AC1 for the preamp (−12 → +6 dB step) and for bypass toggles.
+#[test]
+fn preamp_step_and_bypass_toggle_have_no_clicks() {
+    let mut eq = Eq::new(48_000, 1);
+    eq.set_preamp(-12.0);
+    assert_change_is_smooth(48_000, 1000.0, eq, |eq, t| {
+        if t > 0.0 {
+            eq.set_preamp(6.0);
+        }
+    });
+    for f in [63.0, 1000.0] {
+        let mut eq = Eq::new(48_000, 1);
+        eq.set_bands(&[3.0, 6.0, 6.0, 3.0, -3.0, -6.0, -6.0, -6.0, -6.0, -6.0]);
+        assert_change_is_smooth(48_000, f, eq, |eq, t| eq.set_bypass(t > 0.0 && t < 0.5));
+    }
+}
+
+/// A non-finite sample resets that channel; the following samples are finite.
+#[test]
+fn non_finite_input_recovers() {
+    let mut eq = eq_with(48_000, 4, 6.0);
+    let mut x = sine(48_000, 0.1, 500.0, 0.5);
+    x[100] = f32::NAN;
+    eq.process(&mut [&mut x[..]]);
+    assert!(x[100] == 0.0 && x[101..].iter().all(|s| s.is_finite()));
+}
+
+/// No channels: processing is a no-op, never a panic.
+#[test]
+fn zero_channels_is_a_no_op() {
+    let mut eq = eq_with(48_000, 4, 6.0);
+    eq.reset();
+    let mut e = Eq::new(48_000, 0);
+    e.set_band(4, 6.0);
+    let mut buf = vec![0.5f32; 64];
+    e.process_interleaved(&mut buf);
+    e.process(&mut [&mut buf[..]]);
+    assert_eq!(buf, vec![0.5; 64]);
 }
 
 /// SPEC-DSP-002 AC2: neither processing nor parameter changes allocate.
