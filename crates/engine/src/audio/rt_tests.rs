@@ -54,15 +54,15 @@ pub(super) fn looped(region: Option<lento_types::LoopRegion>, ms: f64) -> crate:
 // ---- The real-time parts, driven on the test thread ----
 
 /// The DSP step and the callback, without their threads.
-struct Pipes {
-    p: rt::Pipes,
-    shared: Arc<Shared>,
-    buf: Vec<f32>,
+pub(super) struct Pipes {
+    pub(super) p: rt::Pipes,
+    pub(super) shared: Arc<Shared>,
+    pub(super) buf: Vec<f32>,
     now: u64,
 }
 
 impl Pipes {
-    fn new(p: &Params) -> Self {
+    pub(super) fn new(p: &Params) -> Self {
         let shared = Arc::new(Shared::new(p));
         let pipes = rt::pipes(&shared, 2, 2, RATE, 2400);
         Self {
@@ -74,14 +74,14 @@ impl Pipes {
     }
 
     /// Send a new chain at `at` seconds (a seek), as the control thread does.
-    fn seek(&mut self, live: Box<rt::Live>) {
+    pub(super) fn seek(&mut self, live: Box<rt::Live>) {
         let g = live.generation;
         assert!(self.p.to_dsp.push(ToDsp::Chain(live)).is_ok());
         self.shared.flush.store(g, Ordering::Release);
     }
 
     /// Fill the ring, then run one callback. `rt-critical` parts only.
-    fn callback(&mut self) {
+    pub(super) fn callback(&mut self) {
         while self.p.dsp.step() {}
         self.render();
     }

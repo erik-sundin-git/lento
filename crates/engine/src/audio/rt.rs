@@ -13,7 +13,7 @@
 //! same way to be dropped elsewhere.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::time::Duration;
 
 use lento_audio_out::Timing;
@@ -26,7 +26,8 @@ use rtrb::{Consumer, Producer, PushError};
 use super::looping::LoopSource;
 use super::position::{History, Segment, StampCell};
 use super::stepped::Stepped;
-use crate::{LoopSettings, Params, TrainerSettings};
+use crate::effects::{self, ChannelMode, EqSettings};
+use crate::{EQ_BANDS, LoopSettings, Params, TrainerSettings};
 
 /// Frames per DSP block: the chain's grid.
 pub(crate) const BLOCK: usize = lento_dsp::stretch::LIVE_BLOCK;
@@ -73,6 +74,8 @@ pub(crate) struct Live {
     pub pcm: Pcm,
     pub ended: bool,
     pub trainer: Option<Run>,
+    /// The effect settings the chain was built with.
+    pub fx: Fx,
     /// The chain's speed before it was asked for the next step's speed ahead of the wrap
     /// (leaving the dry lane), while that step's split has not fired: the speed to go
     /// back to if the split is dropped, and the one the trainer has rendered so far.
@@ -167,6 +170,112 @@ pub(crate) struct Shared {
     pub granted: AtomicU32,
     pub period: AtomicU32,
     pub stamp: StampCell,
+    /// The effect settings (M4-08).
+    fx: FxCells,
+    /// The limiter's highest gain reduction since the control thread last took it (dB,
+    /// `f32` bits; non-negative floats order like their bits).
+    pub gr: AtomicU32,
+    /// What the DSP thread last saw: messages received (high half) and the channel count
+    /// the chain wants an engine built for (low half; 0: none), from
+    /// `Chain::stretch_channels_pending` (`SPEC-PLAY-052` AC3).
+    pub wanted: AtomicU64,
+}
+
+/// The effect settings the DSP thread applies to its chain. `rt-critical` to copy.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Fx {
+    pub eq: EqSettings,
+    pub mode: ChannelMode,
+    pub balance: f32,
+    pub mono: bool,
+    pub limiter: bool,
+}
+
+impl Default for Fx {
+    /// A new chain's: flat EQ, stereo, limiter on.
+    fn default() -> Self {
+        Self::of(&Params::default())
+    }
+}
+
+impl Fx {
+    pub(crate) fn of(p: &Params) -> Self {
+        Self {
+            eq: p.eq,
+            mode: p.channel_mode,
+            balance: p.balance,
+            mono: p.mono,
+            limiter: p.limiter,
+        }
+    }
+}
+
+/// [`Fx`] in atomics; `seq` counts stores and is bumped after the values, so a reader
+/// that saw a `seq` has values at least that new (a newer store bumps it again).
+#[derive(Debug, Default)]
+struct FxCells {
+    seq: AtomicU32,
+    bands: [AtomicU32; EQ_BANDS],
+    preamp: AtomicU32,
+    eq_bypass: AtomicBool,
+    mode: AtomicU8,
+    balance: AtomicU32,
+    mono: AtomicBool,
+    limiter: AtomicBool,
+}
+
+impl FxCells {
+    fn store(&self, fx: &Fx) {
+        let r = Ordering::Relaxed;
+        for (a, b) in self.bands.iter().zip(fx.eq.bands) {
+            a.store(b.to_bits(), r);
+        }
+        self.preamp.store(fx.eq.preamp_db.to_bits(), r);
+        self.eq_bypass.store(fx.eq.bypass, r);
+        self.mode.store(effects::mode_index(fx.mode), r);
+        self.balance.store(fx.balance.to_bits(), r);
+        self.mono.store(fx.mono, r);
+        self.limiter.store(fx.limiter, r);
+        self.seq.fetch_add(1, Ordering::Release);
+    }
+
+    /// `rt-critical`.
+    fn load(&self) -> (u32, Fx) {
+        let seq = self.seq.load(Ordering::Acquire);
+        let r = Ordering::Relaxed;
+        let fx = Fx {
+            eq: EqSettings {
+                bands: std::array::from_fn(|i| f32::from_bits(self.bands[i].load(r))),
+                preamp_db: f32::from_bits(self.preamp.load(r)),
+                bypass: self.eq_bypass.load(r),
+            },
+            mode: effects::mode_at(self.mode.load(r)),
+            balance: f32::from_bits(self.balance.load(r)),
+            mono: self.mono.load(r),
+            limiter: self.limiter.load(r),
+        };
+        (seq, fx)
+    }
+}
+
+/// Apply the effect settings in `fx` that differ from `old` (what the chain has), so an
+/// unchanged EQ is not retargeted. `rt-critical`.
+pub(crate) fn apply_fx(chain: &mut LiveChain, fx: &Fx, old: &Fx) {
+    if fx.eq.bands != old.eq.bands {
+        chain.set_eq_bands(&fx.eq.bands);
+    }
+    if fx.eq.preamp_db != old.eq.preamp_db {
+        chain.set_eq_preamp(fx.eq.preamp_db);
+    }
+    if fx.eq.bypass != old.eq.bypass {
+        chain.set_eq_bypass(fx.eq.bypass);
+    }
+    chain.set_channel_mode(fx.mode);
+    chain.set_balance(fx.balance);
+    chain.set_mono_processing(fx.mono);
+    if fx.limiter != old.limiter {
+        chain.set_limiter(fx.limiter);
+    }
 }
 
 impl Shared {
@@ -183,6 +292,10 @@ impl Shared {
         self.pitch.store(p.pitch.total_cents(), r);
         self.volume.store(p.volume_db.to_bits(), r);
         self.bypass.store(p.bypass, r);
+        let fx = Fx::of(p);
+        if self.fx.load().1 != fx || self.fx.seq.load(Ordering::Relaxed) == 0 {
+            self.fx.store(&fx);
+        }
     }
 
     fn params(&self) -> (i32, i32, u32, bool) {
@@ -221,6 +334,10 @@ pub(crate) struct Dsp {
     applied: Option<(i32, i32, u32, bool)>,
     /// The control side's speed at a trainer stop, while the chain keeps its own.
     hold: Option<i32>,
+    /// The effect settings' `seq` last applied (`None`: a new chain), and what the chain has.
+    fx: (Option<u32>, Fx),
+    /// Messages received so far (wrapping), published with [`Shared::wanted`].
+    received: u32,
     /// Every speed (by tenths from `Speed::MIN`) and pitch (by cents from `-MAX_CENTS`),
     /// built off the real-time thread, so the step never goes through the clamping
     /// constructors (their warning path formats strings).
@@ -264,6 +381,8 @@ impl Dsp {
             out_channels,
             applied: None,
             hold: None,
+            fx: (None, Fx::default()),
+            received: 0,
             speeds: (Speed::MIN.tenths()..=Speed::MAX.tenths())
                 .map(|t| Speed::from_tenths(t).value)
                 .collect(),
@@ -334,6 +453,16 @@ impl Dsp {
             live.chain.set_bypass(bypass);
             self.applied = Some(params);
         }
+        let (seq, fx) = self.shared.fx.load();
+        if self.fx.0 != Some(seq) {
+            apply_fx(&mut live.chain, &fx, &self.fx.1);
+            self.fx = (Some(seq), fx);
+        }
+        // Ask for a one-channel (or a full) engine when the matrix wants it; the control
+        // thread acts only on what was published after all its messages arrived.
+        let want = live.chain.stretch_channels_pending().unwrap_or(0) as u64;
+        let seen = u64::from(self.received) << 32;
+        self.shared.wanted.store(seen | want, Ordering::Release);
         while let Some(s) = live.chain.take_retired() {
             worked = true;
             discard(&mut self.trash, Trash::Stretcher(s));
@@ -355,6 +484,10 @@ impl Dsp {
         let p0 = live.chain.source_position();
         let r = live.chain.process(&mut self.scratch);
         let p1 = live.chain.source_position();
+        let gr = live.chain.gain_reduction_db();
+        if gr > 0.0 && gr.is_finite() {
+            self.shared.gr.fetch_max(gr.to_bits(), Ordering::Relaxed);
+        }
         if let Some(run) = live.trainer.as_mut().filter(|_| training) {
             if live.chain.stretcher_mut().take_fired() {
                 // The engine has the new speed from the wrap on; the chain learns it now.
@@ -463,11 +596,14 @@ impl Dsp {
         let mut got = false;
         while let Ok(m) = self.inbox.pop() {
             got = true;
+            self.received = self.received.wrapping_add(1);
             match m {
                 ToDsp::Chain(new) => {
                     self.applied = None;
                     self.hold = None;
                     self.fresh = 0;
+                    // It was built with these; newer ones are applied at the next step.
+                    self.fx = (None, new.fx);
                     if let Some(old) = self.live.replace(new) {
                         discard(&mut self.trash, Trash::Chain(old));
                     }
@@ -938,12 +1074,18 @@ pub(crate) fn live(
     chain.set_pitch(params.pitch);
     chain.set_volume_db(params.volume_db);
     chain.set_bypass(params.bypass);
+    // Before the first frame: the matrix snaps to it (`docs/api/dsp.md`). A seek's new
+    // chain starts with clean filter state, so no EQ tail rings into the new position
+    // (what `Chain::reset_effects` does for a seek inside one chain).
+    let fx = Fx::of(params);
+    apply_fx(&mut chain, &fx, &Fx::default());
     Box::new(Live {
         chain,
         generation,
         pcm: pcm.clone(),
         ended: false,
         trainer: None,
+        fx,
         early: None,
         last: None,
     })

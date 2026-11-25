@@ -31,7 +31,7 @@ const LEVEL: f32 = 0.25;
 /// One live capture at a time, so the tests' wall time stays short.
 static SERIAL: Mutex<()> = Mutex::new(());
 
-struct Capture {
+pub(super) struct Capture {
     inner: NullOutput<ManualClock>,
     buf: Arc<Mutex<Vec<f32>>>,
     /// The period the "host" grants, whatever is asked for (PipeWire may grant more).
@@ -81,14 +81,14 @@ fn song(name: &str, tone: bool) -> Pcm {
     open(&path).unwrap().decode(|_| {}).unwrap()
 }
 
-struct Rig {
-    pb: AudioPlayback<Capture>,
+pub(super) struct Rig {
+    pub(super) pb: AudioPlayback<Capture>,
     clock: Arc<ManualClock>,
-    buf: Arc<Mutex<Vec<f32>>>,
+    pub(super) buf: Arc<Mutex<Vec<f32>>>,
 }
 
 impl Rig {
-    fn new(pcm: &Pcm, p: &Params) -> Self {
+    pub(super) fn new(pcm: &Pcm, p: &Params) -> Self {
         Self::with_period(pcm, p, None)
     }
 
@@ -110,7 +110,7 @@ impl Rig {
     }
 
     /// Let the DSP thread catch up (see [`settle`]); an xrun or a dry ring fails.
-    fn settle(&mut self) {
+    pub(super) fn settle(&mut self) {
         for e in settle(&mut self.pb) {
             assert!(!matches!(e, PlaybackEvent::Xrun { .. }), "xrun");
         }
@@ -118,7 +118,7 @@ impl Rig {
     }
 
     /// Advance the stream clock by `ms` in 10 ms steps; `each` runs after every step.
-    fn run(&mut self, ms: u64, mut each: impl FnMut(&Self)) {
+    pub(super) fn run(&mut self, ms: u64, mut each: impl FnMut(&Self)) {
         for _ in 0..ms / 10 {
             self.settle();
             let step = Duration::from_millis(10);
