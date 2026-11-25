@@ -260,6 +260,16 @@ pub fn run(g: &Global, a: &PlayArgs, cfg: &Config) -> Result<Exit, CliError> {
             .for_each(|w| eprintln!("lento: warning: {w}"));
     }
     let eff = cfg.resolve(sctx.as_ref().and_then(sess::layer).as_ref());
+    let mut fx_warnings = Vec::new();
+    let effects = crate::fx::resolve(&a.processing, cfg, &mut fx_warnings)?;
+    if g.quiet == 0 {
+        fx_warnings
+            .iter()
+            .for_each(|w| eprintln!("lento: warning: {w}"));
+        if crate::fx::export_only(&a.processing) {
+            eprintln!("lento: warning: fades and normalisation apply to render only");
+        }
+    }
     let params = Params {
         speed: eff.speed.value,
         pitch: eff.pitch.value,
@@ -270,6 +280,9 @@ pub fn run(g: &Global, a: &PlayArgs, cfg: &Config) -> Result<Exit, CliError> {
     let device = eff.device.value.as_deref();
     let (engine, mut events) =
         wrap(Engine::live(EngineConfig::with_params(params), device).map_err(device_error)?);
+    for c in crate::fx::commands(&effects, a.processing.loop_count) {
+        engine.send(c);
+    }
     let session = sctx.as_ref().map(|c| c.session.clone()).unwrap_or_default();
     let mut view = View {
         state: PlayState::Empty,
@@ -394,6 +407,11 @@ pub fn run(g: &Global, a: &PlayArgs, cfg: &Config) -> Result<Exit, CliError> {
 
 fn reject_unsupported(a: &PlayArgs) -> Result<(), CliError> {
     let p = &a.processing;
+    if p.speed.as_deref().is_some_and(|s| s.contains(',')) {
+        return Err(CliError::Usage(
+            "play takes one --speed; a list is for render".into(),
+        ));
+    }
     let set = [
         p.range.is_some(),
         p.from.is_some(),

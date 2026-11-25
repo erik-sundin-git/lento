@@ -13,7 +13,7 @@ Options:
   -o, --output <PATH>               Output file, or - for stdout
   -v, --verbose...                  More output (repeatable)
   -q, --quiet...                    Less output (repeatable)
-  -t, --type <KIND>                 Output format (default: from the output extension) [possible values: wav, flac]
+  -t, --type <KIND>                 Output format (default: from the output extension) [possible values: wav, flac, ogg, opus, mp3]
       --input-type <TYPE>           Format of the input when it cannot be detected
       --json                        Machine-readable output on stdout
       --bits <BITS>                 Sample format [possible values: 16, 24, 32f]
@@ -34,7 +34,15 @@ Options:
       --dry-run                     Print the effective settings and output name without rendering
       --repeat <N>                  Passes of the --loop to render (1-999)
       --offline-stretch             Stretch in studied offline mode (sounds slightly different from playback)
-  -s, --speed <SPEED>               Playback speed, e.g. 70% or 0.7
+      --bitrate <RATE>              Bitrate in kbit/s: Opus (32-256) or MP3 (CBR: 128, 160, 192, 224, 256, 320), e.g. 128k
+      --vbr-quality <N>             Variable-bitrate quality: Ogg 0-10 (default 6), MP3 0-9 (0 best, default 2)
+      --trainer                     Render the speed trainer's ramp over the --loop (settings from the session or the --trainer-* flags)
+      --trainer-start <PCT>         Trainer start speed in percent
+      --trainer-target <PCT>        Trainer target speed in percent
+      --trainer-step <POINTS>       Trainer step in percentage points (0.1-50)
+      --trainer-every <N>           Trainer: passes per step (1-99)
+      --split-markers               Write one file per marker region of the session into the -o directory
+  -s, --speed <SPEED>               Playback speed, e.g. 70% or 0.7 (render, batch: a list 60,70,85 gives one output per speed)
   -p, --pitch <PITCH>               Pitch shift, e.g. -2, +3st, -2st+15c, -35c
       --range <A-B>                 Section to process, A-B (use .. between @names)
       --from <T>                    Start time of the section [alias: --ss]
@@ -49,4 +57,14 @@ Options:
       --beats-per-bar <N>           Beats in a bar (1-16)
       --snap <UNIT>                 Snap loops to the tempo grid [possible values: beat, bar, off]
       --bypass                      Bypass all processing
+      --loop-count <N>              Stop after N passes of the loop (play) or render N passes (same as --repeat)
+      --eq <FREQ:GAIN,...>          EQ gains by frequency, to the nearest of the ten bands, e.g. "60:+3,1k:-2"
+      --eq-preset <NAME>            EQ preset: a built-in key (flat, bass-boost, ...) or one from [eq.presets.NAME] of the config
+      --preamp <DB>                 EQ preamp in dB (-12 to 6)
+      --channel <MODE>              Channel mode [possible values: stereo, left, right, mono, swap, invert]
+      --balance <N>                 Balance, -100 (left) to 100 (right)
+      --gain <DB>                   Gain in dB
+      --fade-in <T>                 Fade-in length in seconds, 0-30 (export only)
+      --fade-out <T>                Fade-out length in seconds, 0-30 (export only)
+      --normalize[=<DB>]            Peak-normalise to DB dBFS (default -1) after the limiter (export only)
   -h, --help                        Print help
