@@ -455,7 +455,8 @@ fn bpm_field(ui: &mut egui::Ui, view: &mut View, engine: &Engine, t: &Tokens) {
 
 /// The practice row: speed (dial, field, quick buttons), pitch and tempo.
 pub fn show_practice(ui: &mut egui::Ui, view: &mut View, engine: &Engine, t: &Tokens) {
-    ui.horizontal_centered(|ui| {
+    // Wraps onto a second line when the window is narrow (800 px, SPEC-GUI-001 AC2).
+    ui.horizontal_wrapped(|ui| {
         speed_field(ui, view, engine, t);
         ui.separator();
         pitch_field(ui, view, engine, t, false);
