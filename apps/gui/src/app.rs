@@ -7,7 +7,8 @@ use std::time::Instant;
 
 use lento_control::mix::UserPreset;
 use lento_control::{
-    Action, Bound, PlayheadEstimator, Shell, Tab, UiAction, View, WaveSource, gui_map, gui_ui, plan,
+    Action, Bound, Code, PlayheadEstimator, Shell, Tab, UiAction, View, WaveSource, gui_map,
+    gui_ui, plan,
 };
 use lento_engine::{
     Command, Engine, EngineConfig, Event, LoopSettings, PeakPyramid, PlayState, Receiver,
@@ -56,6 +57,8 @@ pub struct App {
     help: bool,
     /// Sidebar and drawer (M4-14); saved to the config when they change.
     shell: Shell,
+    /// Stage mode (M4-19): draws the shell closed without changing it.
+    stage: lento_control::Stage,
 }
 
 impl std::fmt::Debug for App {
@@ -128,6 +131,7 @@ impl App {
             driver: Default::default(),
             renaming: None,
             help: false,
+            stage: lento_control::Stage::default(),
             shell: Shell::default(),
         }
     }
@@ -142,6 +146,11 @@ impl App {
     }
 
     /// The `?` overlay is open.
+    /// Whether stage mode is on (M4-19).
+    pub fn stage_on(&self) -> bool {
+        self.stage.on
+    }
+
     pub fn help_open(&self) -> bool {
         self.help
     }
@@ -369,6 +378,16 @@ impl App {
     fn regions(&mut self, ui: &mut egui::Ui) {
         let tokens = self.applied.unwrap_or(Theme::Dark).tokens();
         let screen = ui.ctx().content_rect();
+        if self.stage.on {
+            return crate::stage::show(
+                ui,
+                &mut self.files.view,
+                &self.engine,
+                &mut self.wave,
+                &self.status,
+                &tokens,
+            );
+        }
         if let Some(to) = crate::menu::show(ui, &self.files.view) {
             self.run(to);
         }
@@ -410,26 +429,30 @@ impl App {
             .show(ui, |ui| {
                 crate::value::show_practice(ui, &mut self.files.view, &self.engine, &tokens);
             });
-        egui::Panel::bottom("trainer")
-            .exact_size(52.0)
-            .show(ui, |ui| {
-                ui.horizontal_centered(|ui| {
-                    crate::trainer::show(
-                        ui,
-                        &mut self.files.view,
-                        &self.engine,
-                        &tokens,
-                        &mut self.driver,
-                    );
+        // The trainer strip gives its room to the waveform while the sheet is open (it has
+        // its own tab there).
+        if !sheet {
+            egui::Panel::bottom("trainer")
+                .exact_size(52.0)
+                .show(ui, |ui| {
+                    ui.horizontal_centered(|ui| {
+                        crate::trainer::show(
+                            ui,
+                            &mut self.files.view,
+                            &self.engine,
+                            &tokens,
+                            &mut self.driver,
+                        );
+                    });
                 });
-            });
+        }
         egui::Panel::bottom("transport")
             .exact_size(64.0)
             .show(ui, |ui| {
                 transport::show_deck(ui, &mut self.files.view, &self.engine, &tokens);
             });
         if self.shell.sidebar {
-            crate::sidebar::show(ui, &self.files);
+            crate::sidebar::show(ui, &mut self.files);
         }
         let mut panels = crate::drawer::Panels {
             view: &mut self.files.view,
@@ -466,6 +489,10 @@ impl App {
         let ctx = ui.ctx().clone();
         self.pump();
         self.export_panel.poll();
+        if self.export_panel.running() {
+            // Done or Failed must show even when the drawer is closed.
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        }
         let theme = self.theme.resolve(ctx.system_theme());
         if self.applied != Some(theme) {
             theme.apply(&ctx);
@@ -476,6 +503,14 @@ impl App {
         }
         self.files.handle_input(&ctx);
         self.files.tick(&self.engine);
+        if std::mem::take(&mut self.files.batch_request) {
+            let tracks = (self.files.view.aux.nav.list.tracks.iter())
+                .filter(|t| !t.missing)
+                .map(|t| t.path.clone().into())
+                .collect();
+            self.export_panel.start_batch(&self.files.view, tracks);
+            self.shell.show_tab(lento_control::Tab::Export);
+        }
         if let Some(s) = self.files.take_status() {
             self.status = s;
         }
@@ -523,10 +558,18 @@ impl App {
 
     /// Shortcuts (SPEC-GUI-020): egui key presses through `control::gui_map`/`gui_ui`.
     fn keys(&mut self, ctx: &egui::Context) {
+        // Esc leaves stage mode only when no overlay or prompt wants it.
+        let esc_free = self.stage.on
+            && !self.help
+            && !self.settings.open
+            && self.renaming.is_none()
+            && self.files.view.aux.prompt.is_none();
         if self.help && !crate::keys::help_window(ctx) {
             self.help = false;
         }
-        let keys = crate::keys::take(ctx, |k| gui_map(k).is_some() || gui_ui(k).is_some());
+        let keys = crate::keys::take(ctx, |k| {
+            (k.code != Code::Esc || esc_free) && (gui_map(k).is_some() || gui_ui(k).is_some())
+        });
         for k in keys {
             if let Some(a) = gui_map(k) {
                 self.run(Bound::Act(a));
@@ -618,8 +661,13 @@ impl App {
             UiAction::Save => self.files.save_now(&self.engine),
             UiAction::Settings => self.open_settings(),
             UiAction::Help => self.help = !self.help,
-            UiAction::ToggleSidebar => self.shell.toggle_sidebar(),
-            UiAction::ToggleDrawer => self.shell.toggle_drawer(),
+            UiAction::ToggleSidebar if !self.stage.on => self.shell.toggle_sidebar(),
+            UiAction::ToggleDrawer if !self.stage.on => self.shell.toggle_drawer(),
+            UiAction::ToggleSidebar | UiAction::ToggleDrawer => {}
+            UiAction::ToggleStage => self.stage.toggle(),
+            UiAction::LeaveStage => {
+                self.stage.leave();
+            }
             UiAction::Export => self.shell.show_tab(lento_control::Tab::Export),
             UiAction::TrainerConfirm => self.driver.confirm(&mut self.files.view),
             UiAction::Undo => {

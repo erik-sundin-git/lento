@@ -1,0 +1,239 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The playlist list in the sidebar (SPEC-SESS-025, SPEC-PLAY-010 AC4): add (dialog and
+//! drop), remove, reorder (`Ctrl/Shift+Up/Down` on a focused row), save, import and export
+//! `.m3u`/`.m3u8`, auto-advance and loop. The logic is `control::Nav`; file dialogs and
+//! reads and writes run on helper threads (`Files::spawn_list`).
+
+use std::path::{Path, PathBuf};
+
+use lento_control::Nav;
+use lento_session::Playlist;
+
+use crate::files::Files;
+use crate::theme::MIN_CONTROL;
+
+/// What a playlist helper thread reports back.
+pub enum PlMsg {
+    Add(PathBuf),
+    Loaded(Playlist, PathBuf),
+    Saved(PathBuf),
+    Status(String),
+}
+
+fn is_m3u(p: &Path) -> bool {
+    p.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("m3u") || e.eq_ignore_ascii_case("m3u8"))
+}
+
+fn import(files: &Files, p: PathBuf) {
+    files.spawn_list(move || {
+        Some(match Playlist::load_m3u(&p) {
+            Ok(l) => PlMsg::Loaded(l, p),
+            Err(e) => PlMsg::Status(format!("Cannot read {}: {e}", p.display())),
+        })
+    });
+}
+
+/// Files dropped on the window: over the sidebar they join the playlist, a playlist file
+/// replaces it, anything else opens the first song.
+pub fn dropped(files: &mut Files, paths: Vec<PathBuf>, over_list: bool) {
+    for (i, p) in paths.into_iter().enumerate() {
+        match (is_m3u(&p), over_list, i) {
+            (true, _, _) => import(files, p),
+            (false, true, _) => _ = files.view.aux.nav.add(&p),
+            (false, false, 0) => files.open(p),
+            _ => {}
+        }
+    }
+}
+
+/// A helper finished.
+pub fn done(files: &mut Files, m: PlMsg) {
+    match m {
+        PlMsg::Add(p) if is_m3u(&p) => import(files, p),
+        PlMsg::Add(p) => _ = files.view.aux.nav.add(&p),
+        PlMsg::Loaded(list, file) => {
+            let nav = &mut files.view.aux.nav;
+            let current = nav
+                .current
+                .and_then(|i| nav.list.tracks.get(i))
+                .map(|t| t.path.clone());
+            *nav = Nav::new(list);
+            nav.file = Some(file);
+            if let Some(c) = current {
+                nav.note_opened(Path::new(&c));
+            }
+        }
+        PlMsg::Saved(p) => {
+            files.view.aux.nav.file = Some(p);
+            files.view.aux.nav.dirty = false;
+            files.set_status("Playlist saved".into());
+        }
+        PlMsg::Status(s) => files.set_status(s),
+    }
+}
+
+/// Writes the list to `file` (asks where when `None`), off the UI thread.
+fn save(files: &Files, file: Option<PathBuf>) {
+    let list = files.view.aux.nav.list.clone();
+    files.spawn_list(move || {
+        let file = match file {
+            Some(f) => f,
+            None => match crate::dialog::pick_save() {
+                Ok(Some(f)) => f,
+                Ok(None) => return None,
+                Err(e) => return Some(PlMsg::Status(e)),
+            },
+        };
+        Some(match list.save_m3u(&file) {
+            Ok(()) => PlMsg::Saved(file),
+            Err(e) => PlMsg::Status(format!("Cannot save {}: {e}", file.display())),
+        })
+    });
+}
+
+fn pick(files: &Files, import_it: bool) {
+    files.spawn_list(move || match crate::dialog::pick_file() {
+        Ok(Some(p)) if import_it && !is_m3u(&p) => {
+            Some(PlMsg::Status("Not a .m3u or .m3u8 file".into()))
+        }
+        Ok(Some(p)) if import_it => Some(match Playlist::load_m3u(&p) {
+            Ok(l) => PlMsg::Loaded(l, p),
+            Err(e) => PlMsg::Status(format!("Cannot read {}: {e}", p.display())),
+        }),
+        Ok(Some(p)) => Some(PlMsg::Add(p)),
+        Ok(None) => None,
+        Err(e) => Some(PlMsg::Status(e)),
+    });
+}
+
+fn name_of(p: &str) -> String {
+    Path::new(p)
+        .file_name()
+        .map_or_else(|| p.to_owned(), |n| n.to_string_lossy().into_owned())
+}
+
+/// The "Playlists" section of the sidebar.
+pub fn show(ui: &mut egui::Ui, files: &mut Files) {
+    let focus_id = egui::Id::NULL.with("playlist_row_focus");
+    ui.strong("Playlists");
+    let w = ui.available_width();
+    ui.horizontal_wrapped(|ui| {
+        let b = |ui: &mut egui::Ui, t: &str| {
+            ui.add(egui::Button::new(t).min_size(egui::vec2((w - 8.0) / 2.0, MIN_CONTROL)))
+        };
+        if b(ui, "Add…").clicked() {
+            pick(files, false);
+        }
+        if b(ui, "Import…").clicked() {
+            pick(files, true);
+        }
+        let nav = &files.view.aux.nav;
+        let (file, has) = (nav.file.clone(), nav.active());
+        if ui.add_enabled_ui(has, |ui| b(ui, "Save")).inner.clicked() {
+            save(files, file);
+        }
+        if ui
+            .add_enabled_ui(has, |ui| b(ui, "Export…"))
+            .inner
+            .clicked()
+        {
+            save(files, None);
+        }
+        if ui
+            .add_enabled_ui(has, |ui| b(ui, "Batch export…"))
+            .inner
+            .on_hover_text("Export every track with the current speed, pitch and EQ")
+            .clicked()
+        {
+            files.batch_request = true;
+        }
+    });
+    let nav = &mut files.view.aux.nav;
+    let mut changed = false;
+    changed |= ui
+        .checkbox(&mut nav.list.auto_advance, "Play the next track")
+        .changed();
+    changed |= ui
+        .checkbox(&mut nav.list.loop_playlist, "Loop the playlist")
+        .changed();
+    if !nav.active() {
+        ui.weak("No tracks yet: Add, or drop files here");
+    }
+    let refocus: Option<usize> = ui.ctx().data_mut(|d| d.remove_temp(focus_id.with("re")));
+    let row_w = ui.available_width();
+    let (mut remove, mut play, mut focus_row) = (None, None, None);
+    for (i, t) in nav.list.tracks.iter().enumerate() {
+        ui.horizontal(|ui| {
+            let now = nav.current == Some(i);
+            let sel = nav.sel == Some(i);
+            let label = if now {
+                format!("> {}", name_of(&t.path))
+            } else {
+                name_of(&t.path)
+            };
+            let b = egui::Button::new(label)
+                .selected(sel)
+                .truncate()
+                .min_size(egui::vec2(row_w - MIN_CONTROL - 8.0, MIN_CONTROL));
+            let r = ui.add_enabled(!t.missing, b).on_hover_text(if t.missing {
+                format!("{} (file not found)", t.path)
+            } else {
+                t.path.clone()
+            });
+            if refocus == Some(i) {
+                r.request_focus();
+            }
+            if r.has_focus() {
+                focus_row = Some(i);
+            }
+            if r.clicked() {
+                play = Some(i);
+            }
+            let x = egui::Button::new("x").min_size(egui::vec2(MIN_CONTROL, MIN_CONTROL));
+            if ui
+                .add(x)
+                .on_hover_text("Remove from the playlist")
+                .clicked()
+            {
+                remove = Some(i);
+            }
+        });
+    }
+    // The reorder keys belong to the list while a row has the focus (`keys::take` leaves them).
+    if let Some(row) = focus_row {
+        let n = ui.ctx().cumulative_pass_nr();
+        ui.ctx().data_mut(|d| d.insert_temp(focus_id, n));
+        let (up, down) = ui.input(|i| {
+            let m = i.modifiers;
+            let k = (m.ctrl || m.command || m.shift) && !m.alt;
+            (
+                k && i.key_pressed(egui::Key::ArrowUp),
+                k && i.key_pressed(egui::Key::ArrowDown),
+            )
+        });
+        if up || down {
+            nav.sel = Some(row);
+            nav.move_selected(up);
+            changed = true;
+            ui.ctx().data_mut(|d| {
+                d.insert_temp(focus_id.with("re"), nav.sel.unwrap_or_default());
+            });
+            ui.ctx().request_repaint();
+        }
+    }
+    if let Some(i) = play {
+        nav.sel = Some(i);
+        nav.select(i);
+    }
+    if let Some(i) = remove {
+        nav.remove(i);
+        changed = true;
+    }
+    nav.dirty |= changed;
+}
+
+/// The sidebar's rect, for drops (`Files::handle_input`).
+pub fn note_rect(files: &mut Files, rect: egui::Rect) {
+    files.list_rect = Some(rect);
+}

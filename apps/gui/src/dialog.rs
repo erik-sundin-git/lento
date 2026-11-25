@@ -14,18 +14,39 @@ const NO_DIALOG: &str = "No file dialog: install xdg-desktop-portal (with libdbu
 
 /// Shows the dialog and blocks until it closes (call from a helper thread).
 pub fn pick_file() -> Picked {
+    pick(false)
+}
+
+/// The same dialog to choose where to save (a playlist, M4-20).
+pub fn pick_save() -> Picked {
+    pick(true)
+}
+
+fn pick(save: bool) -> Picked {
     let env: Vec<_> = std::env::vars().collect();
     // Only Linux needs the portal check; elsewhere rfd uses the native dialog.
     if !cfg!(target_os = "linux") || portal_usable(&env, Path::new("/")) {
-        return Ok(rfd::FileDialog::new().pick_file());
+        let d = rfd::FileDialog::new();
+        return Ok(if save {
+            d.add_filter("Playlist", &["m3u8", "m3u"])
+                .set_file_name("playlist.m3u8")
+                .save_file()
+        } else {
+            d.pick_file()
+        });
     }
-    for (prog, args) in [
-        ("zenity", &["--file-selection", "--title=Open"][..]),
+    let (zen, kde): (&[&str], &[&str]) = if save {
         (
-            "kdialog",
-            &["--getopenfilename", ".", "--title", "Open"][..],
-        ),
-    ] {
+            &["--file-selection", "--save", "--confirm-overwrite"],
+            &["--getsavefilename", ".", "--title", "Save"],
+        )
+    } else {
+        (
+            &["--file-selection", "--title=Open"],
+            &["--getopenfilename", ".", "--title", "Open"],
+        )
+    };
+    for (prog, args) in [("zenity", zen), ("kdialog", kde)] {
         match run(prog, args) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(format!("{prog}: {e}")),

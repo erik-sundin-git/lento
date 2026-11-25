@@ -8,8 +8,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use lento_audio_out::{ManualClock, NullOutput};
-use lento_control::{ExportRequest, ExportRun, ExportUpdate};
 use lento_engine::{AudioPlayback, Command, Engine, EngineConfig, Event, PlayState};
+use lento_render::background::{
+    Request as ExportRequest, Running as ExportRun, Update as ExportUpdate,
+};
 use lento_render::{Format, Settings};
 
 fn wav(p: &Path, secs: u32) {

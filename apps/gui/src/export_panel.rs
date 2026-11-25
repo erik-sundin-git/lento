@@ -5,21 +5,49 @@
 //! replacing a file. The logic is `control::export`.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
-use lento_control::{
-    ExportFmt, ExportOpts, ExportRequest, ExportRun, ExportScope, ExportUpdate, View, title_preview,
+use lento_control::{ExportFmt, ExportOpts, ExportScope, View};
+use lento_render::background::{
+    BatchJob, BatchResult, Request as ExportRequest, Running as ExportRun, Update, batch,
 };
 
+use crate::export_settings::{OptsExt, title_preview};
 use crate::theme::{MIN_CONTROL, Tokens};
+
+/// A batch export of the playlist on its own thread (SPEC-EXP-030).
+#[derive(Debug)]
+struct BatchRun {
+    cancel: Arc<AtomicBool>,
+    rx: Receiver<Option<BatchResult>>,
+    done: usize,
+    total: usize,
+    failed: usize,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Drop for BatchRun {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
 
 /// What the tab remembers between frames.
 #[derive(Debug, Default)]
 pub struct ExportPanel {
     pub opts: ExportOpts,
     run: Option<ExportRun>,
+    batch: Option<BatchRun>,
     /// 0..=1 while an export runs.
     progress: f64,
+    /// The song is still being decoded (the bar is for the decode, not the render).
+    decoding: bool,
     /// The last result, or why nothing started.
     pub status: String,
     /// A request waiting for the user's yes to replace an existing file (EXP-031 AC2).
@@ -46,18 +74,111 @@ fn choice(ui: &mut egui::Ui, on: bool, label: &str, t: &Tokens) -> bool {
 
 impl ExportPanel {
     pub fn running(&self) -> bool {
-        self.run.is_some()
+        self.run.is_some() || self.batch.is_some()
+    }
+
+    /// "Batch export playlist...": the tracks with the view's speed, pitch and EQ, whole
+    /// songs, into the folder (or the first track's). The default name gets the track number
+    /// so names never collide. Each file's own session is not applied (DEFERRED, see M4.md).
+    pub fn start_batch(&mut self, view: &View, tracks: Vec<PathBuf>) {
+        if self.running() || tracks.is_empty() {
+            return;
+        }
+        let o = ExportOpts {
+            scope: ExportScope::Song,
+            ..self.opts.clone()
+        };
+        let settings = match o.settings(view) {
+            Ok(s) => s,
+            Err(e) => return self.status = e,
+        };
+        let dir = o.dir.clone().unwrap_or_else(|| {
+            tracks[0]
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_default()
+        });
+        let template = if o.template.contains("{n}") {
+            o.template.clone()
+        } else {
+            format!("{{n}}-{}", o.template)
+        };
+        let (format, total) = (o.format(), tracks.len());
+        let (tx, rx) = channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let c = cancel.clone();
+        let thread = std::thread::Builder::new()
+            .name("batch-export".into())
+            .spawn(move || {
+                let job = BatchJob {
+                    inputs: &tracks,
+                    dir: &dir,
+                    format,
+                    template: &template,
+                    settings,
+                    jobs: 2,
+                    overwrite: false,
+                };
+                let on_done = |_: usize, r: &BatchResult| {
+                    let _ = tx.send(Some(r.clone()));
+                };
+                batch(&job, &c, &on_done);
+                let _ = tx.send(None);
+            })
+            .ok();
+        self.status.clear();
+        self.batch = Some(BatchRun {
+            cancel,
+            rx,
+            done: 0,
+            total,
+            failed: 0,
+            thread,
+        });
+    }
+
+    fn poll_batch(&mut self) {
+        let Some(b) = self.batch.as_mut() else { return };
+        let mut end = false;
+        while let Ok(m) = b.rx.try_recv() {
+            match m {
+                Some(r) => {
+                    b.done += 1;
+                    b.failed += usize::from(matches!(r, BatchResult::Failed(_)));
+                }
+                None => end = true,
+            }
+        }
+        // A thread that ended without its last message (it panicked) ends the batch too.
+        end |= b.thread.as_ref().is_none_or(|t| t.is_finished()) && b.rx.try_recv().is_err();
+        if end {
+            let cancelled = b.cancel.load(Ordering::Relaxed);
+            self.status = match (cancelled, b.failed) {
+                (true, _) => format!("Batch cancelled after {} of {}", b.done, b.total),
+                (_, 0) => format!("Batch exported {} files", b.done),
+                (_, f) => format!("Batch: {} done, {f} failed", b.done - f),
+            };
+            self.batch = None;
+        }
     }
 
     /// Takes in what the export thread reported; call once per frame.
     pub fn poll(&mut self) {
+        self.poll_batch();
         let Some(run) = self.run.as_mut() else { return };
         for u in run.poll() {
             match u {
-                ExportUpdate::Progress(p) => self.progress = p,
-                ExportUpdate::Done(p) => self.status = format!("Exported {}", p.display()),
-                ExportUpdate::Cancelled => self.status = "Export cancelled".into(),
-                ExportUpdate::Failed(e) => self.status = format!("Export failed: {e}"),
+                Update::Decoding(f) => {
+                    self.decoding = true;
+                    self.progress = f.unwrap_or(0.0);
+                }
+                Update::Progress(p) => {
+                    self.decoding = false;
+                    self.progress = p;
+                }
+                Update::Done(p) => self.status = format!("Exported {}", p.display()),
+                Update::Cancelled => self.status = "Export cancelled".into(),
+                Update::Failed(e) => self.status = format!("Export failed: {e}"),
             }
         }
         if run.finished() {
@@ -94,11 +215,15 @@ impl ExportPanel {
     fn launch(&mut self, req: ExportRequest) {
         self.status.clear();
         self.progress = 0.0;
+        self.decoding = false;
         self.confirm = None;
         self.run = Some(ExportRun::start(req));
     }
 
     pub fn cancel(&mut self) {
+        if let Some(b) = &self.batch {
+            b.cancel.store(true, Ordering::Relaxed);
+        }
         if let Some(r) = &self.run {
             r.cancel();
         }
@@ -106,7 +231,7 @@ impl ExportPanel {
 
     pub fn show(&mut self, ui: &mut egui::Ui, view: &View, song: Option<&Path>, t: &Tokens) {
         self.poll();
-        if self.run.is_some() {
+        if self.running() {
             ui.ctx().request_repaint_after(Duration::from_millis(100));
         }
         self.format_rows(ui, t);
@@ -123,6 +248,9 @@ impl ExportPanel {
     fn format_rows(&mut self, ui: &mut egui::Ui, t: &Tokens) {
         ui.horizontal_wrapped(|ui| {
             for f in ExportFmt::ALL {
+                if f == ExportFmt::Mp3 && !lento_render::MP3_AVAILABLE {
+                    continue;
+                }
                 if choice(ui, self.opts.fmt == f, f.label(), t) {
                     self.opts.fmt = f;
                 }
@@ -262,7 +390,12 @@ impl ExportPanel {
             return;
         }
         if self.run.is_some() {
-            ui.add(egui::ProgressBar::new(self.progress as f32).show_percentage());
+            let bar = egui::ProgressBar::new(self.progress as f32);
+            ui.add(if self.decoding {
+                bar.text("Decoding...")
+            } else {
+                bar.show_percentage()
+            });
             if ui.add(button("Cancel export")).clicked() {
                 self.cancel();
             }
@@ -282,4 +415,47 @@ impl ExportPanel {
 fn file_name(p: &Path) -> String {
     p.file_name()
         .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    #[test]
+    fn a_batch_names_files_with_the_track_number() {
+        let d = tempfile::tempdir().unwrap();
+        let spec = hound::WavSpec {
+            channels: 1,
+            sample_rate: 8000,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut tracks = Vec::new();
+        for n in ["a", "b"] {
+            let p = d.path().join(format!("{n}.wav"));
+            let mut w = hound::WavWriter::create(&p, spec).unwrap();
+            (0..8000).for_each(|i| w.write_sample((i % 50) as i16 * 100).unwrap());
+            w.finalize().unwrap();
+            tracks.push(p);
+        }
+        let v = lento_control::new_view(
+            lento_session::Session::default(),
+            lento_control::Speed::NORMAL,
+            lento_control::Pitch::default(),
+        );
+        let mut p = ExportPanel::default();
+        p.opts.dir = Some(d.path().join("out"));
+        std::fs::create_dir(d.path().join("out")).unwrap();
+        p.start_batch(&v, tracks);
+        let end = std::time::Instant::now() + Duration::from_secs(60);
+        while p.running() {
+            assert!(std::time::Instant::now() < end);
+            p.poll();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(p.status, "Batch exported 2 files");
+        assert!(d.path().join("out/1-a-100.wav").exists());
+        assert!(d.path().join("out/2-b-100.wav").exists());
+    }
 }

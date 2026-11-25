@@ -118,9 +118,15 @@ pub fn show_deck(ui: &mut egui::Ui, view: &mut View, engine: &Engine, t: &Tokens
             acts.push(Action::ToggleCount);
         }
         ui.add_space(16.0);
+        // Narrow windows (800 px) get a smaller readout so it is not clipped.
+        let size = if ui.available_width() < 330.0 {
+            20.0
+        } else {
+            28.0
+        };
         ui.label(
             egui::RichText::new(time_text(view.pos, view.duration))
-                .size(28.0)
+                .size(size)
                 .monospace(),
         );
     });

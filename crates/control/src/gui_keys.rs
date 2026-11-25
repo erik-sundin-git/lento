@@ -29,6 +29,9 @@ pub enum UiAction {
     /// `Ctrl+E`: the Export tab of the drawer (M4-18).
     Export,
     Help,
+    /// `F11` enters or leaves stage mode; `Esc` leaves it (M4-19).
+    ToggleStage,
+    LeaveStage,
 }
 
 /// What a key is bound to.
@@ -397,6 +400,15 @@ pub fn gui_bindings() -> Vec<Binding> {
         None,
         "drawer on / off",
     );
+    add(
+        w,
+        c('n'),
+        CTRL,
+        Act(A::Track(true)),
+        Some("Ctrl+N / Ctrl+P"),
+        "next / previous playlist track",
+    );
+    add(w, c('p'), CTRL, Act(A::Track(false)), None, "");
     add(w, c('z'), CTRL, Ui(UiAction::Undo), None, "undo loop edit");
     add(
         w,
@@ -420,6 +432,22 @@ pub fn gui_bindings() -> Vec<Binding> {
     );
     add(w, c('e'), CTRL, Ui(UiAction::Export), None, "export panel");
     add(w, c('?'), NONE, Ui(UiAction::Help), None, "this help");
+    add(
+        w,
+        Code::F(11),
+        NONE,
+        Ui(UiAction::ToggleStage),
+        None,
+        "stage mode on / off",
+    );
+    add(
+        w,
+        Code::Esc,
+        NONE,
+        Ui(UiAction::LeaveStage),
+        None,
+        "leave stage mode",
+    );
     v.extend(mix_rows());
     v
 }
@@ -461,6 +489,7 @@ pub(crate) fn key_text(k: Key) -> String {
         Code::Char(c) => c.to_ascii_uppercase().to_string(),
         Code::PageUp => "PgUp".into(),
         Code::PageDown => "PgDn".into(),
+        Code::F(n) => format!("F{n}"),
         other => format!("{other:?}"),
     };
     let m = k.mods;
@@ -538,6 +567,8 @@ mod tests {
         assert_eq!(gui_ui(k(c('z'), SHIFT)), Some(UiAction::ZoomSong));
         assert_eq!(gui_ui(k(c(','), CTRL)), Some(UiAction::Settings));
         assert_eq!(gui_ui(k(c('?'), SHIFT)), Some(UiAction::Help));
+        assert_eq!(gui_ui(k(Code::F(11), NONE)), Some(UiAction::ToggleStage));
+        assert_eq!(gui_ui(k(Code::Esc, NONE)), Some(UiAction::LeaveStage));
         assert_eq!(gui_map(k(c('q'), NONE)), None);
     }
 

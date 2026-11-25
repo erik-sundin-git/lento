@@ -1,14 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #![allow(clippy::unwrap_used)]
-//! M4-18: SPEC-GUI-014 Export, EXP-030 AC1-AC3, EXP-031 AC1/AC2/AC4, EXP-040 AC1/AC2.
-
-use std::time::{Duration, Instant};
-
-use lento_session::Session;
-use lento_types::{LoopRegion, Time};
+//! M4-18: SPEC-EXP-030 AC1-AC3, EXP-031 AC2, EXP-040 AC1/AC2.
 
 use super::*;
-use crate::session::new_view;
+use crate::DEFAULT_TEMPLATE;
+use lento_types::Speed;
 
 fn wav(dir: &Path, name: &str, secs: u32) -> PathBuf {
     let spec = hound::WavSpec {
@@ -28,12 +24,12 @@ fn wav(dir: &Path, name: &str, secs: u32) -> PathBuf {
     p
 }
 
-fn view() -> View {
-    new_view(
-        Session::default(),
-        Speed::from_percent(75.0).value,
-        Pitch::default(),
-    )
+/// Half speed, so the render runs twice as long as the song.
+fn slow() -> Settings {
+    Settings {
+        speed: Speed::from_percent(50.0).value,
+        ..Settings::default()
+    }
 }
 
 fn request(song: PathBuf, out: PathBuf) -> Request {
@@ -58,83 +54,26 @@ fn finish(r: &mut Running) -> Vec<Update> {
 }
 
 #[test]
-fn settings_follow_the_view_and_the_scope() {
-    let mut v = view();
-    let mut o = Opts::default();
-    let s = o.settings(&v).unwrap();
-    assert!((s.speed.percent() - 75.0).abs() < 1e-9 && s.range.is_none());
-    o.scope = Scope::Loop;
-    assert!(o.settings(&v).is_err(), "a loop export needs a loop");
-    let r = LoopRegion::new(
-        Time::from_secs(1.0),
-        Time::from_secs(3.0),
-        Time::from_secs(10.0),
-    );
-    v.region = Some(r.value);
-    o.passes = 3;
-    o.fade_out = 2.0;
-    o.normalize = true;
-    let s = o.settings(&v).unwrap();
-    assert_eq!(s.loop_export.unwrap().passes, 3);
-    assert_eq!(
-        (s.effects.fade_out_secs, s.effects.normalize_dbfs),
-        (2.0, Some(-1.0))
-    );
-    o.scope = Scope::Range;
-    assert!(o.settings(&v).unwrap().range.is_some());
-}
-
-#[test]
-fn names_come_from_the_template_and_the_title_shows_the_suffix() {
-    let v = view();
-    let o = Opts {
-        fmt: Fmt::Flac16,
-        ..Opts::default()
-    };
-    let s = o.settings(&v).unwrap();
-    let t = o.target(&s, Path::new("/m/song.mp3")).unwrap();
-    assert_eq!(t, Path::new("/m/song-75.flac"));
-    let o = Opts {
-        dir: Some("/out".into()),
-        template: "{stem}_{n}.{ext}".into(),
-        ..o
-    };
-    let t = o.target(&s, Path::new("/m/song.mp3")).unwrap();
-    assert_eq!(t, Path::new("/out/song_1.flac"));
-    let bad = Opts {
-        template: "{bogus}".into(),
-        ..o
-    };
-    assert!(bad.file_name(&s, Path::new("a.wav")).is_err());
-    let p = Pitch::from_cents(-185).value;
-    let t = title_preview("Riff", Speed::from_percent(75.0).value, p);
-    assert!(t.starts_with("Riff (75.0%") && t.contains("st"), "{t}");
-    assert_eq!(
-        title_preview("Riff", Speed::NORMAL, Pitch::default()),
-        "Riff"
-    );
-}
-
-#[test]
 fn every_format_exports_in_the_background() {
     let d = tempfile::tempdir().unwrap();
     let song = wav(d.path(), "a.wav", 3);
-    for (i, fmt) in Fmt::ALL.into_iter().filter(|f| *f != Fmt::Mp3).enumerate() {
-        let dir = d.path().join(format!("o{i}"));
-        std::fs::create_dir(&dir).unwrap();
-        let o = Opts {
-            fmt,
-            dir: Some(dir),
-            ..Opts::default()
-        };
-        let s = o.settings(&view()).unwrap();
-        let out = o.target(&s, &song).unwrap();
+    let all = [
+        Format::Wav16,
+        Format::Wav24,
+        Format::Wav32f,
+        Format::Flac16,
+        Format::Flac24,
+        Format::Ogg { quality: 6 },
+        Format::Opus { kbps: 128 },
+    ];
+    for (i, format) in all.into_iter().enumerate() {
+        let out = d.path().join(format!("o{i}.{}", format.extension()));
         let mut req = request(song.clone(), out.clone());
-        (req.settings, req.format) = (s, o.format());
+        req.format = format;
         let mut r = Running::start(req);
         let ups = finish(&mut r);
-        assert_eq!(ups.last(), Some(&Update::Done(out.clone())), "{fmt:?}");
-        assert!(out.metadata().unwrap().len() > 100, "{fmt:?}");
+        assert_eq!(ups.last(), Some(&Update::Done(out.clone())), "{format:?}");
+        assert!(out.metadata().unwrap().len() > 100, "{format:?}");
     }
 }
 
@@ -161,7 +100,9 @@ fn cancel_stops_within_a_second_and_leaves_no_file() {
     let d = tempfile::tempdir().unwrap();
     let song = wav(d.path(), "long.wav", 600);
     let out = d.path().join("o.wav");
-    let mut r = Running::start(request(song, out));
+    let mut req = request(song, out);
+    req.settings = slow();
+    let mut r = Running::start(req);
     // Wait for rendering to start (a progress report), then cancel.
     let end = Instant::now() + Duration::from_secs(30);
     let mut seen = false;
@@ -174,7 +115,11 @@ fn cancel_stops_within_a_second_and_leaves_no_file() {
     r.cancel();
     let ups = finish(&mut r);
     assert!(t.elapsed() < Duration::from_secs(1), "{:?}", t.elapsed());
-    assert_eq!(ups.last(), Some(&Update::Cancelled));
+    assert_eq!(
+        ups.last(),
+        Some(&Update::Cancelled),
+        "cancel landed after the end"
+    );
     let n = std::fs::read_dir(d.path()).unwrap().count();
     assert_eq!(n, 1, "no output or .part left");
 }
@@ -183,7 +128,9 @@ fn cancel_stops_within_a_second_and_leaves_no_file() {
 fn progress_comes_at_least_once_a_second() {
     let d = tempfile::tempdir().unwrap();
     let song = wav(d.path(), "long.wav", 300);
-    let mut r = Running::start(request(song, d.path().join("o.wav")));
+    let mut req = request(song, d.path().join("o.wav"));
+    req.settings = slow();
+    let mut r = Running::start(req);
     let mut stamps = Vec::new();
     let end = Instant::now() + Duration::from_secs(60);
     while !r.finished() {
@@ -193,6 +140,7 @@ fn progress_comes_at_least_once_a_second() {
         }
         std::thread::sleep(Duration::from_millis(5));
     }
+    assert!(stamps.len() >= 5, "only {} progress reports", stamps.len());
     let worst = stamps
         .windows(2)
         .map(|w| w[1] - w[0])
@@ -211,11 +159,11 @@ fn a_failing_file_does_not_stop_the_batch() {
     let out = d.path().join("out");
     std::fs::create_dir(&out).unwrap();
     let inputs = [a, bad, c];
-    let o = Opts::default();
     let job = BatchJob {
         inputs: &inputs,
         dir: &out,
-        opts: &o,
+        format: Format::Wav16,
+        template: DEFAULT_TEMPLATE,
         settings: Settings::default(),
         jobs: 2,
         overwrite: false,
@@ -232,4 +180,27 @@ fn a_failing_file_does_not_stop_the_batch() {
     // Cancelled before it starts: nothing runs.
     let res = batch(&job, &AtomicBool::new(true), &|_, _| {});
     assert!(res.iter().all(|r| *r == BatchResult::Cancelled));
+}
+
+#[test]
+fn decoding_reports_before_rendering_and_cancel_joins_it() {
+    let d = tempfile::tempdir().unwrap();
+    let song = wav(d.path(), "long.wav", 300);
+    let out = d.path().join("o.wav");
+    let mut r = Running::start(request(song.clone(), out.clone()));
+    let end = Instant::now() + Duration::from_secs(30);
+    let mut first = None;
+    while first.is_none() {
+        assert!(Instant::now() < end);
+        first = r.poll().into_iter().next();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(matches!(first, Some(Update::Decoding(_))), "{first:?}");
+    // Cancel straight away: whichever phase it is in, it ends as Cancelled or Done, never hangs.
+    r.cancel();
+    let last = finish(&mut r).pop();
+    assert!(
+        matches!(last, Some(Update::Cancelled | Update::Done(_))),
+        "{last:?}"
+    );
 }

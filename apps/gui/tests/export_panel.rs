@@ -111,7 +111,7 @@ fn an_existing_file_is_replaced_only_after_a_yes() {
 fn cancel_leaves_no_file_and_ctrl_e_opens_the_tab() {
     // 10 minutes of 8 kHz mono. A slow renderer (lavapipe frames) can let the export end
     // before the click lands, so the Cancel button is only pressed while it still runs; the
-    // 1 s cancel and the missing partial file are pinned in `control` (export_tests).
+    // 1 s cancel and the missing partial file are pinned in `lento-render` (background tests).
     let (d, _song, mut h) = scene(600);
     h.get_by_label("Start export").click();
     h.step();
@@ -150,7 +150,7 @@ fn cancel_leaves_no_file_and_ctrl_e_opens_the_tab() {
 
 /// The tab with a song loaded from a fixed folder (the file line shows the path).
 fn snapshot(name: &str, c: lento_gui::theme::ThemeChoice) {
-    let dir = std::env::temp_dir().join("lento-export-snap");
+    let dir = std::env::temp_dir().join(format!("lento-export-snap-{name}"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let song = wav(&dir, 2);

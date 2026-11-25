@@ -11,6 +11,8 @@ pub fn to_key(key: egui::Key, m: egui::Modifiers) -> Option<Key> {
     let code = match key {
         K::Space => Code::Char(' '),
         K::Enter => Code::Enter,
+        K::Escape => Code::Esc,
+        K::F11 => Code::F(11),
         K::Tab => Code::Tab,
         K::ArrowLeft => Code::Left,
         K::ArrowRight => Code::Right,
@@ -63,6 +65,11 @@ pub fn take(ctx: &egui::Context, bound: impl Fn(Key) -> bool) -> Vec<Key> {
     }
     // A focused widget (a value field) keeps its plain arrows; other shortcuts still work.
     let focused = ctx.memory(|m| m.focused().is_some());
+    // A focused playlist row owns Ctrl/Shift+Up/Down (reorder), which are pitch keys elsewhere.
+    // The list stamps the pass it drew a focused row in; a hidden sidebar stops stamping.
+    let in_list = ctx
+        .data(|d| d.get_temp::<u64>(egui::Id::NULL.with("playlist_row_focus")))
+        .is_some_and(|n| n + 2 >= ctx.cumulative_pass_nr());
     let mut tab = false;
     let out = ctx.input_mut(|i| {
         let mut out = vec![];
@@ -74,6 +81,10 @@ pub fn take(ctx: &egui::Context, bound: impl Fn(Key) -> bool) -> Vec<Key> {
                 ..
             } = e
                 && !(focused && is_arrow(*key) && modifiers.is_none())
+                && !(in_list
+                    && matches!(key, egui::Key::ArrowUp | egui::Key::ArrowDown)
+                    && (modifiers.ctrl || modifiers.command || modifiers.shift)
+                    && !modifiers.alt)
                 && let Some(k) = to_key(*key, *modifiers)
                 && bound(k)
             {

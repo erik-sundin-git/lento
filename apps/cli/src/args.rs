@@ -107,8 +107,11 @@ pub enum Command {
 #[derive(Debug, Args)]
 pub struct PlayArgs {
     /// Audio file to play
-    #[arg(value_name = "FILE")]
-    pub input: PathBuf,
+    #[arg(value_name = "FILE", required_unless_present = "playlist")]
+    pub input: Option<PathBuf>,
+    /// Play the tracks of an .m3u/.m3u8 playlist in order (next/previous: Ctrl+N / Ctrl+P)
+    #[arg(long, value_name = "FILE", conflicts_with_all = ["input", "session"])]
+    pub playlist: Option<PathBuf>,
     /// Start here (a time: 83.5, 1:23, @name)
     #[arg(long, value_name = "T")]
     pub start: Option<String>,

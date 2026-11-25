@@ -646,7 +646,7 @@ fn help_lists_one_key_per_row_and_scrolls_when_small() {
     // Scrolling through the 80x24 help, every binding appears on a row of its own, key left
     // of its action.
     let mut seen = Vec::new();
-    for scroll in 0..=30 {
+    for scroll in 0..=40 {
         v.aux.help_scroll = scroll;
         seen.extend(screen_rows(&v, &Peaks::default(), 80, 24));
     }
@@ -1787,4 +1787,115 @@ fn peak_source_follows_the_engine_song() {
         assert!(Instant::now() < deadline, "overview never covered the song");
         std::thread::sleep(Duration::from_millis(5));
     }
+}
+
+/// Runs the player on the first of `songs`, which are also the playlist (M4-20).
+fn run_playlist(songs: &[PathBuf], keys: Vec<KeyEvent>, paused: bool) -> (View, Option<String>) {
+    let (engine, mut events) = start(Params::default()).unwrap();
+    let mut v = view();
+    for s in songs {
+        v.aux.nav.add(s);
+    }
+    v.aux.nav.note_opened(&songs[0]);
+    let init = Init {
+        offset_ms: 0,
+        path: songs[0].clone(),
+        start: None,
+        paused,
+        flags: Default::default(),
+        loop_name: None,
+    };
+    let mut screen = LineScreen::new(Vec::new());
+    let mut script = Script(keys.into());
+    let r = run_loop(
+        &engine,
+        &mut events,
+        &mut script,
+        &mut screen,
+        &mut v,
+        None,
+        &init,
+    );
+    (v, r.err().map(|e| e.to_string()))
+}
+
+fn songs(n: usize, secs: u32) -> (tempfile::TempDir, Vec<PathBuf>) {
+    let d = tempfile::tempdir().unwrap();
+    let v = (0..n)
+        .map(|i| {
+            let sub = d.path().join(i.to_string());
+            std::fs::create_dir(&sub).unwrap();
+            wav(&sub, secs)
+        })
+        .collect();
+    (d, v)
+}
+
+#[test]
+fn ctrl_n_and_ctrl_p_ask_for_the_next_and_previous_track() {
+    let ctrl = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL);
+    let (_d, s) = songs(3, 5);
+    let (v, _) = run_playlist(&s, vec![ctrl('n')], true);
+    assert_eq!(v.aux.nav.request, Some(1));
+    // Nowhere to go before the first track: a message, and the script runs out.
+    let (v, err) = run_playlist(&s, vec![ctrl('p')], true);
+    assert_eq!(v.aux.nav.request, None);
+    assert!(v.msg.contains("first track"), "{}", v.msg);
+    assert_eq!(err.as_deref(), Some("script ended"));
+}
+
+#[test]
+fn spec_play_010_ac4_the_song_end_requests_the_next_track() {
+    // The silent engine does not play, so the engine's `SongEnded` is injected right after
+    // the load (the engine side is tested in `lento-engine`).
+    let (_d, s) = songs(2, 1);
+    let (engine, mut events) = start(Params::default()).unwrap();
+    let (mut loaded, mut sent) = (false, false);
+    let mut inject = |t: Duration| {
+        if loaded && !sent {
+            sent = true;
+            return Some(lento_engine::Event::SongEnded);
+        }
+        let e = events(t);
+        loaded |= matches!(e, Some(lento_engine::Event::Loaded { .. }));
+        e
+    };
+    let mut v = view();
+    s.iter().for_each(|p| _ = v.aux.nav.add(p));
+    v.aux.nav.note_opened(&s[0]);
+    let init = Init {
+        offset_ms: 0,
+        path: s[0].clone(),
+        start: None,
+        paused: true,
+        flags: Default::default(),
+        loop_name: None,
+    };
+    let mut screen = LineScreen::new(Vec::new());
+    let mut script = Script(Default::default());
+    let r = run_loop(
+        &engine,
+        &mut inject,
+        &mut script,
+        &mut screen,
+        &mut v,
+        None,
+        &init,
+    );
+    assert!(r.is_ok());
+    assert_eq!(v.aux.nav.request, Some(1));
+}
+
+#[test]
+fn a_song_without_a_playlist_ends_without_a_request() {
+    let (_d, s) = songs(1, 1);
+    let z = KeyEvent::from(KeyCode::Char('z'));
+    let (v, err) = run_playlist(
+        &s[..0].iter().chain(&s).cloned().collect::<Vec<_>>(),
+        vec![z; 60],
+        false,
+    );
+    // One-track list, auto-advance on, no loop: the end of the list is not a request.
+    assert_eq!(v.aux.nav.request, None);
+    assert_eq!(err.as_deref(), Some("script ended"));
 }

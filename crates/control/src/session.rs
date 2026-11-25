@@ -140,6 +140,7 @@ pub fn apply(ev: Event, view: &mut View) {
         }
         Event::Warning(EngineWarning::Rejected { .. }) => {}
         Event::Warning(w) => view.msg = format!("{w:?}"),
+        Event::SongEnded => view.aux.nav.on_song_ended(),
         Event::DeviceLost => view.msg = "audio device lost".into(),
         _ => {}
     }
