@@ -169,7 +169,9 @@ points (0.1–50), every: u32 passes (1–99)}` (`#[non_exhaustive]`, `::new(..)
   (left/right/mono/balance ±100/mono processing) of a ≥ 2-channel song, the control thread keeps
   `SPARES` one-channel spares as well (key `channels: 1`). A seek installs one in the new chain
   before its first frame (the full-channel instance `Chain::new` needs is retired at once: two
-  spares per seek in those modes). While playing, the DSP step publishes
+  spares per seek in those modes). A seek waits for a one-channel spare that is still being built
+  (after `attach` the full-channel one is ready first; without the wait the first chain swapped
+  it in while playing and differed from the render, -47 dBFS, SPEC-EXP-001). While playing, the DSP step publishes
   `stretch_channels_pending()` with its count of messages received (`Shared::wanted`); the
   control thread swaps a spare of that channel count in only when that count equals the
   messages it sent, so it never answers a stale request twice. A quality swap uses the

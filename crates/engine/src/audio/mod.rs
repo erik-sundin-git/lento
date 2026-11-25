@@ -313,8 +313,14 @@ where
         } else {
             asked
         };
+        // A one-channel spare still being built is waited for, so the new chain starts on
+        // it (as the render does) instead of swapping it in while playing: after `attach`
+        // the full-channel spare is usually ready first (SPEC-EXP-001 AC1 with mono).
+        let mono_building = mono.is_some_and(|k| {
+            self.in_flight.contains(&k) && !self.spares.iter().any(|(x, _)| *x == k)
+        });
         if s.seek_pending {
-            if let Some(st) = take_spare(&mut self.spares, key) {
+            if !mono_building && let Some(st) = take_spare(&mut self.spares, key) {
                 self.send_chain(st, mono);
             }
         } else if let Some(k) = swap_key
