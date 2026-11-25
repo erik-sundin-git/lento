@@ -126,8 +126,7 @@ fn ac2_mode_and_balance_changes_ramp_without_clicks() {
     let step = SR as usize / 10;
     let mut m = Matrix::new(SR, 2);
     let mut buf = interleave(&[&l, &r]);
-    let mut k = 0;
-    for chunk in buf.chunks_mut(2 * step) {
+    for (k, chunk) in buf.chunks_mut(2 * step).enumerate() {
         match k % 8 {
             6 => m.set_balance(-70.0),
             7 => m.set_balance(40.0),
@@ -137,7 +136,6 @@ fn ac2_mode_and_balance_changes_ramp_without_clicks() {
             }
         }
         m.process(chunk);
-        k += 1;
     }
     assert_no_clicks(&channel(&buf, 2, 0), SR);
     assert_no_clicks(&channel(&buf, 2, 1), SR);
@@ -153,7 +151,9 @@ fn ramp_takes_about_10_ms() {
     m.set_mode(ChannelMode::Left);
     let (_, ro) = run(&mut m, &l, &silent);
     let ratio = |i: usize| ro[i] / l[i];
-    let mid = (n / 2..n).find(|&i| l[i].abs() > 0.1).unwrap();
+    let mid = (n / 2..n)
+        .find(|&i| l[i].abs() > 0.1)
+        .expect("a loud sample mid-ramp");
     assert!(
         ratio(mid) > 0.05 && ratio(mid) < 0.95,
         "mid-ramp gain {}",
