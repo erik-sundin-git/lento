@@ -53,7 +53,7 @@ Volume is not applied to exports by default. The setting "apply volume to export
 ### SPEC-EXP-021 [v1] Loop export with repeats
 - AC1: export the loop (A-B) repeated N times (1–999), with the same crossfaded wrap as playback (`SPEC-LOOP-002`).
 - AC2: the gap between passes and the count-in (`SPEC-LOOP-011`, `-012`) are included when set; the pre-roll is included before the first pass.
-- AC3: output length = pre-roll + count-in + N × loop length + (N − 1) × gap, with loop and pre-roll lengths scaled by `100 / speed` (±1 ms).
+- AC3: output length = max(pre-roll, count-in) + N × loop length + (N − 1) × gap, with loop, pre-roll and beat lengths scaled by `100 / speed` (±1 ms). The pre-roll plays under the count-in clicks (the last click falls one beat before A, `SPEC-LOOP-012`), so a count-in adds only what is longer than the pre-roll.
 - AC4: with the speed trainer set up, "export as trainer" renders each pass at the trainer's speed for that pass, up to and including the passes at the target speed (count set by the user, default 2 at target).
 
 ### SPEC-EXP-022 [v1] Fades and normalisation

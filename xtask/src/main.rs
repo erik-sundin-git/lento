@@ -136,6 +136,20 @@ fn check() -> Result<(), String> {
         env.push(("VK_DRIVER_FILES", icd));
     }
     run_env(&["cargo", "test", "--workspace"], &env)?;
+    // The optional MP3 encoder (ADR 0007): build and test it too, so the feature cannot rot.
+    run(&[
+        "cargo",
+        "clippy",
+        "-p",
+        "lento-render",
+        "--features",
+        "mp3",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings",
+    ])?;
+    run(&["cargo", "test", "-p", "lento-render", "--features", "mp3"])?;
     // cargo-deny --offline needs every target's crates in the local cache.
     run(&["cargo", "fetch", "--quiet"])?;
     run(&[
