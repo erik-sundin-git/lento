@@ -143,3 +143,7 @@ v.follow_playhead(t)       // keeps t at 1/3 of the width when follow is active
 - `observe(view)` once per frame: loads `Opts` when the song changes, records `trainer_reached` and `personal_best` (ratios) on the active saved loop while a ramp runs (marks the session dirty), and when the target is reached once: counts a chime and runs the `AtTarget` action (`Stop` = `StopTrainer`, `Again` = `StartTrainer` again). `take_chime()` is true once per target reached.
 - `chime_samples(rate)`: a generated 0.25 s, 880 Hz sine burst with fades. **There is no engine command that plays it yet** (the engine has no click-injection API; adding one is an engine API change that needs the owner's approval): the GUI only shows a status line.
 - The practice row's `T` key and toggle go through the driver, not `Action::ToggleTrainer`'s planner path (the GUI intercepts it).
+
+## Stage mode (`stage.rs`, M4-19)
+
+`Stage { on }` (`toggle`, `leave() -> bool`, `shell(saved) -> Shell` = the saved shell drawn closed while on, so leaving restores the layout; the saved `Shell` is never changed). Sizes: `MIN_TARGET` 88 px, `NUMERAL` 64 px, `LABEL` 32 px (SPEC-GUI-003). Text helpers: `speed_text`, `pitch_text`, `loop_name(&Session)` (active saved loop). Keys: `F11` = `UiAction::ToggleStage` (`Code::F(11)`), `Esc` = `UiAction::LeaveStage`. The GUI only binds `Esc` while stage mode is on and no overlay (help, settings, prompt, rename) is open, so `Esc` there keeps its old meaning. `Ctrl+B` / `Ctrl+D` do nothing in stage mode. No engine state.
