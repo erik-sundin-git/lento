@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Stage mode state (M4-19, SPEC-GUI-003 `[v1]`): the sidebar and drawer are hidden and the
 //! waveform, transport and readouts are drawn at about 2x. Nothing here touches the engine or
-//! the saved `Shell`: the window draws the shell as closed while stage mode is on, so leaving
-//! restores the previous layout exactly.
+//! the saved `Shell`: the window draws the stage layout in place of the normal regions, so
+//! leaving restores the previous layout exactly.
 
 use lento_types::{Pitch, Speed};
-
-use crate::shell::Shell;
 
 /// Size of the controls in stage mode, logical px (GUI-003: at least 64).
 pub const MIN_TARGET: f32 = 88.0;
@@ -30,19 +28,6 @@ impl Stage {
     /// `Esc`: leaves. True when it was on (the key was used).
     pub fn leave(&mut self) -> bool {
         std::mem::take(&mut self.on)
-    }
-
-    /// The shell to draw: closed while stage mode is on, otherwise as saved.
-    pub fn shell(self, saved: Shell) -> Shell {
-        if self.on {
-            Shell {
-                sidebar: false,
-                drawer: false,
-                ..saved
-            }
-        } else {
-            saved
-        }
     }
 }
 
@@ -91,22 +76,6 @@ mod tests {
         s.toggle();
         s.toggle();
         assert!(!s.on);
-    }
-
-    #[test]
-    fn shell_is_hidden_then_restored() {
-        let saved = Shell {
-            sidebar: true,
-            drawer: true,
-            ..Shell::default()
-        };
-        let mut s = Stage::default();
-        assert_eq!(s.shell(saved), saved);
-        s.toggle();
-        let hidden = s.shell(saved);
-        assert!(!hidden.sidebar && !hidden.drawer);
-        s.leave();
-        assert_eq!(s.shell(saved), saved);
     }
 
     #[test]

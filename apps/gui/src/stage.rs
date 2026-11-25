@@ -35,7 +35,14 @@ fn button(ui: &mut egui::Ui, text: &str, label: &str, on: bool, t: &Tokens) -> b
 }
 
 /// The stage layout, in place of the normal regions.
-pub fn show(ui: &mut egui::Ui, view: &mut View, engine: &Engine, wave: &mut WaveView, t: &Tokens) {
+pub fn show(
+    ui: &mut egui::Ui,
+    view: &mut View,
+    engine: &Engine,
+    wave: &mut WaveView,
+    status: &str,
+    t: &Tokens,
+) {
     egui::Panel::top("stage_readouts").show(ui, |ui| {
         ui.horizontal_wrapped(|ui| {
             numerals(ui, speed_text(view.speed), NUMERAL, t.accent);
@@ -46,6 +53,10 @@ pub fn show(ui: &mut egui::Ui, view: &mut View, engine: &Engine, wave: &mut Wave
                 ui.label(egui::RichText::new(name).size(LABEL).color(t.text_dim));
             }
         });
+        // Errors and warnings (device lost, open failed) stay visible on stage.
+        if !status.is_empty() {
+            ui.label(egui::RichText::new(status).color(t.text_dim));
+        }
     });
     let playing = view.state == PlayState::Playing;
     let mut acts = Vec::new();

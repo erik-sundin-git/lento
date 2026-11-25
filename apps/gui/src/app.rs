@@ -367,6 +367,7 @@ impl App {
                 &mut self.files.view,
                 &self.engine,
                 &mut self.wave,
+                &self.status,
                 &tokens,
             );
         }
