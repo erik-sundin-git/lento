@@ -36,8 +36,8 @@ pub fn show(ui: &mut egui::Ui, shell: &mut Shell, width: f32, height: f32) {
                         .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
                         .inner_margin(egui::Margin::same(6))
                         .show(ui, |ui| {
-                            ui.set_width(width - 14.0);
-                            content(ui, shell, h - 14.0);
+                            ui.set_width(width - 12.0);
+                            content(ui, shell, h - 12.0);
                         });
                 });
         }

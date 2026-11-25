@@ -315,7 +315,10 @@ impl App {
     /// The six regions of SPEC-GUI-001, top to bottom. Empty apart from the header.
     fn regions(&mut self, ui: &mut egui::Ui) {
         let tokens = self.applied.unwrap_or(Theme::Dark).tokens();
-        let screen = ui.max_rect();
+        let screen = ui.ctx().content_rect();
+        if let Some(to) = crate::menu::show(ui, &self.files.view) {
+            self.run(to);
+        }
         egui::Panel::top("header").show(ui, |ui| {
             ui.horizontal(|ui| {
                 if theme::primary_button(ui, "Open").clicked() {

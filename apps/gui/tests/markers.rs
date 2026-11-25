@@ -25,7 +25,7 @@ fn scene() -> Harness<'static, App> {
     app.wave_mut().set_song(Arc::new(py), RATE);
     app.view_mut().duration = DUR;
     let mut h = Harness::builder()
-        .with_size(egui::vec2(800.0, 420.0))
+        .with_size(egui::vec2(800.0, 480.0))
         .with_step_dt(0.05)
         .build_ui_state(|ui, app: &mut App| app.show(ui), app);
     h.run();
@@ -259,7 +259,7 @@ fn snapshot_markers_dark() {
         v.session.add_marker(t, DUR, Some(l));
     }
     let mut h = Harness::builder()
-        .with_size(egui::vec2(800.0, 420.0))
+        .with_size(egui::vec2(800.0, 480.0))
         .wgpu()
         .build_ui_state(|ui, app: &mut App| app.show(ui), app);
     h.run();

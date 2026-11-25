@@ -9,6 +9,7 @@ pub mod actions;
 pub mod gui_keys;
 pub mod key;
 pub mod loopkeys;
+pub mod menu;
 pub mod mouse;
 pub mod playhead;
 pub mod practice;

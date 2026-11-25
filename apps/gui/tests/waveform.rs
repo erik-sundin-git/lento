@@ -36,7 +36,7 @@ fn scene(choice: ThemeChoice, setup: impl FnOnce(&mut WaveView)) -> Harness<'sta
     app.set_theme(choice);
     app.wave_mut().set_song(pyramid(30), RATE);
     let mut h = Harness::builder()
-        .with_size(egui::vec2(800.0, 420.0))
+        .with_size(egui::vec2(800.0, 480.0))
         .wgpu()
         .build_ui_state(|ui, app: &mut App| app.show(ui), app);
     h.run();
