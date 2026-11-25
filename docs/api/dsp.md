@@ -115,6 +115,26 @@ fn process(&mut self, interleaved: &mut [f32]);          // whole frames in plac
 - Above two channels mode and balance are ignored (pass-through). Odd trailing samples are left alone.
 - `mono_source()`: true for `Left`, `Right`, `Mono`, balance ±100, mono processing, and mono input; false above two channels. It describes the target: right after a switch the ears still crossfade, so the chain copies channel 0 only when `mono_now()` (ramp settled), else it clicks. Not wired into `Chain` yet (M4-05): the chain decides when to run a one-channel stretcher.
 
+## Public API (`slowdown_dsp::eq`, M4-02; not yet in `Chain`, see M4-05)
+```rust
+pub const BANDS: usize = 10;  pub const BAND_HZ: [f64; 10];  pub const PEAK_Q: f64 = SQRT_2;  pub const STEP_DB: f32 = 0.5;
+pub const BAND_RANGE_DB: (f32, f32) = (-12.0, 12.0);  pub const PREAMP_RANGE_DB: (f32, f32) = (-12.0, 6.0);
+pub const RAMP_MS: f64 = 20.0;  pub const MAX_BAND_FRACTION: f64 = 0.45;
+pub struct Eq;  Eq::new(sample_rate: u32, channels: usize) -> Self      // flat; allocates
+fn set_band(&mut self, band: usize, gain_db: f32) -> f32;  fn set_bands(&mut self, &[f32; BANDS]);  // rt-critical
+fn set_preamp(&mut self, db: f32) -> f32;  fn set_bypass(&mut self, bool);  fn apply_preset(&mut self, &Preset)  // rt-critical
+fn process(&mut self, bufs: &mut [&mut [f32]]);  fn process_interleaved(&mut self, buf: &mut [f32]);  fn reset(&mut self)  // rt-critical; reset zeroes state, keeps gains
+fn band(&self, usize) -> f32;  fn bands(&self) -> [f32; BANDS];  fn preamp_db(&self) -> f32;  fn bypass(&self) -> bool;  fn band_enabled(&self, usize) -> bool;
+pub struct Preset { pub key: &'static str, pub name: &'static str, pub bands: [f32; BANDS], pub preamp_db: f32 }
+pub const PRESETS: [Preset; 6];  pub fn preset(key: &str) -> Option<&'static Preset>   // flat, bass-boost, bass-cut, guitar-presence, vocal-cut, bass-focus
+pub fn auto_preamp_db(&[f32; BANDS]) -> f32;  pub fn nearest_band(freq_hz: f64) -> Option<usize>   // log distance; None if <= 0 / non-finite
+```
+- Preamp, then RBJ biquads (TDF-II, f64 state): low shelf 31.5 Hz and high shelf 16 kHz (S = 1, `BAND_HZ` is the half-gain point), eight peaks at Q = √2. Bands above 0.45 × rate are identity (only below 35.6 kHz rates).
+- Setters clamp, round to 0.5 dB, ignore NaN and return the stored value. Each change glides along a raised cosine over 20 ms: gains are sampled every 16 frames (frame grid, not calls: block-size independent), coefficients computed there (one `powf` per moving band) and interpolated per frame. Retargeting mid-ramp starts from the current value.
+- Bypass ramps everything to 0 dB and keeps the stored values. Bypassed or all-zero, once the filter tails are below −180 dB, `process` does not touch the samples (bit-exact). A non-finite result resets that channel's state and outputs 0.
+- `process` takes up to `channels` slices and the shortest slice's frames; `process_interleaved` takes the EQ's channel count (0 channels: no-op). Channels not passed keep stale state: when a mono path goes back to stereo, `reset()` or crossfade.
+- **Deviation from the M4 design note** ("coefficients computed off the audio thread"): they are computed inside `process`, bounded to at most 10 `powf` + 10 `sqrt` per 16 frames (only bands whose ramp moves), no allocation, locks or syscalls. Setters only set ramp targets.
+
 ## Invariants and contracts
 - `build_live` is THE stretcher of live playback (engine worker) and of the default export (render): keep both on it so export matches playback (SPEC-EXP-001 AC1).
 - Build (`RubberBand::new`) and `warm_up` OFF the real-time thread (R3 allocates heavily in its first ~10 blocks), then move to the DSP thread. `warm_up` is a no-op in `Offline` mode.
