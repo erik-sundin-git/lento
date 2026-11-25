@@ -98,6 +98,8 @@ pub enum Command {
     /// Render a file with speed, pitch and loop settings applied
     #[command(visible_alias = "export")]
     Render(Box<RenderArgs>),
+    /// Render many files with the same settings into one directory
+    Batch(Box<BatchArgs>),
     /// Play a file in the terminal
     Play(Box<PlayArgs>),
 }
@@ -153,6 +155,23 @@ pub enum SessionCmd {
         /// count-in, beats-per-loop, bpm, downbeat, beats-per-bar, snap (beat|bar|off)
         #[arg(required = true, value_name = "KEY=VALUE")]
         pairs: Vec<String>,
+    },
+    /// Print the song's named loops and markers as a JSON pack (to share them)
+    Export {
+        #[arg(value_name = "FILE")]
+        file: PathBuf,
+    },
+    /// Add the loops and markers of a pack (a file, or - for stdin) to the song's session
+    Import {
+        #[arg(value_name = "FILE")]
+        file: PathBuf,
+        #[arg(value_name = "PACK")]
+        pack: PathBuf,
+    },
+    /// Edit the session as JSON in $VISUAL or $EDITOR; invalid JSON is refused
+    Edit {
+        #[arg(value_name = "FILE")]
+        file: PathBuf,
     },
 }
 
@@ -253,7 +272,7 @@ pub enum ChannelArg {
     Invert,
 }
 
-#[derive(Debug, Clone, Args)]
+#[derive(Debug, Clone, Default, Args)]
 pub struct RenderArgs {
     /// Input file, or - for stdin
     #[arg(value_name = "INPUT")]
@@ -321,8 +340,97 @@ pub struct RenderArgs {
     /// Write one file per marker region of the session into the -o directory
     #[arg(long)]
     pub split_markers: bool,
+    /// `{n}` of the name template (batch: the input's number, from 1)
+    #[arg(skip)]
+    pub name_index: usize,
     #[command(flatten)]
     pub processing: Processing,
+}
+
+/// `lento batch` (SPEC-CLI-020): the output flags of `render` for many inputs.
+#[derive(Debug, Clone, Args)]
+pub struct BatchArgs {
+    /// Audio files, or quoted patterns like "songs/*.mp3" (`*` and `?` in the file name)
+    #[arg(required = true, value_name = "INPUT")]
+    pub inputs: Vec<String>,
+    /// Directory for the outputs (created when missing)
+    #[arg(long, value_name = "DIR", required = true)]
+    pub out_dir: PathBuf,
+    /// Files rendered at the same time (default: the number of CPU cores)
+    #[arg(short, long, value_name = "N", value_parser = clap::value_parser!(u16).range(1..=256))]
+    pub jobs: Option<u16>,
+    /// Output format (default: wav)
+    #[arg(short = 't', long = "type", value_enum)]
+    pub kind: Option<OutType>,
+    /// Sample format
+    #[arg(long, value_parser = ["16", "24", "32f"])]
+    pub bits: Option<String>,
+    /// Dither for 16-bit output
+    #[arg(long, value_parser = ["tpdf", "none"])]
+    pub dither: Option<String>,
+    /// Overwrite existing outputs
+    #[arg(short = 'y', long)]
+    pub overwrite: bool,
+    /// Copy tags from the input or write none
+    #[arg(long, value_enum)]
+    pub tags: Option<Tags>,
+    /// Output name: {stem} {ext} {speed} {pitch} {marker} {loop} {n} (default {stem}-{speed}.{ext})
+    #[arg(long, value_name = "TEMPLATE")]
+    pub name_template: Option<String>,
+    /// Passes of the --loop to render (1-999)
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..=999))]
+    pub repeat: Option<u32>,
+    /// Stretch in studied offline mode
+    #[arg(long)]
+    pub offline_stretch: bool,
+    /// Bitrate in kbit/s: Opus (32-256) or MP3 (CBR), e.g. 128k
+    #[arg(long, value_name = "RATE")]
+    pub bitrate: Option<String>,
+    /// Variable-bitrate quality: Ogg 0-10, MP3 0-9
+    #[arg(long, value_name = "N")]
+    pub vbr_quality: Option<u8>,
+    /// Render the speed trainer's ramp over the --loop
+    #[arg(long)]
+    pub trainer: bool,
+    /// Trainer start speed in percent
+    #[arg(long, value_name = "PCT")]
+    pub trainer_start: Option<f64>,
+    /// Trainer target speed in percent
+    #[arg(long, value_name = "PCT")]
+    pub trainer_target: Option<f64>,
+    /// Trainer step in percentage points (0.1-50)
+    #[arg(long, value_name = "POINTS")]
+    pub trainer_step: Option<f64>,
+    /// Trainer: passes per step (1-99)
+    #[arg(long, value_name = "N")]
+    pub trainer_every: Option<u32>,
+    #[command(flatten)]
+    pub processing: Processing,
+}
+
+impl From<&BatchArgs> for RenderArgs {
+    /// The `render` flags of a batch; the caller sets `input`, `output` and `name_index`.
+    fn from(b: &BatchArgs) -> Self {
+        RenderArgs {
+            kind: b.kind,
+            bits: b.bits.clone(),
+            dither: b.dither.clone(),
+            overwrite: b.overwrite,
+            tags: b.tags,
+            name_template: b.name_template.clone(),
+            repeat: b.repeat,
+            offline_stretch: b.offline_stretch,
+            bitrate: b.bitrate.clone(),
+            vbr_quality: b.vbr_quality,
+            trainer: b.trainer,
+            trainer_start: b.trainer_start,
+            trainer_target: b.trainer_target,
+            trainer_step: b.trainer_step,
+            trainer_every: b.trainer_every,
+            processing: b.processing.clone(),
+            ..RenderArgs::default()
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
