@@ -136,6 +136,8 @@ pub struct Session {
     pub notes: String,
     /// "Loop owns settings" (SPEC-LOOP-020 AC4): recalling a loop restores its pitch and EQ.
     pub loop_owns_settings: bool,
+    /// Playlist (SPEC-SESS-025): paths, order, per-track key, auto-advance and loop settings.
+    pub playlist: crate::Playlist,
     /// RFC 3339 time of the last update.
     pub updated: Option<String>,
     #[serde(flatten)]
@@ -162,6 +164,7 @@ impl Default for Session {
             start_point_s: 0.0,
             notes: String::new(),
             loop_owns_settings: false,
+            playlist: crate::Playlist::default(),
             updated: None,
             extra: Extra::new(),
         }

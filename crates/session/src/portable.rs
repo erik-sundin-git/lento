@@ -73,6 +73,7 @@ impl Session {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)] // Tests panic on purpose.
 mod tests {
     use super::*;
 
