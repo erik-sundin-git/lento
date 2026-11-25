@@ -236,6 +236,7 @@ impl Files {
                         |n| n.to_string_lossy().into_owned(),
                     );
                     self.status = Some(format!("Cannot open {name}: {why}"));
+                    self.view.aux.nav.failed(&p);
                 }
                 Msg::Opened(p, Some(Opened::Relink { yes, no })) => {
                     self.ask = Some(Ask {
@@ -300,7 +301,9 @@ impl Files {
             Event::Warning(EngineWarning::LoadFailed(_)) | Event::Error(_)
                 if self.pending.is_some() =>
             {
-                self.pending = None;
+                if let Some(p) = self.pending.take() {
+                    self.view.aux.nav.failed(&p.init.path);
+                }
                 if self.song_loaded {
                     apply(ev.clone(), &mut self.view);
                 }

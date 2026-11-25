@@ -66,9 +66,10 @@ pub fn take(ctx: &egui::Context, bound: impl Fn(Key) -> bool) -> Vec<Key> {
     // A focused widget (a value field) keeps its plain arrows; other shortcuts still work.
     let focused = ctx.memory(|m| m.focused().is_some());
     // A focused playlist row owns Ctrl/Shift+Up/Down (reorder), which are pitch keys elsewhere.
+    // The list stamps the pass it drew a focused row in; a hidden sidebar stops stamping.
     let in_list = ctx
-        .data(|d| d.get_temp::<bool>(egui::Id::NULL.with("playlist_row_focus")))
-        .unwrap_or(false);
+        .data(|d| d.get_temp::<u64>(egui::Id::NULL.with("playlist_row_focus")))
+        .is_some_and(|n| n + 2 >= ctx.cumulative_pass_nr());
     let mut tab = false;
     let out = ctx.input_mut(|i| {
         let mut out = vec![];

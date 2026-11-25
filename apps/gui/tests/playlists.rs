@@ -181,3 +181,29 @@ fn clicking_a_row_plays_it_and_the_flags_toggle() {
     let l = &h.state().view().aux.nav.list;
     assert!(!l.auto_advance && l.loop_playlist);
 }
+
+#[test]
+fn hiding_the_sidebar_gives_the_pitch_keys_back() {
+    let (_d, mut h, _) = scene();
+    h.get_by_label("b.wav").focus();
+    h.run_steps(3);
+    h.state_mut().set_shell(Shell::default());
+    h.run_steps(6);
+    h.key_press_modifiers(Modifiers::SHIFT, egui::Key::ArrowUp);
+    h.run_steps(3);
+    assert_eq!(h.state().view().pitch.cents(), 5);
+}
+
+#[test]
+fn a_track_that_fails_to_open_is_marked_missing_and_skipped() {
+    let (d, mut h, _) = scene();
+    let bad = d.path().join("bad.wav");
+    std::fs::write(&bad, b"not audio").unwrap();
+    h.state_mut().view_mut().aux.nav.add(&bad);
+    h.state_mut().view_mut().aux.nav.reorder(3, 1);
+    h.state_mut().view_mut().aux.nav.on_song_ended();
+    until(&mut h, "the skip past the bad file to b", |a| {
+        a.files().view().aux.nav.current == Some(2)
+    });
+    assert!(h.state().view().aux.nav.list.tracks[1].missing);
+}

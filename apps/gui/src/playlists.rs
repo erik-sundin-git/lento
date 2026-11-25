@@ -193,9 +193,9 @@ pub fn show(ui: &mut egui::Ui, files: &mut Files) {
         });
     }
     // The reorder keys belong to the list while a row has the focus (`keys::take` leaves them).
-    ui.ctx()
-        .data_mut(|d| d.insert_temp(focus_id, focus_row.is_some()));
     if let Some(row) = focus_row {
+        let n = ui.ctx().cumulative_pass_nr();
+        ui.ctx().data_mut(|d| d.insert_temp(focus_id, n));
         let (up, down) = ui.input(|i| {
             let m = i.modifiers;
             let k = (m.ctrl || m.command || m.shift) && !m.alt;

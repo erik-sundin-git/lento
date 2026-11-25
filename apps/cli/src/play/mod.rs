@@ -266,8 +266,8 @@ fn next_track(nav: &mut Nav) -> Option<PathBuf> {
             Ok(_) => return Some(p),
             Err(e) => {
                 eprintln!("lento: warning: {}: {e}", p.display());
-                if let Some(c) = nav.current {
-                    nav.list.tracks[c].missing = true;
+                if let Some(t) = nav.current.and_then(|c| nav.list.tracks.get_mut(c)) {
+                    t.missing = true;
                 }
                 nav.on_song_ended();
             }
@@ -325,7 +325,18 @@ fn play_track(
 ) -> Result<Option<String>, CliError> {
     lento_engine::probe(input)?; // exit 3/4 for a missing or undecodable file
     nav.note_opened(input);
-    let sctx = sess::open(g, cfg, input)?;
+    let sctx = match sess::open(g, cfg, input) {
+        Ok(c) => c,
+        // A later track whose session cannot be opened is skipped, not the whole playlist.
+        Err(e) if !first => {
+            if let Some(t) = nav.current.and_then(|c| nav.list.tracks.get_mut(c)) {
+                t.missing = true;
+            }
+            nav.on_song_ended();
+            return Ok(Some(format!("{}: {e}", input.display())));
+        }
+        Err(e) => return Err(e),
+    };
     if let Some(c) = &sctx {
         c.warnings
             .iter()

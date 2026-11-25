@@ -23,6 +23,9 @@ pub struct Nav {
     pub file: Option<PathBuf>,
     /// The list changed since it was loaded or saved.
     pub dirty: bool,
+    /// `current` before the last `take_request`, and whether that request was an auto-advance.
+    before: Option<usize>,
+    auto: bool,
 }
 
 impl Nav {
@@ -85,6 +88,29 @@ impl Nav {
     pub fn on_song_ended(&mut self) {
         if let (Some(c), true) = (self.current, self.list.auto_advance) {
             self.request = self.neighbour(c, true);
+            self.auto = true;
+        }
+    }
+
+    /// The song of `path` could not be opened: the track is marked missing and `current` goes
+    /// back. After an auto-advance the next playable track is requested.
+    pub fn failed(&mut self, path: &Path) {
+        let Some(i) = self
+            .list
+            .tracks
+            .iter()
+            .position(|t| Path::new(&t.path) == path)
+        else {
+            return;
+        };
+        self.list.tracks[i].missing = true;
+        if self.current == Some(i) {
+            self.current = self.before;
+            if std::mem::take(&mut self.auto) {
+                self.current = Some(i);
+                self.on_song_ended();
+                self.before = self.current;
+            }
         }
     }
 
@@ -100,6 +126,7 @@ impl Nav {
             None => self.first_playable().filter(|_| fwd),
         };
         self.request = to.or(self.request);
+        self.auto = false;
         match to {
             Some(_) => None,
             None if fwd => Some("last track"),
@@ -112,6 +139,7 @@ impl Nav {
         let ok = self.list.tracks.get(i).is_some_and(|t| !t.missing);
         if ok {
             self.request = Some(i);
+            self.auto = false;
         }
         ok
     }
@@ -120,6 +148,7 @@ impl Nav {
     pub fn take_request(&mut self) -> Option<PathBuf> {
         let i = self.request.take()?;
         let t = self.list.tracks.get(i)?;
+        self.before = self.current;
         self.current = Some(i);
         Some(PathBuf::from(&t.path))
     }
@@ -295,6 +324,22 @@ mod tests {
         assert_eq!(x.step(true), None);
         assert_eq!(x.request, Some(0));
         assert_eq!(Nav::default().step(true), Some("no playlist"));
+    }
+
+    #[test]
+    fn a_failed_open_marks_missing_restores_current_and_advances() {
+        let mut x = nav(4);
+        x.current = Some(0);
+        x.on_song_ended();
+        let p = x.take_request().unwrap();
+        x.failed(&p); // auto-advance: on to track 2
+        assert!(x.list.tracks[1].missing);
+        assert_eq!(x.take_request(), Some("/t/2.wav".into()));
+        // A click that fails keeps the old current and asks for nothing.
+        assert!(x.select(3));
+        let p = x.take_request().unwrap();
+        x.failed(&p);
+        assert_eq!((x.current, x.request), (Some(2), None));
     }
 
     /// SPEC-SESS-025 AC1: each track keeps its own session; a track change restores that
