@@ -135,6 +135,39 @@ mod with_feature {
     }
 
     #[test]
+    fn spec_exp_031_cancel_leaves_nothing() {
+        let d = dir("cancel");
+        let pcm = song(&d, 44_100, 1.0);
+        let out = d.join("o.mp3");
+        // Before anything runs, and from the last progress call (the encoder's turn).
+        for late in [false, true] {
+            let cancel = AtomicBool::new(!late);
+            let job = ExportJob {
+                pcm: &pcm,
+                input_path: None,
+                output: &out,
+                settings: Settings::default(),
+                format: Format::Mp3(Mp3Mode::Vbr(2)),
+                dither: Dither::Tpdf,
+                tags: None,
+                overwrite: true,
+            };
+            let r = export(&job, &cancel, &mut |p| {
+                if late && p.done >= p.total {
+                    cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+                }
+            });
+            assert!(matches!(r, Err(RenderError::Cancelled)), "late={late}");
+            let left: Vec<_> = std::fs::read_dir(&d)
+                .unwrap()
+                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .filter(|n| n != "in.wav")
+                .collect();
+            assert!(left.is_empty(), "late={late}: {left:?}");
+        }
+    }
+
+    #[test]
     fn spec_exp_012_tags_and_determinism() {
         let d = dir("tags");
         let pcm = song(&d, 44_100, 1.0);
@@ -151,6 +184,9 @@ mod with_feature {
         assert_eq!(info.title.as_deref(), Some("Solo"));
         assert_eq!(info.artist.as_deref(), Some("Anna"));
         assert_eq!(info.album.as_deref(), Some("Etudes"));
+        let raw = std::fs::read(&a).unwrap();
+        assert!(raw.windows(4).any(|w| w == b"TRCK"));
+        assert_eq!(info.title.as_deref(), Some("Solo"));
         // Byte-identical for the same input (ADR 0007 spike).
         assert_eq!(std::fs::read(&a).unwrap(), std::fs::read(&b).unwrap());
     }

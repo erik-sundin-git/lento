@@ -35,7 +35,11 @@ fn vbr_quality(q: u8) -> Result<Quality, RenderError> {
         7 => Quality::Ok,
         8 => Quality::SecondWorst,
         9 => Quality::Worst,
-        _ => return Err(enc(format!("MP3 VBR quality {q} is not in 0..=9"))),
+        _ => {
+            return Err(RenderError::Encode(format!(
+                "MP3 VBR quality {q} is not in 0..=9"
+            )));
+        }
     })
 }
 
@@ -48,7 +52,7 @@ fn cbr_rate(k: u16) -> Result<Bitrate, RenderError> {
         256 => Bitrate::Kbps256,
         320 => Bitrate::Kbps320,
         _ => {
-            return Err(enc(format!(
+            return Err(RenderError::Encode(format!(
                 "MP3 CBR {k} kbit/s: use 128, 160, 192, 224, 256 or 320"
             )));
         }
@@ -65,9 +69,14 @@ pub fn write(
     let channels = match r.channels {
         1 => 1usize,
         2 => 2,
-        n => return Err(enc(format!("MP3 export supports 1 or 2 channels, not {n}"))),
+        n => {
+            return Err(RenderError::Encode(format!(
+                "MP3 export supports 1 or 2 channels, not {n}"
+            )));
+        }
     };
-    let mut b = Builder::new().ok_or_else(|| enc("LAME could not be initialised"))?;
+    let mut b = Builder::new()
+        .ok_or_else(|| RenderError::Encode("LAME could not be initialised".into()))?;
     // MPEG has no 96 kHz, 88.2 kHz, ...: resample to 48 kHz.
     let (samples, rate) = if MPEG_RATES.contains(&r.sample_rate) {
         (std::borrow::Cow::Borrowed(&r.samples[..]), r.sample_rate)
@@ -120,9 +129,12 @@ pub fn write(
     e.flush_to_vec::<FlushGap>(&mut audio).map_err(enc)?;
     // The first frame is a placeholder; replace it with the finished Xing/LAME frame.
     let mut tag = Vec::with_capacity(e.lame_tag_size());
-    if e.lame_tag_encode_to_vec(&mut tag).is_some() && tag.len() <= audio.len() {
-        audio[..tag.len()].copy_from_slice(&tag);
+    if e.lame_tag_encode_to_vec(&mut tag).is_none() || tag.len() > audio.len() {
+        return Err(RenderError::Encode(
+            "LAME did not produce the Xing/LAME header".into(),
+        ));
     }
+    audio[..tag.len()].copy_from_slice(&tag);
 
     let mut file = tags.map(id3v24).unwrap_or_default();
     file.extend_from_slice(&audio);
@@ -163,4 +175,23 @@ fn id3v24(t: &Tags) -> Vec<u8> {
     out.extend_from_slice(&syncsafe(frames.len()));
     out.extend_from_slice(&frames);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The encoder's own cancel check (the render is already done when it runs in `export`).
+    #[test]
+    fn cancel_stops_the_encoder() {
+        let r = Rendered {
+            samples: vec![0.0; 2 * 44_100],
+            sample_rate: 44_100,
+            channels: 2,
+        };
+        let path = std::env::temp_dir().join(format!("lento-mp3-cancel-{}", std::process::id()));
+        let res = write(&path, &r, Mp3Mode::Vbr(2), None, &AtomicBool::new(true));
+        let _ = std::fs::remove_file(&path);
+        assert!(matches!(res, Err(RenderError::Cancelled)));
+    }
 }
