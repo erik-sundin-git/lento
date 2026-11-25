@@ -118,6 +118,11 @@ pub struct Gui {
     pub theme: Option<String>,
     /// `ui_scale` as a factor, 0.75..=2.0.
     pub ui_scale: Option<f64>,
+    /// `sidebar` and `drawer`: `open` or `closed` (M4-14). `drawer_tab`: `loops`, `eq`,
+    /// `trainer` or `export`. Unchecked strings; the window ignores values it does not know.
+    pub sidebar: Option<String>,
+    pub drawer: Option<String>,
+    pub drawer_tab: Option<String>,
 }
 
 /// The `[practice]` section: defaults for new songs.

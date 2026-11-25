@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::mpsc;
 
 use lento_config::{Config, Edit, EditValue, write_edits};
-use lento_control::Quality;
+use lento_control::{Quality, Tab};
 
 use crate::theme::{ThemeChoice, clamp_scale};
 
@@ -25,6 +25,14 @@ pub enum Change {
     PreRoll(f64),
     CountIn(u8),
     Device(Option<String>),
+    /// Panel state of the window shell (M4-14): saved, applied by `App` itself.
+    Sidebar(bool),
+    Drawer(bool),
+    DrawerTab(Tab),
+}
+
+fn open_closed(open: bool) -> EditValue {
+    EditValue::Str(if open { "open" } else { "closed" }.into())
 }
 
 impl Change {
@@ -43,6 +51,9 @@ impl Change {
             Change::NudgeMs(ms) => ("practice", "nudge_ms", EditValue::Int(i64::from(*ms))),
             Change::PreRoll(s) => ("practice", "pre_roll", EditValue::Float(*s)),
             Change::CountIn(n) => ("practice", "count_in", EditValue::Int(i64::from(*n))),
+            Change::Sidebar(on) => ("gui", "sidebar", open_closed(*on)),
+            Change::Drawer(on) => ("gui", "drawer", open_closed(*on)),
+            Change::DrawerTab(t) => ("gui", "drawer_tab", EditValue::Str(t.name().into())),
             Change::Device(d) => (
                 "audio",
                 "device",

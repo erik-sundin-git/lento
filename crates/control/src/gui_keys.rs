@@ -18,6 +18,9 @@ pub enum UiAction {
     ZoomIn,
     ZoomOut,
     ToggleFollow,
+    /// The library sidebar / the drawer (`Ctrl+B` / `Ctrl+D`, M4-14).
+    ToggleSidebar,
+    ToggleDrawer,
     Help,
 }
 
@@ -276,6 +279,22 @@ pub fn gui_bindings() -> Vec<Binding> {
     add(w, c('o'), CTRL, Ui(UiAction::Open), None, "open file");
     add(w, c('s'), CTRL, Ui(UiAction::Save), None, "save session");
     add(w, c(','), CTRL, Ui(UiAction::Settings), None, "settings");
+    add(
+        w,
+        c('b'),
+        CTRL,
+        Ui(UiAction::ToggleSidebar),
+        None,
+        "library sidebar on / off",
+    );
+    add(
+        w,
+        c('d'),
+        CTRL,
+        Ui(UiAction::ToggleDrawer),
+        None,
+        "drawer on / off",
+    );
     add(w, c('?'), NONE, Ui(UiAction::Help), None, "this help");
     v
 }
@@ -311,7 +330,7 @@ fn norm(k: Key) -> Key {
     }
 }
 
-fn key_text(k: Key) -> String {
+pub(crate) fn key_text(k: Key) -> String {
     let name = match k.code {
         Code::Char(' ') => "Space".to_string(),
         Code::Char(c) => c.to_ascii_uppercase().to_string(),

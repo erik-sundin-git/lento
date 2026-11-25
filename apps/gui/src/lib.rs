@@ -3,9 +3,11 @@
 
 mod app;
 mod dialog;
+mod drawer;
 mod files;
 mod keys;
 pub mod settings;
+mod sidebar;
 pub mod slots;
 pub mod theme;
 pub mod trainer;

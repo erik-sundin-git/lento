@@ -38,7 +38,14 @@ fn apply(config: &mut Config, root: &Table, warnings: &mut Vec<Warning>) {
             "defaults" => &["speed", "pitch", "quality"],
             "audio" => &["device"],
             "render" => &["bits", "dither"],
-            "gui" => &["playhead_offset_ms", "theme", "ui_scale"],
+            "gui" => &[
+                "playhead_offset_ms",
+                "theme",
+                "ui_scale",
+                "sidebar",
+                "drawer",
+                "drawer_tab",
+            ],
             "practice" => &["crossfade_ms", "nudge_ms", "pre_roll", "count_in"],
             "keys" | "eq" => &[],
             _ => {
@@ -121,6 +128,9 @@ fn set(
             config.gui.playhead_offset_ms = Some(c);
         }
         "theme" => config.gui.theme = Some(text),
+        "sidebar" => config.gui.sidebar = Some(text),
+        "drawer" => config.gui.drawer = Some(text),
+        "drawer_tab" => config.gui.drawer_tab = Some(text),
         "ui_scale" => {
             let v: f64 = text.parse().map_err(|_| "expected a number".to_string())?;
             config.gui.ui_scale = Some(clamped(v, 0.75, 2.0, dotted, warnings));

@@ -5,7 +5,9 @@ use std::path::PathBuf;
 use std::sync::{Arc, mpsc};
 use std::time::Instant;
 
-use lento_control::{PlayheadEstimator, UiAction, View, WaveSource, gui_map, gui_ui, plan};
+use lento_control::{
+    Bound, PlayheadEstimator, Shell, Tab, UiAction, View, WaveSource, gui_map, gui_ui, plan,
+};
 use lento_engine::{
     Command, Engine, EngineConfig, Event, LoopSettings, PeakPyramid, PlayState, Receiver,
 };
@@ -43,6 +45,8 @@ pub struct App {
     /// The open marker rename prompt: marker id and text.
     renaming: Option<(String, String)>,
     help: bool,
+    /// Sidebar and drawer (M4-14); saved to the config when they change.
+    shell: Shell,
 }
 
 impl std::fmt::Debug for App {
@@ -109,7 +113,17 @@ impl App {
             slots: Slots::default(),
             renaming: None,
             help: false,
+            shell: Shell::default(),
         }
+    }
+
+    /// Which of the sidebar and drawer are open, and the drawer's tab.
+    pub fn shell(&self) -> Shell {
+        self.shell
+    }
+
+    pub fn set_shell(&mut self, shell: Shell) {
+        self.shell = shell;
     }
 
     /// The `?` overlay is open.
@@ -154,6 +168,17 @@ impl App {
     /// are saved to `path` from then on.
     pub fn apply_config(&mut self, c: &lento_config::Config, path: Option<PathBuf>) {
         self.settings.load(c);
+        let open = |v: &Option<String>, d: bool| v.as_deref().map_or(d, |s| s == "open");
+        self.shell = Shell {
+            sidebar: open(&c.gui.sidebar, self.shell.sidebar),
+            drawer: open(&c.gui.drawer, self.shell.drawer),
+            tab: c
+                .gui
+                .drawer_tab
+                .as_deref()
+                .and_then(Tab::from_name)
+                .unwrap_or(self.shell.tab),
+        };
         if let Some(p) = path {
             self.settings.save_to(p);
         }
@@ -204,7 +229,7 @@ impl App {
                 });
             }
             Change::NudgeMs(ms) => self.files.view.aux.nudge_step = f64::from(*ms) / 1000.0,
-            Change::Device(_) => {}
+            Change::Device(_) | Change::Sidebar(_) | Change::Drawer(_) | Change::DrawerTab(_) => {}
         }
     }
 
@@ -290,6 +315,7 @@ impl App {
     /// The six regions of SPEC-GUI-001, top to bottom. Empty apart from the header.
     fn regions(&mut self, ui: &mut egui::Ui) {
         let tokens = self.applied.unwrap_or(Theme::Dark).tokens();
+        let screen = ui.max_rect();
         egui::Panel::top("header").show(ui, |ui| {
             ui.horizontal(|ui| {
                 if theme::primary_button(ui, "Open").clicked() {
@@ -320,7 +346,7 @@ impl App {
             });
         });
         egui::Panel::bottom("practice")
-            .exact_size(64.0)
+            .resizable(false)
             .show(ui, |ui| {
                 crate::value::show_practice(ui, &mut self.files.view, &self.engine, &tokens);
             });
@@ -336,6 +362,10 @@ impl App {
             .show(ui, |ui| {
                 transport::show_deck(ui, &mut self.files.view, &self.engine, &tokens);
             });
+        if self.shell.sidebar {
+            crate::sidebar::show(ui, &self.files);
+        }
+        crate::drawer::show(ui, &mut self.shell, screen.width(), screen.height());
         egui::CentralPanel::default().show(ui, |ui| {
             let rect = ui.available_rect_before_wrap();
             self.wave.show_detail(ui, rect, &tokens);
@@ -397,9 +427,11 @@ impl App {
                 .iter()
                 .map(|l| (l.id.clone(), l.a, l.b)),
         );
+        let shell = self.shell;
         self.keys(&ctx);
         self.feed(&ctx);
         self.regions(ui);
+        self.save_shell(shell);
         if let Some(g) = self.wave.take_gesture() {
             self.apply(g);
         }
@@ -417,6 +449,17 @@ impl App {
         let keys = crate::keys::take(ctx, |k| gui_map(k).is_some() || gui_ui(k).is_some());
         for k in keys {
             if let Some(a) = gui_map(k) {
+                self.run(Bound::Act(a));
+            } else if let Some(u) = gui_ui(k) {
+                self.run(Bound::Ui(u));
+            }
+        }
+    }
+
+    /// Runs what a key or a menu entry is bound to.
+    fn run(&mut self, to: Bound) {
+        match to {
+            Bound::Act(a) => {
                 self.files.view.aux.clock = self.files.clock();
                 let v = &mut self.files.view;
                 v.msg.clear();
@@ -437,10 +480,25 @@ impl App {
                 } else if std::mem::take(&mut self.status_from_key) {
                     self.status.clear();
                 }
-            } else if let Some(u) = gui_ui(k) {
-                self.ui_action(u);
             }
+            Bound::Ui(u) => self.ui_action(u),
         }
+    }
+
+    /// Saves the panel state when it differs from `before`.
+    fn save_shell(&mut self, before: Shell) {
+        let s = self.shell;
+        let mut changes = Vec::new();
+        if s.sidebar != before.sidebar {
+            changes.push(Change::Sidebar(s.sidebar));
+        }
+        if s.drawer != before.drawer {
+            changes.push(Change::Drawer(s.drawer));
+        }
+        if s.tab != before.tab {
+            changes.push(Change::DrawerTab(s.tab));
+        }
+        self.settings.persist(&changes);
     }
 
     fn ui_action(&mut self, u: UiAction) {
@@ -450,6 +508,8 @@ impl App {
             UiAction::Save => self.files.save_now(&self.engine),
             UiAction::Settings => self.open_settings(),
             UiAction::Help => self.help = !self.help,
+            UiAction::ToggleSidebar => self.shell.toggle_sidebar(),
+            UiAction::ToggleDrawer => self.shell.toggle_drawer(),
             UiAction::ToggleFollow => vp.toggle_follow(),
             UiAction::ZoomIn => vp.zoom_at(vp.x_at(self.wave.playhead), 0.8),
             UiAction::ZoomOut => vp.zoom_at(vp.x_at(self.wave.playhead), 1.25),
