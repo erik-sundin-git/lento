@@ -79,6 +79,8 @@ pub struct Params {
     pub rewind_on_stop: f64,
     /// Start delay, 0–30 s of silence before each play starts (`SPEC-LOOP-013` AC1).
     pub start_delay: f64,
+    /// Preserve formants when shifting pitch, for vocals (`SPEC-PLAY-030` AC6).
+    pub formant: bool,
 }
 
 impl Default for Params {
@@ -96,6 +98,7 @@ impl Default for Params {
             limiter: true,
             rewind_on_stop: 0.0,
             start_delay: 0.0,
+            formant: false,
         }
     }
 }
@@ -328,6 +331,8 @@ pub enum Command {
     /// Loop count: `Some(n)` plays n passes (clamped to 1–999) and pauses at B; `None`
     /// loops forever (`SPEC-LOOP-013` AC2). Counts from the loop start, like the passes.
     SetLoopCount(Option<u32>),
+    /// Formant preservation on or off (`SPEC-PLAY-030` AC6; engines without it ignore it).
+    SetFormant(bool),
     /// Set A and B (looping turns on), or clear them with `None` (`SPEC-LOOP-001`). While
     /// a loop plays, a changed region applies from the next pass; a B now behind the
     /// playhead wraps at once (`SPEC-LOOP-003` AC4).
@@ -399,6 +404,7 @@ impl Command {
             Command::SetRewindOnStop(_) => "set-rewind-on-stop",
             Command::SetStartDelay(_) => "set-start-delay",
             Command::SetLoopCount(_) => "set-loop-count",
+            Command::SetFormant(_) => "set-formant",
             Command::SetLoop(_) => "set-loop",
             Command::SetLooping(_) => "set-looping",
             Command::SetLoopCrossfade(_) => "set-loop-crossfade",

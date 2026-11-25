@@ -20,6 +20,8 @@ pub trait Stretcher: Send {
     fn set_pitch_cents(&mut self, cents: f64) -> f64;
     fn speed(&self) -> f64;  fn pitch_cents(&self) -> f64;          // rt-critical
     fn onset_bias(&self) -> f64 { 0.0 }   // output s a transient's audible onset plays after its stamp (<0 early); rt-critical, pure
+    fn set_formant_preserved(&mut self, _on: bool) -> bool { false }  // SPEC-PLAY-030 AC6; default no-op (Signalsmith-ready);
+    fn formant_preserved(&self) -> bool { false }                     // RubberBand: formant option, kept across configure; rt-critical
     fn latency(&self) -> Latency;  fn samples_required(&self) -> usize;   // rt-critical
     fn study(&mut self, _input: &[&[f32]], _last: bool) {}
     fn set_expected_input_duration(&mut self, _frames: usize) {}

@@ -14,6 +14,7 @@ use super::transitions_audio::Rig;
 use super::worker::{self, Key};
 use super::*;
 use crate::{ChannelMode, EqSettings};
+use lento_dsp::stretch::Stretcher;
 
 const SR: u32 = 48_000;
 
@@ -149,6 +150,7 @@ fn effect_changes_do_not_allocate() {
     }
     let (mut one, mut seek) = (Some(one), Some(seek));
     let mut asked = Vec::with_capacity(3);
+    let mut formant = false;
     let mut eq = p.eq;
     eq.bands[3] = 9.0;
     let (_, allocs) = lento_testkit::rt::count_allocs(|| {
@@ -170,6 +172,21 @@ fn effect_changes_do_not_allocate() {
                     limiter: false,
                     ..left
                 }),
+                // M4-13b: formant preservation on the playing (one-channel) engine.
+                170 => t.shared.set_params(&Params {
+                    formant: true,
+                    pitch: lento_types::Pitch::from_cents(500).value,
+                    ..left
+                }),
+                190 => {
+                    formant =
+                        t.p.dsp
+                            .live()
+                            .unwrap()
+                            .chain
+                            .stretcher()
+                            .formant_preserved()
+                }
                 200 => t.seek(seek.take().unwrap()),
                 230 => t.shared.set_params(&p),
                 250 => asked.push(wanted(&t.shared)),
@@ -180,6 +197,7 @@ fn effect_changes_do_not_allocate() {
     });
     assert_eq!(allocs, 0);
     assert_eq!(asked, [1, 0, 2], "one channel, swapped, stereo again");
+    assert!(formant, "SPEC-PLAY-030 AC6");
     assert!(f32::from_bits(t.shared.gr.load(Ordering::Relaxed)) > 0.0);
     while t.p.trash.pop().is_ok() {}
 }

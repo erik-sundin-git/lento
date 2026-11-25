@@ -20,7 +20,7 @@ engine.song_pcm() -> Option<Pcm>   // current song's audio (read-only, grows whi
 EngineConfig { params: Params }       // #[non_exhaustive]; EngineConfig::with_params(p)
 Params { speed: Speed, pitch: Pitch, volume_db: f32 /* -inf..=+12 */, quality: Quality, bypass: bool,
          eq: EqSettings, channel_mode: ChannelMode, balance: f32 /* ±100 */, mono: bool, limiter: bool /* default on */,
-         rewind_on_stop: f64 /* 0–99 s, 0 off */, start_delay: f64 /* 0–30 s */ }
+         rewind_on_stop: f64 /* 0–99 s, 0 off */, start_delay: f64 /* 0–30 s */, formant: bool /* off */ }
          // build with `..Params::default()` (fields get added; not #[non_exhaustive] so that works)
 EqSettings { bands: [f32; EQ_BANDS] /* ±12, 0.5 dB */, preamp_db: f32 /* -12..=6 */, bypass: bool }  // Default flat; from_preset(&EqPreset)
 // Re-exported from dsp (front ends never depend on dsp): ChannelMode {Stereo, Left, Right, Mono, Swap, Invert},
@@ -42,7 +42,9 @@ Re-exported: `Peaks` and `PeakPyramid` (from analysis, waveform data for front e
 `SetEqBypass(bool)`, `SetChannelMode(ChannelMode)`, `SetBalance(f32)`, `SetMonoProcessing(bool)`,
 `SetLimiter(bool)`, extras (M4-13a): `SetRewindOnStop(f64)` (Stop goes to last start − s, clamped
 at 0; `SPEC-PLAY-010` AC3), `SetStartDelay(f64)` (silence before every play from stopped/paused;
-a seek or pause cancels it; `SPEC-LOOP-013` AC1), `SetLoopCount(Option<u32>)` (1–999 passes then
+a seek or pause cancels it; `SPEC-LOOP-013` AC1), `SetFormant(bool)` (M4-13b, `SPEC-PLAY-030` AC6: the DSP step sets it on the chain's audible
+engine every step and on each swapped-in spare; an engine without the option ignores it),
+`SetLoopCount(Option<u32>)` (1–999 passes then
 pause exactly at B, `None` forever; in `LoopSettings::count`, echoed by `LoopChanged`; AC2) (dB values clamped and rounded to 0.5 dB, warning only when out of range or NaN → 0), `SetLoop(Option<LoopRegion>)` (Some turns looping on,
 None clears A/B), `SetLooping(bool)`, `SetLoopCrossfade(f64 ms, clamped 5–20)`,
 `SetTempoGrid(Option<TempoGrid>)`, `SetPreRoll{secs: f64 (0–10), every_pass}`,

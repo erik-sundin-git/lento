@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use lento_audio_out::Timing;
 use lento_decode::{Cursor, Pcm, ReadStatus};
-use lento_dsp::stretch::RubberBand;
+use lento_dsp::stretch::{RubberBand, Stretcher};
 use lento_dsp::{Chain, GapLen, SeekSource, Source, SourceRead, SwapError};
 use lento_types::{Pitch, Speed};
 use rtrb::{Consumer, Producer, PushError};
@@ -194,6 +194,7 @@ pub(crate) struct Fx {
     pub balance: f32,
     pub mono: bool,
     pub limiter: bool,
+    pub formant: bool,
 }
 
 impl Default for Fx {
@@ -211,6 +212,7 @@ impl Fx {
             balance: p.balance,
             mono: p.mono,
             limiter: p.limiter,
+            formant: p.formant,
         }
     }
 }
@@ -227,6 +229,7 @@ struct FxCells {
     balance: AtomicU32,
     mono: AtomicBool,
     limiter: AtomicBool,
+    formant: AtomicBool,
 }
 
 impl FxCells {
@@ -241,6 +244,7 @@ impl FxCells {
         self.balance.store(fx.balance.to_bits(), r);
         self.mono.store(fx.mono, r);
         self.limiter.store(fx.limiter, r);
+        self.formant.store(fx.formant, r);
         self.seq.fetch_add(1, Ordering::Release);
     }
 
@@ -258,6 +262,7 @@ impl FxCells {
             balance: f32::from_bits(self.balance.load(r)),
             mono: self.mono.load(r),
             limiter: self.limiter.load(r),
+            formant: self.formant.load(r),
         };
         (seq, fx)
     }
@@ -280,6 +285,15 @@ pub(crate) fn apply_fx(chain: &mut LiveChain, fx: &Fx, old: &Fx) {
     chain.set_mono_processing(fx.mono);
     if fx.limiter != old.limiter {
         chain.set_limiter(fx.limiter);
+    }
+    formant(chain, fx.formant);
+}
+
+/// Formant preservation on the chain's engine (`SPEC-PLAY-030` AC6), checked every step
+/// so an engine that takes over later gets it too. `rt-critical`.
+fn formant(chain: &mut LiveChain, on: bool) {
+    if chain.stretcher().formant_preserved() != on {
+        chain.stretcher_mut().set_formant_preserved(on);
     }
 }
 
@@ -463,6 +477,7 @@ impl Dsp {
             apply_fx(&mut live.chain, &fx, &self.fx.1);
             self.fx = (Some(seq), fx);
         }
+        formant(&mut live.chain, self.fx.1.formant);
         // Ask for a one-channel (or a full) engine when the matrix wants it; the control
         // thread acts only on what was published after all its messages arrived.
         let want = live.chain.stretch_channels_pending().unwrap_or(0) as u64;
@@ -625,7 +640,10 @@ impl Dsp {
                         apply_loop(&mut live.chain, &l);
                     }
                 }
-                ToDsp::Swap(s) => match (self.live.as_deref_mut(), Stepped::new(s, false)) {
+                ToDsp::Swap(mut s) => match (self.live.as_deref_mut(), {
+                    s.set_formant_preserved(self.fx.1.formant);
+                    Stepped::new(s, false)
+                }) {
                     (Some(live), s) => match live.chain.swap_stretcher(s) {
                         Ok(()) | Err(SwapError::Mismatch) => {}
                         Err(SwapError::RetireFull(s)) => {

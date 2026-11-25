@@ -49,6 +49,8 @@ pub struct RubberBand {
     /// Applied speed and pitch, kept so a rebuild can restore them.
     speed: f64,
     pitch_cents: f64,
+    /// Formant preservation (`SPEC-PLAY-030` AC6), restored on a rebuild too.
+    formant: bool,
     /// Set once the final chunk was sent; further `process` calls are no-ops until `reset`
     /// (the engine would drop the input and print to stderr, which is not real-time safe).
     finished: bool,
@@ -77,6 +79,7 @@ impl RubberBand {
             engine,
             speed: 1.0,
             pitch_cents: 0.0,
+            formant: false,
             finished: false,
             studied: false,
             #[cfg(test)]
@@ -179,6 +182,10 @@ impl Stretcher for RubberBand {
         let old = std::mem::replace(&mut self.state, state);
         // SAFETY: `old` was owned by `self` and is no longer reachable from it.
         unsafe { ffi::rubberband_delete(old.as_ptr()) };
+        if self.formant {
+            self.formant = false;
+            self.set_formant_preserved(true);
+        }
         self.cfg = cfg;
         self.finished = false;
         self.studied = false;
@@ -224,6 +231,25 @@ impl Stretcher for RubberBand {
         // SAFETY: valid handle; the scale is finite and positive.
         unsafe { ffi::rubberband_set_pitch_scale(self.raw(), pitch_scale(self.pitch_cents)) };
         self.pitch_cents
+    }
+
+    fn set_formant_preserved(&mut self, on: bool) -> bool {
+        if on != self.formant {
+            self.formant = on;
+            let opt = if on {
+                ffi::RubberBandOptionFormantPreserved
+            } else {
+                ffi::RubberBandOptionFormantShifted
+            };
+            // SAFETY: valid handle; it only sets an option flag (no allocation: covered by
+            // the engine's no-allocation test).
+            unsafe { ffi::rubberband_set_formant_option(self.raw(), opt as i32) };
+        }
+        self.formant
+    }
+
+    fn formant_preserved(&self) -> bool {
+        self.formant
     }
 
     fn speed(&self) -> f64 {

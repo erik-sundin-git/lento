@@ -334,6 +334,7 @@ impl<P: Playback> Control<P> {
             }
             (Command::SetMonoProcessing(on), _) => self.set_param(None, |p| p.mono = *on),
             (Command::SetLimiter(on), _) => self.set_param(None, |p| p.limiter = *on),
+            (Command::SetFormant(on), _) => self.set_param(None, |p| p.formant = *on),
             (Command::SetRewindOnStop(s), _) => {
                 let s = self.clamped("rewind on stop", *s, 99.0);
                 self.set_param(None, |p| p.rewind_on_stop = s);
