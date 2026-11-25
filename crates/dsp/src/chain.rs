@@ -85,7 +85,7 @@
 
 use crate::eq::{BANDS, Eq, Preset};
 use crate::gap::{Gap, GapLen};
-use crate::limiter::Limiter;
+use crate::limiter::{CLIP_INDICATOR_DB, Limiter};
 use crate::loop_reader::LOOP_XFADE_RANGE_MS;
 use crate::matrix::{ChannelMode, Matrix};
 use crate::ramp::Ramp;
@@ -95,6 +95,8 @@ use std::f64::consts::PI;
 
 /// Volume changes glide over this many ms (SPEC-PLAY-050 AC2, SPEC-DSP-002).
 pub const VOLUME_RAMP_MS: f64 = 20.0;
+/// Highest volume, in dB (SPEC-PLAY-050 AC1 [v1]; the limiter keeps it below the ceiling).
+pub const MAX_VOLUME_DB: f32 = 12.0;
 /// Length of the equal-gain crossfade for quality swaps and dry switches, in ms.
 pub const CROSSFADE_MS: f64 = 15.0;
 /// Speed and pitch must stay exactly neutral this long before the dry lane takes over.
@@ -1053,14 +1055,14 @@ impl<Src: Source, S: Stretcher> Chain<Src, S> {
         }
     }
 
-    /// Set the volume in dB, from `f32::NEG_INFINITY` (mute) to 0 dB; higher values are
-    /// clamped to 0 dB and NaN is ignored (SPEC-PLAY-050). Glides over [`VOLUME_RAMP_MS`].
-    /// `rt-critical`.
+    /// Set the volume in dB, from `f32::NEG_INFINITY` (mute) to [`MAX_VOLUME_DB`]; higher
+    /// values are clamped and NaN is ignored (SPEC-PLAY-050). Glides over
+    /// [`VOLUME_RAMP_MS`]. `rt-critical`.
     pub fn set_volume_db(&mut self, db: f32) {
         if db.is_nan() {
             return;
         }
-        self.volume_db = db.min(0.0);
+        self.volume_db = db.min(MAX_VOLUME_DB);
         let gain = 10f32.powf(self.volume_db / 20.0);
         self.volume.set(gain, self.volume_len);
     }
@@ -1255,6 +1257,12 @@ impl<Src: Source, S: Stretcher> Chain<Src, S> {
     /// (SPEC-DSP-030 AC4; compare with [`crate::limiter::CLIP_INDICATOR_DB`]).
     pub fn gain_reduction_db(&self) -> f32 {
         self.gain_reduction_db
+    }
+
+    /// The clip light (SPEC-DSP-030 AC4): the limiter reduced gain by more than
+    /// [`CLIP_INDICATOR_DB`] during the last [`Chain::process`] call.
+    pub fn clipping(&self) -> bool {
+        self.gain_reduction_db > CLIP_INDICATOR_DB
     }
 
     /// Output delay of the chain in frames after [`Chain::source_position`]: the limiter

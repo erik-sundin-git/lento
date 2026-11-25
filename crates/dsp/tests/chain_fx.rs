@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! `dsp::Chain` effects (M4-05): the channel matrix before the stretcher with a
-//! one-channel engine path and the EQ after it (SPEC-DSP-001, DSP-002, PLAY-021,
-//! PLAY-052, EXP-001).
+//! one-channel engine path, the EQ after it, volume to +12 dB and the limiter meter
+//! (SPEC-DSP-001, DSP-002, DSP-030, PLAY-021, PLAY-050, PLAY-052, EXP-001).
 
 mod chain_util;
 
-use chain_util::{BLOCK, SR, VecSource, cfg, render, run_to, warmed};
-use slowdown_dsp::chain::Chain;
+use chain_util::{BLOCK, Fifo, SR, VecSource, cfg, render, run_to, warmed};
+use slowdown_dsp::chain::{Chain, MAX_VOLUME_DB};
 use slowdown_dsp::eq::{Eq, PRESETS, preset};
+use slowdown_dsp::limiter::CEILING_DBFS;
 use slowdown_dsp::matrix::ChannelMode;
 use slowdown_dsp::stretch::{
     Latency, RubberBand, RubberBandEngine, StretchConfig, StretchError, Stretcher, warm_up,
@@ -151,6 +152,36 @@ fn spec_dsp_001_ac2_eq_and_volume_are_heard_within_50_ms() {
         after < before - 19.0,
         "volume: {before:.1} -> {after:.1} dB"
     );
+}
+
+/// SPEC-DSP-030 AC1/AC4, SPEC-PLAY-050 AC1: a full-scale sine with +12 dB EQ and +12 dB
+/// volume never exceeds −1 dBFS, and the meter lights the clip indicator; a quiet signal
+/// shows no gain reduction. Volume is clamped to +12 dB.
+#[test]
+fn spec_dsp_030_ac1_full_scale_with_eq_and_volume_stays_below_the_ceiling() {
+    for (amp, loud) in [(1.0, true), (0.1, false)] {
+        let x = sine(SR, 1.0, 1000.0, amp);
+        let mut c = Chain::new(VecSource::new(stereo(&x, &x)), Fifo::new(true));
+        if loud {
+            c.set_eq_bands(&[12.0; 10]);
+            c.set_eq_preamp(6.0);
+            c.set_volume_db(20.0);
+            assert_eq!(c.volume_db(), MAX_VOLUME_DB);
+        }
+        let (mut peak, mut clipped, mut gr) = (0.0f32, false, 0.0f32);
+        let mut buf = vec![0.0f32; 2 * 480];
+        loop {
+            let r = c.process(&mut buf);
+            peak = buf[..2 * r.frames].iter().fold(peak, |m, v| m.max(v.abs()));
+            (clipped, gr) = (clipped || c.clipping(), gr.max(c.gain_reduction_db()));
+            if r.ended {
+                break;
+            }
+        }
+        assert!(peak <= 10f32.powf(CEILING_DBFS / 20.0), "peak {peak}");
+        assert_eq!(clipped, loud, "clip light, gain reduction {gr} dB");
+        assert_eq!(gr > 0.0, loud, "gain reduction {gr} dB");
+    }
 }
 
 /// SPEC-PLAY-021 AC1 with effects: after EQ, matrix, balance and volume return to neutral

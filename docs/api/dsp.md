@@ -37,7 +37,7 @@ Audio is non-interleaved: one slice per channel, all equal length.
 
 ## Public API (`slowdown_dsp::chain`, re-exported at the crate root)
 ```rust
-pub const VOLUME_RAMP_MS: f64 = 20.0;  pub const CROSSFADE_MS: f64 = 15.0;  pub const NEUTRAL_HOLD_MS: f64 = 250.0;
+pub const VOLUME_RAMP_MS: f64 = 20.0;  pub const MAX_VOLUME_DB: f32 = 12.0;  pub const CROSSFADE_MS: f64 = 15.0;  pub const NEUTRAL_HOLD_MS: f64 = 250.0;
 pub const HISTORY_SECONDS: f64 = 2.0;  pub const HISTORY_FRAMES: usize = 65_536 /* minimum */;  pub const RETIRE_SLOTS: usize = 4;
 pub enum SourceRead { Frames(usize), NotReady, End }
 pub trait Source: Send { fn read(&mut self, out: &mut [f32]) -> SourceRead;    // interleaved whole frames; rt-critical
@@ -49,7 +49,7 @@ pub struct Chain<Src: Source, S: Stretcher>;
 Chain::new(source: Src, stretcher: S) -> Self              // allocates; channels/rate/block from stretcher.config()
 fn process(&mut self, out: &mut [f32]) -> Rendered         // interleaved, any length; rt-critical
 fn set_speed(&mut self, Speed);  fn set_pitch(&mut self, Pitch);   // rt-critical
-fn set_volume_db(&mut self, f32);                         // NEG_INFINITY (mute) ..= 0 dB, clamped; NaN ignored
+fn set_volume_db(&mut self, f32);                         // NEG_INFINITY (mute) ..= MAX_VOLUME_DB (+12), clamped; NaN ignored
 // M4-05, all rt-critical. EQ: setters return the stored (clamped, 0.5 dB) value; ramped 20 ms.
 fn set_eq_band(&mut self, band: usize, db: f32) -> f32;  fn set_eq_bands(&mut self, &[f32; BANDS]);  fn set_eq_preamp(&mut self, f32) -> f32;
 fn apply_eq_preset(&mut self, &Preset);  fn set_eq_bypass(&mut self, bool);  fn eq(&self) -> &Eq;  fn eq_bypass(&self) -> bool;
@@ -63,7 +63,8 @@ fn set_count_in(&mut self, beats: u8, every_pass: bool);  fn start_count_in(&mut
 #[must_use] fn swap_stretcher(&mut self, new: S) -> Result<(), SwapError<S>>;  fn take_retired(&mut self) -> Option<S>;
 fn stretch_change_pending(&self) -> bool;
 fn speed(&self) -> Speed;  fn pitch(&self) -> Pitch;  fn volume_db(&self) -> f32;  fn bypass(&self) -> bool;  fn limiter(&self) -> bool;
-fn gain_reduction_db(&self) -> f32;                       // max during the last process()
+fn gain_reduction_db(&self) -> f32;                       // max during the last process(); f32::to_bits for an atomic
+fn clipping(&self) -> bool;                                // clip light: gain_reduction_db() > CLIP_INDICATOR_DB (6 dB)
 fn latency_frames(&self) -> usize;                        // limiter look-ahead, output delay after source_position()
 fn source_position(&self) -> f64;                         // source frame the next output frame plays (playhead)
 fn plays_dry(&self) -> bool;                              // dry lane audible (bypass, or neutral held 250 ms)
@@ -163,7 +164,7 @@ pub fn auto_preamp_db(&[f32; BANDS]) -> f32;  pub fn nearest_band(freq_hz: f64) 
 - **Live speed/pitch:** passed to the engine at once if `live_changes_rt_safe()`; otherwise only stored, never sent from `process`, and `stretch_change_pending()` turns true. Then build + warm a new instance with `chain.speed()`/`chain.pitch()` off-thread and `swap_stretcher` it.
 - **Lanes and switches:** a stretch lane, a second engine lane (swap) and a dry lane read the history and stamp frames with source positions. A swap primes the fresh engine in the background (a bounded credit per grid cell, ≈ half the steady work) toward the playhead predicted for its scheduled cell, then crossfades once it is aligned. Crossfade: 15 ms raised cosine, gains compensated for the lanes' measured correlation (equal gain for coherent lanes, no swell or dip; ±0.4 dB measured on every switch). Measured playhead spread: swap 10 ms, bypass toggles 13 ms; no repeats, no clicks. Worst engine work per `process` call through switches ≤ 1.75 × steady (0.2×/1.0×/2.0× tested by frame counting).
 - **Bypass and neutral settings** (100 %, 0 c held for `NEUTRAL_HOLD_MS`; any other value leaves at once) play the dry lane: R3 is not transparent at neutral (≈ −37 dBFS null), so the chain switches to dry to meet SPEC-PLAY-021 AC1. While dry plays, an RT-safe engine *follows* it at 1.0×/0 c (≈ steady work), so leaving dry is an immediate crossfade; the engine gets the user's speed/pitch when the crossfade ends and glides there. Non-RT-safe engines are re-primed in the background first. Bypass keeps volume and limiter and never changes stored speed/pitch. Requested before the first output frame, a switch applies at once.
-- **Limiter:** on by default; linked channels; below −1 dBFS the signal passes bit-exact (only delayed). Off: gain 1 and a hard clamp to ±1.0 (SPEC-DSP-031). End of stream flushes its delay with silence before `ended`.
+- **Limiter:** on by default; volume up to +12 dB relies on it (SPEC-PLAY-050 AC1, DSP-030 AC1 tested with +12 dB EQ and volume); linked channels; below −1 dBFS the signal passes bit-exact (only delayed). Off: gain 1 and a hard clamp to ±1.0 (SPEC-DSP-031). End of stream flushes its delay with silence before `ended`.
 
 ## Gotchas
 - `R2Mixed` is for internal comparison only (not user-selectable); R2 speed changes allocate. Quality → engine: the policy is the one line in `slowdown_types::Quality::engine()`; use `RubberBandEngine::for_quality(q)`.
