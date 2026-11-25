@@ -31,7 +31,8 @@ pub fn write(
     }
     let channels = r.channels as usize;
     let rate = NonZeroU32::new(r.sample_rate).ok_or_else(|| enc("sample rate 0"))?;
-    let ch = NonZeroU8::new(u8::try_from(r.channels).map_err(enc)?).ok_or_else(|| enc("0 channels"))?;
+    let ch =
+        NonZeroU8::new(u8::try_from(r.channels).map_err(enc)?).ok_or_else(|| enc("0 channels"))?;
     let file = BufWriter::new(std::fs::File::create(path)?);
     let mut b = VorbisEncoderBuilder::new_with_serial(rate, ch, file, SERIAL);
     b.bitrate_management_strategy(VorbisBitrateManagementStrategy::QualityVbr {

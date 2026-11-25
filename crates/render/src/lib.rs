@@ -153,9 +153,13 @@ pub enum Format {
     Flac16,
     Flac24,
     /// Ogg Vorbis, VBR quality 0..=10 (SPEC-EXP-011 AC1).
-    Ogg { quality: u8 },
+    Ogg {
+        quality: u8,
+    },
     /// Opus in Ogg, 32..=256 kbit/s, always 48 kHz (SPEC-EXP-011 AC2).
-    Opus { kbps: u16 },
+    Opus {
+        kbps: u16,
+    },
 }
 
 impl Format {
