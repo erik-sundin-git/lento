@@ -287,3 +287,52 @@ fn snapshot_sheet_high_contrast() {
         "sheet_high_contrast",
     );
 }
+
+#[test]
+fn user_eq_presets_load_from_the_config_and_a_store_reaches_the_file() {
+    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("gui-presets");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("config.toml");
+    std::fs::write(
+        &path,
+        "[eq.presets.2]\nname = \"Warm\"\npreamp_db = -1.5\nbands = [3,2,1,0,0,0,0,0,0,0]\n",
+    )
+    .unwrap();
+    let (engine, rx) = Engine::new(EngineConfig::default()).unwrap();
+    let mut app = App::new(&egui::Context::default(), engine, rx, None, None);
+    let flags = lento_config::Overrides {
+        config: Some(path.clone()),
+        ..Default::default()
+    };
+    let c = lento_config::load_with(&flags, None, |k| {
+        (k == "LENTO_SESSION_DIR").then(|| "/tmp/s".to_owned())
+    })
+    .unwrap()
+    .config;
+    app.apply_config(&c, Some(path.clone()));
+    let p = app.view().aux.mix.presets[1].clone().unwrap();
+    assert_eq!(
+        (p.name.as_str(), p.preamp_db, p.bands[0]),
+        ("Warm", -1.5, 3.0)
+    );
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1280.0, 720.0))
+        .wgpu()
+        .build_ui_state(|ui, app: &mut App| app.show(ui), app);
+    h.run();
+    h.key_press_modifiers(Modifiers::CTRL | Modifiers::ALT, egui::Key::Num3);
+    h.run();
+    let mut text = String::new();
+    for _ in 0..100 {
+        text = std::fs::read_to_string(&path).unwrap();
+        if text.contains("[eq.presets.3]") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(
+        text.contains("[eq.presets.3]") && text.contains("[eq.presets.2]"),
+        "{text}"
+    );
+}

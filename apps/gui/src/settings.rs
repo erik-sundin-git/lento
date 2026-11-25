@@ -29,6 +29,8 @@ pub enum Change {
     Sidebar(bool),
     Drawer(bool),
     DrawerTab(Tab),
+    /// A user EQ preset stored in slot 1..=10 (SPEC-DSP-012 AC2): `[eq.presets.<slot>]`.
+    Preset(u8, lento_control::mix::UserPreset),
 }
 
 fn open_closed(open: bool) -> EditValue {
@@ -54,6 +56,10 @@ impl Change {
             Change::Sidebar(on) => ("gui", "sidebar", open_closed(*on)),
             Change::Drawer(on) => ("gui", "drawer", open_closed(*on)),
             Change::DrawerTab(t) => ("gui", "drawer_tab", EditValue::Str(t.name().into())),
+            Change::Preset(n, p) => {
+                let bands: Vec<f64> = p.bands.iter().map(|b| f64::from(*b)).collect();
+                return Edit::preset(*n, &p.name, f64::from(p.preamp_db), &bands);
+            }
             Change::Device(d) => (
                 "audio",
                 "device",

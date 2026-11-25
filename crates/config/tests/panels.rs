@@ -31,3 +31,38 @@ fn panel_state_keys_round_trip() {
     assert_eq!(g.drawer.as_deref(), Some("closed"));
     assert_eq!(g.drawer_tab.as_deref(), Some("eq"));
 }
+
+#[test]
+fn eq_presets_round_trip() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("presets");
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let p = dir.join("config.toml");
+    fs::write(
+        &p,
+        "# mine\n[gui]\ntheme = \"dark\"\n\n[eq.presets.rock]\nbands = [1,2,3,4,5,6,7,8,9,10]\n",
+    )
+    .unwrap();
+    let bands: Vec<f64> = (0..10).map(|i| f64::from(i) - 4.5).collect();
+    write_edits(&p, &[Edit::preset(3, "Bright", -2.5, &bands)]).unwrap();
+    write_edits(&p, &[Edit::preset(3, "Bright 2", -3.0, &bands)]).unwrap();
+    let text = fs::read_to_string(&p).unwrap();
+    assert!(
+        text.contains("# mine") && text.contains("[eq.presets.3]"),
+        "{text}"
+    );
+    let flags = Overrides {
+        config: Some(p),
+        ..Overrides::default()
+    };
+    let c = load_with(&flags, None, |k| {
+        (k == "LENTO_SESSION_DIR").then(|| "/tmp/s".to_owned())
+    })
+    .unwrap();
+    assert!(c.warnings.is_empty(), "{:?}", c.warnings);
+    let got = c.config.eq_preset("3").unwrap();
+    assert_eq!((got.name.as_str(), got.preamp_db), ("Bright 2", -3.0));
+    assert_eq!(got.bands[0], -4.5);
+    assert_eq!(c.config.eq_preset("rock").unwrap().bands[9], 10.0);
+    assert!(c.config.eq_preset("4").is_none());
+}

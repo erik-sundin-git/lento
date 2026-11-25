@@ -85,11 +85,27 @@ pub struct MixState {
     pub limiter: bool,
     /// Mono processing.
     pub mono: bool,
-    /// Numbered user preset slots 1..=10 (index 0 is slot 1). Callers load and save them
-    /// (the config file keeps them); they are not persisted here.
+    /// Numbered user preset slots 1..=10 (index 0 is slot 1). The frontend loads them from
+    /// the config at startup and saves the slots `take_stored` names (`[eq.presets.N]`).
     pub presets: [Option<UserPreset>; USER_SLOTS],
+    /// Slots (1..=10) stored since the last `take_stored`, for the frontend to save.
+    stored: Vec<u8>,
     /// The last non-zero pitch in cents (for the toggle).
     pub last_pitch: i32,
+}
+
+impl MixState {
+    /// The slots stored since the last call, each with its preset, to save in the config.
+    pub fn take_stored(&mut self) -> Vec<(u8, UserPreset)> {
+        let slots = std::mem::take(&mut self.stored);
+        let mut out = Vec::new();
+        for n in slots {
+            if let Some(Some(p)) = self.presets.get(usize::from(n) - 1) {
+                out.push((n, p.clone()));
+            }
+        }
+        out
+    }
 }
 
 impl Default for MixState {
@@ -98,6 +114,7 @@ impl Default for MixState {
             limiter: true,
             mono: false,
             presets: Default::default(),
+            stored: Vec::new(),
             last_pitch: 0,
         }
     }
@@ -373,6 +390,7 @@ impl View {
                         bands: e.bands,
                         preamp_db: e.preamp_db,
                     });
+                    self.aux.mix.stored.push(n);
                     self.msg = format!("EQ stored in preset {n}");
                 }
                 vec![]
@@ -410,6 +428,7 @@ impl View {
                 self.put_volume(base + d)
             }
             M::ResetSong => {
+                // Bypass, mono and the limiter are not session fields (SESS-024): kept.
                 self.session.reset_song();
                 self.aux.dirty = true;
                 (self.speed, self.pitch) = (Speed::NORMAL, Pitch::ZERO);
@@ -659,6 +678,10 @@ mod tests {
         mix(&mut v, MixAction::EqBand { band: 5, db: 3.0 });
         mix(&mut v, MixAction::Preamp(-2.0));
         mix(&mut v, MixAction::StorePreset(2));
+        let stored = v.aux.mix.take_stored();
+        assert_eq!(stored.len(), 1);
+        assert_eq!(stored[0].0, 2);
+        assert!(v.aux.mix.take_stored().is_empty());
         mix(&mut v, MixAction::Preset(0));
         assert_eq!(v.eq().bands[5], 0.0);
         let c = mix(&mut v, MixAction::RecallPreset(2));
