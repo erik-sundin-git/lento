@@ -1,5 +1,5 @@
 # lento-render
-Export: runs `dsp::Chain` faster than real time over a decoded `Pcm` and writes WAV or FLAC. Package `lento-render` (hound, flacenc). Uses `lento-dsp`, `-decode`, `-types`. SPEC-EXP-001/002/003/010/012/020/031/040.
+Export: runs `dsp::Chain` faster than real time over a decoded `Pcm` and writes WAV, FLAC, Ogg Vorbis or Opus. Package `lento-render` (hound, flacenc, vorbis_rs, opusic-c + ogg). Uses `lento-dsp`, `-decode`, `-types`. SPEC-EXP-001/002/003/010/012/020/031/040.
 
 ## Public API (crate root)
 ```rust
@@ -13,7 +13,8 @@ pub struct LoopExport { region: LoopRegion, passes: u32 /*>=1*/, crossfade_ms: f
                         // Copy; LoopExport::new(region, passes) = no extras, 10 ms crossfade. Same fields as the engine's LoopSettings
 pub struct Rendered { samples: Vec<f32> /*interleaved*/, sample_rate: u32, channels: u16 }  Rendered::frames()
 pub struct Progress { done: u64, total: u64 } /*output frames*/  Progress::fraction()
-pub enum Format { Wav16, Wav24, Wav32f, Flac16, Flac24 }   Format::{from_path(&Path)->Result, extension(), int_bits()}
+pub enum Format { Wav16, Wav24, Wav32f, Flac16, Flac24, Ogg{quality:u8 /*0..=10*/}, Opus{kbps:u16 /*32..=256*/} }
+                  Format::{from_path(&Path)->Result /*defaults: Ogg 6, Opus 128*/, extension(), int_bits() /*None for 32f, Ogg, Opus*/, DEFAULT_OGG_QUALITY, DEFAULT_OPUS_KBPS}
 pub enum Dither { Tpdf /*default*/, None }   pub const DITHER_SEED: u64
 pub struct ExportJob<'a> { pcm, input_path: Option<&Path>, output: &Path, settings: Settings, format: Format,
                            dither: Dither, tags: Option<Tags>, overwrite: bool }
@@ -36,6 +37,8 @@ pub enum RenderError { Cancelled, EmptyRange, SourceStopped, Engine, UnknownForm
 - Tags: WAV gets a `LIST/INFO` chunk (INAM/IART/IPRD/ITRK) appended after `data`; FLAC a VORBIS_COMMENT block. Title gets ` (75.0%, -2 st +15 c)` (typographic minus) unless speed and pitch are neutral.
 - **Loop export** (`Settings::loop_export`, overrides `range`; SPEC-EXP-021 AC1/AC2): N passes of A-B through `LoopReader` + the same `Chain` and gap/count-in stage as live. Pre-roll plays before the first pass (every pass with `pre_roll_every_pass`), gaps and count-in as in dsp (a pass is longer by its gap; a count-in is before the start, and before every pass if asked). Output length = playhead-based: the render stops when the playhead reaches B of pass N (last pass does not wrap) and keeps the limiter's delay. Measured within 2 ms of the sum of passes, pre-roll, gaps and count-in at 50/100/150 %. `beat_secs` (grid `beat_len()` or `(B-A)/beats_per_loop`) is needed for gaps in beats and the count-in (None: they do nothing, as live). Errors: `passes == 0` is `EmptyRange`, `offline_stretch` is `Engine`. 5 ms fades at the end, and at the start unless there is a count-in. The source wrapper `PassSource` forwards `take_seam`. **Count-in length:** R3 plays A's transient early, so the chain lengthens the lead by `-onset_bias` (6 ms at 50 % R3 finer, 0.4 ms at 150 %); a count-in render is that much longer than SPEC-EXP-021 AC3's nominal (known deviation, measured in `tests/looping.rs`). CLI: the session's `every_pass` sets both every-pass flags. Known limit: a beats gap saved in a session comes back as seconds.
 - Channels: the file's channel count is kept (stereo stays stereo, mono stays mono).
+
+- **Ogg/Opus (SPEC-EXP-011 AC1/AC2, ADR 0007):** Vorbis keeps the source rate (`vorbis_rs`, VBR quality = q/10, serial 0x5eed). Opus is always 48 kHz: the render goes through `resample.rs` (offline polyphase windowed sinc), 20 ms frames, OpusHead pre-skip = encoder lookahead, end granule trims the padding, so `lento-decode` returns the exact length (+-1 ms tested). 1 or 2 channels only. Tags are Vorbis comments (TITLE/ARTIST/ALBUM/TRACKNUMBER) with the same title suffix. Out-of-range quality/bitrate gives `Encode`. Both encoders are byte-identical for the same input (tested). `Exported::frames` is the rendered frame count at the source rate (not the 48 kHz count).
 
 ## Gotchas
 - The whole render is held in memory as f32 (5 min stereo at 70 % is about 165 MB).
