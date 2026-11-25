@@ -14,6 +14,9 @@ pub enum UiAction {
     /// Zoom to the loop (to the song when there is none).
     ZoomLoop,
     ZoomSong,
+    /// Zoom in / out about the playhead (`Ctrl+=` / `Ctrl+-`).
+    ZoomIn,
+    ZoomOut,
     ToggleFollow,
     Help,
 }
@@ -253,6 +256,15 @@ pub fn gui_bindings() -> Vec<Binding> {
         None,
         "zoom to song",
     );
+    add(
+        w,
+        c('='),
+        CTRL,
+        Ui(UiAction::ZoomIn),
+        Some("Ctrl+= / Ctrl+-"),
+        "zoom in / out around the playhead",
+    );
+    add(w, c('-'), CTRL, Ui(UiAction::ZoomOut), None, "");
     add(
         w,
         c('f'),

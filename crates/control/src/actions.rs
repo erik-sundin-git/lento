@@ -160,6 +160,8 @@ pub struct Aux {
     pub pr: crate::train::Pr,
     /// What the arrow keys nudge (Tab).
     pub sel: crate::loopkeys::Sel,
+    /// The plain-arrow nudge step in seconds (settings, default 10 ms); Shift stays 100 ms.
+    pub nudge_step: f64,
     /// The marker the open rename or move prompt is for.
     pub marker_target: Option<String>,
     /// After a seek: the expected playhead and the clock until which an engine position far
@@ -202,6 +204,7 @@ impl Default for Aux {
             loop_base: None,
             pr: crate::train::Pr::default(),
             sel: crate::loopkeys::Sel::None,
+            nudge_step: 0.01,
             marker_target: None,
             hold_pos: None,
             hold_loop: None,
@@ -442,8 +445,11 @@ pub fn plan(v: &mut View, action: Action) -> Plan {
         Action::PlayFromLoopStart | Action::GoStart => seek(0.0),
         Action::GoEnd => seek(v.duration),
         Action::Seek(d) if v.aux.sel != crate::loopkeys::Sel::None => {
-            // Arrows move the selection: 10 ms, Shift 100 ms (SPEC-GUI-020).
-            v.nudge(d.signum(), if d.abs() > 5.0 { 0.1 } else { 0.01 })
+            // Arrows move the selection: `nudge_step` (10 ms), Shift 100 ms (SPEC-GUI-020).
+            v.nudge(
+                d.signum(),
+                if d.abs() > 5.0 { 0.1 } else { v.aux.nudge_step },
+            )
         }
         Action::Seek(d) => seek(v.pos + d),
         Action::NudgeFine(s) if v.aux.sel != crate::loopkeys::Sel::None => v.nudge(s, 0.001),

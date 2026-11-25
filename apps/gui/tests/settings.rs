@@ -94,3 +94,80 @@ fn a_theme_change_is_saved_and_snapshotted() {
     file_has(&path, |t| t.contains("theme = \"light\""));
     h.snapshot("settings_light");
 }
+
+/// Steps until the engine's loop echo satisfies `ok` (the engine thread is asynchronous).
+fn echo_has(h: &mut Harness<'static, App>, ok: impl Fn(&slowdown_engine::LoopSettings) -> bool) {
+    let t0 = Instant::now();
+    while !h.state().loop_echo().is_some_and(|l| ok(&l)) {
+        assert!(t0.elapsed() < Duration::from_secs(20), "no echo");
+        h.step();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Focuses the slider with this label and presses `key` (a keyboard commit).
+fn slider_key(h: &mut Harness<'static, App>, label: &str, key: egui::Key, times: usize) {
+    h.get_by_role_and_label(egui::accesskit::Role::Slider, label)
+        .focus();
+    h.step();
+    for _ in 0..times {
+        h.key_press(key);
+        h.step();
+    }
+}
+
+#[test]
+fn quality_reaches_the_engine() {
+    let (mut h, path) = harness("quality", ThemeChoice::Dark);
+    h.get_by_label("Fast").click();
+    let t0 = Instant::now();
+    while h.state().engine_quality() != slowdown_control::Quality::Fast {
+        assert!(
+            t0.elapsed() < Duration::from_secs(20),
+            "quality not applied"
+        );
+        h.step();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    file_has(&path, |t| t.contains("quality = \"fast\""));
+}
+
+#[test]
+fn crossfade_reaches_the_engine() {
+    let (mut h, _) = harness("xfade", ThemeChoice::Dark);
+    let before = h.state().loop_echo().map_or(10.0, |l| l.crossfade_ms);
+    slider_key(&mut h, "Loop crossfade (ms)", egui::Key::ArrowRight, 3);
+    echo_has(&mut h, |l| l.crossfade_ms > before);
+}
+
+#[test]
+fn pre_roll_and_count_in_reach_the_engine() {
+    let (mut h, _) = harness("preroll", ThemeChoice::Dark);
+    slider_key(&mut h, "Pre-roll (s)", egui::Key::ArrowRight, 2);
+    slider_key(&mut h, "Count-in (beats)", egui::Key::ArrowRight, 2);
+    let pr = &h.state().view().aux.pr;
+    assert!(pr.pre_roll > 0.0 && pr.count_in > 0);
+    echo_has(&mut h, |l| l.pre_roll > 0.0 && l.count_in > 0);
+}
+
+#[test]
+fn the_nudge_step_sets_the_arrow_nudge() {
+    use slowdown_control::{Action, Sel, plan};
+    let (mut h, _) = harness("nudge", ThemeChoice::Dark);
+    assert!((h.state().view().aux.nudge_step - 0.01).abs() < 1e-12);
+    slider_key(&mut h, "Nudge step (ms)", egui::Key::ArrowRight, 1);
+    let step = h.state().view().aux.nudge_step;
+    assert!((step - 0.011).abs() < 1e-9, "step {step}");
+    let v = h.state_mut().view_mut();
+    v.duration = 30.0;
+    let c = v.set_region(10.0, 12.0);
+    v.note_sent(&c);
+    v.aux.sel = Sel::A;
+    plan(v, Action::Seek(2.0));
+    let a = v.region.unwrap().a().secs();
+    assert!((a - 10.011).abs() < 1e-9, "a {a}");
+    // Shift stays 100 ms.
+    plan(v, Action::Seek(10.0));
+    let a = v.region.unwrap().a().secs();
+    assert!((a - 10.111).abs() < 1e-9, "a {a}");
+}

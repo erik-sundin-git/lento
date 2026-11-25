@@ -209,3 +209,92 @@ fn bracket_after_a_dragged_loop_starts_a_new_loop() {
     assert_eq!(v.b, None);
     assert!(!plan.commands.is_empty());
 }
+
+#[test]
+fn hovering_a_loop_flag_sets_the_resize_cursor() {
+    let mut h = scene();
+    let (p, q) = (detail_pt(&mut h, 200.0), detail_pt(&mut h, 500.0));
+    drag(&mut h, p, q, Modifiers::NONE);
+    let (a, _) = region(&mut h).unwrap();
+    let xa = h.state_mut().wave_mut().viewport.x_at(a);
+    let on = detail_pt(&mut h, xa + 1.0);
+    h.event(Event::PointerMoved(on));
+    h.step();
+    h.step();
+    assert_eq!(
+        h.output().platform_output.cursor_icon,
+        egui::CursorIcon::ResizeHorizontal
+    );
+    let off = detail_pt(&mut h, 350.0);
+    h.event(Event::PointerMoved(off));
+    h.step();
+    h.step();
+    assert_ne!(
+        h.output().platform_output.cursor_icon,
+        egui::CursorIcon::ResizeHorizontal
+    );
+}
+
+/// Zooms in (the whole song fits at the start) and parks the pointer over the detail view.
+fn zoomed_scene() -> Harness<'static, App> {
+    let mut h = scene();
+    h.state_mut().wave_mut().viewport.zoom_at(0.0, 0.2);
+    let c = detail_pt(&mut h, 400.0);
+    h.event(Event::PointerMoved(c));
+    h.run();
+    h
+}
+
+#[test]
+fn ctrl_wheel_zooms_about_the_pointer() {
+    let mut h = zoomed_scene();
+    let before = px(&mut h);
+    let t = time_at(&mut h, 400.0);
+    h.event_modifiers(
+        Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+            delta: egui::vec2(0.0, 80.0),
+            modifiers: Modifiers::CTRL,
+        },
+        Modifiers::CTRL,
+    );
+    h.run();
+    assert!(px(&mut h) < before, "zoomed in");
+    assert!(
+        (time_at(&mut h, 400.0) - t).abs() < 0.05,
+        "pointer time kept"
+    );
+}
+
+#[test]
+fn plain_wheel_scrolls_without_zooming() {
+    let mut h = zoomed_scene();
+    let (before, start) = (px(&mut h), h.state_mut().wave_mut().viewport.start());
+    h.event(Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        delta: egui::vec2(0.0, -120.0),
+        modifiers: Modifiers::NONE,
+    });
+    h.run();
+    let w = h.state_mut().wave_mut().viewport;
+    assert!((w.secs_per_px() - before).abs() < 1e-12, "zoom unchanged");
+    assert!(w.start() > start, "scrolled right: {}", w.start());
+}
+
+#[test]
+fn pinch_zooms_about_the_pointer() {
+    let mut h = zoomed_scene();
+    let before = px(&mut h);
+    let t = time_at(&mut h, 400.0);
+    h.event(Event::Zoom(1.5));
+    h.run();
+    assert!(px(&mut h) < before, "zoomed in");
+    assert!(
+        (time_at(&mut h, 400.0) - t).abs() < 0.05,
+        "pointer time kept"
+    );
+}

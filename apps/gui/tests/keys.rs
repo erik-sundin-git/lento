@@ -116,3 +116,25 @@ fn tab_selects_a_loop_edge_and_leaves_no_widget_focused() {
     h.step();
     assert_eq!(speed(&h), 105.0);
 }
+
+#[test]
+fn ctrl_equals_and_minus_zoom_about_the_playhead() {
+    let mut h = harness(false);
+    let w = h.state_mut().app.wave_mut();
+    w.viewport.set_duration(60.0);
+    w.viewport.set_width(800.0);
+    w.viewport.zoom_at(0.0, 0.25);
+    w.playhead = 5.0;
+    let px0 = w.viewport.secs_per_px();
+    h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::Equals);
+    h.step();
+    let w = h.state_mut().app.wave_mut();
+    let px1 = w.viewport.secs_per_px();
+    assert!(px1 < px0, "zoomed in");
+    h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::Minus);
+    h.step();
+    let w = h.state_mut().app.wave_mut();
+    assert!(w.viewport.secs_per_px() > px1, "zoomed out");
+    // The speed keys are untouched.
+    assert_eq!(speed(&h), 100.0);
+}
