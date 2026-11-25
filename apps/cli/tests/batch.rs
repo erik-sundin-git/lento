@@ -162,6 +162,19 @@ fn existing_outputs_are_kept_without_y_and_replaced_with_it() {
     assert_eq!(code(&batch(&d, &inputs, "out", &["-s", "50%", "-y"])), 0);
 }
 
+/// An existing output is one file's failure (exit 8 overall); the other files still render.
+#[test]
+fn an_existing_output_fails_only_its_own_file() {
+    let d = Dir::new();
+    let inputs = d.inputs(3);
+    std::fs::create_dir(d.p("out")).unwrap();
+    std::fs::write(d.p("out/t2-50.wav"), b"keep me").unwrap();
+    let o = batch(&d, &inputs, "out", &["-s", "50%", "-j", "1"]);
+    assert_eq!(code(&o), 8, "{}", err(&o));
+    assert_eq!(d.names("out"), ["t1-50.wav", "t2-50.wav", "t3-50.wav"]);
+    assert_eq!(std::fs::read(d.p("out/t2-50.wav")).unwrap(), b"keep me");
+}
+
 #[test]
 fn an_output_equal_to_its_input_is_refused_and_the_input_survives() {
     let d = Dir::new();
@@ -289,8 +302,11 @@ fn ctrl_c_cancels_the_batch_and_leaves_no_partial_files() {
     a.extend(inputs.iter().map(String::as_str));
     a.extend(["--out-dir", &od, "-s", "60%", "-j", "2", "--tags", "none"]);
     let mut child = cmd(d.0.path(), &a).stderr(Stdio::piped()).spawn().unwrap();
-    // Long enough for the handler to be installed and both workers to be decoding.
-    std::thread::sleep(Duration::from_millis(600));
+    // "[0/6] starting" is printed once the Ctrl-C handler is installed.
+    let mut stderr = std::io::BufReader::new(child.stderr.take().unwrap());
+    let mut first = String::new();
+    std::io::BufRead::read_line(&mut stderr, &mut first).unwrap();
+    assert!(first.starts_with("[0/6] starting"), "{first:?}");
     assert!(child.try_wait().unwrap().is_none(), "the batch ended early");
     let sent = Instant::now();
     let kill = Command::new("kill")

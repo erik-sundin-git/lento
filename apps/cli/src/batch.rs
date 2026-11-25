@@ -36,6 +36,9 @@ pub fn run(g: &Global, b: &BatchArgs, cfg: &lento_config::Config) -> Result<Exit
     check_names(b, &inputs)?;
     std::fs::create_dir_all(&b.out_dir).map_err(|e| CliError::Output(e.to_string()))?;
     crate::signal::install();
+    if g.quiet == 0 {
+        eprintln!("[0/{}] starting", inputs.len());
+    }
 
     let jobs = b
         .jobs
@@ -62,7 +65,20 @@ pub fn run(g: &Global, b: &BatchArgs, cfg: &lento_config::Config) -> Result<Exit
                 while !INTERRUPTED.load(Ordering::Relaxed) {
                     let i = next.fetch_add(1, Ordering::Relaxed);
                     let Some(input) = inputs.get(i) else { break };
-                    let out = one(&quiet, b, cfg, &events, input, i + 1);
+                    // A panic in one file is that file's failure (SPEC-EXP-030 AC3).
+                    let run =
+                        std::panic::AssertUnwindSafe(|| one(&quiet, b, cfg, &events, input, i + 1));
+                    let out = std::panic::catch_unwind(run).unwrap_or_else(|p| {
+                        let m = p
+                            .downcast_ref::<&str>()
+                            .map(ToString::to_string)
+                            .or_else(|| p.downcast_ref::<String>().cloned())
+                            .unwrap_or_else(|| "internal error".into());
+                        Outcome::Failed {
+                            code: Exit::Failure.code(),
+                            message: format!("internal error: {m}"),
+                        }
+                    });
                     let n = finished.fetch_add(1, Ordering::Relaxed) + 1;
                     if g.quiet == 0 && !matches!(g.progress, Progress::Never) {
                         eprintln!("[{n}/{}] {}", inputs.len(), line(input, &out));

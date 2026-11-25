@@ -267,6 +267,24 @@ fn spec_exp_021_ac4_trainer_export_renders_each_pass_at_its_speed() {
 }
 
 #[test]
+fn spec_exp_021_ac4_a_big_speed_change_lands_on_the_wrap() {
+    // 50 -> 100 % in 25-point steps: the speed change at each wrap is large, so a wrap seen
+    // only after a whole chunk would leave the rest of that chunk at the old speed.
+    let t = trainer(50.0, 100.0, 25.0, 1);
+    let mut l = LoopExport::new(region(), 1);
+    l.trainer = Some(t);
+    let r = run(1.0, l);
+    let want: f64 = (0..t.passes())
+        .map(|k| 1.0 / t.speed_for_pass(k).ratio())
+        .sum();
+    assert!(
+        (secs(&r) - want).abs() < 0.07, // measured -0.05 s: stretcher look-ahead at 2x
+        "length {} vs {want}",
+        secs(&r)
+    );
+}
+
+#[test]
 fn spec_loop_002_the_exported_wraps_have_no_click() {
     // A 1 kHz sine whose A and B fall at non-zero phases (A at 0.50013 s, B at 1.50047 s).
     let tone = lento_testkit::signal::sine(SR, 2.0, 1000.0, 0.5);
