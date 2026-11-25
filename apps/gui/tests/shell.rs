@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Headless GUI tests. Snapshots need software Vulkan:
-//! `VK_DRIVER_FILES=$LAVAPIPE_ICD cargo test -p slowdown-gui`.
+//! `VK_DRIVER_FILES=$LAVAPIPE_ICD cargo test -p lento-gui`.
 
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable as _;
-use slowdown_engine::{Engine, EngineConfig};
-use slowdown_gui::App;
-use slowdown_gui::theme::{MIN_CONTROL, ThemeChoice};
+use lento_engine::{Engine, EngineConfig};
+use lento_gui::App;
+use lento_gui::theme::{MIN_CONTROL, ThemeChoice};
 
 /// A null-audio engine in a 1280x720 window.
 fn harness(choice: ThemeChoice) -> Harness<'static, App> {

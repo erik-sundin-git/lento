@@ -17,7 +17,7 @@
 //! for every step at or above 100 %. Every method is `rt-critical` (after the engine's
 //! warm-up).
 
-use slowdown_dsp::stretch::{
+use lento_dsp::stretch::{
     Latency, MAX_CHANNELS, RubberBand, StretchConfig, StretchError, Stretcher,
 };
 
@@ -163,9 +163,9 @@ mod tests {
         let key = Key {
             rate: 48_000,
             channels: 1,
-            quality: slowdown_types::Quality::Best,
+            quality: lento_types::Quality::Best,
         };
-        let x = slowdown_testkit::signal::sine(48_000, 0.5, 440.0, 0.5);
+        let x = lento_testkit::signal::sine(48_000, 0.5, 440.0, 0.5);
         let mut s = Stepped::new(build(key).unwrap(), true);
         let pad = s.latency().start_pad as u64;
         let at = s.input_frame(700).unwrap();

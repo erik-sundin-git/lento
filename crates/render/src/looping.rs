@@ -4,10 +4,10 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use slowdown_decode::Pcm;
-use slowdown_dsp::stretch::build_live;
-use slowdown_dsp::{Chain, GapLen, LoopReader, Seam, Source, SourceRead};
-use slowdown_types::LoopRegion;
+use lento_decode::Pcm;
+use lento_dsp::stretch::build_live;
+use lento_dsp::{Chain, GapLen, LoopReader, Seam, Source, SourceRead};
+use lento_types::LoopRegion;
 
 use crate::driver::{CHUNK, RangeSource, fade, wait_length};
 use crate::{Progress, RenderError, Rendered, Settings};
@@ -40,7 +40,7 @@ impl LoopExport {
         Self {
             region,
             passes,
-            crossfade_ms: slowdown_dsp::loop_reader::LOOP_XFADE_MS,
+            crossfade_ms: lento_dsp::loop_reader::LOOP_XFADE_MS,
             beat_secs: None,
             pre_roll: 0.0,
             pre_roll_every_pass: false,
@@ -119,7 +119,7 @@ pub(crate) fn render(
     let rate = pcm.sample_rate();
     let channels = pcm.channels() as usize;
     let song_len = wait_length(pcm, cancel)?;
-    let to_frame = |t: slowdown_types::Time| pcm.frame_at(t.secs()).min(song_len);
+    let to_frame = |t: lento_types::Time| pcm.frame_at(t.secs()).min(song_len);
     let (a, b) = (to_frame(l.region.a()), to_frame(l.region.b()));
     if b <= a || l.passes == 0 {
         return Err(RenderError::EmptyRange);

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #![allow(clippy::unwrap_used)]
 //! M3-12: the "Snappy" exit-criterion measurements (M3.md). Ignored by default; run on the vps with
-//! `cargo test --release -p slowdown-gui --test timings -- --ignored --nocapture` and read the
+//! `cargo test --release -p lento-gui --test timings -- --ignored --nocapture` and read the
 //! `TIMING` lines. Headless: null audio backend, software (lavapipe) renderer, kittest frames.
 //! A frame here is `Harness::step` (layout and widgets, no GPU submit), so the numbers are the CPU
 //! cost of the UI; real window, real GPU and real sound card need the owner's machine.
@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use egui_kittest::Harness;
-use slowdown_engine::{Engine, EngineConfig, PlayState};
-use slowdown_gui::App;
+use lento_engine::{Engine, EngineConfig, PlayState};
+use lento_gui::App;
 
 fn wav(dir: &Path, name: &str, secs: u32) -> PathBuf {
     let spec = hound::WavSpec {

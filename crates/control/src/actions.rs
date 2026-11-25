@@ -2,9 +2,9 @@
 //! The shared action set (SPEC-INPUT-001) as data: key -> `Action` -> engine commands.
 //! `plan` is pure (no I/O), so every front end and test can reuse the names and the map.
 
-use slowdown_engine::{Command, PlayState};
-use slowdown_session::Session;
-use slowdown_types::{LoopRegion, Pitch, SnapUnit, Speed, TempoGrid, Time, TimeRef, tap_tempo};
+use lento_engine::{Command, PlayState};
+use lento_session::Session;
+use lento_types::{LoopRegion, Pitch, SnapUnit, Speed, TempoGrid, Time, TimeRef, tap_tempo};
 
 use crate::practice::Ctx;
 
@@ -170,14 +170,14 @@ pub struct Aux {
     /// After a loop command: the expected (region, looping) and the clock until which an
     /// engine loop echo that differs is stale (it answers an earlier command).
     pub hold_loop: Option<(Option<LoopRegion>, bool, f64)>,
-    /// Opt-in key trace for bug reports (`SLOWDOWN_TRACE=<file>`), UI thread only.
+    /// Opt-in key trace for bug reports (`LENTO_TRACE=<file>`), UI thread only.
     pub trace: Option<std::fs::File>,
 }
 
 impl Aux {
-    /// Opens the trace file named by `SLOWDOWN_TRACE` (appending); off when unset.
+    /// Opens the trace file named by `LENTO_TRACE` (appending); off when unset.
     pub fn open_trace() -> Option<std::fs::File> {
-        let path = std::env::var_os("SLOWDOWN_TRACE")?;
+        let path = std::env::var_os("LENTO_TRACE")?;
         std::fs::OpenOptions::new()
             .create(true)
             .append(true)

@@ -7,10 +7,10 @@ use std::time::{Duration, Instant};
 
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable as _;
-use slowdown_engine::{Engine, EngineConfig};
-use slowdown_gui::App;
-use slowdown_session::{Session, Store};
-use slowdown_types::{TempoGrid, Time};
+use lento_engine::{Engine, EngineConfig};
+use lento_gui::App;
+use lento_session::{Session, Store};
+use lento_types::{TempoGrid, Time};
 
 fn wav(dir: &Path, name: &str, secs: u32) -> PathBuf {
     let spec = hound::WavSpec {
@@ -67,7 +67,7 @@ fn until(h: &mut Harness<'static, App>, what: &str, f: impl Fn(&App) -> bool) {
 }
 
 fn session_for(store: &Store, song: &Path, f: impl FnOnce(&mut Session)) {
-    let key = slowdown_session::fast_id(song).unwrap();
+    let key = lento_session::fast_id(song).unwrap();
     let mut s = Session::default();
     f(&mut s);
     store.save_for(song, &key, &s).unwrap();
@@ -91,7 +91,7 @@ fn reopening_restores_speed_pitch_loop_markers_and_grid() {
     session_for(&Store::new(sessions.clone()), &song, |s| {
         s.playback.speed = 0.7;
         s.playback.pitch_semitones = 2;
-        s.temp_loop = Some(slowdown_session::Loop {
+        s.temp_loop = Some(lento_session::Loop {
             id: "temp".into(),
             a: 2.0,
             b: 6.0,
@@ -190,7 +190,7 @@ fn closing_the_window_saves_the_session() {
         a.files().view().duration > 0.0
     });
     drop(h); // no `on_exit`: `Files` saves on drop
-    let key = slowdown_session::fast_id(&song).unwrap();
+    let key = lento_session::fast_id(&song).unwrap();
     let path = Store::new(sessions).path_for(&key).unwrap();
     assert!(path.exists(), "no session at {}", path.display());
 }

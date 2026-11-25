@@ -405,7 +405,7 @@ mod tests {
             .take(100)
             .map(|&k| cpal::Error::new(k))
             .collect();
-        slowdown_testkit::rt::assert_no_alloc(|| {
+        lento_testkit::rt::assert_no_alloc(|| {
             for (i, e) in (0..100u64).zip(errors.drain(..)) {
                 let t = if i % 10 == 0 { i * 10 } else { i } * 1_000_000; // late: xruns
                 let ts = OutputStreamTimestamp {

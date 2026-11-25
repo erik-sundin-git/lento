@@ -3,8 +3,8 @@
 // TODO(M1-02): switch to testkit (signal generators, pitch assertion, assert_no_alloc).
 #![allow(dead_code)]
 
+use lento_dsp::stretch::Stretcher;
 use rustfft::{FftPlanner, num_complex::Complex};
-use slowdown_dsp::stretch::Stretcher;
 use std::f64::consts::PI;
 
 /// Block size used to drive the stretchers, like the planned DSP thread.

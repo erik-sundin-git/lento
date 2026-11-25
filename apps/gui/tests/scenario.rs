@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 
 use egui::{Event, Modifiers, PointerButton, pos2};
 use egui_kittest::Harness;
-use slowdown_engine::{Engine, EngineConfig, PlayState};
-use slowdown_gui::App;
+use lento_engine::{Engine, EngineConfig, PlayState};
+use lento_gui::App;
 
 fn wav(dir: &Path, name: &str, secs: u32) -> PathBuf {
     let spec = hound::WavSpec {

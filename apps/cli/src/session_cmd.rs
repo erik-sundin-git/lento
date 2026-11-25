@@ -1,39 +1,39 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! `slowdown session show|set` (SPEC-CLI-013). `set` validates values exactly like the
+//! `lento session show|set` (SPEC-CLI-013). `set` validates values exactly like the
 //! flags do (it builds the same `Processing` and runs the same resolver).
 
 use std::path::Path;
 use std::str::FromStr;
 
+use lento_session::Session;
+use lento_types::{Pitch, Quality, Speed, Time};
 use serde_json::{Value, json};
-use slowdown_session::Session;
-use slowdown_types::{Pitch, Quality, Speed, Time};
 
 use crate::args::{Global, Processing, SessionCmd, SnapArg};
 use crate::exit::{CliError, Exit};
 use crate::practice;
 use crate::sess::{self, SessionCtx};
 
-pub fn run(g: &Global, cfg: &slowdown_config::Config, c: &SessionCmd) -> Result<Exit, CliError> {
+pub fn run(g: &Global, cfg: &lento_config::Config, c: &SessionCmd) -> Result<Exit, CliError> {
     match c {
         SessionCmd::Show { file } => show(g, cfg, file),
         SessionCmd::Set { file, pairs } => set(g, cfg, file, pairs),
     }
 }
 
-fn open(g: &Global, cfg: &slowdown_config::Config, file: &Path) -> Result<SessionCtx, CliError> {
+fn open(g: &Global, cfg: &lento_config::Config, file: &Path) -> Result<SessionCtx, CliError> {
     if !file.is_file() {
-        slowdown_engine::probe(file)?; // exit 3 with the usual message
+        lento_engine::probe(file)?; // exit 3 with the usual message
         return Err(CliError::Other(format!("{} is not a file", file.display())));
     }
     sess::open(g, cfg, file)?
         .ok_or_else(|| CliError::Usage("session commands cannot be used with --no-session".into()))
 }
 
-fn show(g: &Global, cfg: &slowdown_config::Config, file: &Path) -> Result<Exit, CliError> {
+fn show(g: &Global, cfg: &lento_config::Config, file: &Path) -> Result<Exit, CliError> {
     let c = open(g, cfg, file)?;
     for w in &c.warnings {
-        eprintln!("slowdown: warning: {w}");
+        eprintln!("lento: warning: {w}");
     }
     let text = if g.json {
         serde_json::to_string_pretty(&doc(&c.session, c.existed))
@@ -55,12 +55,12 @@ fn num<T: FromStr>(key: &str, v: &str) -> Result<T, CliError> {
 
 fn set(
     g: &Global,
-    cfg: &slowdown_config::Config,
+    cfg: &lento_config::Config,
     file: &Path,
     pairs: &[String],
 ) -> Result<Exit, CliError> {
     let c = open(g, cfg, file)?;
-    let info = slowdown_engine::probe(file)?;
+    let info = lento_engine::probe(file)?;
     let mut s = c.session.clone();
     let mut p = Processing::default();
     let mut warnings = Vec::new();
@@ -69,7 +69,7 @@ fn set(
         let (k, v) = pair.split_once('=').ok_or_else(|| {
             CliError::Usage(format!("expected key=value, got {pair:?} (e.g. speed=70%)"))
         })?;
-        let usage = |e: slowdown_types::ParseError| CliError::Usage(e.to_string());
+        let usage = |e: lento_types::ParseError| CliError::Usage(e.to_string());
         match k.replace('_', "-").as_str() {
             "speed" => {
                 let c = Speed::parse(v).map_err(usage)?;
@@ -135,7 +135,7 @@ fn set(
     s.media.sample_rate = Some(info.sample_rate);
     if g.quiet == 0 {
         for w in c.warnings.iter().chain(&warnings) {
-            eprintln!("slowdown: warning: {w}");
+            eprintln!("lento: warning: {w}");
         }
     }
     sess::save(&c, &s)?;

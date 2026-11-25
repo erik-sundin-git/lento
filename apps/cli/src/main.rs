@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! `slowdown` command-line interface (SPEC-CLI-*). Thin client of the shared engine.
+//! `lento` command-line interface (SPEC-CLI-*). Thin client of the shared engine.
 
 mod args;
 mod exit;
@@ -40,7 +40,7 @@ fn main() -> ExitCode {
     match run(&cli, no_color) {
         Ok(code) => code.into(),
         Err(e) => {
-            eprintln!("slowdown: {e}");
+            eprintln!("lento: {e}");
             e.exit().into()
         }
     }
@@ -57,7 +57,7 @@ fn run(cli: &Cli, no_color: bool) -> Result<Exit, CliError> {
     if let Command::Play(p) = &cli.command {
         layer.device.clone_from(&p.device);
     }
-    let loaded = slowdown_config::load(&slowdown_config::Overrides {
+    let loaded = lento_config::load(&lento_config::Overrides {
         config: cli.global.config.clone(),
         flags: layer,
     })
@@ -69,7 +69,7 @@ fn run(cli: &Cli, no_color: bool) -> Result<Exit, CliError> {
     if cli.global.quiet == 0 {
         let config_warnings = loaded.warnings.iter().map(ToString::to_string);
         for w in clamp_warnings.into_iter().chain(config_warnings) {
-            eprintln!("slowdown: warning: {w}");
+            eprintln!("lento: warning: {w}");
         }
     }
     match &cli.command {
@@ -82,7 +82,7 @@ fn run(cli: &Cli, no_color: bool) -> Result<Exit, CliError> {
 
 fn run_info(
     g: &args::Global,
-    cfg: &slowdown_config::Config,
+    cfg: &lento_config::Config,
     a: &args::InfoArgs,
 ) -> Result<Exit, CliError> {
     let mut entries = Vec::new(); // one per input, in order
@@ -91,7 +91,7 @@ fn run_info(
         match info::read(f, sess::open(g, cfg, f).ok().flatten().as_ref()) {
             Ok(i) => entries.push(Ok(i)),
             Err(e) => {
-                eprintln!("slowdown: {e}");
+                eprintln!("lento: {e}");
                 entries.push(Err((f, e.to_string())));
                 if first_err.is_none() {
                     first_err = Some(e);

@@ -5,8 +5,8 @@
 //! menu renames, deletes or overwrites. A save button opens a small name prompt that starts
 //! at `Loop n`. Empty slots are dim.
 
-use slowdown_control::{Action, View};
-use slowdown_engine::Engine;
+use lento_control::{Action, View};
+use lento_engine::Engine;
 
 use crate::transport::dispatch;
 

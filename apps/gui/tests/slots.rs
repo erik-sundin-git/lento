@@ -7,9 +7,9 @@ use std::time::{Duration, Instant};
 
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT as _, Queryable as _};
-use slowdown_engine::{Engine, EngineConfig};
-use slowdown_gui::App;
-use slowdown_session::{Session, Store};
+use lento_engine::{Engine, EngineConfig};
+use lento_gui::App;
+use lento_session::{Session, Store};
 
 fn wav(dir: &Path, name: &str, secs: u32) -> PathBuf {
     let spec = hound::WavSpec {
@@ -41,9 +41,9 @@ fn scene() -> (tempfile::TempDir, Harness<'static, App>, PathBuf) {
     let d = tempfile::tempdir().unwrap();
     let sessions = d.path().join("s");
     let song = wav(d.path(), "a.wav", 20);
-    let key = slowdown_session::fast_id(&song).unwrap();
+    let key = lento_session::fast_id(&song).unwrap();
     let mut s = Session::default();
-    s.temp_loop = Some(slowdown_session::Loop {
+    s.temp_loop = Some(lento_session::Loop {
         id: "temp".into(),
         a: 2.0,
         b: 6.0,

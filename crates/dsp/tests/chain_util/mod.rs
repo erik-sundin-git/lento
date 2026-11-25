@@ -3,12 +3,12 @@
 //! stretcher, warmed Rubber Band instances and a block-wise render loop.
 #![allow(dead_code)]
 
-use slowdown_dsp::stretch::{
+use lento_dsp::stretch::{
     Latency, ProcessMode, RubberBand, RubberBandEngine, StretchConfig, StretchError, Stretcher,
     warm_up,
 };
-use slowdown_dsp::{Chain, SeekSource, Source, SourceRead};
-use slowdown_testkit::signal::{interleave, sine};
+use lento_dsp::{Chain, SeekSource, Source, SourceRead};
+use lento_testkit::signal::{interleave, sine};
 use std::collections::VecDeque;
 
 pub const SR: u32 = 48_000;

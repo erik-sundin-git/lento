@@ -10,7 +10,7 @@ Automated tests (`crates/control/tests/playhead_live.rs`) prove the estimator fo
 3. Set `playhead_offset_ms = 0` in `[gui]` of the config file.
 
 ## Measure
-1. Start the recorder, then play from 0 at the chosen speed (the GUI, or `slowdown play`).
+1. Start the recorder, then play from 0 at the chosen speed (the GUI, or `lento play`).
 2. In the terminal player, press a key bound to "show time" or screen-record the window at 60 fps; in the GUI, screen-record the window. Both show the playhead position as a time or a line over the waveform.
 3. For several clicks, find the frame where the playhead line crosses the click's position in the song (`c_k`), at screen time `s_k`, and the click's arrival in the recording at `r_k`.
 4. The error for each click is `s_k - r_k` (account for the screen recorder's own delay by measuring it once with a screen that shows a timer next to the recorder's clock, and subtract it).

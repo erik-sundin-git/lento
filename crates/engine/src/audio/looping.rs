@@ -5,9 +5,9 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use slowdown_decode::Cursor;
-use slowdown_dsp::{LoopReader, Seam, Source, SourceRead};
-use slowdown_types::LoopRegion;
+use lento_decode::Cursor;
+use lento_dsp::{LoopReader, Seam, Source, SourceRead};
+use lento_types::LoopRegion;
 
 use super::rt::CursorSource;
 
@@ -61,7 +61,7 @@ impl LoopSource {
     pub(crate) fn set_loop(&mut self, region: Option<LoopRegion>, crossfade_ms: f64) {
         self.reader.set_crossfade_ms(crossfade_ms);
         self.reader.set_loop(region);
-        let f = |t: slowdown_types::Time| t.to_sample_pos(self.rate).0;
+        let f = |t: lento_types::Time| t.to_sample_pos(self.rate).0;
         self.region = region.map(|r| (f(r.a()), f(r.b())));
     }
 
@@ -69,7 +69,7 @@ impl LoopSource {
     pub(crate) fn set_pre_roll(&mut self, secs: f64, every_pass: bool) {
         self.reader.set_pre_roll(secs, every_pass);
         if !secs.is_nan() {
-            let max = slowdown_dsp::loop_reader::MAX_PRE_ROLL_SECS;
+            let max = lento_dsp::loop_reader::MAX_PRE_ROLL_SECS;
             self.pre.0 = (secs.clamp(0.0, max) * f64::from(self.rate)).round() as u64;
         }
         self.pre.1 = every_pass;

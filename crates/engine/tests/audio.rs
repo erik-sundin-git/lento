@@ -8,9 +8,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::Receiver;
-use slowdown_audio_out::{ManualClock, NullOutput};
-use slowdown_engine::{AudioPlayback, Command, Engine, EngineConfig, Event, PlayState};
-use slowdown_types::{Quality, Time};
+use lento_audio_out::{ManualClock, NullOutput};
+use lento_engine::{AudioPlayback, Command, Engine, EngineConfig, Event, PlayState};
+use lento_types::{Quality, Time};
 
 struct Rig {
     engine: Engine,
@@ -20,7 +20,7 @@ struct Rig {
 
 impl Rig {
     fn new() -> Option<Self> {
-        let path = slowdown_testkit::fixture("wav16")?;
+        let path = lento_testkit::fixture("wav16")?;
         let clock = Arc::new(ManualClock::default());
         let pb = AudioPlayback::new(NullOutput::new(clock.clone())).unwrap();
         let (engine, events) = Engine::with_playback(EngineConfig::default(), pb).unwrap();

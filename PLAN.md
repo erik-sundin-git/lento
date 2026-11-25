@@ -1,6 +1,6 @@
 # Plan: open-source music slow-downer (GUI + CLI)
 
-Name: **Lento** (owner, 2026-11-25; the code still says `slowdown` until the rename issue M4-R, see `docs/milestones/M4.md`).
+Name: **Lento** (owner, 2026-11-25; the code still says `lento` until the rename issue M4-R, see `docs/milestones/M4.md`).
 A clean-room, GPL-3.0-or-later alternative to Roni Music's Amazing Slow Downer. It is Linux first and portable to macOS and Windows later.
 
 This plan combines 15 research drafts written by 5 agent teams. The drafts are in [`docs/research/`](docs/research/) and contain the details, numbers and sources. Where drafts disagreed, the resolution is recorded in §2.
@@ -42,7 +42,7 @@ This plan combines 15 research drafts written by 5 agent teams. The drafts are i
 Each milestone ends with something that can be demoed. Issues are sized at one PR of **about 400 changed lines or fewer**, each with tests for its acceptance criteria (see §5).
 
 ### Phase 0: Decisions and groundwork (human plus 1–2 agents, a few days)
-1. **Name:** ~~decide now~~ the placeholder `slowdown` stays until before 1.0. Candidates for later: Woodshed (`shed`), Lentando, Ritardo, Tardigrade (`tardi`), Earmill. **Never use "ASD", "Amazing Slow Downer", "Roni" or "clone".**
+1. **Name:** ~~decide now~~ the placeholder `lento` stays until before 1.0. Candidates for later: Woodshed (`shed`), Lentando, Ritardo, Tardigrade (`tardi`), Earmill. **Never use "ASD", "Amazing Slow Downer", "Roni" or "clone".**
 2. **Legal checks:** ✅ the owner reviewed the EULA (no issues). The licence is GPL-3.0-or-later.
 3. **Write the clean-room spec:** a spec-writer (a human, or an agent with no repo access) turns `t1-a1-feature-inventory.md` and black-box use of the trial into `docs/spec/*.md`, each with a `Sources:` footer. Coding agents read only `docs/spec/`.
 4. **Ranges:** ✅ speed is 20–200%, pitch is ±12 semitones plus ±50 cents, and the EQ has 10 bands.
@@ -63,7 +63,7 @@ Each milestone ends with something that can be demoed. Issues are sized at one P
 
 ### M1: Core engine, driven from the CLI
 - Crates `types`, `decode`, `dsp` (Stretcher trait plus the Rubber Band adapter), `audio-out`, `engine` (state machine, command and event channels, DSP thread, atomic position), `render`.
-- `slowdown render in.mp3 -o out.wav --speed 70% --pitch -2st+15c`, and `slowdown info`.
+- `lento render in.mp3 -o out.wav --speed 70% --pitch -2st+15c`, and `lento info`.
 - Remove each format's encoder silence at the start, with a regression test per format.
 - Tests:
   - pitch is preserved within ±3 cents
@@ -78,7 +78,7 @@ Each milestone ends with something that can be demoed. Issues are sized at one P
 - Named markers, loop presets (slots 1–9), and the speed trainer (+X% every N loops).
 - Beat-timed loops on a manual tempo grid (typed or tapped BPM, downbeat): loop points snap to beats or bars, and gap, pre-roll and count-in follow the grid (`SPEC-LOOP-030/031/032`). Automatic beat detection fills the same grid in M8+.
 - The `session` crate: storage keyed by hash, migrations, atomic writes, sidecar mode.
-- `slowdown play` as a ratatui terminal player with live keys, and `session show/set`.
+- `lento play` as a ratatui terminal player with live keys, and `session show/set`.
 - A loop-seam click detector test.
 - **Exit:** the guitarist persona can learn a solo entirely from the terminal.
 
@@ -99,7 +99,7 @@ Each milestone ends with something that can be demoed. Issues are sized at one P
 
 ### M4: Matching the original's features
 - 10-band EQ with presets, the channel matrix (L/R/mono/swap/invert), and the v1 parts of the limiter (volume to +12 dB, gain-reduction meter and clip light; the limiter itself is MVP, built in M1).
-- Export to WAV, FLAC, Ogg, Opus and optionally MP3 (LAME), as a loop only or the whole song. `slowdown batch -j`.
+- Export to WAV, FLAC, Ogg, Opus and optionally MP3 (LAME), as a loop only or the whole song. `lento batch -j`.
 - Stage mode, the loops and markers drawer, the trainer panel, rewind-on-stop and hold-to-play.
 - Playlists (m3u/m3u8). The audio of video files through Symphonia (ADR 0002, ADR 0007; FFmpeg only later, for HE-AAC/WMA). Audio CDs after 1.0.
 - **Exit:** user stories S9–S17 and S19 pass (S18 is M6; S13 is narrowed to the channel modes, as karaoke was dropped), and every v1 item in the feature inventory is checked off.
@@ -113,7 +113,7 @@ Design and options: [`docs/research/stems.md`](docs/research/stems.md).
 - The models are downloaded on demand and checked by SHA-256, never bundled, and listed in `docs/legal/MODELS.md` (licence review: the training data was MUSDB18).
 - The stem mixer sits right after decode: a gain, mute and solo per stem, then one sum into the existing chain. There is still one stretcher, and stems are held in RAM as 16-bit.
 - Mix presets are saved in the session ("no bass", "drums + bass", "bass only", "no drums" and others), plus a mixer strip in the GUI.
-- CLI: `slowdown stems split`, `render --stems "bass=0,drums=-6dB"`.
+- CLI: `lento stems split`, `render --stems "bass=0,drums=-6dB"`.
 - Optional: import and export NI `.stem.mp4` files (the format Mixxx and Traktor use).
 - **Exit:** a bassist can mute the bass on a song, slow it to 70% and play along, and export that mix.
 
@@ -124,7 +124,7 @@ Design and options: [`docs/research/stems.md`](docs/research/stems.md).
   - raw USB pedals via `hidapi` (not available under Flatpak)
   - MPRIS media keys
   - global shortcuts through the Wayland portal or on X11
-- `slowdown ctl` over a JSON-RPC Unix socket or D-Bus; this also keeps the app to a single instance.
+- `lento ctl` over a JSON-RPC Unix socket or D-Bus; this also keeps the app to a single instance.
 - Accessibility: the waveform and loop handles expose roles and values, tested with Orca. Fluent translations.
 - **Exit:** a full practice session can be run with a foot pedal, without touching the laptop.
 
@@ -153,7 +153,7 @@ Design and options: [`docs/research/stems.md`](docs/research/stems.md).
 
 ```
 crates/  types decode dsp audio-out analysis session engine render config platform
-apps/    cli (binary `slowdown`)   gui (binary `slowdown-gui`)
+apps/    cli (binary `lento`)   gui (binary `lento-gui`)
 tests/   fixtures/ (signals generated by code + CC0/CC-BY clips in LFS, with a manifest)  integration/
 docs/    spec/ (clean-room spec)  adr/  legal/  research/ (these 15 drafts)
 packaging/ flatpak aur nix desktop
@@ -192,7 +192,7 @@ Frontends talk only to `engine` and `render`. `dsp` has no I/O and starts no thr
 | Stem-separation model licences | Download models on demand, track them in `docs/legal/MODELS.md`, legal review |
 
 ## 7. Human decisions (resolved 2026-11-09)
-1. Name: keep the placeholder `slowdown` for now. Rename, with a trademark search, before 1.0.
+1. Name: keep the placeholder `lento` for now. Rename, with a trademark search, before 1.0.
 2. EULA: reviewed by the owner. No issues for this project.
 3. Ranges: speed is 20–200%, pitch is ±12 semitones plus ±50 cents, and the EQ has 10 bands.
 4. Repository: local git repo for now. No remote yet.

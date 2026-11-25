@@ -6,7 +6,7 @@
 //! newer version still loads.
 
 use crate::{Config, ConfigError, Warning};
-use slowdown_types::{Pitch, RangeWarning, Speed};
+use lento_types::{Pitch, RangeWarning, Speed};
 use std::{fs, io, path::PathBuf};
 use toml::{Table, Value};
 

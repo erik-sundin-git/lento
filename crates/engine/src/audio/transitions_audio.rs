@@ -15,12 +15,12 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use slowdown_audio_out::{
+use lento_audio_out::{
     AudioOutput, ManualClock, NullOutput, NullStream, OutputError, OutputRequest, RenderFn,
 };
-use slowdown_decode::{Pcm, open};
-use slowdown_testkit::{assert_no_clicks, signal};
-use slowdown_types::{Speed, Time};
+use lento_decode::{Pcm, open};
+use lento_testkit::{assert_no_clicks, signal};
+use lento_types::{Speed, Time};
 
 use super::tests::{settle, underruns};
 use crate::{AudioPlayback, Params, Playback, PlaybackEvent};
@@ -61,7 +61,7 @@ impl AudioOutput for Capture {
 /// (a click shows as a discontinuity).
 fn song(name: &str, tone: bool) -> Pcm {
     let pid = std::process::id();
-    let dir = std::env::temp_dir().join(format!("slowdown-transitions-audio-{pid}"));
+    let dir = std::env::temp_dir().join(format!("lento-transitions-audio-{pid}"));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join(format!("{name}.wav"));
     let spec = hound::WavSpec {

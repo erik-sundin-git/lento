@@ -1,4 +1,4 @@
-# GUI: `slowdown-gui`
+# GUI: `lento-gui`
 
 The desktop app is built around the loop and the trainer, not the file. Hands are usually on an instrument, so every frequent action is one key, one pedal or one large target. The visual identity (layout, colours, a circular speed dial, an amber accent) is our own.
 
@@ -45,7 +45,7 @@ Hides sidebar and drawer and scales waveform, transport and readouts to about 2Ã
 Every speed and pitch control accepts drag, wheel, arrow keys when focused, Â± buttons, double-click (reset to default) and typed entry (click the number; any value syntax from `playback.md`). A value differing from its default shows a coloured ring *and* a text badge.
 
 ### SPEC-GUI-012 [MVP] Open files
-Ctrl+O opens a portal file dialog; files can be dropped on the window; `slowdown-gui FILE` opens a file. [v1] A second launch with a file opens it in the running instance.
+Ctrl+O opens a portal file dialog; files can be dropped on the window; `lento-gui FILE` opens a file. [v1] A second launch with a file opens it in the running instance.
 
 ### SPEC-GUI-013 [MVP] Markers and named loops in the window
 - AC1: markers show as diamond flags with labels; double-click renames; dragging moves; a context menu deletes.

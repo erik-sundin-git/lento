@@ -9,9 +9,9 @@ use std::sync::Arc;
 use egui::{Event, Modifiers, PointerButton, Pos2, pos2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable as _;
-use slowdown_control::{Action, plan};
-use slowdown_engine::{Engine, EngineConfig, PeakPyramid};
-use slowdown_gui::App;
+use lento_control::{Action, plan};
+use lento_engine::{Engine, EngineConfig, PeakPyramid};
+use lento_gui::App;
 
 const RATE: u32 = 44_100;
 const DUR: f64 = 30.0;
@@ -187,7 +187,7 @@ fn overview_click_on_a_marker_seeks_to_it() {
 
 #[test]
 fn navigation_through_the_planner_and_the_half_second_rule() {
-    use slowdown_engine::Command;
+    use lento_engine::Command;
     let mut h = scene();
     for t in [5.0, 10.0, 20.0] {
         add_at(&mut h, t);
@@ -214,7 +214,7 @@ fn navigation_through_the_planner_and_the_half_second_rule() {
 
 #[test]
 fn keys_map_to_marker_actions() {
-    use slowdown_control::{Code, Key, Mods, gui_map};
+    use lento_control::{Code, Key, Mods, gui_map};
     let k = |c, ctrl| {
         gui_map(Key::new(
             Code::Char(c),
@@ -247,7 +247,7 @@ fn snapshot_markers_dark() {
     let pcm: Vec<f32> = (0..frames).map(|i| ((i / 700) % 9) as f32 / 12.0).collect();
     py.fill(0, &pcm);
     app.wave_mut().set_song(Arc::new(py), RATE);
-    app.set_theme(slowdown_gui::theme::ThemeChoice::Dark);
+    app.set_theme(lento_gui::theme::ThemeChoice::Dark);
     let v = app.view_mut();
     v.duration = DUR;
     for (t, l) in [

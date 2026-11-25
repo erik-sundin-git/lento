@@ -3,7 +3,7 @@
 //! own key events into `Key`; the TUI map and the GUI map are two tables over the same
 //! `Action`s.
 
-use slowdown_engine::Command;
+use lento_engine::Command;
 
 use crate::actions::{Action, Prompt, PromptKind, View, commit};
 

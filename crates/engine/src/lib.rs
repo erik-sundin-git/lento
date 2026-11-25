@@ -33,7 +33,7 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 
 use crossbeam_channel::Sender;
-use slowdown_audio_out::{AudioOutput, CpalOutput};
+use lento_audio_out::{AudioOutput, CpalOutput};
 
 /// The event stream's receiving end (unbounded), so front ends need not depend on the
 /// channel crate.
@@ -44,11 +44,11 @@ pub use api::{
     TrainerSettings,
 };
 pub use audio::AudioPlayback;
+pub use lento_analysis::{PeakPyramid, Peaks};
+pub use lento_decode::{DecodeError, DecodeJob, ErrorKind as DecodeErrorKind, Pcm, SongInfo};
+pub use lento_dsp::GapLen;
 pub use playback::{NoAudio, Playback, PlaybackEvent};
 pub use probe::{probe, start_decode};
-pub use slowdown_analysis::{PeakPyramid, Peaks};
-pub use slowdown_decode::{DecodeError, DecodeJob, ErrorKind as DecodeErrorKind, Pcm, SongInfo};
-pub use slowdown_dsp::GapLen;
 pub use snapshot::PlayerSnapshot;
 
 use control::{Control, SongSlot};
@@ -213,7 +213,7 @@ impl Drop for ControlThread {
 mod live_tests {
     use std::time::Duration;
 
-    use slowdown_audio_out::{ManualClock, NullOutput};
+    use lento_audio_out::{ManualClock, NullOutput};
 
     use super::*;
 

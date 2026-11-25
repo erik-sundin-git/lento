@@ -5,8 +5,8 @@
 mod common;
 
 use common::{assert_matches_reference, decode, left};
-use slowdown_decode::{ErrorKind, open};
-use slowdown_testkit::fixtures::FRAMES;
+use lento_decode::{ErrorKind, open};
+use lento_testkit::fixtures::FRAMES;
 
 fn reference() -> Option<Vec<f32>> {
     decode("ref").map(|p| left(&p))
@@ -71,7 +71,7 @@ fn aac_adts() {
 /// sbrPresentFlag in the FFmpeg-remuxed file's AudioSpecificConfig.
 #[test]
 fn he_aac_implicit_sbr_is_refused() {
-    let Some(path) = slowdown_testkit::fixture("he_aac_ffmux") else {
+    let Some(path) = lento_testkit::fixture("he_aac_ffmux") else {
         return;
     };
     let explicit = open(&path).expect_err("signalled HE-AAC");

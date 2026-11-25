@@ -1,7 +1,7 @@
-# slowdown-dsp
-Real-time DSP: `stretch` (engine-agnostic time-stretch + pitch shift over Rubber Band), `chain` (the processing chain, SPEC-DSP-001), `eq` (SPEC-DSP-010..012), `matrix` (channel modes, balance, SPEC-PLAY-051/052) and `limiter` (SPEC-DSP-030/031). No I/O, starts no threads. Package `slowdown-dsp` (links librubberband via bindgen/pkg-config; feature `static`). Depends on `slowdown-types` (`Speed`, `Pitch`, `Quality`).
+# lento-dsp
+Real-time DSP: `stretch` (engine-agnostic time-stretch + pitch shift over Rubber Band), `chain` (the processing chain, SPEC-DSP-001), `eq` (SPEC-DSP-010..012), `matrix` (channel modes, balance, SPEC-PLAY-051/052) and `limiter` (SPEC-DSP-030/031). No I/O, starts no threads. Package `lento-dsp` (links librubberband via bindgen/pkg-config; feature `static`). Depends on `lento-types` (`Speed`, `Pitch`, `Quality`).
 
-## Public API (`slowdown_dsp::stretch`)
+## Public API (`lento_dsp::stretch`)
 ```rust
 pub const SPEED_RANGE: (f64, f64) = (0.2, 2.0);  pub const MAX_PITCH_CENTS: f64 = 1250.0;  pub const MAX_CHANNELS: usize = 8;
 pub enum ProcessMode { RealTime, Offline }     // Offline: call study() first; output is exactly round(len/speed) frames
@@ -35,7 +35,7 @@ pub fn build_live(sample_rate: u32, channels: usize, q: Quality) -> Result<Rubbe
 ```
 Audio is non-interleaved: one slice per channel, all equal length.
 
-## Public API (`slowdown_dsp::chain`, re-exported at the crate root)
+## Public API (`lento_dsp::chain`, re-exported at the crate root)
 ```rust
 pub const VOLUME_RAMP_MS: f64 = 20.0;  pub const MAX_VOLUME_DB: f32 = 12.0;  pub const CROSSFADE_MS: f64 = 15.0;  pub const NEUTRAL_HOLD_MS: f64 = 250.0;
 pub const HISTORY_SECONDS: f64 = 2.0;  pub const HISTORY_FRAMES: usize = 65_536 /* minimum */;  pub const RETIRE_SLOTS: usize = 4;
@@ -72,7 +72,7 @@ fn plays_dry(&self) -> bool;                              // dry lane audible (b
 fn stretcher(&self) -> &S;  fn stretcher_mut(&mut self) -> &mut S;  fn source_mut(&mut self) -> &mut Src;
 ```
 
-## Public API (`slowdown_dsp::loop_reader`; `LoopReader`, `SeekSource` at the root)
+## Public API (`lento_dsp::loop_reader`; `LoopReader`, `SeekSource` at the root)
 ```rust
 pub const LOOP_XFADE_MS: f64 = 10.0;  pub const LOOP_XFADE_RANGE_MS: (f64, f64) = (5.0, 20.0);  pub const MAX_PRE_ROLL_SECS: f64 = 10.0;
 pub trait SeekSource: Source { fn seek(&mut self, frame: u64); }   // rt-critical
@@ -85,7 +85,7 @@ fn wrap_counter(&self) -> Arc<AtomicU64>;  fn position(&self) -> u64    // wraps
 - `set_loop` applies at once to what is not yet read: the next wrap goes to the new A; a B behind the playhead (or within X) wraps at once if it was looping or headed for B; a loop wholly behind a playhead that had left the loop is not entered. `seek` arms it if before B; it cancels a crossfade under way, while `set_loop` (even `None`) lets it finish into the old A. A B moved to within X of the playhead lets up to X frames past the new B be heard.
 - `wraps` counts every wrap since `new` and is never reset by `set_loop`: the engine keeps a baseline to number passes from the loop start (SPEC-LOOP-002 AC5). The chain's `source_position()` counts frames read from the reader (monotonic across wraps), not song frames. - Pre-roll (SPEC-LOOP-010): song seconds, clamped 0–10 s, converted to frames in the setter (no allocation). `seek_loop_start` starts the first pass at A − pre-roll (clamped to 0; call it for play from A, loop recall, trainer start). With `every_pass` each wrap goes to A − pre-roll instead of A (from the next wrap), crossfading into it exactly as into A, so a pass is B − A + pre-roll frames; the wrap counter is unchanged (pre-roll is not a pass). For `set_loop`, a playhead in the pre-roll counts as inside the loop.
 
-## Public API (`slowdown_dsp::gap`; `GapLen` at the root)
+## Public API (`lento_dsp::gap`; `GapLen` at the root)
 ```rust
 pub enum GapLen { Seconds(f64) /* output time, 0-10 */, Beats(f64) /* 0-256 */ }
 pub const MAX_GAP_SECS: f64 = 10.0;  pub const MAX_GAP_BEATS: f64 = 256.0;  pub const MAX_COUNT_IN: u8 = 8;  pub const MAX_BEAT_SECS: f64 = 10.0;
@@ -96,7 +96,7 @@ pub const MAX_GAP_SECS: f64 = 10.0;  pub const MAX_GAP_BEATS: f64 = 256.0;  pub 
 - **Onset bias (M2-05b3).** The chain's stamps match each engine's own offline output (±0.1 ms): the bias is Rubber Band's. R3 plays a transient's energy early at low speed; the count-in is placed `Stretcher::onset_bias()` after the stamp of A (audible lane only: dry is 0), and the gap is lengthened by an early bias so the first click is never cut. "Audible onset" = `testkit::audible_onsets` (−10 dB of the transient's 1 ms peak). R3 finer −5.8/−0.4/−0.4 ms at 50/100/150 % (−30 at 20 %), R3 short −6.4/−1.4/−4.8 (−48 at 20 %; doubles transients below ~40 %; table to the first). The default `onsets` detector times −60 dBFS pre-ringing instead (R3 finer −22/−7/−6 ms, ±3–5 ms per transient), which is not the audible onset. Residual per pass ≤ 2 ms except R3 short at 50 % (per-transient spread ±2.7 ms; −2.2 ms seen). Tables in `stretch/onset.rs`; re-measure with the ignored `onset_bias_table_matches_the_engines` test (`tests/stretch.rs`). R2 is not calibrated (0). The bias is taken from the lane that will play A (a running crossfade's target) when the seam is popped; switches never start during a gap rest (the grid pauses), but one that starts after the rest and before A (only with a pre-roll covering the count-in) leaves the clicks on the old engine's bias (known limit; up to 18 ms for R3 finer↔short at 20 %). Stamps vs each engine's offline output: ≤ 1 sample (`chain_stamps_match_the_offline_engine`, sweep ignored). A new engine (Signalsmith) measures its own table the same way and returns it from `onset_bias`.
 - Settings apply from the next wrap; the speed is the chain's (1.0 while dry plays). `source_position()` holds during a gap; a render's output is longer by the gaps (M2-07a).
 
-## Public API (`slowdown_dsp::limiter`)
+## Public API (`lento_dsp::limiter`)
 ```rust
 pub const CEILING_DBFS: f32 = -1.0;  pub const LOOKAHEAD_MS: f64 = 4.0;  pub const RELEASE_MS: f64 = 100.0;
 pub const CLIP_INDICATOR_DB: f32 = 6.0;  pub const HARD_CLAMP: f32 = 1.0;
@@ -106,7 +106,7 @@ fn latency(&self) -> usize;  fn set_enabled(&mut self, bool);  fn enabled(&self)
 fn take_gain_reduction_db(&mut self) -> f32;   // max since last call (>= 0), then resets
 ```
 
-## Public API (`slowdown_dsp::matrix`; `ChannelMode`, `Matrix` at the root)
+## Public API (`lento_dsp::matrix`; `ChannelMode`, `Matrix` at the root)
 ```rust
 pub const MATRIX_RAMP_MS: f64 = 10.0;  pub const MAX_BALANCE: f32 = 100.0;
 pub enum ChannelMode { #[default] Stereo, Left, Right, Mono, Swap, Invert }   // SPEC-PLAY-052
@@ -125,7 +125,7 @@ fn process(&mut self, interleaved: &mut [f32]);          // whole frames in plac
 - Above two channels mode and balance are ignored (pass-through). Odd trailing samples are left alone.
 - `mono_source()`: true for `Left`, `Right`, `Mono`, balance ±100, mono processing, and mono input; false above two channels. It describes the target: right after a switch the ears still crossfade, so the chain copies channel 0 only when `mono_now()` (ramp settled), else it clicks. `Chain` uses it (M4-05): see "Chain effects" below.
 
-## Public API (`slowdown_dsp::eq`, M4-02; in `Chain` since M4-05)
+## Public API (`lento_dsp::eq`, M4-02; in `Chain` since M4-05)
 ```rust
 pub const BANDS: usize = 10;  pub const BAND_HZ: [f64; 10];  pub const PEAK_Q: f64 = SQRT_2;  pub const STEP_DB: f32 = 0.5;
 pub const BAND_RANGE_DB: (f32, f32) = (-12.0, 12.0);  pub const PREAMP_RANGE_DB: (f32, f32) = (-12.0, 6.0);
@@ -169,7 +169,7 @@ pub fn auto_preamp_db(&[f32; BANDS]) -> f32;  pub fn nearest_band(freq_hz: f64) 
 - **Limiter:** on by default; volume up to +12 dB relies on it (SPEC-PLAY-050 AC1, DSP-030 AC1 tested with +12 dB EQ and volume); linked channels; below −1 dBFS the signal passes bit-exact (only delayed). Off: gain 1 and a hard clamp to ±1.0 (SPEC-DSP-031). End of stream flushes its delay with silence before `ended`.
 
 ## Gotchas
-- `R2Mixed` is for internal comparison only (not user-selectable); R2 speed changes allocate. Quality → engine: the policy is the one line in `slowdown_types::Quality::engine()`; use `RubberBandEngine::for_quality(q)`.
+- `R2Mixed` is for internal comparison only (not user-selectable); R2 speed changes allocate. Quality → engine: the policy is the one line in `lento_types::Quality::engine()`; use `RubberBandEngine::for_quality(q)`.
 - `channels` must be `1..=8`; `sample_rate` and `max_block` must be > 0 (`InvalidConfig`).
 - `swap_stretcher` is `#[must_use]`: a newer swap replaces one not started yet (the replaced one is retired); `Mismatch` retires the instance; only `RetireFull(s)` hands it back (send it off-thread, never drop on the RT thread). While dry plays, a swap replaces the idle engine and primes it to follow. A swap takes effect after its background priming (≈ 0.1–0.2 s at 48 kHz). Drain `take_retired()` regularly and drop OFF the RT thread.
 - History: `HISTORY_SECONDS` of source at the chain rate (at least `HISTORY_FRAMES`); a `debug_assert!` checks every read (192 kHz at 20% tested). The furthest look-ahead is re-priming a non-RT-safe engine at low speed (~0.8 s).

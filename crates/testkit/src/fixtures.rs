@@ -10,7 +10,7 @@
 //! the files don't embed tool versions.
 //!
 //! ```no_run
-//! let Some(path) = slowdown_testkit::fixture("mp3_cbr") else {
+//! let Some(path) = lento_testkit::fixture("mp3_cbr") else {
 //!     return; // ffmpeg is unavailable; a message was printed
 //! };
 //! ```
@@ -238,10 +238,10 @@ impl std::fmt::Display for FixtureError {
 
 impl std::error::Error for FixtureError {}
 
-/// Where fixtures live: `$SLOWDOWN_FIXTURES`, else `$CARGO_TARGET_DIR/fixtures`,
+/// Where fixtures live: `$LENTO_FIXTURES`, else `$CARGO_TARGET_DIR/fixtures`,
 /// else `<workspace>/target/fixtures`.
 pub fn fixtures_dir() -> PathBuf {
-    if let Some(dir) = std::env::var_os("SLOWDOWN_FIXTURES") {
+    if let Some(dir) = std::env::var_os("LENTO_FIXTURES") {
         return dir.into();
     }
     if let Some(dir) = std::env::var_os("CARGO_TARGET_DIR") {
@@ -256,7 +256,7 @@ pub fn fixtures_dir() -> PathBuf {
 /// Path of fixture `name` (`"ref"` or a [`RECIPES`] name), generated on first use.
 ///
 /// When ffmpeg or fdkaac is missing it prints why and returns `None`, so the test can
-/// return early. Set `SLOWDOWN_REQUIRE_FIXTURES=1` (CI) to panic instead.
+/// return early. Set `LENTO_REQUIRE_FIXTURES=1` (CI) to panic instead.
 ///
 /// # Panics
 /// On an unknown name, or when a tool is present but fails.
@@ -265,7 +265,7 @@ pub fn fixture(name: &str) -> Option<PathBuf> {
     match generate(&fixtures_dir(), name) {
         Ok(path) => Some(path),
         Err(FixtureError::ToolMissing(p))
-            if std::env::var_os("SLOWDOWN_REQUIRE_FIXTURES").is_none() =>
+            if std::env::var_os("LENTO_REQUIRE_FIXTURES").is_none() =>
         {
             eprintln!(
                 "skipping: fixture `{name}` needs `{p}`, which is not on PATH. \
@@ -329,11 +329,17 @@ pub fn generate(dir: &Path, name: &str) -> Result<PathBuf, FixtureError> {
     build(dir, lookup(name))
 }
 
+/// A cached fixture is used only when non-empty: a crash (or a lost power) can leave a
+/// 0-byte file behind, which would otherwise be reused for good.
+fn usable(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|m| m.len() > 0)
+}
+
 fn build(dir: &Path, r: &Recipe) -> Result<PathBuf, FixtureError> {
     static LOCK: Mutex<()> = Mutex::new(());
     let file = file_name(r);
     let path = dir.join(&file);
-    if path.exists() {
+    if usable(&path) {
         return Ok(path);
     }
     let input = if r.input.is_empty() {
@@ -342,7 +348,7 @@ fn build(dir: &Path, r: &Recipe) -> Result<PathBuf, FixtureError> {
         Some(generate(dir, r.input)?)
     };
     let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    if path.exists() {
+    if usable(&path) {
         return Ok(path);
     }
     std::fs::create_dir_all(dir).map_err(|e| fail(dir, e))?;
@@ -427,8 +433,7 @@ mod tests {
 
     /// A fresh directory, so these tests never touch the shared fixture set.
     fn scratch(tag: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("slowdown-fixtures-{tag}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("lento-fixtures-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
     }
@@ -464,13 +469,13 @@ mod tests {
     #[test]
     fn a_missing_program_means_skip() {
         let r = run(
-            "slowdown-no-such-tool",
-            &mut Command::new("slowdown-no-such-tool"),
+            "lento-no-such-tool",
+            &mut Command::new("lento-no-such-tool"),
             None,
         );
         assert!(matches!(
             r,
-            Err(FixtureError::ToolMissing("slowdown-no-such-tool"))
+            Err(FixtureError::ToolMissing("lento-no-such-tool"))
         ));
     }
 

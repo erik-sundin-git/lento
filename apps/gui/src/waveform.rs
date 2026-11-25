@@ -8,8 +8,8 @@
 use std::sync::Arc;
 
 use egui::{Align2, Color32, FontId, Mesh, Pos2, Rect, Sense, Shape, Stroke, pos2, vec2};
-use slowdown_control::Viewport;
-use slowdown_engine::PeakPyramid;
+use lento_control::Viewport;
+use lento_engine::PeakPyramid;
 
 use crate::theme::Tokens;
 
@@ -318,7 +318,7 @@ impl WaveView {
                 if moved {
                     self.loop_ab = match (d.kind, d.base) {
                         (Kind::Extend, Some(b)) => {
-                            Some(slowdown_control::mouse::extended_region(b, t))
+                            Some(lento_control::mouse::extended_region(b, t))
                         }
                         _ => Some((d.t0.min(t), d.t0.max(t))),
                     };

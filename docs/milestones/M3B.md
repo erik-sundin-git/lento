@@ -10,7 +10,7 @@ _Created 2026-11-16 from the owner's first hands-on notes on the M3 GUI. **Start
 
 **Exit criteria:**
 - Every issue below is merged, each with a regression test (kittest where it is GUI behaviour), and `cargo xtask check` passes on main.
-- The owner re-tries the four reported problems in `slowdown-gui` and confirms them fixed.
+- The owner re-tries the four reported problems in `lento-gui` and confirms them fixed.
 
 ## Issues
 
@@ -39,7 +39,7 @@ _Created 2026-11-16 from the owner's first hands-on notes on the M3 GUI. **Start
 - Fix: the waveform ignores presses that start over another layer (`ctx.layer_id_at(pos)` / `is_pointer_over_area`, or use its `Response` instead of raw input).
 - Tests: kittest: a drag on a trainer popover value changes the value and leaves `view.region` unchanged; the same for the settings window over the waveform.
 
-### M3B-06 `slowdown-gui --version` (Sonnet; with 03)
+### M3B-06 `lento-gui --version` (Sonnet; with 03)
 - The GUI reads its first argument as a file, so `--version` tries to open a file. Add `--version`/`--help` handling (no clap needed for two flags, or clap if the GUI already pulls it).
 
 ### M3B-05 `audio-out` timing test flaky on a loaded vps (Sonnet; test-only, orchestrator checks)

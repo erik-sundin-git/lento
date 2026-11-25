@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! `PeakPyramid` against brute force, under a concurrent reader, memory and timing.
 
-use slowdown_analysis::PeakPyramid;
+use lento_analysis::PeakPyramid;
 use std::sync::Arc;
 use std::time::Instant;
 

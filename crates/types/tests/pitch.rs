@@ -2,8 +2,8 @@
 //! Pitch parsing: every spec example, plus parse ∘ format = id.
 #![allow(clippy::unwrap_used)] // Tests panic on purpose when a value fails to parse.
 
+use lento_types::Pitch;
 use proptest::prelude::*;
-use slowdown_types::Pitch;
 
 /// SPEC-PLAY-030 AC4, SPEC-CLI-004: pitch syntax and normalisation.
 #[test]

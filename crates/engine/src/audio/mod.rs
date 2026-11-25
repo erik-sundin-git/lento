@@ -33,13 +33,13 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::thread::JoinHandle;
 
-use rtrb::{Consumer, Producer, PushError};
-use slowdown_audio_out::{
+use lento_audio_out::{
     AudioOutput, DEFAULT_BUFFER_FRAMES, Event as OutEvent, OutputRequest, OutputStream,
 };
-use slowdown_decode::Pcm;
-use slowdown_dsp::stretch::{MAX_CHANNELS, RubberBand};
-use slowdown_types::{Speed, Time};
+use lento_decode::Pcm;
+use lento_dsp::stretch::{MAX_CHANNELS, RubberBand};
+use lento_types::{Speed, Time};
+use rtrb::{Consumer, Producer, PushError};
 
 use crate::{EngineError, LoopSettings, Params, Playback, PlaybackEvent, TrainerSettings};
 use rt::{Shared, ToDsp, Trash};
@@ -191,7 +191,7 @@ where
             channels: OUT_CHANNELS,
             buffer_frames: DEFAULT_BUFFER_FRAMES,
         };
-        let callback = Box::new(move |buf: &mut [f32], t: &slowdown_audio_out::Timing| {
+        let callback = Box::new(move |buf: &mut [f32], t: &lento_audio_out::Timing| {
             render.render(buf, t);
         });
         let stream = self

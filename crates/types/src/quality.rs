@@ -15,7 +15,7 @@ pub enum Quality {
 }
 
 /// The time-stretch engine setup behind a quality mode. Mirrors
-/// `slowdown_dsp::RubberBandEngine` one to one, so dsp can map it.
+/// `lento_dsp::RubberBandEngine` one to one, so dsp can map it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum StretchEngineKind {
     /// Rubber Band R3 "finer", standard window.

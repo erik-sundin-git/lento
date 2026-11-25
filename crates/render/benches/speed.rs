@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! criterion benchmarks (M1-12): one live callback of the chain, and a whole offline
 //! render. Budgets (t5-a1): live R3 finer <= 25 % of one core, render >= 5x real time.
-//! Run `cargo bench -p slowdown-render`; the pass/fail check is `cargo xtask bench-check`.
+//! Run `cargo bench -p lento-render`; the pass/fail check is `cargo xtask bench-check`.
 #![allow(clippy::unwrap_used)]
 
 #[path = "../tests/common/mod.rs"]
@@ -11,8 +11,8 @@ use std::sync::atomic::AtomicBool;
 
 use common::{BLOCK, clip, live_chain, pcm_of, run_live};
 use criterion::{Criterion, criterion_group, criterion_main};
-use slowdown_render::{Settings, render};
-use slowdown_types::{Quality, Speed};
+use lento_render::{Settings, render};
+use lento_types::{Quality, Speed};
 
 fn live(c: &mut Criterion) {
     let mut g = c.benchmark_group("live_chain_512_frames");

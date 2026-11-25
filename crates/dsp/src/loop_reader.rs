@@ -12,7 +12,7 @@ use std::f32::consts::FRAC_PI_2;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use slowdown_types::{LoopRegion, Time};
+use lento_types::{LoopRegion, Time};
 
 use crate::chain::{Seam, Source, SourceRead};
 

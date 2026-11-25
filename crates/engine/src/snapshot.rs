@@ -9,7 +9,7 @@ use std::sync::atomic::{
     AtomicBool, AtomicI16, AtomicU8, AtomicU16, AtomicU32, AtomicU64, Ordering, fence,
 };
 
-use slowdown_types::{Pitch, Quality, Speed, Time};
+use lento_types::{Pitch, Quality, Speed, Time};
 
 use crate::{Params, PlayState};
 

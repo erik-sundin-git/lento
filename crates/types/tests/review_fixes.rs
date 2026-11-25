@@ -3,10 +3,10 @@
 //! parser with near-miss and arbitrary strings.
 #![allow(clippy::unwrap_used)] // Tests panic on purpose when a value fails to parse.
 
-use proptest::prelude::*;
-use slowdown_types::{
+use lento_types::{
     Pitch, Quality, Speed, StretchEngineKind, Time, TimeContext, TimeRef, validate_name,
 };
+use proptest::prelude::*;
 
 struct Song;
 impl TimeContext for Song {

@@ -36,7 +36,7 @@ CT = crates/control/src/ (unit tests in the same file); CTT = crates/control/tes
 | GUI-010 AC5 (snap to the grid; Ctrl disables) | TESTED | G/mouse.rs::drag_snaps_to_the_grid_and_ctrl_disables_it (`[v1]` marker and zero-crossing snap not audited) |
 | GUI-010 AC7 (A and B buttons) | TESTED (pending merge of `agent/M3-17-ab-buttons`; already in this branch's base) | G/transport.rs::a_and_b_buttons_set_the_loop_at_the_playhead |
 | GUI-011 (drag, wheel, arrows, ± buttons, double-click reset, typed entry, ring and badge) | TESTED | G/values.rs::dragging_the_number_changes_speed_on_the_log_scale, arrows_when_focused_and_wheel, plus_minus_and_quick_buttons, double_click_resets, double_click_on_the_dial_resets_speed, typed_speed_syntax, typed_speed_is_clamped, pitch_semitones_and_cents, badge_shows_only_when_not_default; the ring is in practice_row_snapshot (G/values.rs) |
-| GUI-012 (Ctrl+O, drop, `slowdown-gui FILE`) | TESTED (drop, FILE); dialog MANUAL | G/files.rs::dropping_a_file_loads_it; FILE: `App::new(.., file)` as `main` calls it, G/transport.rs::play_pause_and_readout_follow_the_engine; Ctrl+O is bound (CT/gui_keys::spec_rows, GK::bindings_plan_commands); the portal dialog itself is in the checklist (M5). Also G/files.rs::a_bad_file_is_a_message_and_the_old_song_stays |
+| GUI-012 (Ctrl+O, drop, `lento-gui FILE`) | TESTED (drop, FILE); dialog MANUAL | G/files.rs::dropping_a_file_loads_it; FILE: `App::new(.., file)` as `main` calls it, G/transport.rs::play_pause_and_readout_follow_the_engine; Ctrl+O is bound (CT/gui_keys::spec_rows, GK::bindings_plan_commands); the portal dialog itself is in the checklist (M5). Also G/files.rs::a_bad_file_is_a_message_and_the_old_song_stays |
 | GUI-013 AC1 (diamond flags, labels, rename, drag, delete) | TESTED | G/markers.rs::diamond, labels_are_drawn, double_click_renames, drag_moves_and_keeps_time_order, context_menu_deletes, m_adds_a_marker_at_the_playhead_and_marks_the_session_dirty |
 | GUI-013 AC2 (overview click seeks to marker or named loop) | TESTED | G/markers.rs::overview_click_on_a_marker_seeks_to_it; G/slots.rs::overview_click_on_a_named_loop_recalls_it |
 | GUI-013 AC3 (slot buttons, recall, rename, delete) | TESTED | G/slots.rs::save_shows_the_name_in_a_slot_and_recall_sets_the_loop, rename_through_the_context_menu, delete_through_the_context_menu_keeps_the_temporary_loop, empty_slot_recall_is_a_message_only, overwrite_replaces_the_loop_with_the_current_one, saved_loops_come_back_after_reopening |
@@ -76,7 +76,7 @@ CT = crates/control/src/ (unit tests in the same file); CTT = crates/control/tes
 
 ## Snappy exit criterion: timings
 
-Measured by `apps/gui/tests/timings.rs::snappy_timings` (`#[ignore]`), run with `cargo test --release -p slowdown-gui --test timings -- --ignored --nocapture` on the vps (4 cores, Debian, lavapipe software Vulkan, null audio backend, release profile). The song is a generated 5-minute stereo 44.1 kHz WAV, the window 1920×1080. A frame is `Harness::step`: layout, widgets and the engine pump, **without GPU submission**.
+Measured by `apps/gui/tests/timings.rs::snappy_timings` (`#[ignore]`), run with `cargo test --release -p lento-gui --test timings -- --ignored --nocapture` on the vps (4 cores, Debian, lavapipe software Vulkan, null audio backend, release profile). The song is a generated 5-minute stereo 44.1 kHz WAV, the window 1920×1080. A frame is `Harness::step`: layout, widgets and the engine pump, **without GPU submission**.
 
 Two runs on 2026-11-16, the vps shared with other agents' builds and checks (4 cores; load average 15 to 19 during run 1, 4 to 7 during run 2). The vps cannot give a quiet-machine number, so the criterion is **not signed off**: only the first three rows pass, and the p99 row needs the owner's machine.
 
@@ -92,24 +92,24 @@ The frame-time spikes may also be real work (a frame that rebuilds the whole wav
 
 ## Manual checklist for the owner
 
-**Owner result 2026-11-25:** the manual checklist and the S1–S8 exit test **passed, except M5 (Ctrl+O / Open does not open a file)**, the known bug M3B-03. Drop and `slowdown-gui FILE` work. The p99 frame-time measurement is **skipped** (owner, 2026-11-25).
+**Owner result 2026-11-25:** the manual checklist and the S1–S8 exit test **passed, except M5 (Ctrl+O / Open does not open a file)**, the known bug M3B-03. Drop and `lento-gui FILE` work. The p99 frame-time measurement is **skipped** (owner, 2026-11-25).
 
 Record the result next to each item (device, numbers, date).
 
 - [ ] **M1 loopback ±20 ms** (PLAY-012 AC1): follow `docs/testing/playhead-loopback.md` at 50, 100 and 150 % on your device. Pass: median and worst error within ±20 ms.
-- [ ] **M2 60 fps, 10-minute song** (GUI-002 AC2): play a 10-minute file in `slowdown-gui` at 1920 px; the playhead moves smoothly; zoom and scroll stay smooth. Optional: `WGPU_BACKEND=vulkan` and a frame counter from your compositor.
+- [ ] **M2 60 fps, 10-minute song** (GUI-002 AC2): play a 10-minute file in `lento-gui` at 1920 px; the playhead moves smoothly; zoom and scroll stay smooth. Optional: `WGPU_BACKEND=vulkan` and a frame counter from your compositor.
 - [ ] **M3 page-turner pedal** (INPUT-011): with a keyboard-type pedal, PageDown plays and pauses, PageUp plays from the last start point, with no setup.
 - [ ] **M4 Bluetooth offset** (PLAY-012 AC2): with a Bluetooth headset, set `playhead_offset_ms` (try +150 to +250) in the config file until the playhead matches the sound.
 - [ ] **M5 open dialog** (GUI-012): Ctrl+O opens the portal file dialog and a chosen file opens and plays.
 - [ ] **M6 HiDPI** (GUI-030 AC3): on a HiDPI screen the window is sharp and 44 px controls stay usable at UI scale 75 % and 200 %.
 - [ ] **M7 colour** (GUI-030 AC2): look at dark, light and high contrast: loop and markers are readable without telling colours apart; no red/green pair carries state.
 - [ ] **M8 cursor and feel** (GUI-010 AC3, Snappy): the pointer turns into a resize cursor over the A and B flags; keys and clicks respond at once; start-up and drop → sound feel instant on the real GPU and sound card.
-- [ ] **Exit test S1–S8 in `slowdown-gui`** (S8 with the CLI):
-  1. **S1** drop a WAV, FLAC, MP3, OGG and M4A in turn (or use Ctrl+O and `slowdown-gui FILE`); each plays within about 1 s and shows a waveform; a text file gives a clear error and the old song keeps playing.
+- [ ] **Exit test S1–S8 in `lento-gui`** (S8 with the CLI):
+  1. **S1** drop a WAV, FLAC, MP3, OGG and M4A in turn (or use Ctrl+O and `lento-gui FILE`); each plays within about 1 s and shows a waveform; a text file gives a clear error and the old song keeps playing.
   2. **S2** set 70 % by the dial, by `-`/`=`, and by typing; change it while playing: no gap. Try 50 %: the pitch is unchanged by ear.
   3. **S3** drag a loop on the waveform; it repeats without a click. Also `[` and `]`, and the A and B buttons.
   4. **S4** Tab to A, then ←/→ (10 ms), Shift+←/→ (100 ms), Ctrl+←/→ (1 ms); the next pass uses the new edge. Zoom with the wheel.
   5. **S5** ↑/↓ for semitones, Shift+↑/↓ for cents; ±12 semitones, quality fine up to ±5.
   6. **S6** run a whole practice session with the keyboard only (Space, `-`/`=`, `L`, `[`/`]`, Enter / Shift+Enter, Home/End, ←/→ seek 2 s, Shift 10 s); `?` shows the list.
-  7. **S7** close the window, reopen the song (drop, recent list, or `slowdown-gui FILE`): speed, pitch, **loop** (needs G1 fixed), markers and saved loops are back; move the file and answer the relink question.
-  8. **S8** `slowdown render in.mp3 -o out.flac --speed 70%` writes a file about 1/0.7 as long; a missing input exits non-zero.
+  7. **S7** close the window, reopen the song (drop, recent list, or `lento-gui FILE`): speed, pitch, **loop** (needs G1 fixed), markers and saved loops are back; move the file and answer the relink question.
+  8. **S8** `lento render in.mp3 -o out.flac --speed 70%` writes a file about 1/0.7 as long; a missing input exits non-zero.

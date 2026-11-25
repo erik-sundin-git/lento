@@ -5,14 +5,14 @@
 mod chain_util;
 
 use chain_util::{BLOCK, Fifo, SR, VecSource, render, warmed};
-use slowdown_dsp::stretch::RubberBandEngine;
-use slowdown_dsp::{Chain, LoopReader, Source, SourceRead};
-use slowdown_testkit::signal::{channel, interleave, sine};
-use slowdown_testkit::{
+use lento_dsp::stretch::RubberBandEngine;
+use lento_dsp::{Chain, LoopReader, Source, SourceRead};
+use lento_testkit::signal::{channel, interleave, sine};
+use lento_testkit::{
     assert_beat_intervals, assert_no_alloc, assert_no_clicks, assert_no_seam_clicks,
     bpm_click_track, onsets, rt::permit_alloc,
 };
-use slowdown_types::{LoopRegion, Speed, Time};
+use lento_types::{LoopRegion, Speed, Time};
 use std::f32::consts::FRAC_PI_2;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};

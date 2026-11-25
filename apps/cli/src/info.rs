@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! `slowdown info` (SPEC-CLI-011).
+//! `lento info` (SPEC-CLI-011).
 
 use std::path::Path;
 
@@ -40,7 +40,7 @@ pub struct Session {
 
 /// `session`: the stored session of the file, if any (SPEC-CLI-011 AC1).
 pub fn read(path: &Path, session: Option<&SessionCtx>) -> Result<Info, CliError> {
-    let i = slowdown_engine::probe(path)?;
+    let i = lento_engine::probe(path)?;
     Ok(Info {
         schema: 1,
         file: path.display().to_string(),

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Test helpers for the slowdown workspace. Use it only as a dev-dependency:
+//! Test helpers for the lento workspace. Use it only as a dev-dependency:
 //!
 //! ```toml
 //! [dev-dependencies]
-//! slowdown-testkit = { path = "../testkit" }
+//! lento-testkit = { path = "../testkit" }
 //! ```
 //!
 //! - [`signal`]: sine, log chirp, click track and stereo test patterns.

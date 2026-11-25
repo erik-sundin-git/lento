@@ -4,8 +4,8 @@
 //! `[` after a dragged loop starts a new loop (SPEC-LOOP-001 AC2). Frontends call
 //! `note_sent` for every command returned.
 
-use slowdown_engine::Command;
-use slowdown_types::Time;
+use lento_engine::Command;
+use lento_types::Time;
 
 use crate::actions::View;
 
@@ -93,8 +93,8 @@ impl View {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use slowdown_engine::{Params, PlayState};
-    use slowdown_types::{TempoGrid, Time};
+    use lento_engine::{Params, PlayState};
+    use lento_types::{TempoGrid, Time};
 
     use super::*;
 

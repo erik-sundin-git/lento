@@ -10,8 +10,8 @@ use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 use common::{CLIP_SECS, clip, live_chain, pcm_of, run_live};
-use slowdown_render::{Settings, render};
-use slowdown_types::{Quality, Speed};
+use lento_render::{Settings, render};
+use lento_types::{Quality, Speed};
 
 /// Live, 50 % speed, +2 st, stereo 48 kHz: at most this fraction of one core, per mode.
 const LIVE_MAX_CPU: f64 = 0.25;

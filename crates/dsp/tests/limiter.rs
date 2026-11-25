@@ -3,10 +3,10 @@
 //! the same limiter) holds by construction: render and live both run `Chain`, which ends
 //! in this limiter; see `limiter_is_the_last_stage_of_the_chain` in `tests/chain.rs`.
 
-use slowdown_dsp::limiter::{CEILING_DBFS, CLIP_INDICATOR_DB, HARD_CLAMP, Limiter};
-use slowdown_testkit::assert_no_clicks;
-use slowdown_testkit::rt::assert_no_alloc;
-use slowdown_testkit::signal::{channel, interleave, log_chirp, sine};
+use lento_dsp::limiter::{CEILING_DBFS, CLIP_INDICATOR_DB, HARD_CLAMP, Limiter};
+use lento_testkit::assert_no_clicks;
+use lento_testkit::rt::assert_no_alloc;
+use lento_testkit::signal::{channel, interleave, log_chirp, sine};
 
 const SR: u32 = 48_000;
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Output name templates (SPEC-EXP-031 AC1).
 
-use slowdown_types::{Pitch, Speed};
+use lento_types::{Pitch, Speed};
 
 use crate::RenderError;
 

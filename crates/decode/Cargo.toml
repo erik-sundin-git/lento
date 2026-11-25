@@ -1,5 +1,5 @@
 [package]
-name = "slowdown-decode"
+name = "lento-decode"
 description = "Audio file decoding to f32 PCM"
 version.workspace = true
 edition.workspace = true
@@ -23,4 +23,4 @@ thiserror = "2"
 workspace = true
 
 [dev-dependencies]
-slowdown-testkit = { path = "../testkit" }
+lento-testkit = { path = "../testkit" }

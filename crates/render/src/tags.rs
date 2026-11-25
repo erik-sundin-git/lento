@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Tags copied from the source (SPEC-EXP-012).
 
-use slowdown_decode::SongInfo;
-use slowdown_types::{Pitch, Speed};
+use lento_decode::SongInfo;
+use lento_types::{Pitch, Speed};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Tags {

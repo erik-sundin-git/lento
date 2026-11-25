@@ -8,6 +8,7 @@ use crossterm::{
     execute,
     terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
 };
+use lento_engine::{Engine, Pcm, PlayState};
 use ratatui::{
     Frame, Terminal,
     backend::{Backend, CrosstermBackend},
@@ -16,11 +17,10 @@ use ratatui::{
     text::{Line, Span},
     widgets::{Clear, Paragraph},
 };
-use slowdown_engine::{Engine, Pcm, PlayState};
 
 use super::fmt_time;
 use crate::exit::CliError;
-use slowdown_control::{HELP, HelpRow, View, WaveSource};
+use lento_control::{HELP, HelpRow, View, WaveSource};
 
 pub trait Screen {
     fn draw(&mut self, v: &View) -> Result<(), CliError>;
@@ -50,7 +50,7 @@ fn loop_text(v: &View) -> String {
         None => "no loop".into(),
     };
     // Tab makes the arrows move a loop point instead of the playhead: always say so.
-    if v.aux.sel != slowdown_control::Sel::None {
+    if v.aux.sel != lento_control::Sel::None {
         s += &format!("  arrows move {} (Tab)", v.aux.sel.name());
     }
     s
@@ -58,7 +58,7 @@ fn loop_text(v: &View) -> String {
 
 fn tempo_text(v: &View) -> String {
     match v.aux.grid {
-        Some(g) => format!("{:.1} bpm snap {}", g.bpm(), slowdown_control::snap_text(v)),
+        Some(g) => format!("{:.1} bpm snap {}", g.bpm(), lento_control::snap_text(v)),
         None => "no tempo".into(),
     }
 }

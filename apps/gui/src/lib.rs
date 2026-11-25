@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! `slowdown-gui`: a thin egui layer over the engine. No planner or action logic lives here.
+//! `lento-gui`: a thin egui layer over the engine. No planner or action logic lives here.
 
 mod app;
 mod dialog;

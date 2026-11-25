@@ -1,5 +1,5 @@
-# slowdown-render
-Export: runs `dsp::Chain` faster than real time over a decoded `Pcm` and writes WAV or FLAC. Package `slowdown-render` (hound, flacenc). Uses `slowdown-dsp`, `-decode`, `-types`. SPEC-EXP-001/002/003/010/012/020/031/040.
+# lento-render
+Export: runs `dsp::Chain` faster than real time over a decoded `Pcm` and writes WAV or FLAC. Package `lento-render` (hound, flacenc). Uses `lento-dsp`, `-decode`, `-types`. SPEC-EXP-001/002/003/010/012/020/031/040.
 
 ## Public API (crate root)
 ```rust
@@ -46,7 +46,7 @@ pub enum RenderError { Cancelled, EmptyRange, SourceStopped, Engine, UnknownForm
 
 ## Typical use
 ```rust
-let pcm = slowdown_decode::open(path)?.decode(|_| {})?;
+let pcm = lento_decode::open(path)?.decode(|_| {})?;
 let job = ExportJob { pcm: &pcm, input_path: Some(path), output: out, settings, format: Format::from_path(out)?,
                       dither: Dither::Tpdf, tags: Some(Tags::from_song(&info)), overwrite: false };
 let cancel = AtomicBool::new(false);

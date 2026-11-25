@@ -54,10 +54,10 @@ Some pedals are not keyboards and send their own HID reports.
 ## Desktop integration
 
 ### SPEC-INPUT-040 [v1] IPC control socket
-- AC1: a running player (GUI, or `slowdown play`) listens on a Unix socket, default `$XDG_RUNTIME_DIR/slowdown.sock` (override: `--input-ipc-server`, `SLOWDOWN_IPC`), with permissions 0600. It never listens on the network.
+- AC1: a running player (GUI, or `lento play`) listens on a Unix socket, default `$XDG_RUNTIME_DIR/lento.sock` (override: `--input-ipc-server`, `LENTO_IPC`), with permissions 0600. It never listens on the network.
 - AC2: protocol: newline-delimited JSON-RPC 2.0. Methods are the action names above plus `get` (property: `position`, `speed`, `pitch`, `loop`, `state`, `file`), `load` (path) and `subscribe` (properties). Notifications: `position` (at most 10 per second), `loop-wrapped`, `ended`, `state`.
-- AC3: `slowdown ctl` is the client (`SPEC-CLI-021`).
-- AC4: the GUI also uses the socket for single-instance behaviour: a second `slowdown-gui FILE` sends `load` and exits.
+- AC3: `lento ctl` is the client (`SPEC-CLI-021`).
+- AC4: the GUI also uses the socket for single-instance behaviour: a second `lento-gui FILE` sends `load` and exits.
 - AC5: invalid requests get a JSON-RPC error response; they never crash the player.
 
 ### SPEC-INPUT-041 [v1] Media keys and MPRIS
@@ -69,7 +69,7 @@ Some pedals are not keyboards and send their own HID reports.
 ### SPEC-INPUT-042 [v1] Global shortcuts
 - AC1: actions can be bound to global shortcuts that work while another window has focus: through the desktop's global-shortcuts portal on Wayland, or directly on X11.
 - AC2: global shortcuts are off by default and are listed separately from in-window keys.
-- AC3: where no portal exists, the settings page suggests binding a desktop shortcut to `slowdown ctl ACTION`.
+- AC3: where no portal exists, the settings page suggests binding a desktop shortcut to `lento ctl ACTION`.
 
 ### SPEC-INPUT-043 [v2] Phone remote and gamepad
 A remote page on the local network (opt-in, paired by code) with big transport, loop and speed buttons; and gamepad buttons as another input source.

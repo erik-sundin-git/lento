@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What to put back when a song is opened (SPEC-SESS-020): a pure view of a `Session` in
-//! `slowdown-types`, clamped to the loaded song. The CLI and the GUI each turn it into
+//! `lento-types`, clamped to the loaded song. The CLI and the GUI each turn it into
 //! their own engine commands, so both restore the same state.
 
-use slowdown_types::{LoopRegion, Pitch, Speed, TempoGrid, Time};
+use lento_types::{LoopRegion, Pitch, Speed, TempoGrid, Time};
 
 use crate::model::Session;
 
@@ -31,7 +31,7 @@ pub struct Restore {
     pub warnings: Vec<String>,
 }
 
-fn note(warnings: &mut Vec<String>, w: Option<slowdown_types::RangeWarning>) {
+fn note(warnings: &mut Vec<String>, w: Option<lento_types::RangeWarning>) {
     if let Some(w) = w {
         warnings.push(w.to_string());
     }

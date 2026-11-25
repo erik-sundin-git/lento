@@ -1,5 +1,5 @@
-# slowdown-decode
-Decodes an audio file into interleaved f32 `Pcm` in RAM, gapless (encoder delay/padding removed), optionally on a background thread while the decoded prefix is already readable. Package `slowdown-decode` (Symphonia). ADR 0002.
+# lento-decode
+Decodes an audio file into interleaved f32 `Pcm` in RAM, gapless (encoder delay/padding removed), optionally on a background thread while the decoded prefix is already readable. Package `lento-decode` (Symphonia). ADR 0002.
 
 ## Public API (crate root)
 ```rust
@@ -47,7 +47,7 @@ pub enum WaitStatus { Ready, End, TimedOut }
 - Channels (SPEC-PLAY-001 AC6): mono stays mono (live output duplicates it to both ears, export keeps it mono). More than 2 channels are downmixed to stereo at decode time, matched by channel position: FL, FR, centre at -3 dB (x0.7071) into each side; LFE, surrounds and all other positions are dropped (the spec names only front + centre). Without positions, or with none of FL, FR or FC present, the index order FL FR FC LFE BL BR is assumed. So `Pcm::channels()` is 1 or 2, while `SongInfo::channels` is the file's count. The sum can exceed 1.0 (the limiter handles it). No resampling here (output rate may differ, see audio-out).
 - Loop crossfades belong in the source reader before the stretcher (CLAUDE.md rule 4), not here.
 - `to_interleaved` copies only what is decoded so far.
-- Tests use `slowdown_testkit::fixture(name)` (returns `Option`; skip when `None`).
+- Tests use `lento_testkit::fixture(name)` (returns `Option`; skip when `None`).
 
 ## Typical use (from `tests/decode.rs`)
 ```rust

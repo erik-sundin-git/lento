@@ -1,4 +1,4 @@
-# `slowdown-control` context pack
+# `lento-control` context pack
 
 Toolkit-free control layer shared by the GUI and the terminal player (ADR 0006, SPEC-INPUT-001).
 No egui, crossterm or ratatui here: each frontend converts its keys into `control::Key`.

@@ -1,18 +1,18 @@
 # Sessions: per-song memory
 
-The program remembers each song's practice state and restores it when the song is opened again, from the GUI or the CLI. The on-disk format (JSON layout, hash key, sharding, migrations) is defined in `docs/research/t3-a2-architecture.md` §3 and is not redefined here. Where that note uses the old working name in paths or field values, implementations use `slowdown` instead.
+The program remembers each song's practice state and restores it when the song is opened again, from the GUI or the CLI. The on-disk format (JSON layout, hash key, sharding, migrations) is defined in `docs/research/t3-a2-architecture.md` §3 and is not redefined here. Where that note uses the old working name in paths or field values, implementations use `lento` instead.
 
 ## Storage and identity
 
 ### SPEC-SESS-001 [MVP] One session per song, keyed by content
-- AC1: each song has at most one session, stored in the central store under `$XDG_DATA_HOME/slowdown/sessions/`.
+- AC1: each song has at most one session, stored in the central store under `$XDG_DATA_HOME/lento/sessions/`.
 - AC2: the session is found by the file's content key (fast hash of the first and last MiB plus size), so renaming or moving the file keeps its session.
 - AC3: two byte-identical copies of a song share one session.
 - AC4: a changed file (re-encoded or retagged) is looked up by its last known path as a fallback; the GUI then asks whether to reuse the old session ("relink"), and the CLI warns and reuses it only with `--relink`.
-- AC5: `SLOWDOWN_SESSION_DIR` overrides the store location.
+- AC5: `LENTO_SESSION_DIR` overrides the store location.
 
 ### SPEC-SESS-002 [v1] Sidecar mode
-- AC1: optionally (config setting or `--sidecar`), the session is written next to the song as `<file name>.slowdown.json`, for portable libraries.
+- AC1: optionally (config setting or `--sidecar`), the session is written next to the song as `<file name>.lento.json`, for portable libraries.
 - AC2: lookup order: sidecar, then the central store by content key, then the path index.
 - AC3: if the song's folder is not writable, the program falls back to the central store and warns once.
 
@@ -45,7 +45,7 @@ Criteria:
 - AC3: the same session opened at a different device sample rate restores the same loop points in source time.
 
 ### SPEC-SESS-011 [MVP] Not stored per song
-Device, buffer size, theme, key bindings, MIDI mappings, EQ presets and export defaults are program-wide config (`$XDG_CONFIG_HOME/slowdown/config.toml`), not session data.
+Device, buffer size, theme, key bindings, MIDI mappings, EQ presets and export defaults are program-wide config (`$XDG_CONFIG_HOME/lento/config.toml`), not session data.
 
 ## Behaviour
 
@@ -56,13 +56,13 @@ Device, buffer size, theme, key bindings, MIDI mappings, EQ presets and export d
 - AC4: restored values outside current limits (for example a loop beyond a shortened file) are clamped, with a warning.
 
 ### SPEC-SESS-021 [MVP] Automatic save
-- AC1: the GUI and `slowdown play` save the session automatically at most 2 s after the last change, on song change, and on normal exit.
-- AC2: `slowdown render` and `info` never write the session unless `--save` is given.
+- AC1: the GUI and `lento play` save the session automatically at most 2 s after the last change, on song change, and on normal exit.
+- AC2: `lento render` and `info` never write the session unless `--save` is given.
 - AC3: a song that was only opened and played (no setting changed) gets a session storing just the position, so it appears in recent files.
 - AC4: explicit save (Ctrl+S in the GUI, `s` in the TUI) writes at once.
 
 ### SPEC-SESS-022 [MVP] CLI and GUI share sessions
-- AC1: a loop saved in the GUI is used by `slowdown render FILE --loop @<name>` without further steps, and vice versa.
+- AC1: a loop saved in the GUI is used by `lento render FILE --loop @<name>` without further steps, and vice versa.
 - AC2: [v1] a GUI that has the song open notices an external change to its session (file watch) and reloads it, unless it has unsaved changes, in which case it asks.
 
 ### SPEC-SESS-023 [MVP] Recent files

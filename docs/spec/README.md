@@ -1,6 +1,6 @@
-# slowdown functional specification (v0)
+# lento functional specification (v0)
 
-This directory is the **clean-room functional specification** of `slowdown`, a practice player for musicians. Coding agents implement **only** from these files. The research notes explain the background, but the spec text is the contract: where they disagree, the spec wins.
+This directory is the **clean-room functional specification** of `lento`, a practice player for musicians. Coding agents implement **only** from these files. The research notes explain the background, but the spec text is the contract: where they disagree, the spec wins.
 
 The spec describes **behaviour**: what a user or a test can observe. It does not prescribe internal design, except where a behaviour depends on it (for example the processing order in `dsp.md`).
 
@@ -13,8 +13,8 @@ The spec describes **behaviour**: what a user or a test can observe. It does not
 | [dsp.md](dsp.md) | EQ, limiter, processing order | `SPEC-DSP` |
 | [sessions.md](sessions.md) | Per-song memory, what is stored, recent files | `SPEC-SESS` |
 | [export.md](export.md) | Offline render, formats, range/loop export, batch | `SPEC-EXP` |
-| [cli.md](cli.md) | The `slowdown` command line: subcommands, flags, exit codes | `SPEC-CLI` |
-| [gui.md](gui.md) | The `slowdown-gui` window, interactions, default shortcuts | `SPEC-GUI` |
+| [cli.md](cli.md) | The `lento` command line: subcommands, flags, exit codes | `SPEC-CLI` |
+| [gui.md](gui.md) | The `lento-gui` window, interactions, default shortcuts | `SPEC-GUI` |
 | [input-control.md](input-control.md) | Actions, key remapping, MIDI, foot pedals, media keys, IPC | `SPEC-INPUT` |
 
 ## Requirement format
@@ -64,7 +64,7 @@ Priority follows `PLAN.md` milestones. Where the story list in the research put 
 
 **Settings precedence** (CLI and GUI alike): explicit command-line flag > environment variable > per-song session > config file > built-in default.
 
-**Names.** The CLI binary is `slowdown`; the GUI binary is `slowdown-gui`. Files that the program writes use `slowdown` in their names and paths. The placeholder name is used until the project is renamed before 1.0.
+**Names.** The CLI binary is `lento`; the GUI binary is `lento-gui`. Files that the program writes use `lento` in their names and paths. The placeholder name is used until the project is renamed before 1.0.
 
 ## Clean-room rules for this spec
 

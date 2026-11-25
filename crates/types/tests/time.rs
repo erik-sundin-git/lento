@@ -2,8 +2,8 @@
 //! The shared time syntax (spec README): every example, plus parse ∘ format = id.
 #![allow(clippy::unwrap_used)] // Tests panic on purpose when a value fails to parse.
 
+use lento_types::{Time, TimeContext, TimeRef};
 use proptest::prelude::*;
-use slowdown_types::{Time, TimeContext, TimeRef};
 
 struct Song(f64);
 impl TimeContext for Song {

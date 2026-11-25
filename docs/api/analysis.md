@@ -1,4 +1,4 @@
-# `slowdown-analysis` context pack
+# `lento-analysis` context pack
 
 Offline analysis over sample slices. No dependencies, no I/O, no threads; usable by any front end.
 `PeakPyramid` is lock-free: one thread fills it while others read it.
@@ -29,7 +29,7 @@ PeakPyramid::bucket_frames(level: usize) -> u64        // 64 * 4^level
 - Non-finite samples count as 0.
 - Tempo and key analysis are not here yet.
 - `resample(0)` (and any call on an empty overview) returns an empty `Peaks`. Bin bounds use 64-bit products, so 32-bit targets don't overflow.
-- Front ends get `Peaks` through the `slowdown-engine` re-export (owner-approved 2026-11-13), never by depending on this crate.
+- Front ends get `Peaks` through the `lento-engine` re-export (owner-approved 2026-11-13), never by depending on this crate.
 
 ### `PeakPyramid`
 

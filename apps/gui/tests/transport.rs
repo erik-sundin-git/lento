@@ -5,13 +5,13 @@ use std::time::{Duration, Instant};
 
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable as _;
-use slowdown_engine::{Engine, EngineConfig, PlayState};
-use slowdown_gui::App;
-use slowdown_gui::theme::MIN_CONTROL;
+use lento_engine::{Engine, EngineConfig, PlayState};
+use lento_gui::App;
+use lento_gui::theme::MIN_CONTROL;
 
 /// A 10 s mono 8 kHz silent WAV.
 fn silent_wav(name: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("slowdown-gui-m308-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("lento-gui-m308-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temp file");
     let path = dir.join(name);
     let data = vec![0u8; 8000 * 2 * 10];

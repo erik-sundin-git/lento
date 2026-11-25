@@ -20,9 +20,11 @@ pub use ops::{Recalled, format_color, parse_color};
 pub use playlist::{Playlist, Track};
 pub use portable::LOOPS_FORMAT;
 pub use restore::{Restore, RestoredLoop};
-pub use store::{Opened, SessionError, Status, Store, session_dir_from_env};
+pub use store::{Opened, SessionError, Status, Store, adopt_legacy_dir, session_dir_from_env};
 
 /// Value of `"format"` in every session file.
-pub const FORMAT: &str = "slowdown-session";
+pub const FORMAT: &str = "lento-session";
+/// The format id written before the rename to Lento (M4-R); still read.
+pub const LEGACY_FORMAT: &str = "slowdown-session";
 /// Schema version written by this build.
 pub const CURRENT_VERSION: u32 = 1;

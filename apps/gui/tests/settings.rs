@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The settings window (M3-11, SPEC-GUI-015, SPEC-PLAY-012 AC2). Snapshots need software
-//! Vulkan: `VK_DRIVER_FILES=$LAVAPIPE_ICD cargo test -p slowdown-gui`.
+//! Vulkan: `VK_DRIVER_FILES=$LAVAPIPE_ICD cargo test -p lento-gui`.
 #![allow(clippy::unwrap_used)]
 
 use std::path::{Path, PathBuf};
@@ -8,10 +8,10 @@ use std::time::{Duration, Instant};
 
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable as _;
-use slowdown_config::{Overrides, load_with};
-use slowdown_engine::{Engine, EngineConfig};
-use slowdown_gui::App;
-use slowdown_gui::theme::ThemeChoice;
+use lento_config::{Overrides, load_with};
+use lento_engine::{Engine, EngineConfig};
+use lento_gui::App;
+use lento_gui::theme::ThemeChoice;
 
 const START: &str = "# my settings\n[gui]\nplayhead_offset_ms = 0 # tuned\nfuture_key = \"x\"\n";
 
@@ -27,7 +27,7 @@ fn harness(name: &str, theme: ThemeChoice) -> (Harness<'static, App>, PathBuf) {
         ..Overrides::default()
     };
     let config = load_with(&flags, None, |k| {
-        (k == "SLOWDOWN_SESSION_DIR").then(|| "/tmp/s".to_owned())
+        (k == "LENTO_SESSION_DIR").then(|| "/tmp/s".to_owned())
     })
     .unwrap()
     .config;
@@ -96,7 +96,7 @@ fn a_theme_change_is_saved_and_snapshotted() {
 }
 
 /// Steps until the engine's loop echo satisfies `ok` (the engine thread is asynchronous).
-fn echo_has(h: &mut Harness<'static, App>, ok: impl Fn(&slowdown_engine::LoopSettings) -> bool) {
+fn echo_has(h: &mut Harness<'static, App>, ok: impl Fn(&lento_engine::LoopSettings) -> bool) {
     let t0 = Instant::now();
     while !h.state().loop_echo().is_some_and(|l| ok(&l)) {
         assert!(t0.elapsed() < Duration::from_secs(20), "no echo");
@@ -121,7 +121,7 @@ fn quality_reaches_the_engine() {
     let (mut h, path) = harness("quality", ThemeChoice::Dark);
     h.get_by_label("Fast").click();
     let t0 = Instant::now();
-    while h.state().engine_quality() != slowdown_control::Quality::Fast {
+    while h.state().engine_quality() != lento_control::Quality::Fast {
         assert!(
             t0.elapsed() < Duration::from_secs(20),
             "quality not applied"
@@ -152,7 +152,7 @@ fn pre_roll_and_count_in_reach_the_engine() {
 
 #[test]
 fn the_nudge_step_sets_the_arrow_nudge() {
-    use slowdown_control::{Action, Sel, plan};
+    use lento_control::{Action, Sel, plan};
     let (mut h, _) = harness("nudge", ThemeChoice::Dark);
     assert!((h.state().view().aux.nudge_step - 0.01).abs() < 1e-12);
     slider_key(&mut h, "Nudge step (ms)", egui::Key::ArrowRight, 1);

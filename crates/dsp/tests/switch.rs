@@ -12,12 +12,12 @@
 mod chain_util;
 
 use chain_util::{SR, VecSource, tone, warmed};
-use slowdown_dsp::chain::{Chain, Source};
-use slowdown_dsp::stretch::{RubberBandEngine, Stretcher};
-use slowdown_testkit::measure::rms_dbfs;
-use slowdown_testkit::signal::{channel, click_positions, click_track, interleave};
-use slowdown_testkit::{assert_no_clicks, onsets};
-use slowdown_types::{Pitch, Speed};
+use lento_dsp::chain::{Chain, Source};
+use lento_dsp::stretch::{RubberBandEngine, Stretcher};
+use lento_testkit::measure::rms_dbfs;
+use lento_testkit::signal::{channel, click_positions, click_track, interleave};
+use lento_testkit::{assert_no_clicks, onsets};
+use lento_types::{Pitch, Speed};
 
 const LOG: usize = 32;
 const SECS: f64 = 4.0;
@@ -171,7 +171,7 @@ fn level_range(x: &[f32], from: usize) -> (f64, f64, f64, f64) {
 /// out of neutral, bypass on and off, and a quality swap.
 #[test]
 fn switches_keep_the_level() {
-    type Step = fn(&mut Chain<VecSource, slowdown_dsp::stretch::RubberBand>, usize);
+    type Step = fn(&mut Chain<VecSource, lento_dsp::stretch::RubberBand>, usize);
     let cases: [(&str, f64, Step); 3] = [
         ("neutral", 80.0, |c, f| {
             let pct = if (24_000..96_000).contains(&f) {

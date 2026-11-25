@@ -95,7 +95,7 @@ use crate::loop_reader::LOOP_XFADE_RANGE_MS;
 use crate::matrix::{ChannelMode, Matrix};
 use crate::ramp::Ramp;
 use crate::stretch::{MAX_CHANNELS, ProcessMode, Stretcher};
-use slowdown_types::{Pitch, Speed};
+use lento_types::{Pitch, Speed};
 use std::f64::consts::PI;
 
 /// Volume changes glide over this many ms (SPEC-PLAY-050 AC2, SPEC-DSP-002).

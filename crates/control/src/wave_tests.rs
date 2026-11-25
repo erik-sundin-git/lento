@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use slowdown_engine::{Command, Engine, EngineConfig, Event, Pcm, PlayState, Receiver};
+use lento_engine::{Command, Engine, EngineConfig, Event, Pcm, PlayState, Receiver};
 
 use crate::wave::{WaveColumns, WaveSource};
 
@@ -37,7 +37,7 @@ fn song(dir: &Path, secs: u32) -> PathBuf {
 
 /// A fully decoded song.
 fn decoded(path: &Path) -> Pcm {
-    let (_, job) = slowdown_engine::start_decode(path).unwrap();
+    let (_, job) = lento_engine::start_decode(path).unwrap();
     job.join().unwrap()
 }
 
@@ -195,7 +195,7 @@ fn raw_and_sample_paths_match_the_samples() {
 /// song number and `song_pcm()` change together (review of M3-05).
 #[test]
 fn reload_with_a_loop_follows_the_new_song() {
-    use slowdown_types::{LoopRegion, Time};
+    use lento_types::{LoopRegion, Time};
     let dir = tempfile::tempdir().unwrap();
     let (a, b) = (song(dir.path(), 2), song(dir.path(), 3));
     let (engine, events) = Engine::new(EngineConfig::default()).unwrap();

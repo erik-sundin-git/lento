@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use slowdown_engine::{Engine, Pcm, PeakPyramid};
+use lento_engine::{Engine, Pcm, PeakPyramid};
 
 /// How long the fill thread sleeps when it has caught up with the decoder.
 const POLL: Duration = Duration::from_millis(10);

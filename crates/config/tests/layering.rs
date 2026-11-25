@@ -3,8 +3,8 @@
 //! touching the process environment (the environment is passed in as a lookup).
 #![allow(clippy::unwrap_used)] // Tests panic on purpose when loading fails.
 
-use slowdown_config::{Config, ConfigError, Layer, Overrides, Paths, Source, Warning, load_with};
-use slowdown_types::{Pitch, Quality, Speed};
+use lento_config::{Config, ConfigError, Layer, Overrides, Paths, Source, Warning, load_with};
+use lento_types::{Pitch, Quality, Speed};
 use std::{collections::HashMap, fs, path::PathBuf};
 
 /// A fresh temporary HOME-like directory with the default paths inside it.
@@ -66,7 +66,7 @@ fn spec_cli_030_ac3_precedence_table() {
             fs::write(&paths.config_file, "[audio]\ndevice = \"file-dev\"\n").unwrap();
         }
         let env: &[(&str, &str)] = if env {
-            &[("SLOWDOWN_DEVICE", "env-dev")]
+            &[("LENTO_DEVICE", "env-dev")]
         } else {
             &[]
         };
@@ -182,7 +182,7 @@ fn spec_cli_030_ac3_unknown_keys_warn() {
     }
 }
 
-/// SPEC-CLI-030 AC2: SLOWDOWN_CONFIG, SLOWDOWN_SESSION_DIR, SLOWDOWN_LOG; `--config` wins.
+/// SPEC-CLI-030 AC2: LENTO_CONFIG, LENTO_SESSION_DIR, LENTO_LOG; `--config` wins.
 #[test]
 fn spec_cli_030_ac2_environment() {
     let (dir, paths) = home("env");
@@ -193,9 +193,9 @@ fn spec_cli_030_ac2_environment() {
     fs::write(&flag_file, "[audio]\ndevice = \"flag\"\n").unwrap();
     let env_file_s = env_file.to_str().unwrap();
     let env = [
-        ("SLOWDOWN_CONFIG", env_file_s),
-        ("SLOWDOWN_SESSION_DIR", "/srv/sessions"),
-        ("SLOWDOWN_LOG", "debug"),
+        ("LENTO_CONFIG", env_file_s),
+        ("LENTO_SESSION_DIR", "/srv/sessions"),
+        ("LENTO_LOG", "debug"),
     ];
     let (cfg, _) = load(Some(&paths), &env, &Overrides::default()).unwrap();
     assert_eq!(cfg.resolve(None).device.value.as_deref(), Some("env"));
@@ -210,7 +210,7 @@ fn spec_cli_030_ac2_environment() {
     assert_eq!(cfg.resolve(None).device.value.as_deref(), Some("flag"));
 
     // An empty variable counts as unset.
-    let empty = [("SLOWDOWN_CONFIG", "")];
+    let empty = [("LENTO_CONFIG", "")];
     let (cfg, _) = load(Some(&paths), &empty, &Overrides::default()).unwrap();
     assert_eq!(cfg.resolve(None).device.value.as_deref(), Some("home"));
 }
@@ -222,7 +222,7 @@ fn no_home_needed_when_paths_given() {
     let file = dir.join("c.toml");
     fs::write(&file, "[defaults]\nquality = \"fast\"\n").unwrap();
     let file_s = file.to_str().unwrap();
-    let env = [("SLOWDOWN_CONFIG", file_s), ("SLOWDOWN_SESSION_DIR", "/s")];
+    let env = [("LENTO_CONFIG", file_s), ("LENTO_SESSION_DIR", "/s")];
     let (cfg, _) = load(None, &env, &Overrides::default()).unwrap();
     assert_eq!(cfg.resolve(None).quality.value, Quality::Fast);
     assert_eq!(cfg.session_dir, PathBuf::from("/s"));
@@ -238,7 +238,7 @@ fn no_home_needed_when_paths_given() {
 fn explicit_missing_file_and_bad_toml_are_errors() {
     let (dir, paths) = home("errors");
     let missing = dir.join("nope.toml");
-    let env = [("SLOWDOWN_CONFIG", missing.to_str().unwrap())];
+    let env = [("LENTO_CONFIG", missing.to_str().unwrap())];
     let err = load(Some(&paths), &env, &Overrides::default()).unwrap_err();
     assert!(matches!(err, ConfigError::Io { .. }), "{err}");
     fs::write(&paths.config_file, "[defaults\n").unwrap();

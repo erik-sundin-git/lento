@@ -6,13 +6,13 @@
 mod chain_util;
 
 use chain_util::{BLOCK, Fifo, SR, VecSource, cfg, render, run_to, tone, warmed};
-use slowdown_dsp::chain::{Chain, SwapError};
-use slowdown_dsp::limiter::CLIP_INDICATOR_DB;
-use slowdown_dsp::stretch::{RubberBandEngine, StretchConfig, Stretcher};
-use slowdown_testkit::rt::{assert_no_alloc, permit_alloc};
-use slowdown_testkit::signal::{channel, stereo_pattern};
-use slowdown_testkit::{assert_no_clicks, null_test};
-use slowdown_types::{Pitch, Quality, Speed};
+use lento_dsp::chain::{Chain, SwapError};
+use lento_dsp::limiter::CLIP_INDICATOR_DB;
+use lento_dsp::stretch::{RubberBandEngine, StretchConfig, Stretcher};
+use lento_testkit::rt::{assert_no_alloc, permit_alloc};
+use lento_testkit::signal::{channel, stereo_pattern};
+use lento_testkit::{assert_no_clicks, null_test};
+use lento_types::{Pitch, Quality, Speed};
 
 fn speed(pct: f64) -> Speed {
     Speed::from_percent(pct).value

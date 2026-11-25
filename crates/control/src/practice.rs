@@ -2,8 +2,8 @@
 //! Practice helpers shared by the frontends: the tempo grid with its snap unit, typed spans
 //! (`2`, `1b`, `1bar`) and the time context that resolves `@name` and `@3` (SPEC-LOOP-030).
 
-use slowdown_session::Session;
-use slowdown_types::{SnapUnit, TempoGrid, Time, TimeContext};
+use lento_session::Session;
+use lento_types::{SnapUnit, TempoGrid, Time, TimeContext};
 
 /// Tempo grid plus the snap unit (`None` = snapping off).
 #[derive(Debug, Clone, Copy)]

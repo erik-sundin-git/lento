@@ -55,7 +55,7 @@ pub fn write(
 }
 
 fn vorbis_comment(tags: &Tags) -> Vec<u8> {
-    let vendor = b"slowdown";
+    let vendor = b"lento";
     let pairs = tags.pairs();
     let mut b = (vendor.len() as u32).to_le_bytes().to_vec();
     b.extend_from_slice(vendor);

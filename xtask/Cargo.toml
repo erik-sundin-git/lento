@@ -8,4 +8,4 @@ publish = false
 
 [dependencies]
 # Fixture recipes and generation; without the allocation check (no global allocator).
-slowdown-testkit = { path = "../crates/testkit", default-features = false }
+lento-testkit = { path = "../crates/testkit", default-features = false }

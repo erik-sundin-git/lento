@@ -5,9 +5,9 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use slowdown_decode::{DecodeError, SongInfo};
-use slowdown_dsp::GapLen;
-use slowdown_types::{LoopRegion, Pitch, Quality, RangeWarning, Speed, TempoGrid, Time};
+use lento_decode::{DecodeError, SongInfo};
+use lento_dsp::GapLen;
+use lento_types::{LoopRegion, Pitch, Quality, RangeWarning, Speed, TempoGrid, Time};
 
 /// Where the player is. `Empty → Loading → Ready ⇄ Playing ⇄ Paused`, and `Error`
 /// when a song failed to load and none is playing.
@@ -108,7 +108,7 @@ impl Default for LoopSettings {
         Self {
             region: None,
             enabled: false,
-            crossfade_ms: slowdown_dsp::loop_reader::LOOP_XFADE_MS,
+            crossfade_ms: lento_dsp::loop_reader::LOOP_XFADE_MS,
             grid: None,
             pre_roll: 0.0,
             pre_roll_every_pass: false,

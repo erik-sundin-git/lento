@@ -5,10 +5,10 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use slowdown_decode::{Pcm, open};
-use slowdown_render::*;
-use slowdown_testkit::{measure, signal};
-use slowdown_types::{Pitch, Quality, Speed, Time};
+use lento_decode::{Pcm, open};
+use lento_render::*;
+use lento_testkit::{measure, signal};
+use lento_types::{Pitch, Quality, Speed, Time};
 
 const SR: u32 = 48_000;
 

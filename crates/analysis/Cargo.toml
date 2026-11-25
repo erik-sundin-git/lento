@@ -1,5 +1,5 @@
 [package]
-name = "slowdown-analysis"
+name = "lento-analysis"
 description = "Offline analysis: waveform peaks, tempo, key"
 version.workspace = true
 edition.workspace = true

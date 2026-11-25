@@ -411,7 +411,7 @@ mod tests {
         let (mut sink, _poll) = event_queue(&shared);
         let mut cb = Callback::new(Box::new(|o, _| o.fill(0.0)), shared, 48_000, 64, 2);
         let mut buf = vec![0.0f32; 128];
-        slowdown_testkit::rt::assert_no_alloc(|| {
+        lento_testkit::rt::assert_no_alloc(|| {
             for i in 0..100 {
                 let t = if i % 10 == 0 { i * 10 * MS } else { i * MS }; // late: xruns
                 cb.run(&mut buf, t, t + 5 * MS);

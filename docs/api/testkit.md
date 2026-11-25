@@ -1,5 +1,5 @@
-# slowdown-testkit
-Test helpers: generated signals, audio measurements, click/onset detection, format fixtures, and an allocation checker. DEV-DEPENDENCY ONLY (`slowdown-testkit = { path = "../testkit" }`). Package `slowdown-testkit`. All analysis fns take mono `&[f32]` and a rate in Hz.
+# lento-testkit
+Test helpers: generated signals, audio measurements, click/onset detection, format fixtures, and an allocation checker. DEV-DEPENDENCY ONLY (`lento-testkit = { path = "../testkit" }`). Package `lento-testkit`. All analysis fns take mono `&[f32]` and a rate in Hz.
 
 ## Public API
 ```rust
@@ -30,7 +30,7 @@ interleave(channels: &[&[f32]]) -> Vec<f32>;  channel(interleaved: &[f32], chann
 Fixture names: `ref` (f32 WAV), `wav16 wav24 flac aiff alac mp3_vbr vorbis vorbis_mka opus opus_webm aac_lc he_aac short_wav mp3_noxing_ffdec video_aac broken` (see `fixtures::RECIPES` for the authoritative list).
 
 ## Invariants and contracts
-- `fixture()` returns `Option<PathBuf>`: `None` when ffmpeg/fdkaac is not on PATH (prints why); tests must `let Some(p) = fixture(..) else { return };`. `SLOWDOWN_REQUIRE_FIXTURES=1` (CI) panics instead. Unknown name or failing tool panics. Generated lazily into `$SLOWDOWN_FIXTURES`, else `$CARGO_TARGET_DIR/fixtures`, else `<workspace>/target/fixtures`.
+- `fixture()` returns `Option<PathBuf>`: `None` when ffmpeg/fdkaac is not on PATH (prints why); tests must `let Some(p) = fixture(..) else { return };`. `LENTO_REQUIRE_FIXTURES=1` (CI) panics instead. Unknown name or failing tool panics. Generated lazily into `$LENTO_FIXTURES`, else `$CARGO_TARGET_DIR/fixtures`, else `<workspace>/target/fixtures`.
 - `testkit::rt` is a malloc hook: on Linux/glibc it interposes the C `malloc` family (so librubberband's C++ `new` is counted). DO NOT add another global allocator or define those symbols in any test binary that links testkit (`alloc-check` is a default feature and installs it in every binary that links testkit).
 - The counter is PER THREAD: run the real-time section on the test's own thread; other threads are not seen. A hook that isn't linked fails loudly on first use.
 - `assert_no_alloc` fails on any alloc OR free in the closure; wrap setup in `permit_alloc`. The closure's result is dropped outside the count.
@@ -44,10 +44,10 @@ Fixture names: `ref` (f32 WAV), `wav16 wav24 flac aiff alac mp3_vbr vorbis vorbi
 
 ## Typical use (from `crates/dsp/tests/no_alloc.rs`)
 ```rust
-use slowdown_testkit::rt::count_allocs as count;
+use lento_testkit::rt::count_allocs as count;
 let mut s = RubberBand::new(cfg, RubberBandEngine::R3Finer)?;
 warm_up(&mut s);                                   // allocates, off the RT section
 let (produced, allocs) = count(|| rt_loop(&mut s, &input, &mut out, |_| None));
 assert_eq!(allocs, 0);
-// signals: let x = slowdown_testkit::signal::sine(48_000, 1.0, 440.0, 0.5);
+// signals: let x = lento_testkit::signal::sine(48_000, 1.0, 440.0, 0.5);
 ```

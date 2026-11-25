@@ -8,11 +8,11 @@ mod common;
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use slowdown_dsp::GapLen;
-use slowdown_dsp::stretch::{Stretcher, build_live};
-use slowdown_render::{LoopExport, Rendered, Settings, render};
-use slowdown_testkit::{audible_onsets, seam::bpm_click_track, signal::interleave};
-use slowdown_types::{LoopRegion, Speed, Time};
+use lento_dsp::GapLen;
+use lento_dsp::stretch::{Stretcher, build_live};
+use lento_render::{LoopExport, Rendered, Settings, render};
+use lento_testkit::{audible_onsets, seam::bpm_click_track, signal::interleave};
+use lento_types::{LoopRegion, Speed, Time};
 
 use common::{SR, pcm_of};
 
@@ -172,7 +172,7 @@ fn the_count_in_keeps_time_at_other_speeds() {
         // at 150 %), and the chain lengthens the lead by it so the first click is not cut
         // (dsp.md, owner decision M2-05b3). The export keeps that, as playback does, so the
         // length is AC3's within 1 ms plus `-bias`, never less (measured 4.006 s at 50 %).
-        let mut st = build_live(SR, 2, slowdown_types::Quality::Best).unwrap();
+        let mut st = build_live(SR, 2, lento_types::Quality::Best).unwrap();
         st.set_speed(speed);
         let early = (-st.onset_bias()).max(0.0);
         let want = 4.0 * beat + 1.0 / speed;

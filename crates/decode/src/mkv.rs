@@ -137,7 +137,7 @@ mod tests {
 
     fn scan(bytes: &[u8]) -> Option<i64> {
         let path = std::env::temp_dir().join(format!(
-            "slowdown-mkv-{}-{:x}",
+            "lento-mkv-{}-{:x}",
             std::process::id(),
             bytes
                 .iter()

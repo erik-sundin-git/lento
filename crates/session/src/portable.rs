@@ -6,7 +6,7 @@ use serde::de::Error as _;
 use serde::{Deserialize, Serialize};
 
 /// Value of `"format"` in a loop-pack file.
-pub const LOOPS_FORMAT: &str = "slowdown-loops";
+pub const LOOPS_FORMAT: &str = "lento-loops";
 
 #[derive(Serialize, Deserialize, Default)]
 #[serde(default)]
@@ -54,7 +54,8 @@ impl Session {
     /// re-sorted. A file with the wrong `format` is an error and changes nothing.
     pub fn import_loops_json(&mut self, json: &str) -> Result<(usize, usize), serde_json::Error> {
         let pack: Pack = serde_json::from_str(json)?;
-        if pack.format != LOOPS_FORMAT {
+        // "slowdown-loops": packs written before the rename to Lento (M4-R).
+        if pack.format != LOOPS_FORMAT && pack.format != "slowdown-loops" {
             return Err(serde_json::Error::custom("not a loop pack"));
         }
         // Loops with a non-finite or empty A/B are dropped, not imported.

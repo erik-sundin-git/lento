@@ -1,5 +1,5 @@
 {
-  description = "slowdown - clean-room music slow-downer (GUI + CLI)";
+  description = "lento - clean-room music slow-downer (GUI + CLI)";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
@@ -14,11 +14,11 @@
         libx11 libxcursor libxi libxrandr
       ];
     in {
-      # `nix build` / `nix run .#slowdown-gui` (release 0.1; binaries wrapped with the GUI runtime libs).
+      # `nix build` / `nix run .#lento-gui` (release 0.1; binaries wrapped with the GUI runtime libs).
       packages = forAll (pkgs:
         let
-          slowdown = pkgs.rustPlatform.buildRustPackage {
-            pname = "slowdown";
+          lento = pkgs.rustPlatform.buildRustPackage {
+            pname = "lento";
             version = "0.1.0";
             src = pkgs.lib.cleanSourceWith {
               src = ./.;
@@ -27,36 +27,36 @@
                 in !(builtins.elem rel [ "spikes" "docs" "dist" "target" ".git" ".claude" ]);
             };
             cargoLock.lockFile = ./Cargo.lock;
-            cargoBuildFlags = [ "-p" "slowdown-cli" "-p" "slowdown-gui" "--features" "slowdown-cli/mp3" ]; # MP3 export on in the package (ADR 0007)
+            cargoBuildFlags = [ "-p" "lento-cli" "-p" "lento-gui" "--features" "lento-cli/mp3" ]; # MP3 export on in the package (ADR 0007)
             doCheck = false; # `cargo xtask check` is the test gate
             nativeBuildInputs = [ pkgs.pkg-config pkgs.cmake pkgs.rustPlatform.bindgenHook pkgs.makeWrapper ];
             dontUseCmakeConfigure = true; # cmake is only for a -sys crate build script
             buildInputs = [ pkgs.rubberband pkgs.alsa-lib pkgs.pipewire pkgs.libjack2 ];
             postInstall = ''
-              for b in slowdown slowdown-gui; do
+              for b in lento lento-gui; do
                 wrapProgram $out/bin/$b \
                   --prefix LD_LIBRARY_PATH : ${pkgs.lib.makeLibraryPath (runtimeLibsOf pkgs)}
               done
-              install -Dm644 packaging/nix/slowdown-gui.desktop $out/share/applications/slowdown-gui.desktop
-              install -Dm644 packaging/icons/slowdown.svg $out/share/icons/hicolor/scalable/apps/slowdown.svg
-              install -Dm644 LICENSE $out/share/licenses/slowdown/LICENSE
-              cp -r packaging/licenses/. $out/share/licenses/slowdown/
+              install -Dm644 packaging/nix/lento-gui.desktop $out/share/applications/lento-gui.desktop
+              install -Dm644 packaging/icons/lento.svg $out/share/icons/hicolor/scalable/apps/lento.svg
+              install -Dm644 LICENSE $out/share/licenses/lento/LICENSE
+              cp -r packaging/licenses/. $out/share/licenses/lento/
             '';
             meta = {
               description = "Music slow-downer: change speed without changing pitch, loops, practice tools";
               license = pkgs.lib.licenses.gpl3Plus;
-              mainProgram = "slowdown";
+              mainProgram = "lento";
               platforms = pkgs.lib.platforms.linux;
             };
           };
         in {
-          inherit slowdown;
-          default = slowdown;
+          inherit lento;
+          default = lento;
         });
 
       apps = forAll (pkgs: {
-        slowdown-gui = { type = "app"; program = "${self.packages.${pkgs.system}.slowdown}/bin/slowdown-gui"; };
-        slowdown = { type = "app"; program = "${self.packages.${pkgs.system}.slowdown}/bin/slowdown"; };
+        lento-gui = { type = "app"; program = "${self.packages.${pkgs.system}.lento}/bin/lento-gui"; };
+        lento = { type = "app"; program = "${self.packages.${pkgs.system}.lento}/bin/lento"; };
       });
 
       devShells = forAll (pkgs:

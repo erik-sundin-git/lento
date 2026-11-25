@@ -16,8 +16,8 @@ mod wav;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
-use slowdown_decode::Pcm;
-use slowdown_types::{Pitch, Quality, Speed, Time};
+use lento_decode::Pcm;
+use lento_types::{Pitch, Quality, Speed, Time};
 
 pub use looping::LoopExport;
 pub use naming::{DEFAULT_TEMPLATE, NameFields, expand_name};

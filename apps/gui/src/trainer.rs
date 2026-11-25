@@ -5,9 +5,9 @@
 //! target, step and every. Starting and stopping go through `Action::ToggleTrainer`, so the
 //! rule "needs a loop" is the planner's, as in the terminal.
 
-use slowdown_control::train::Pr;
-use slowdown_control::{Action, Speed, View};
-use slowdown_engine::Engine;
+use lento_control::train::Pr;
+use lento_control::{Action, Speed, View};
+use lento_engine::Engine;
 
 use crate::theme::{MIN_CONTROL, Tokens};
 use crate::transport::dispatch;

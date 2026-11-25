@@ -271,7 +271,7 @@ mod tests {
 
     #[test]
     fn file_round_trip_flags_missing() {
-        let dir = std::env::temp_dir().join(format!("slowdown-pl-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("lento-pl-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("real.wav"), b"x").unwrap();
         let mut p = Playlist::default();

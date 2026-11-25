@@ -3,8 +3,8 @@
 
 use std::process::ExitCode;
 
-use slowdown_engine::{DecodeError, DecodeErrorKind as ErrorKind};
-use slowdown_render::RenderError;
+use lento_engine::{DecodeError, DecodeErrorKind as ErrorKind};
+use lento_render::RenderError;
 
 /// The documented process exit codes. Codes 6-8 are used by commands that arrive
 /// later (player, IPC, batch).
@@ -43,9 +43,9 @@ pub enum CliError {
     #[error("{0}")]
     Decode(#[from] DecodeError),
     #[error("{0}")]
-    Config(#[from] slowdown_config::ConfigError),
+    Config(#[from] lento_config::ConfigError),
     #[error("{0}")]
-    Render(#[from] slowdown_render::RenderError),
+    Render(#[from] lento_render::RenderError),
     #[error("{0}")]
     Other(String),
     /// A session (or other output) could not be written.

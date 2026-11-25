@@ -5,9 +5,9 @@
 
 use std::path::{Path, PathBuf};
 
-use slowdown_engine::{Command, Engine, EngineWarning, Event, PlayState};
-use slowdown_session::{Autosave, Lookup, Session, Status, Store};
-use slowdown_types::{Pitch, Quality, Speed, Time};
+use lento_engine::{Command, Engine, EngineWarning, Event, PlayState};
+use lento_session::{Autosave, Lookup, Session, Status, Store};
+use lento_types::{Pitch, Quality, Speed, Time};
 
 use crate::View;
 
@@ -271,7 +271,7 @@ pub enum Opened {
 /// Opens the session of `song` read-only (nothing is moved or renamed until the first `save`).
 /// A store that cannot be read is an error. Runs file I/O: keep it off the UI thread.
 pub fn open_song(store: &Store, song: &Path) -> Result<Opened, String> {
-    let e = |e: slowdown_session::SessionError| format!("session: {e}");
+    let e = |e: lento_session::SessionError| format!("session: {e}");
     let mk = |key: String, from: Option<&str>, relink: Option<(String, String)>| {
         let (session, existed, corrupt, warn) = match from {
             Some(k) => {

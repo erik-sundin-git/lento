@@ -1,5 +1,5 @@
 [package]
-name = "slowdown-render"
+name = "lento-render"
 description = "Offline render/export using the live DSP chain"
 version.workspace = true
 edition.workspace = true
@@ -8,9 +8,9 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
-slowdown-types = { path = "../types" }
-slowdown-dsp = { path = "../dsp" }
-slowdown-decode = { path = "../decode" }
+lento-types = { path = "../types" }
+lento-dsp = { path = "../dsp" }
+lento-decode = { path = "../decode" }
 # Approved in M1.md (2026-11-10): WAV writer and pure-Rust FLAC encoder.
 hound = "3.5.1"
 flacenc = { version = "0.5.1", default-features = false }
@@ -29,7 +29,7 @@ mp3 = ["dep:mp3lame-encoder"]
 [dev-dependencies]
 criterion = { version = "0.5", default-features = false }
 rustfft = "6"
-slowdown-testkit = { path = "../testkit" }
+lento-testkit = { path = "../testkit" }
 
 [lints]
 workspace = true
