@@ -7,6 +7,7 @@
 //! - `golden-update`: regenerate `crates/render/tests/golden/references.txt` (PR needs the
 //!   `golden-update` label).
 //! - `bench-check`: release-mode performance budgets (live CPU, render speed).
+//! - `dist`: release tarball and Corresponding Source tarball into `dist/` (needs patchelf).
 //! - `fixtures`: encode the format fixture set into `target/fixtures/` (needs ffmpeg).
 
 use std::path::{Path, PathBuf};
@@ -20,8 +21,9 @@ fn main() -> ExitCode {
         "fixtures" => fixtures(),
         "golden-update" => golden_update(),
         "bench-check" => bench_check(),
+        "dist" => dist(),
         _ => {
-            eprintln!("usage: cargo xtask <check|names|fixtures|golden-update|bench-check>");
+            eprintln!("usage: cargo xtask <check|names|fixtures|golden-update|bench-check|dist>");
             return ExitCode::from(2);
         }
     };
@@ -145,6 +147,17 @@ fn check() -> Result<(), String> {
         "bans",
         "sources",
     ])?;
+    // Skipped when desktop-file-utils is not in the shell.
+    if Command::new("desktop-file-validate")
+        .arg("--help")
+        .output()
+        .is_ok()
+    {
+        run(&[
+            "desktop-file-validate",
+            "packaging/nix/slowdown-gui.desktop",
+        ])?;
+    }
     names()?;
     eprintln!("xtask check: all green");
     Ok(())
@@ -201,6 +214,270 @@ fn bench_check() -> Result<(), String> {
     } else {
         Err("bench-check: a budget was missed".into())
     }
+}
+
+/// The release version (workspace `package.version`).
+fn version() -> Result<String, String> {
+    let toml = std::fs::read_to_string(root().join("Cargo.toml")).map_err(|e| e.to_string())?;
+    toml.lines()
+        .find_map(|l| l.strip_prefix("version = \""))
+        .and_then(|l| l.strip_suffix('"'))
+        .map(str::to_owned)
+        .ok_or_else(|| "no version in Cargo.toml".to_string())
+}
+
+/// Run a command to completion and fail with its stderr tail.
+fn sh(cmd: &mut Command) -> Result<(), String> {
+    let out = cmd.output().map_err(|e| format!("{cmd:?}: {e}"))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let err = String::from_utf8_lossy(&out.stderr);
+    let tail: Vec<&str> = err.lines().rev().take(15).collect();
+    Err(format!(
+        "{cmd:?} failed:\n{}",
+        tail.into_iter().rev().collect::<Vec<_>>().join("\n")
+    ))
+}
+
+fn copy(from: &Path, to: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(to.parent().expect("has parent")).map_err(|e| e.to_string())?;
+    std::fs::copy(from, to)
+        .map(drop)
+        .map_err(|e| format!("{}: {e}", from.display()))
+}
+
+/// Reproducible gzip tarball of `dir/<name>` written to `out`.
+fn tar_gz(dir: &Path, name: &str, out: &Path) -> Result<(), String> {
+    sh(Command::new("tar")
+        .args([
+            "--sort=name",
+            "--owner=0",
+            "--group=0",
+            "--numeric-owner",
+            "--mtime=@0",
+        ])
+        .arg("-czf")
+        .arg(out)
+        .arg("-C")
+        .arg(dir)
+        .arg(name))
+}
+
+/// Native GPL/BSD libraries that end up in the binary tarball: (nixpkgs attribute, licence).
+const NATIVE_DEPS: &[(&str, &str)] = &[
+    ("rubberband", "GPL-2.0-or-later"),
+    ("fftw", "GPL-2.0-or-later"),
+    ("libsamplerate", "BSD-2-Clause"),
+];
+
+/// Copy the exact source tarballs (from the flake's pinned nixpkgs, through the nix store, no
+/// upstream downloads by us) into `dest` and return a licence table for `THIRD-PARTY.txt`.
+fn native_sources(root: &Path, dest: &Path) -> Result<String, String> {
+    std::fs::create_dir_all(dest).map_err(|e| e.to_string())?;
+    let nix = |args: &[&str]| -> Result<String, String> {
+        let out = Command::new("nix")
+            .args(args)
+            .arg("--inputs-from")
+            .arg(root)
+            .current_dir(root)
+            .output()
+            .map_err(|e| format!("nix: {e}"))?;
+        if !out.status.success() {
+            return Err(format!(
+                "nix {args:?} failed (needs nix with flakes and the repo's flake.lock): {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ));
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+    };
+    let mut table = String::from(
+        "\nBundled or linked native libraries (sources in third_party/ of the source tarball)\n",
+    );
+    for (attr, licence) in NATIVE_DEPS {
+        let version = nix(&["eval", "--raw", &format!("nixpkgs#{attr}.version")])?;
+        let store = nix(&[
+            "build",
+            "--no-link",
+            "--print-out-paths",
+            &format!("nixpkgs#{attr}.src"),
+        ])?;
+        let from = Path::new(store.lines().next().unwrap_or(""));
+        let file = if from.is_dir() {
+            // Unpacked source trees (git fetches) are re-packed deterministically.
+            let file = format!("{attr}-{version}-src.tar.gz");
+            sh(Command::new("tar")
+                .args(["--sort=name", "--owner=0", "--group=0", "--numeric-owner"])
+                .args(["--mtime=@0", "-czf"])
+                .arg(dest.join(&file))
+                .arg("-C")
+                .arg(from)
+                .arg("."))?;
+            file
+        } else {
+            let file = from
+                .file_name()
+                .and_then(|n| n.to_str())
+                .and_then(|n| n.split_once('-').map(|(_, rest)| rest.to_owned()))
+                .ok_or("odd store path")?;
+            copy(from, &dest.join(&file))?;
+            file
+        };
+        let sum = Command::new("sha256sum")
+            .arg(dest.join(&file))
+            .output()
+            .map_err(|e| e.to_string())?;
+        let sum = String::from_utf8_lossy(&sum.stdout);
+        let sha = sum.split_whitespace().next().unwrap_or("?");
+        table.push_str(&format!(
+            "  {attr} {version}  {licence}\n    {file}  sha256 {sha}\n"
+        ));
+    }
+    Ok(table)
+}
+
+/// `cargo xtask dist`: the CLI/GUI tarball (Nix-built, interpreter reset to the system loader;
+/// ADR 0006 item 7) and the Corresponding Source tarball with `cargo vendor` output.
+fn dist() -> Result<(), String> {
+    let v = version()?;
+    let root = root();
+    let out = root.join("dist");
+    let stage = out.join("stage");
+    let _ = std::fs::remove_dir_all(&stage);
+    std::fs::create_dir_all(&stage).map_err(|e| e.to_string())?;
+
+    // Binaries: Rubber Band linked statically so no Nix store path stays referenced.
+    sh(Command::new("cargo")
+        .args([
+            "build",
+            "--release",
+            "--locked",
+            "-p",
+            "slowdown-cli",
+            "-p",
+            "slowdown-gui",
+            "-p",
+            "slowdown-dsp",
+        ])
+        .args(["--features", "slowdown-dsp/static"])
+        .current_dir(&root))?;
+    let (arch, loader) = match std::env::consts::ARCH {
+        "x86_64" => ("x86_64", "/lib64/ld-linux-x86-64.so.2"),
+        "aarch64" => ("aarch64", "/lib/ld-linux-aarch64.so.1"),
+        other => return Err(format!("dist: unsupported architecture {other}")),
+    };
+    let third = stage.join("third_party");
+    let table = native_sources(&root, &third)?;
+    let name = format!("slowdown-{v}-linux-{arch}");
+    let bin = stage.join(&name);
+    for exe in ["slowdown", "slowdown-gui"] {
+        let dst = bin.join(exe);
+        copy(&root.join("target/release").join(exe), &dst)?;
+        sh(Command::new("strip").arg("--strip-all").arg(&dst))?;
+        // Rubber Band's private deps (FFT, resampler) stay dynamic in its static .pc file:
+        // bundle them next to the binary. Everything else comes from the system.
+        let ldd = Command::new("ldd")
+            .arg(&dst)
+            .output()
+            .map_err(|e| e.to_string())?;
+        for line in String::from_utf8_lossy(&ldd.stdout).lines() {
+            let mut it = line.split_whitespace();
+            let (Some(lib), Some("=>"), Some(path)) = (it.next(), it.next(), it.next()) else {
+                continue;
+            };
+            let target = bin.join("lib").join(lib);
+            if (lib.starts_with("libfftw3") || lib.starts_with("libsamplerate")) && !target.exists()
+            {
+                copy(Path::new(path), &target)?;
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755))
+                    .map_err(|e| e.to_string())?;
+                sh(Command::new("patchelf")
+                    .args(["--set-rpath", "$ORIGIN"])
+                    .arg(&target))?;
+            }
+        }
+        sh(Command::new("patchelf")
+            .args(["--set-interpreter", loader, "--set-rpath", "$ORIGIN/lib"])
+            .arg(&dst))?;
+        // Nothing may still resolve into the Nix store (an unbundled library or the loader).
+        let ldd = Command::new("ldd")
+            .arg(&dst)
+            .output()
+            .map_err(|e| e.to_string())?;
+        let ldd = String::from_utf8_lossy(&ldd.stdout);
+        if let Some(l) = ldd.lines().find(|l| l.contains("/nix/store/")) {
+            return Err(format!(
+                "{exe} still links into the Nix store: {}",
+                l.trim()
+            ));
+        }
+    }
+    for f in ["LICENSE", "README.md", "CHANGELOG.md"] {
+        copy(&root.join(f), &bin.join(f))?;
+    }
+    let lic = root.join("packaging/licenses");
+    let notice =
+        std::fs::read_to_string(lic.join("THIRD-PARTY.txt")).map_err(|e| e.to_string())? + &table;
+    std::fs::write(bin.join("THIRD-PARTY.txt"), &notice).map_err(|e| e.to_string())?;
+    for f in std::fs::read_dir(lic.join("fonts"))
+        .map_err(|e| e.to_string())?
+        .flatten()
+    {
+        copy(&f.path(), &bin.join("fonts").join(f.file_name()))?;
+    }
+    let bin_tar = out.join(format!("{name}.tar.gz"));
+    tar_gz(&stage, &name, &bin_tar)?;
+
+    // Corresponding Source: tracked files at HEAD plus every vendored crate.
+    let src_name = format!("slowdown-{v}-src");
+    let src = stage.join(&src_name);
+    std::fs::create_dir_all(&src).map_err(|e| e.to_string())?;
+    let archive = stage.join("tree.tar");
+    sh(Command::new("git")
+        .args(["archive", "HEAD", "-o"])
+        .arg(&archive)
+        .current_dir(&root))?;
+    sh(Command::new("tar")
+        .arg("-xf")
+        .arg(&archive)
+        .arg("-C")
+        .arg(&src))?;
+    for f in std::fs::read_dir(&third)
+        .map_err(|e| e.to_string())?
+        .flatten()
+    {
+        copy(&f.path(), &src.join("third_party").join(f.file_name()))?;
+    }
+    std::fs::write(src.join("packaging/licenses/THIRD-PARTY.txt"), &notice)
+        .map_err(|e| e.to_string())?;
+    let cfg = Command::new("cargo")
+        .args(["vendor", "--locked", "--versioned-dirs", "vendor"])
+        .current_dir(&src) // a relative `directory = "vendor"`, so the tarball builds offline
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !cfg.status.success() {
+        return Err("cargo vendor failed".into());
+    }
+    std::fs::create_dir_all(src.join(".cargo")).map_err(|e| e.to_string())?;
+    let printed = String::from_utf8_lossy(&cfg.stdout);
+    if !printed.contains("directory = \"vendor\"") {
+        return Err(format!(
+            "cargo vendor printed an unexpected config:\n{printed}"
+        ));
+    }
+    // Keep the tracked config (the `xtask` alias) and add the vendor source after it.
+    let cfg_path = src.join(".cargo/config.toml");
+    let tracked = std::fs::read_to_string(&cfg_path).unwrap_or_default();
+    std::fs::write(&cfg_path, format!("{tracked}\n{printed}")).map_err(|e| e.to_string())?;
+    let src_tar = out.join(format!("{src_name}.tar.gz"));
+    tar_gz(&stage, &src_name, &src_tar)?;
+    let _ = std::fs::remove_dir_all(&stage);
+    for t in [&bin_tar, &src_tar] {
+        let size = std::fs::metadata(t).map(|m| m.len()).unwrap_or(0);
+        eprintln!("dist: {} ({} KiB)", t.display(), size / 1024);
+    }
+    Ok(())
 }
 
 /// Generate every format fixture (see `slowdown_testkit::fixtures`).

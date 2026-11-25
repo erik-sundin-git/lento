@@ -532,7 +532,8 @@ pub fn run(file: Option<PathBuf>) -> eframe::Result {
         renderer: eframe::Renderer::Wgpu,
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1280.0, 720.0])
-            .with_title("slowdown"),
+            .with_title("slowdown")
+            .with_app_id("slowdown-gui"), // matches slowdown-gui.desktop (Wayland app_id, X11 class)
         ..Default::default()
     };
     eframe::run_native(

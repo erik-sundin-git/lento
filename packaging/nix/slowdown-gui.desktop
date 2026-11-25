@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=slowdown
+GenericName=Music practice tool
+Comment=Slow music down without changing its pitch, loop passages and practise
+Exec=slowdown-gui %f
+Icon=slowdown
+Terminal=false
+Categories=AudioVideo;Audio;Player;Music;
+MimeType=audio/mpeg;audio/flac;audio/x-flac;audio/ogg;audio/x-wav;audio/mp4;audio/aac;audio/x-aiff;
+StartupWMClass=slowdown-gui
+Keywords=practice;loop;pitch;transcribe;
