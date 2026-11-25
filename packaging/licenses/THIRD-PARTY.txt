@@ -1,0 +1,32 @@
+Third-party components shipped with slowdown (working name)
+============================================================
+
+slowdown is licensed GPL-3.0-or-later (see LICENSE).
+
+Rubber Band Library
+-------------------
+Time-stretching and pitch-shifting use the Rubber Band Library
+(librubberband, v3), Copyright 2007-2024 Particular Programs Ltd.
+It is licensed GPL-2.0-or-later, which is compatible with GPL-3.0-or-later.
+Source: https://breakfastquay.com/rubberband/
+The exact source used for this build is in third_party/ of the source
+tarball; its version and SHA-256 are in the table at the end of this file.
+The binaries in this archive link it statically. Its FFT and resampler
+dependencies, FFTW (GPL-2.0-or-later) and libsamplerate (BSD-2-Clause), are
+bundled as shared libraries in lib/. Their sources are at fftw.org and
+github.com/libsndfile/libsamplerate. The binaries need a glibc at least as new as the build's (recent distros) and
+the system's libasound, libpipewire and libstdc++.
+
+Symphonia (audio decoding) is MPL-2.0. Its source is in vendor/ of the
+source tarball (slowdown-<version>-src.tar.gz), together with the source of
+every other Rust dependency; each crate carries its own licence file there.
+
+Fonts
+-----
+The GUI embeds the default fonts of the egui toolkit (crate
+epaint_default_fonts). Their licence texts are in the fonts/ directory next
+to this file:
+  - Ubuntu-Light: Ubuntu Font Licence 1.0 (UFL.txt)
+  - NotoEmoji, Hack: SIL Open Font License 1.1 (OFL.txt), Hack-Regular.txt
+  - emoji-icon-font: MIT (emoji-icon-font-mit-license.txt)
+  - egui-icons: see egui-icons.txt
