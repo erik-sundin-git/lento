@@ -23,6 +23,8 @@ pub enum Code {
     End,
     PageUp,
     PageDown,
+    /// A function key (`F11`: stage mode).
+    F(u8),
     /// Any key the frontend has no name for (it still closes the help overlay).
     Other,
 }

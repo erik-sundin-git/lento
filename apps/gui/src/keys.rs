@@ -11,6 +11,8 @@ pub fn to_key(key: egui::Key, m: egui::Modifiers) -> Option<Key> {
     let code = match key {
         K::Space => Code::Char(' '),
         K::Enter => Code::Enter,
+        K::Escape => Code::Esc,
+        K::F11 => Code::F(11),
         K::Tab => Code::Tab,
         K::ArrowLeft => Code::Left,
         K::ArrowRight => Code::Right,

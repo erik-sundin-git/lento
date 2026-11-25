@@ -13,6 +13,7 @@ mod playlists;
 pub mod settings;
 mod sidebar;
 pub mod slots;
+mod stage;
 pub mod theme;
 pub mod trainer;
 mod trainer_panel;
