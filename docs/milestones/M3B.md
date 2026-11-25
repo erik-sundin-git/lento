@@ -57,7 +57,7 @@ Wave 1  01+02 saved loops (one agent)   03 open file   04 popover drag   05 flak
 |---|---|---|
 | M3B-01 | Sonnet | – |
 | M3B-02 | Sonnet | – |
-| M3B-03 | Sonnet | – |
+| M3B-03 | Sonnet | merged 2026-11-25 (`56b0884`); cause: rfd dlopens `libdbus-1.so`, missing from the flake runtime libs; owner confirmed on sway |
 | M3B-04 | Sonnet | – |
 | M3B-05 | orchestrator | – |
 | M3B-06 | Sonnet | – |
