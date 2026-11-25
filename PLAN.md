@@ -1,6 +1,6 @@
 # Plan: open-source music slow-downer (GUI + CLI)
 
-Working name: **`slowdown`** (placeholder; final name chosen at Phase 0).
+Name: **Lento** (owner, 2026-11-25; the code still says `slowdown` until the rename issue M4-R, see `docs/milestones/M4.md`).
 A clean-room, GPL-3.0-or-later alternative to Roni Music's Amazing Slow Downer. It is Linux first and portable to macOS and Windows later.
 
 This plan combines 15 research drafts written by 5 agent teams. The drafts are in [`docs/research/`](docs/research/) and contain the details, numbers and sources. Where drafts disagreed, the resolution is recorded in §2.
