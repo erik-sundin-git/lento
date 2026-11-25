@@ -54,6 +54,16 @@ macro_rules! ff {
     };
 }
 
+/// A 10 s black 320x240 video plus the reference audio; `$vc` are the video codec args,
+/// `$ac` the audio codec args.
+macro_rules! video {
+    ($name:literal, $file:literal, [$($vc:literal),*], [$($ac:literal),*]) => {
+        Recipe { name: $name, file: $file, program: "ffmpeg", input: "ref",
+                 args: &["-f", "lavfi", "-i", "color=c=black:s=320x240:r=25:d=10", "-i", "{in}",
+                         $($vc,)* $($ac,)* "-shortest", "{out}"] }
+    };
+}
+
 /// The reference: [`reference_signal`] as 32-bit float WAV, exactly.
 pub const REFERENCE: Recipe = Recipe {
     name: "ref",
@@ -210,6 +220,50 @@ pub const RECIPES: &[Recipe] = &[
             "{out}",
         ],
     },
+    video!(
+        "video_mov",
+        "video_aac.mov",
+        ["-c:v", "libx264", "-pix_fmt", "yuv420p"],
+        ["-c:a", "aac", "-b:a", "192k"]
+    ),
+    video!(
+        "video_m4v",
+        "video_aac.m4v",
+        ["-c:v", "libx264", "-pix_fmt", "yuv420p"],
+        ["-c:a", "aac", "-b:a", "192k"]
+    ),
+    video!(
+        "video_mkv",
+        "video_aac.mkv",
+        ["-c:v", "libx264", "-pix_fmt", "yuv420p"],
+        ["-c:a", "aac", "-b:a", "192k"]
+    ),
+    video!(
+        "video_webm",
+        "video_opus.webm",
+        ["-c:v", "libvpx", "-b:v", "100k"],
+        ["-c:a", "libopus", "-b:a", "128k"]
+    ),
+    // Video only: no audio track at all.
+    Recipe {
+        name: "video_silent",
+        file: "video_silent.mp4",
+        program: "ffmpeg",
+        input: "ref", // unused: the video has no audio
+        args: &[
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=black:s=320x240:r=25:d=10",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "{out}",
+        ],
+    },
+    // WMA (ASF): refused with the "needs FFmpeg" error.
+    ff!("wma", "wma.wma", "-c:a", "wmav2"),
 ];
 
 /// The reference signal, interleaved stereo at [`SAMPLE_RATE`], [`FRAMES`] long:
