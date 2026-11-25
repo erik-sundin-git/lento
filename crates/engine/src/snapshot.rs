@@ -77,6 +77,8 @@ pub(crate) struct SnapshotCell {
     mono: AtomicBool,
     limiter: AtomicBool,
     gr: AtomicU32,
+    rewind: AtomicU64,
+    delay: AtomicU64,
 }
 
 impl SnapshotCell {
@@ -117,6 +119,8 @@ impl SnapshotCell {
         self.mono.store(p.mono, r);
         self.limiter.store(p.limiter, r);
         self.gr.store(s.limiter_gr_db.to_bits(), r);
+        self.rewind.store(p.rewind_on_stop.to_bits(), r);
+        self.delay.store(p.start_delay.to_bits(), r);
         self.seq.store(seq.wrapping_add(2), Ordering::Release);
     }
 
@@ -160,6 +164,8 @@ impl SnapshotCell {
             let balance = f32::from_bits(self.balance.load(r));
             let (mono, limiter) = (self.mono.load(r), self.limiter.load(r));
             let gr = f32::from_bits(self.gr.load(r));
+            let rewind_on_stop = f64::from_bits(self.rewind.load(r));
+            let start_delay = f64::from_bits(self.delay.load(r));
             fence(Ordering::Acquire);
             if self.seq.load(r) != before {
                 continue;
@@ -178,6 +184,8 @@ impl SnapshotCell {
                     balance,
                     mono,
                     limiter,
+                    rewind_on_stop,
+                    start_delay,
                 },
                 position: Time::from_secs(f64::from_bits(position)),
                 duration: (!duration.is_nan()).then(|| Time::from_secs(duration)),
@@ -213,6 +221,8 @@ mod tests {
                 balance: -42.5,
                 mono: true,
                 limiter: false,
+                rewind_on_stop: 5.5,
+                start_delay: 30.0,
             },
             position: Time::from_secs(12.5),
             duration: Some(Time::from_secs(300.0)),

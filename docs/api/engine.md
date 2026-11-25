@@ -19,7 +19,8 @@ engine.song_pcm() -> Option<Pcm>   // current song's audio (read-only, grows whi
                                    // `Loaded`, None after `Unload`; short lock: not for RT threads (M3-05)
 EngineConfig { params: Params }       // #[non_exhaustive]; EngineConfig::with_params(p)
 Params { speed: Speed, pitch: Pitch, volume_db: f32 /* -inf..=+12 */, quality: Quality, bypass: bool,
-         eq: EqSettings, channel_mode: ChannelMode, balance: f32 /* ±100 */, mono: bool, limiter: bool /* default on */ }
+         eq: EqSettings, channel_mode: ChannelMode, balance: f32 /* ±100 */, mono: bool, limiter: bool /* default on */,
+         rewind_on_stop: f64 /* 0–99 s, 0 off */, start_delay: f64 /* 0–30 s */ }
          // build with `..Params::default()` (fields get added; not #[non_exhaustive] so that works)
 EqSettings { bands: [f32; EQ_BANDS] /* ±12, 0.5 dB */, preamp_db: f32 /* -12..=6 */, bypass: bool }  // Default flat; from_preset(&EqPreset)
 // Re-exported from dsp (front ends never depend on dsp): ChannelMode {Stereo, Left, Right, Mono, Swap, Invert},
@@ -39,7 +40,10 @@ Re-exported: `Peaks` and `PeakPyramid` (from analysis, waveform data for front e
 `SetQuality(Quality)`, `SetBypass(bool)`, effects (M4-08): `SetEq{band, db}` (band ≥ 10 rejected),
 `SetEqBands{bands, preamp_db}` (a preset, session or loop recall in one command), `SetEqPreamp(f32)`,
 `SetEqBypass(bool)`, `SetChannelMode(ChannelMode)`, `SetBalance(f32)`, `SetMonoProcessing(bool)`,
-`SetLimiter(bool)` (dB values clamped and rounded to 0.5 dB, warning only when out of range or NaN → 0), `SetLoop(Option<LoopRegion>)` (Some turns looping on,
+`SetLimiter(bool)`, extras (M4-13a): `SetRewindOnStop(f64)` (Stop goes to last start − s, clamped
+at 0; `SPEC-PLAY-010` AC3), `SetStartDelay(f64)` (silence before every play from stopped/paused;
+a seek or pause cancels it; `SPEC-LOOP-013` AC1), `SetLoopCount(Option<u32>)` (1–999 passes then
+pause exactly at B, `None` forever; in `LoopSettings::count`, echoed by `LoopChanged`; AC2) (dB values clamped and rounded to 0.5 dB, warning only when out of range or NaN → 0), `SetLoop(Option<LoopRegion>)` (Some turns looping on,
 None clears A/B), `SetLooping(bool)`, `SetLoopCrossfade(f64 ms, clamped 5–20)`,
 `SetTempoGrid(Option<TempoGrid>)`, `SetPreRoll{secs: f64 (0–10), every_pass}`,
 `SetGap(Option<GapLen>)` (seconds 0–10, beats 0–256), `SetCountIn{beats: u8 (0–8, 0 = off),
@@ -59,7 +63,8 @@ gaps in beats and the count-in are off** ("beats per loop" is not wired yet).
 **Event:** `StateChanged(PlayState)`, `LoadStarted{path}`, `Loaded{info: SongInfo}`,
 `LoadProgress{frames, fraction: Option<f32>}`, `Decoded{duration}`, `Position{pos}`,
 `ParamsChanged(Params)`, `LoopChanged(LoopSettings)`, `LoopWrapped{pass}`,
-`Trainer(TrainerProgress)`, `Xrun{count}`, `DeviceChanged`, `DeviceLost`,
+`Trainer(TrainerProgress)`, `SongEnded` (once, when the song end pauses playback; not for
+a loop-count stop: the front end's playlist hook, `SPEC-PLAY-010` AC4), `Xrun{count}`, `DeviceChanged`, `DeviceLost`,
 `Warning(EngineWarning::{Rejected{command, state}, Clamped(RangeWarning), LoadFailed(EngineError),
 Truncated{at: Time, error}})`,
 `Error(EngineError::{Decode(Arc<DecodeError>), Output(String), Thread(&str)})`.
@@ -67,7 +72,8 @@ Truncated{at: Time, error}})`,
 **Playback** (the seam, called only on the control thread): `attach(Pcm)` (on error the old
 song must stay attached and unchanged), `detach()`, `play()`,
 `pause()`, `seek(Time)`, `set_params(&Params)`, `position() -> Time`,
-`poll_event() -> Option<PlaybackEvent::{Xrun, DeviceChanged, DeviceLost, EndOfSong, LoopWrapped{count}, TrainerStopped{speed}}>`,
+`poll_event() -> Option<PlaybackEvent::{Xrun, DeviceChanged, DeviceLost, EndOfSong, LoopDone, LoopWrapped{count}, TrainerStopped{speed}}>`
+(`LoopDone`: the loop count's last pass reached B; the engine pauses like `EndOfSong` but sends no `SongEnded`),
 `set_loop(&LoopSettings)` (provided, default ignores it; the region loops only while
 `enabled`; `LoopWrapped` = wraps heard since the last report), `seek_loop_start(Time)`
 (provided, default `seek`: the playhead to A − pre-roll, plus the count-in),
@@ -166,6 +172,15 @@ points (0.1–50), every: u32 passes (1–99)}` (`#[non_exhaustive]`, `::new(..)
   control thread swaps a spare of that channel count in only when that count equals the
   messages it sent, so it never answers a stale request twice. A quality swap uses the
   one-channel key when the matrix wants it.
+- Start delay: `play()` (from not playing) stores `start_delay × rate` frames in `Shared::delay`;
+  the callback (`Render::wait`, rt-critical, CAS) plays that much silence before the ring once
+  the old audio has faded (gain 0), with the playhead held. `pause` and every seek store 0.
+- Loop count: `LoopSource::set_count` (via `apply_loop`). Passes count per chain from the loop
+  start (a seek restarts them, as the control side's passes). When the last pass starts (and the
+  playhead is before B), the reader's loop is turned off and `LoopSource::read` ends at B; the DSP
+  step cuts the stretcher tail there (as at the song end) and publishes B in `Shared::end_at` /
+  `end_gen`, so `position()` reports exactly B and `poll_event` returns `LoopDone`. Play after
+  that goes on past B.
 - Settings: atomics, read by the DSP thread every step. Quality: a spare for the new key is
   built on the worker and sent as `ToDsp::Swap` (the chain primes it and crossfades; old
   stretcher retired ≈ 170 ms of output later at 48 kHz, frame-counted). `set_params` itself

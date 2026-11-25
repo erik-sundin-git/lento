@@ -74,6 +74,11 @@ pub struct Params {
     pub mono: bool,
     /// The output limiter; off, the output is hard-clamped to ±1 (`SPEC-DSP-030` AC5).
     pub limiter: bool,
+    /// Rewind on stop, 0–99 s (0: off): `Stop` goes this far before the last start point
+    /// (`SPEC-PLAY-010` AC3).
+    pub rewind_on_stop: f64,
+    /// Start delay, 0–30 s of silence before each play starts (`SPEC-LOOP-013` AC1).
+    pub start_delay: f64,
 }
 
 impl Default for Params {
@@ -89,6 +94,8 @@ impl Default for Params {
             balance: 0.0,
             mono: false,
             limiter: true,
+            rewind_on_stop: 0.0,
+            start_delay: 0.0,
         }
     }
 }
@@ -119,6 +126,8 @@ pub struct LoopSettings {
     pub count_in: u8,
     /// The count-in plays before every pass, inside the gap (`SPEC-LOOP-012` AC3).
     pub count_in_every_pass: bool,
+    /// Passes to play, 1–999, then stop at B; `None`: loop forever (`SPEC-LOOP-013` AC2).
+    pub count: Option<u32>,
 }
 
 impl Default for LoopSettings {
@@ -133,6 +142,7 @@ impl Default for LoopSettings {
             gap: None,
             count_in: 0,
             count_in_every_pass: false,
+            count: None,
         }
     }
 }
@@ -310,6 +320,14 @@ pub enum Command {
     SetMonoProcessing(bool),
     /// The output limiter on or off (`SPEC-DSP-030` AC5).
     SetLimiter(bool),
+    /// Rewind on stop in seconds, clamped to 0–99 (0: off) (`SPEC-PLAY-010` AC3).
+    SetRewindOnStop(f64),
+    /// Start delay in seconds, clamped to 0–30 (`SPEC-LOOP-013` AC1). A seek during the
+    /// delay cancels it.
+    SetStartDelay(f64),
+    /// Loop count: `Some(n)` plays n passes (clamped to 1–999) and pauses at B; `None`
+    /// loops forever (`SPEC-LOOP-013` AC2). Counts from the loop start, like the passes.
+    SetLoopCount(Option<u32>),
     /// Set A and B (looping turns on), or clear them with `None` (`SPEC-LOOP-001`). While
     /// a loop plays, a changed region applies from the next pass; a B now behind the
     /// playhead wraps at once (`SPEC-LOOP-003` AC4).
@@ -378,6 +396,9 @@ impl Command {
             Command::SetBalance(_) => "set-balance",
             Command::SetMonoProcessing(_) => "set-mono-processing",
             Command::SetLimiter(_) => "set-limiter",
+            Command::SetRewindOnStop(_) => "set-rewind-on-stop",
+            Command::SetStartDelay(_) => "set-start-delay",
+            Command::SetLoopCount(_) => "set-loop-count",
             Command::SetLoop(_) => "set-loop",
             Command::SetLooping(_) => "set-looping",
             Command::SetLoopCrossfade(_) => "set-loop-crossfade",
@@ -439,6 +460,9 @@ pub enum Event {
         /// began it): the first wrap is 1.
         pass: u32,
     },
+    /// The song played to its end with the loop off and playback paused there, once per
+    /// end (`SPEC-PLAY-010` AC4). A front end with a playlist loads the next song.
+    SongEnded,
     /// The trainer started, stopped, or heard a pass (`SPEC-TRAIN-001` AC6).
     Trainer(TrainerProgress),
     /// The output had underruns (device xruns, or the render-ahead ring running dry).

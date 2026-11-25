@@ -97,7 +97,7 @@ impl Pipes {
         self.now += PERIOD_NS;
     }
 
-    fn stamp(&self) -> position::Stamp {
+    pub(super) fn stamp(&self) -> position::Stamp {
         self.shared.stamp.load(16).unwrap()
     }
 }

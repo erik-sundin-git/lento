@@ -226,7 +226,8 @@ impl<P: Playback> Control<P> {
             }
             (Command::Stop, Playing | Paused) => {
                 self.playback.pause();
-                self.seek(self.last_start);
+                let back = self.snap.params.rewind_on_stop;
+                self.seek(Time::from_secs(self.last_start.secs() - back));
                 self.set_state(Ready);
             }
             (Command::Seek { pos }, Ready | Playing | Paused) => self.seek(*pos),
@@ -333,6 +334,21 @@ impl<P: Playback> Control<P> {
             }
             (Command::SetMonoProcessing(on), _) => self.set_param(None, |p| p.mono = *on),
             (Command::SetLimiter(on), _) => self.set_param(None, |p| p.limiter = *on),
+            (Command::SetRewindOnStop(s), _) => {
+                let s = self.clamped("rewind on stop", *s, 99.0);
+                self.set_param(None, |p| p.rewind_on_stop = s);
+            }
+            (Command::SetStartDelay(s), _) => {
+                let s = self.clamped("start delay", *s, 30.0);
+                self.set_param(None, |p| p.start_delay = s);
+            }
+            (Command::SetLoopCount(n), _) => {
+                let used = n.map(|n| n.clamp(1, 999));
+                if used != *n {
+                    self.warn_clamped("loop count", format!("{n:?}"), format!("{used:?}"));
+                }
+                self.set_loop(|l| l.count = used);
+            }
             _ => self.reject(&c),
         }
     }
@@ -706,11 +722,16 @@ impl<P: Playback> Control<P> {
                 }
                 self.emit(Event::DeviceLost);
             }
-            PlaybackEvent::EndOfSong if self.snap.state == PlayState::Playing => {
+            PlaybackEvent::EndOfSong | PlaybackEvent::LoopDone
+                if self.snap.state == PlayState::Playing =>
+            {
                 self.playback.pause();
                 self.set_state(PlayState::Paused);
+                if e == PlaybackEvent::EndOfSong {
+                    self.emit(Event::SongEnded);
+                }
             }
-            PlaybackEvent::EndOfSong => {}
+            PlaybackEvent::EndOfSong | PlaybackEvent::LoopDone => {}
             PlaybackEvent::LoopWrapped { count } => {
                 for _ in 0..count {
                     self.passes += 1;
