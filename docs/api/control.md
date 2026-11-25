@@ -144,6 +144,19 @@ v.follow_playhead(t)       // keeps t at 1/3 of the width when follow is active
 - `chime_samples(rate)`: a generated 0.25 s, 880 Hz sine burst with fades. **There is no engine command that plays it yet** (the engine has no click-injection API; adding one is an engine API change that needs the owner's approval): the GUI only shows a status line.
 - The practice row's `T` key and toggle go through the driver, not `Action::ToggleTrainer`'s planner path (the GUI intercepts it).
 
+## Playlists (M4-20a)
+
+`playlist.rs` (SPEC-SESS-025, PLAY-010 AC4): `Nav` (`view.aux.nav`, so both frontends carry it with the `View`; the GUI copies it across `new_view`) wraps `session::Playlist` with `current`, `sel` (the window's selected row), `request`, `file` (the `.m3u`) and `dirty`.
+- `Nav::from_file(m3u)`, `save(file)`, `add(path)`, `remove(i)`, `reorder(from, to)`, `move_selected(up)` (`current`, `sel` and a pending `request` follow their tracks), `note_opened(path)` (a song opened by hand sets or clears `current`).
+- `apply(Event::SongEnded)` calls `on_song_ended()`: with auto-advance on, `request` = the next playable track (missing ones are skipped; wraps with `loop_playlist`). `Action::Track(fwd)` (`step`) does the same for the keys and works with auto-advance off; it sets `view.msg` ("last track", "no playlist") when it cannot move. `select(i)` is a click on a row (a missing track is refused).
+- The frontend polls `take_request() -> Option<PathBuf>` (it makes the track current) and loads that song with its own session: speed, pitch, loop and EQ come from that session, so a track change resets what the last track had (a track without a session gets the defaults).
+- Keys: `Ctrl+N` / `Ctrl+P` next / previous in the window (`gui_keys.rs`) and in the terminal (`tui_map`). The list's `Ctrl/Shift+Up/Down` reorder keys are not in the table (they would clash with pitch): the sidebar list takes them while one of its rows has the focus.
+- Terminal: `lento play --playlist FILE` (conflicts with FILE and `--session`) plays the tracks in turn on one engine; `--start`, `--paused`, `--loop @name` and the trainer flags apply to the first track only. `run_loop` returns when `aux.nav.request` is set; `play::run` loads the next track (an undecodable one is marked missing and skipped).
+
+### Playlists in the window (M4-20b)
+
+`apps/gui/src/playlists.rs` draws the sidebar's "Playlists" section from `view.aux.nav`: Add / Import / Save / Export buttons (dialogs and m3u I/O on `Files::spawn_list` helper threads), "Play the next track" and "Loop the playlist", and a row per track (click plays it, `x` removes, a missing file is greyed and still removable, `> ` marks the current one). A file dropped on the sidebar is added, a dropped `.m3u`/`.m3u8` replaces the list. `Files::tick` polls `nav.take_request()` and opens that song; `Files::switch` carries `nav` across `new_view` and, for a song of the list, starts from its own session with default speed and pitch (reset on track change). `Ctrl/Shift+Up/Down` on a focused row reorder (`keys::take` leaves them to the list while a row has the focus; elsewhere they stay pitch keys). The "Batch export playlist" menu entry is left to M4-18.
+||||||| fc0f0b1
 ## Stage mode (`stage.rs`, M4-19)
 
 `Stage { on }` (`toggle`, `leave() -> bool`, the GUI draws the stage layout in place of the normal regions, so leaving restores the layout; the saved `Shell` is never changed). The status message is shown on one line under the readouts. Sizes: `MIN_TARGET` 88 px, `NUMERAL` 64 px, `LABEL` 32 px (SPEC-GUI-003). Text helpers: `speed_text`, `pitch_text`, `loop_name(&Session)` (active saved loop). Keys: `F11` = `UiAction::ToggleStage` (`Code::F(11)`), `Esc` = `UiAction::LeaveStage`. The GUI only binds `Esc` while stage mode is on and no overlay (help, settings, prompt, rename) is open, so `Esc` there keeps its old meaning. `Ctrl+B` / `Ctrl+D` do nothing in stage mode. No engine state.

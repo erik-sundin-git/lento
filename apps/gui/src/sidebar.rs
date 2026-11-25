@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The collapsible library sidebar on the left (SPEC-GUI-001 `[v1]`): recent files now;
-//! folders and playlists arrive with M4-20.
+//! the playlist list is `playlists.rs` (M4-20); folders are not built yet.
 
 use std::path::{Path, PathBuf};
 
@@ -11,10 +11,11 @@ use crate::theme::MIN_CONTROL;
 pub const WIDTH: f32 = 220.0;
 
 /// The sidebar panel. A click on a recent song opens it.
-pub fn show(ui: &mut egui::Ui, files: &Files) {
+pub fn show(ui: &mut egui::Ui, files: &mut Files) {
     egui::Panel::left("sidebar")
         .exact_size(WIDTH)
         .show(ui, |ui| {
+            crate::playlists::note_rect(files, ui.max_rect());
             egui::ScrollArea::vertical().show(ui, |ui| {
                 ui.strong("Recent files");
                 if files.recent().is_empty() {
@@ -41,8 +42,7 @@ pub fn show(ui: &mut egui::Ui, files: &Files) {
                 ui.strong("Folders");
                 ui.weak("No folders yet");
                 ui.add_space(8.0);
-                ui.strong("Playlists");
-                ui.weak("No playlists yet");
+                crate::playlists::show(ui, files);
             });
         });
 }

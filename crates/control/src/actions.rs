@@ -66,6 +66,8 @@ pub enum Action {
     Quit,
     /// EQ, mix, bypass and reset (`mix.rs`).
     Mix(crate::mix::MixAction),
+    /// Next (`true`) / previous track of the playlist (M4-20).
+    Track(bool),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -176,6 +178,8 @@ pub struct Aux {
     pub trace: Option<std::fs::File>,
     /// Limiter, mono processing and user EQ presets (`mix.rs`).
     pub mix: crate::mix::MixState,
+    /// The playlist and the track that plays (`playlist.rs`).
+    pub nav: crate::playlist::Nav,
 }
 
 impl Aux {
@@ -214,6 +218,7 @@ impl Default for Aux {
             hold_loop: None,
             trace: None,
             mix: crate::mix::MixState::default(),
+            nav: crate::playlist::Nav::default(),
         }
     }
 }
@@ -621,6 +626,12 @@ pub fn plan(v: &mut View, action: Action) -> Plan {
             v.store_grid();
             vec![]
         }
+        Action::Track(fwd) => {
+            if let Some(m) = v.aux.nav.step(fwd) {
+                v.msg = m.into();
+            }
+            vec![]
+        }
         Action::SaveSession | Action::Quit => vec![],
     };
     Plan {
@@ -803,6 +814,7 @@ pub const HELP: &[(&str, &[HelpRow])] = &[
     (
         "Session",
         &[
+            ("Ctrl+N/P", "next/previous track"),
             ("s", "save session"),
             ("q or Ctrl+C", "quit and save"),
             ("?", "this help"),

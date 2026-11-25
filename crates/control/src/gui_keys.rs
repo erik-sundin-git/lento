@@ -398,6 +398,15 @@ pub fn gui_bindings() -> Vec<Binding> {
         None,
         "drawer on / off",
     );
+    add(
+        w,
+        c('n'),
+        CTRL,
+        Act(A::Track(true)),
+        Some("Ctrl+N / Ctrl+P"),
+        "next / previous playlist track",
+    );
+    add(w, c('p'), CTRL, Act(A::Track(false)), None, "");
     add(w, c('z'), CTRL, Ui(UiAction::Undo), None, "undo loop edit");
     add(
         w,

@@ -435,7 +435,7 @@ impl App {
                 transport::show_deck(ui, &mut self.files.view, &self.engine, &tokens);
             });
         if self.shell.sidebar {
-            crate::sidebar::show(ui, &self.files);
+            crate::sidebar::show(ui, &mut self.files);
         }
         let mut panels = crate::drawer::Panels {
             view: &mut self.files.view,

@@ -1,0 +1,209 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#![allow(clippy::unwrap_used)]
+//! The playlist list in the sidebar (M4-20b; SPEC-SESS-025, SPEC-PLAY-010 AC4). The null
+//! engine does not play, so a song end is fed to the playlist with `Nav::on_song_ended`
+//! (the `Event::SongEnded` route is `control::apply`, tested in `lento-control`).
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use egui::Modifiers;
+use egui_kittest::Harness;
+use egui_kittest::kittest::{NodeT as _, Queryable as _};
+use lento_control::Shell;
+use lento_engine::{Engine, EngineConfig};
+use lento_gui::App;
+use lento_session::{Session, Store};
+
+fn wav(dir: &Path, name: &str) -> PathBuf {
+    let spec = hound::WavSpec {
+        channels: 1,
+        sample_rate: 8000,
+        bits_per_sample: 16,
+        sample_format: hound::SampleFormat::Int,
+    };
+    let p = dir.join(name);
+    let mut w = hound::WavWriter::create(&p, spec).unwrap();
+    for i in 0..8000 * 2 {
+        w.write_sample(((i % 80) as i16 - 40) * 100).unwrap();
+    }
+    w.finalize().unwrap();
+    p
+}
+
+fn harness(sessions: &Path) -> Harness<'static, App> {
+    let (engine, rx) = Engine::new(EngineConfig::default()).expect("null engine");
+    let mut app = App::new(&egui::Context::default(), engine, rx, None, None);
+    app.set_session_dir(Some(sessions.to_path_buf()));
+    app.set_shell(Shell {
+        sidebar: true,
+        ..Shell::default()
+    });
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1280.0, 720.0))
+        .wgpu()
+        .build_ui_state(|ui, app: &mut App| app.show(ui), app);
+    h.run_steps(3);
+    h
+}
+
+fn until(h: &mut Harness<'static, App>, what: &str, f: impl Fn(&App) -> bool) {
+    let end = Instant::now() + Duration::from_secs(20);
+    while !f(h.state()) {
+        assert!(Instant::now() < end, "timed out waiting for {what}");
+        h.run_steps(3);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn names(h: &Harness<'static, App>) -> Vec<String> {
+    let nav = &h.state().view().aux.nav;
+    nav.list
+        .tracks
+        .iter()
+        .map(|t| t.path.rsplit('/').next().unwrap().to_owned())
+        .collect()
+}
+
+/// Three songs a, b, c in a playlist, `a` open.
+fn scene() -> (tempfile::TempDir, Harness<'static, App>, Vec<PathBuf>) {
+    let d = tempfile::tempdir().unwrap();
+    let songs: Vec<_> = ["a.wav", "b.wav", "c.wav"]
+        .iter()
+        .map(|n| wav(d.path(), n))
+        .collect();
+    let mut h = harness(&d.path().join("sessions"));
+    for s in &songs {
+        h.state_mut().view_mut().aux.nav.add(s);
+    }
+    h.state().open_file(songs[0].clone());
+    until(&mut h, "the first song", |a| {
+        a.files().view().duration > 0.0 && a.files().view().aux.nav.current == Some(0)
+    });
+    (d, h, songs)
+}
+
+#[test]
+fn the_list_shows_the_tracks_and_reorders_with_keys() {
+    let (_d, mut h, _) = scene();
+    h.run_steps(3);
+    assert_eq!(names(&h), ["a.wav", "b.wav", "c.wav"]);
+    h.get_by_label("b.wav").focus();
+    h.run_steps(3);
+    h.key_press_modifiers(Modifiers::CTRL, egui::Key::ArrowDown);
+    h.run_steps(3);
+    assert_eq!(names(&h), ["a.wav", "c.wav", "b.wav"]);
+    h.key_press_modifiers(Modifiers::SHIFT, egui::Key::ArrowUp);
+    h.run_steps(3);
+    h.key_press_modifiers(Modifiers::SHIFT, egui::Key::ArrowUp);
+    h.run_steps(3);
+    assert_eq!(names(&h), ["b.wav", "a.wav", "c.wav"]);
+    // The playing song is still `a`, now second; pitch did not change.
+    assert_eq!(h.state().view().aux.nav.current, Some(1));
+    assert_eq!(h.state().view().pitch.cents(), 0);
+}
+
+#[test]
+fn auto_advance_loads_the_next_track_with_its_own_session() {
+    let (d, mut h, songs) = scene();
+    let store = Store::new(d.path().join("sessions"));
+    let key = lento_session::fast_id(&songs[1]).unwrap();
+    let mut s = Session::default();
+    s.playback.speed = 0.6;
+    store.save_for(&songs[1], &key, &s).unwrap();
+    h.state_mut().view_mut().aux.nav.on_song_ended();
+    until(&mut h, "track 2 with its speed", |a| {
+        a.files().view().aux.nav.current == Some(1)
+            && (a.files().view().speed.ratio() - 0.6).abs() < 1e-6
+    });
+    // Track 3 has no session: the settings reset to the defaults.
+    h.state_mut().view_mut().aux.nav.on_song_ended();
+    until(&mut h, "track 3 with the defaults", |a| {
+        a.files().view().aux.nav.current == Some(2)
+            && (a.files().view().speed.ratio() - 1.0).abs() < 1e-6
+    });
+    // The end of the list stops (loop off); with "loop the playlist" it wraps.
+    h.state_mut().view_mut().aux.nav.on_song_ended();
+    h.run_steps(3);
+    assert_eq!(h.state().view().aux.nav.current, Some(2));
+    h.state_mut().view_mut().aux.nav.list.loop_playlist = true;
+    h.state_mut().view_mut().aux.nav.on_song_ended();
+    until(&mut h, "the wrap to track 1", |a| {
+        a.files().view().aux.nav.current == Some(0)
+    });
+}
+
+#[test]
+fn ctrl_n_and_ctrl_p_step_through_the_list() {
+    let (_d, mut h, _) = scene();
+    h.key_press_modifiers(Modifiers::CTRL, egui::Key::N);
+    until(&mut h, "track 2", |a| {
+        a.files().view().aux.nav.current == Some(1)
+    });
+    h.key_press_modifiers(Modifiers::CTRL, egui::Key::P);
+    until(&mut h, "track 1 again", |a| {
+        a.files().view().aux.nav.current == Some(0)
+    });
+}
+
+#[test]
+fn a_missing_track_is_greyed_skipped_and_removable() {
+    let (d, mut h, _) = scene();
+    let gone = d.path().join("gone.wav");
+    h.state_mut().view_mut().aux.nav.add(&gone);
+    h.state_mut().view_mut().aux.nav.reorder(3, 1);
+    h.run_steps(3);
+    assert!(h.get_by_label("gone.wav").accesskit_node().is_disabled());
+    assert!(!h.get_by_label("b.wav").accesskit_node().is_disabled());
+    h.state_mut().view_mut().aux.nav.on_song_ended();
+    until(&mut h, "the skip to b", |a| {
+        a.files().view().aux.nav.current == Some(2)
+    });
+    // (Rows below the fold are clicked through accesskit.)
+    // The remove button of the second row.
+    h.get_all_by_label("x").nth(1).unwrap().click_accesskit();
+    h.run_steps(3);
+    assert_eq!(names(&h), ["a.wav", "b.wav", "c.wav"]);
+    assert_eq!(h.state().view().aux.nav.current, Some(1));
+}
+
+#[test]
+fn clicking_a_row_plays_it_and_the_flags_toggle() {
+    let (_d, mut h, _) = scene();
+    h.get_by_label("c.wav").click_accesskit();
+    until(&mut h, "track 3", |a| {
+        a.files().view().aux.nav.current == Some(2)
+    });
+    assert!(h.state().view().aux.nav.list.auto_advance);
+    h.get_by_label("Play the next track").click_accesskit();
+    h.get_by_label("Loop the playlist").click_accesskit();
+    h.run_steps(3);
+    let l = &h.state().view().aux.nav.list;
+    assert!(!l.auto_advance && l.loop_playlist);
+}
+
+#[test]
+fn hiding_the_sidebar_gives_the_pitch_keys_back() {
+    let (_d, mut h, _) = scene();
+    h.get_by_label("b.wav").focus();
+    h.run_steps(3);
+    h.state_mut().set_shell(Shell::default());
+    h.run_steps(6);
+    h.key_press_modifiers(Modifiers::SHIFT, egui::Key::ArrowUp);
+    h.run_steps(3);
+    assert_eq!(h.state().view().pitch.cents(), 5);
+}
+
+#[test]
+fn a_track_that_fails_to_open_is_marked_missing_and_skipped() {
+    let (d, mut h, _) = scene();
+    let bad = d.path().join("bad.wav");
+    std::fs::write(&bad, b"not audio").unwrap();
+    h.state_mut().view_mut().aux.nav.add(&bad);
+    h.state_mut().view_mut().aux.nav.reorder(3, 1);
+    h.state_mut().view_mut().aux.nav.on_song_ended();
+    until(&mut h, "the skip past the bad file to b", |a| {
+        a.files().view().aux.nav.current == Some(2)
+    });
+    assert!(h.state().view().aux.nav.list.tracks[1].missing);
+}
