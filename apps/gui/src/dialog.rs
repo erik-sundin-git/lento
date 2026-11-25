@@ -15,7 +15,8 @@ const NO_DIALOG: &str = "No file dialog: install xdg-desktop-portal (with libdbu
 /// Shows the dialog and blocks until it closes (call from a helper thread).
 pub fn pick_file() -> Picked {
     let env: Vec<_> = std::env::vars().collect();
-    if portal_usable(&env, Path::new("/")) {
+    // Only Linux needs the portal check; elsewhere rfd uses the native dialog.
+    if !cfg!(target_os = "linux") || portal_usable(&env, Path::new("/")) {
         return Ok(rfd::FileDialog::new().pick_file());
     }
     for (prog, args) in [
@@ -64,6 +65,7 @@ fn portal_usable(env: &[(String, String)], root: &Path) -> bool {
         "lib",
         "lib64",
         "usr/lib/x86_64-linux-gnu",
+        "usr/lib/aarch64-linux-gnu",
     ] {
         dirs.push(root.join(d));
     }
