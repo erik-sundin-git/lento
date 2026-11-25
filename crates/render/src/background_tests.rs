@@ -104,7 +104,8 @@ fn cancel_stops_within_a_second_and_leaves_no_file() {
     req.settings = slow();
     let mut r = Running::start(req);
     // Wait for rendering to start (a progress report), then cancel.
-    let end = Instant::now() + Duration::from_secs(30);
+    // Hang guards only: the export runs at a lower priority, so on a loaded machine it is slow.
+    let end = Instant::now() + Duration::from_secs(180);
     let mut seen = false;
     while !seen {
         assert!(Instant::now() < end);
@@ -132,7 +133,7 @@ fn progress_comes_at_least_once_a_second() {
     req.settings = slow();
     let mut r = Running::start(req);
     let mut stamps = Vec::new();
-    let end = Instant::now() + Duration::from_secs(60);
+    let end = Instant::now() + Duration::from_secs(240);
     while !r.finished() {
         assert!(Instant::now() < end);
         if r.poll().iter().any(|u| matches!(u, Update::Progress(_))) {

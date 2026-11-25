@@ -125,8 +125,10 @@ impl Drop for Running {
 }
 
 /// The nice value of export threads: below playback, so an export never takes CPU time
-/// the engine's render-ahead thread needs (SPEC-EXP-040 AC3).
-const EXPORT_NICE: i32 = 10;
+/// the engine's render-ahead thread needs (SPEC-EXP-040 AC3). Sharing a core, a nice-0
+/// thread gets 3x the time (CFS weights 1024:335); at 10 (about 9x) an export on a fully
+/// loaded 4-core machine crawled.
+const EXPORT_NICE: i32 = 5;
 
 /// Lowers the calling thread's scheduling priority to [`EXPORT_NICE`]. On Linux the nice
 /// value is per thread and inherited by threads it starts, so the decode helper
