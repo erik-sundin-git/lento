@@ -548,3 +548,29 @@ fn effect_sweeps_do_not_allocate() {
         permit_alloc(|| while c.take_retired().is_some() {});
     }
 }
+
+/// Round-2 review: a one-channel engine installed before the first `process`, with `left`
+/// set before start, plays L from the first frame (the matrix snaps instead of ramping
+/// from stereo, whose frames would feed the engine the channel mean).
+#[test]
+fn left_before_start_plays_left_from_the_first_frame() {
+    let l = sine(SR, 2.0, 440.0, 0.3);
+    let r: Vec<f32> = l.iter().map(|x| -x).collect();
+    for e in [RubberBandEngine::R3Finer, RubberBandEngine::R3Short] {
+        let mut c = Chain::new(VecSource::new(stereo(&l, &r)), warmed(e));
+        c.set_channel_mode(ChannelMode::Left);
+        c.set_speed(speed(70.0));
+        assert!(c.swap_stretcher(engine(e, 1)).is_ok()); // installed before the first process
+        let out = render(&mut c, 480, 48_000, |_, _| {});
+        let left = channel(&out, 2, 0);
+        let start = c.latency_frames();
+        let steady = rms_dbfs(&l[..24_000]);
+        // Frames 240..720, after the engine's own onset: measured about -2 dB with the snap,
+        // -9 dB or lower with a ramp from stereo.
+        let db = rms_dbfs(&left[240..720]) - steady;
+        assert!(
+            db > -5.0,
+            "{e:?}: left ear at start {db:.1} dB re L (latency {start})"
+        );
+    }
+}

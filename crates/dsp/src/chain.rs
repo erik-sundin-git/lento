@@ -1681,6 +1681,11 @@ impl<Src: Source, S: Stretcher> Chain<Src, S> {
         if m.mono_processing() != w.mono_processing() {
             m.set_mono_processing(w.mono_processing());
         }
+        if !self.started {
+            // Nothing has played: no ramp from stereo, so a one-channel engine installed
+            // first never reads frames matrixed during a ramp (round-2 review).
+            m.snap();
+        }
     }
 
     /// `rt-critical`. The EQ over the first `k` frames of `work`.
