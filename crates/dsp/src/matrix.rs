@@ -201,7 +201,7 @@ impl Matrix {
         if self.channels != 2 || (self.remaining == 0 && self.to == IDENTITY) {
             return;
         }
-        let mut frames = interleaved.chunks_exact_mut(2);
+        let mut frames = interleaved.as_chunks_mut::<2>().0.iter_mut();
         while self.remaining > 0 {
             let Some(f) = frames.next() else { return };
             let c = self.current();
@@ -218,7 +218,7 @@ impl Matrix {
 
 /// `rt-critical`.
 #[inline]
-fn apply(c: [f32; 4], f: &mut [f32]) {
+fn apply(c: [f32; 4], f: &mut [f32; 2]) {
     let (l, r) = (f[0], f[1]);
     f[0] = c[0] * l + c[1] * r;
     f[1] = c[2] * l + c[3] * r;
