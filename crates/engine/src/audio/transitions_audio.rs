@@ -59,7 +59,7 @@ impl AudioOutput for Capture {
 
 /// A 20 s stereo song: a constant `LEVEL` (a fade shows as a plain ramp) or a 440 Hz tone
 /// (a click shows as a discontinuity).
-fn song(name: &str, tone: bool) -> Pcm {
+pub(super) fn song(name: &str, tone: bool) -> Pcm {
     let pid = std::process::id();
     let dir = std::env::temp_dir().join(format!("lento-transitions-audio-{pid}"));
     std::fs::create_dir_all(&dir).unwrap();

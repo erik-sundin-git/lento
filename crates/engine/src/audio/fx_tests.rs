@@ -183,3 +183,24 @@ fn effect_changes_do_not_allocate() {
     assert!(f32::from_bits(t.shared.gr.load(Ordering::Relaxed)) > 0.0);
     while t.p.trash.pop().is_ok() {}
 }
+
+/// M4-08 review: at −40 dB a seek's first 30 ms never exceed the steady level (a new chain
+/// used to glide from 0 dB over 20 ms, a blip at low volume).
+#[test]
+fn a_seek_at_low_volume_does_not_blip() {
+    let pcm = super::transitions_audio::song("quiet-seek", false);
+    let p = Params {
+        volume_db: -40.0,
+        ..params(80.0)
+    };
+    let mut r = Rig::new(&pcm, &p);
+    r.pb.play().unwrap();
+    r.run(300, |_| {});
+    let steady = peak(&heard(&r).0);
+    let at = r.buf.lock().unwrap().len();
+    r.pb.seek(lento_types::Time::from_secs(5.0));
+    r.run(300, |_| {});
+    let buf = r.buf.lock().unwrap();
+    let after = peak(&buf[at..]);
+    assert!(steady > 0.0 && after <= steady * 1.01, "{after} > {steady}");
+}

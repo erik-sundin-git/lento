@@ -273,7 +273,5 @@ points (0.1–50), every: u32 passes (1–99)}` (`#[non_exhaustive]`, `::new(..)
 - No sessions or markers in the engine (`apply_session` from the t3-a2 sketch is left out);
   `session::Recalled` pitch/cents/eq (loop owns settings) are applied by `control` with
   `SetPitch`/`SetEqBands`.
-- A new chain (every seek and pause) ramps volume and EQ from 0 dB/flat over 20 ms
-  (`Chain::new` starts there and `set_volume_db`/EQ setters ramp even before the first frame;
-  only the matrix snaps). Masked by the 5 ms seek fade-in for small settings; a dsp follow-up
-  (snap volume and EQ before the first `process`) would remove it for render too.
+- A new chain (every seek and pause) starts at its volume and EQ: the chain snaps them (and
+  the matrix) until its first frame (M4-08 review).
