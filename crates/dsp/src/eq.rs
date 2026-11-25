@@ -218,6 +218,12 @@ impl Eq {
         self.preamp_db
     }
 
+    /// Load a preset's bands and preamp. `rt-critical`.
+    pub fn apply_preset(&mut self, p: &Preset) {
+        self.set_bands(&p.bands);
+        self.set_preamp(p.preamp_db);
+    }
+
     /// Bypass on or off; band values are kept (SPEC-DSP-011 AC3). `rt-critical`.
     pub fn set_bypass(&mut self, on: bool) {
         self.bypass = on;
@@ -382,4 +388,83 @@ fn quantize(db: f32, range: (f32, f32), old: f32) -> f32 {
         return old;
     }
     ((db.clamp(range.0, range.1) / STEP_DB).round() * STEP_DB).clamp(range.0, range.1) + 0.0
+}
+
+/// Auto preamp (SPEC-DSP-012 AC3): −0.5 × the largest positive band gain, rounded to
+/// [`STEP_DB`] (half steps away from zero) and within [`PREAMP_RANGE_DB`]; 0 if no band
+/// is boosted.
+pub fn auto_preamp_db(bands: &[f32; BANDS]) -> f32 {
+    let max = bands
+        .iter()
+        .copied()
+        .filter(|g| g.is_finite())
+        .fold(0.0f32, f32::max);
+    quantize(-0.5 * max, PREAMP_RANGE_DB, 0.0)
+}
+
+/// The band nearest to `freq_hz` on a log scale (SPEC-DSP-012 AC4), for the CLI list
+/// `"60:+3,1k:-2"`. `None` for a non-finite or non-positive frequency.
+pub fn nearest_band(freq_hz: f64) -> Option<usize> {
+    if !(freq_hz.is_finite() && freq_hz > 0.0) {
+        return None;
+    }
+    let d = |i: usize| (freq_hz / BAND_HZ[i]).log2().abs();
+    (0..BANDS).min_by(|&a, &b| d(a).total_cmp(&d(b)))
+}
+
+/// A built-in preset (SPEC-DSP-012 AC1).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Preset {
+    /// Key for the CLI (`--eq-preset KEY`) and the config.
+    pub key: &'static str,
+    /// Name shown in the UI.
+    pub name: &'static str,
+    /// dB per band, 31.5 Hz → 16 kHz.
+    pub bands: [f32; BANDS],
+    pub preamp_db: f32,
+}
+
+/// The six built-in presets (SPEC-DSP-012 AC1).
+pub const PRESETS: [Preset; 6] = [
+    Preset {
+        key: "flat",
+        name: "Flat",
+        bands: [0.0; BANDS],
+        preamp_db: 0.0,
+    },
+    Preset {
+        key: "bass-boost",
+        name: "Bass boost",
+        bands: [6.0, 6.0, 4.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        preamp_db: 0.0,
+    },
+    Preset {
+        key: "bass-cut",
+        name: "Bass cut",
+        bands: [-12.0, -12.0, -9.0, -6.0, -2.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        preamp_db: 0.0,
+    },
+    Preset {
+        key: "guitar-presence",
+        name: "Guitar presence",
+        bands: [0.0, 0.0, -2.0, 0.0, 0.0, 2.0, 4.0, 4.0, 1.0, 0.0],
+        preamp_db: 0.0,
+    },
+    Preset {
+        key: "vocal-cut",
+        name: "Vocal cut",
+        bands: [0.0, 0.0, 0.0, 0.0, -3.0, -6.0, -6.0, -3.0, 0.0, 0.0],
+        preamp_db: 0.0,
+    },
+    Preset {
+        key: "bass-focus",
+        name: "Bass focus",
+        bands: [3.0, 6.0, 6.0, 3.0, -3.0, -6.0, -6.0, -6.0, -6.0, -6.0],
+        preamp_db: -6.0,
+    },
+];
+
+/// The built-in preset with this key (ASCII case-insensitive).
+pub fn preset(key: &str) -> Option<&'static Preset> {
+    PRESETS.iter().find(|p| p.key.eq_ignore_ascii_case(key))
 }

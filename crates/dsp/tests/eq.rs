@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The graphic EQ (M4-02): SPEC-DSP-002, DSP-010, DSP-011, DSP-012 AC1/AC3/AC4.
 
-use slowdown_dsp::eq::{BAND_HZ, BANDS, Eq};
+use slowdown_dsp::eq::{BAND_HZ, BANDS, Eq, PRESETS, auto_preamp_db, nearest_band, preset};
 use slowdown_testkit::assert_no_clicks;
 use slowdown_testkit::rt::assert_no_alloc;
 use slowdown_testkit::signal::{interleave, sine};
@@ -164,6 +164,7 @@ fn process_and_changes_do_not_allocate() {
         eq.set_preamp(-3.0);
         eq.process_interleaved(&mut x);
         eq.set_bands(&[1.5; BANDS]);
+        eq.apply_preset(&PRESETS[3]);
         eq.set_bypass(true);
         eq.process(&mut [&mut l[..], &mut r[..]]);
         eq.set_bypass(false);
@@ -230,4 +231,41 @@ fn random_gains_stay_stable() {
             assert!(buf[..2 * n].iter().all(|s| s.is_finite() && s.abs() < 32.0));
         }
     }
+}
+
+/// SPEC-DSP-012 AC1, AC3 and AC4.
+#[test]
+fn presets_auto_preamp_and_nearest_band() {
+    let keys: Vec<_> = PRESETS.iter().map(|p| p.key).collect();
+    assert_eq!(
+        keys,
+        [
+            "flat",
+            "bass-boost",
+            "bass-cut",
+            "guitar-presence",
+            "vocal-cut",
+            "bass-focus"
+        ]
+    );
+    let bc = preset("Bass-Cut").expect("case-insensitive");
+    assert_eq!(
+        bc.bands,
+        [-12.0, -12.0, -9.0, -6.0, -2.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    );
+    assert_eq!(preset("bass-focus").expect("preset").preamp_db, -6.0);
+    assert!(preset("loud").is_none());
+    assert_eq!(auto_preamp_db(&PRESETS[5].bands), -3.0);
+    assert_eq!(auto_preamp_db(&PRESETS[2].bands), 0.0);
+    assert_eq!(auto_preamp_db(&[12.0; BANDS]), -6.0);
+    let mut b = [0.0; BANDS];
+    b[4] = 5.5;
+    assert_eq!(auto_preamp_db(&b), -3.0, "-2.75 rounds to the next step");
+    let n = |f| nearest_band(f).expect("band");
+    assert_eq!(
+        [n(60.0), n(1000.0), n(10.0), n(20_000.0), n(90.0)],
+        [1, 5, 0, 9, 2]
+    );
+    assert_eq!(nearest_band(0.0), None);
+    assert_eq!(nearest_band(f64::NAN), None);
 }
