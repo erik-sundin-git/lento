@@ -115,6 +115,19 @@ pub trait Stretcher: Send {
         0.0
     }
 
+    /// Preserve formants while shifting pitch, for vocal material (`SPEC-PLAY-030` AC6,
+    /// off by default). Returns whether the engine now preserves them: the default, for
+    /// engines without the option, ignores the request and returns `false`. `rt-critical`
+    /// when [`Stretcher::live_changes_rt_safe`].
+    fn set_formant_preserved(&mut self, _on: bool) -> bool {
+        false
+    }
+
+    /// Whether formants are preserved (see [`Stretcher::set_formant_preserved`]).
+    fn formant_preserved(&self) -> bool {
+        false
+    }
+
     /// Alignment values for real-time mode. `rt-critical`.
     fn latency(&self) -> Latency;
 

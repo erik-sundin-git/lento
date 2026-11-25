@@ -21,6 +21,8 @@ mod stepped;
 mod worker;
 
 #[cfg(test)]
+mod extras_tests;
+#[cfg(test)]
 mod fx_tests;
 #[cfg(test)]
 mod render_vs_live;
@@ -39,7 +41,7 @@ use lento_audio_out::{
     AudioOutput, DEFAULT_BUFFER_FRAMES, Event as OutEvent, OutputRequest, OutputStream,
 };
 use lento_decode::Pcm;
-use lento_dsp::stretch::{MAX_CHANNELS, RubberBand};
+use lento_dsp::stretch::{MAX_CHANNELS, RubberBand, Stretcher};
 use lento_dsp::{Matrix, SwapError};
 use lento_types::{Speed, Time};
 use rtrb::{Consumer, Producer, PushError};
@@ -339,9 +341,11 @@ where
         };
         let generation = s.generation.wrapping_add(1).max(1);
         let mut live = rt::live(&s.pcm, s.target, stretcher, &self.params, generation);
-        if let Some(one) = one
-            && let Err(SwapError::RetireFull(st)) =
-                live.chain.swap_stretcher(Stepped::new(one, true))
+        if let Some(mut one) = one
+            && let Err(SwapError::RetireFull(st)) = live.chain.swap_stretcher({
+                one.set_formant_preserved(self.params.formant);
+                Stepped::new(one, true)
+            })
         {
             self.worker.bury(st);
         }
@@ -399,7 +403,10 @@ where
         match s.shared.stamp.load(16) {
             // The end was heard: the playhead stays at the end (`SPEC-PLAY-010` AC4).
             Some(st) if st.generation == s.generation && st.ended => {
-                let end = s.pcm.frames_ready() as f64;
+                let end = match end_at_b(s) {
+                    Some(b) => b as f64,
+                    None => s.pcm.frames_ready() as f64,
+                };
                 Some((end, true))
             }
             Some(st) if st.generation == s.generation => {
@@ -409,6 +416,12 @@ where
             _ => Some((s.target * s.rate, false)),
         }
     }
+}
+
+/// B, if the newest chain ended there (the loop count, `SPEC-LOOP-013` AC2).
+fn end_at_b<S: OutputStream>(s: &Session<S>) -> Option<u64> {
+    let at_b = s.shared.end_gen.load(Ordering::Acquire) == s.generation;
+    at_b.then(|| s.shared.end_at.load(Ordering::Relaxed))
 }
 
 fn take_spare(spares: &mut Vec<(Key, RubberBand)>, key: Key) -> Option<RubberBand> {
@@ -460,6 +473,10 @@ where
         s.stream
             .play()
             .map_err(|e| EngineError::Output(e.to_string()))?;
+        if !s.playing {
+            let delay = (self.params.start_delay * s.rate).round() as u64;
+            s.shared.delay.store(delay, Ordering::Release);
+        }
         s.playing = true;
         s.end_sent = false;
         s.shared.playing.store(true, Ordering::Release);
@@ -472,6 +489,7 @@ where
             return;
         };
         s.shared.playing.store(false, Ordering::Release);
+        s.shared.delay.store(0, Ordering::Release);
         s.playing = false;
         // Play resumes exactly where the listener was (`SPEC-PLAY-010` AC1): what is
         // still in the ring and the device buffer lies ahead of that, so start afresh.
@@ -526,7 +544,10 @@ where
         let s = self.session.as_mut()?;
         if s.playing && ended && !s.end_sent {
             s.end_sent = true;
-            return Some(PlaybackEvent::EndOfSong);
+            return Some(match end_at_b(s) {
+                Some(_) => PlaybackEvent::LoopDone,
+                None => PlaybackEvent::EndOfSong,
+            });
         }
         // Only wraps of the newest chain: older ones heard after a seek belong to the loop
         // before it, which the control thread has stopped counting.
@@ -614,6 +635,8 @@ where
             s.end_sent = false;
             s.loop_start = loop_start;
             s.loop_target = loop_start.then_some(s.target);
+            // A seek during the start delay cancels it.
+            s.shared.delay.store(0, Ordering::Release);
             flush_now(s);
         }
         self.service();

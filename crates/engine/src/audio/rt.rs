@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use lento_audio_out::Timing;
 use lento_decode::{Cursor, Pcm, ReadStatus};
-use lento_dsp::stretch::RubberBand;
+use lento_dsp::stretch::{RubberBand, Stretcher};
 use lento_dsp::{Chain, GapLen, SeekSource, Source, SourceRead, SwapError};
 use lento_types::{Pitch, Speed};
 use rtrb::{Consumer, Producer, PushError};
@@ -172,6 +172,11 @@ pub(crate) struct Shared {
     pub stamp: StampCell,
     /// The effect settings (M4-08).
     fx: FxCells,
+    /// Start delay frames left (`SPEC-LOOP-013` AC1): the callback plays silence first.
+    pub delay: AtomicU64,
+    /// A chain that ended at the loop count's B: the frame, then its generation.
+    pub end_at: AtomicU64,
+    pub end_gen: AtomicU32,
     /// The limiter's highest gain reduction since the control thread last took it (dB,
     /// `f32` bits; non-negative floats order like their bits).
     pub gr: AtomicU32,
@@ -189,6 +194,7 @@ pub(crate) struct Fx {
     pub balance: f32,
     pub mono: bool,
     pub limiter: bool,
+    pub formant: bool,
 }
 
 impl Default for Fx {
@@ -206,12 +212,13 @@ impl Fx {
             balance: p.balance,
             mono: p.mono,
             limiter: p.limiter,
+            formant: p.formant,
         }
     }
 }
 
-/// [`Fx`] in atomics; `seq` counts stores and is bumped after the values, so a reader
-/// that saw a `seq` has values at least that new (a newer store bumps it again).
+/// [`Fx`] in atomics behind a sequence lock: `seq` is odd while a store is in progress, and
+/// a load that overlapped a store is dropped (the next step loads again).
 #[derive(Debug, Default)]
 struct FxCells {
     seq: AtomicU32,
@@ -222,11 +229,15 @@ struct FxCells {
     balance: AtomicU32,
     mono: AtomicBool,
     limiter: AtomicBool,
+    formant: AtomicBool,
 }
 
 impl FxCells {
+    /// The control thread is the only writer.
     fn store(&self, fx: &Fx) {
         let r = Ordering::Relaxed;
+        self.seq.fetch_add(1, r);
+        std::sync::atomic::fence(Ordering::Release);
         for (a, b) in self.bands.iter().zip(fx.eq.bands) {
             a.store(b.to_bits(), r);
         }
@@ -236,12 +247,16 @@ impl FxCells {
         self.balance.store(fx.balance.to_bits(), r);
         self.mono.store(fx.mono, r);
         self.limiter.store(fx.limiter, r);
+        self.formant.store(fx.formant, r);
         self.seq.fetch_add(1, Ordering::Release);
     }
 
-    /// `rt-critical`.
-    fn load(&self) -> (u32, Fx) {
+    /// A consistent copy and its `seq`, or `None` if a store was in progress. `rt-critical`.
+    fn load(&self) -> Option<(u32, Fx)> {
         let seq = self.seq.load(Ordering::Acquire);
+        if seq % 2 == 1 {
+            return None;
+        }
         let r = Ordering::Relaxed;
         let fx = Fx {
             eq: EqSettings {
@@ -253,8 +268,10 @@ impl FxCells {
             balance: f32::from_bits(self.balance.load(r)),
             mono: self.mono.load(r),
             limiter: self.limiter.load(r),
+            formant: self.formant.load(r),
         };
-        (seq, fx)
+        std::sync::atomic::fence(Ordering::Acquire);
+        (self.seq.load(r) == seq).then_some((seq, fx))
     }
 }
 
@@ -276,6 +293,15 @@ pub(crate) fn apply_fx(chain: &mut LiveChain, fx: &Fx, old: &Fx) {
     if fx.limiter != old.limiter {
         chain.set_limiter(fx.limiter);
     }
+    formant(chain, fx.formant);
+}
+
+/// Formant preservation on the chain's engine (`SPEC-PLAY-030` AC6), checked every step
+/// so an engine that takes over later gets it too. `rt-critical`.
+fn formant(chain: &mut LiveChain, on: bool) {
+    if chain.stretcher().formant_preserved() != on {
+        chain.stretcher_mut().set_formant_preserved(on);
+    }
 }
 
 impl Shared {
@@ -293,7 +319,11 @@ impl Shared {
         self.volume.store(p.volume_db.to_bits(), r);
         self.bypass.store(p.bypass, r);
         let fx = Fx::of(p);
-        if self.fx.load().1 != fx || self.fx.seq.load(Ordering::Relaxed) == 0 {
+        if self
+            .fx
+            .load()
+            .is_none_or(|(seq, old)| old != fx || seq == 0)
+        {
             self.fx.store(&fx);
         }
     }
@@ -453,11 +483,13 @@ impl Dsp {
             live.chain.set_bypass(bypass);
             self.applied = Some(params);
         }
-        let (seq, fx) = self.shared.fx.load();
-        if self.fx.0 != Some(seq) {
+        if let Some((seq, fx)) = self.shared.fx.load()
+            && self.fx.0 != Some(seq)
+        {
             apply_fx(&mut live.chain, &fx, &self.fx.1);
             self.fx = (Some(seq), fx);
         }
+        formant(&mut live.chain, self.fx.1.formant);
         // Ask for a one-channel (or a full) engine when the matrix wants it; the control
         // thread acts only on what was published after all its messages arrived.
         let want = live.chain.stretch_channels_pending().unwrap_or(0) as u64;
@@ -524,8 +556,11 @@ impl Dsp {
         }
         let mut end = r.ended;
         let src = live.chain.source_mut();
-        // A real-time stretcher keeps going past the end: cut it there (not across a wrap).
-        if let (true, Some(len)) = (live.pcm.is_complete(), live.pcm.length()) {
+        // A real-time stretcher keeps going past the end (or the loop count's B): cut it
+        // there (not across a wrap).
+        let end_at = src.stop_at();
+        let song_len = live.pcm.length().filter(|_| live.pcm.is_complete());
+        if let Some(len) = end_at.or(song_len) {
             let (song, _, jump) = src.map(src0);
             let left = len as f64 - song;
             let wraps = jump.is_some_and(|j| j < src0 + frames as f64 * step);
@@ -589,6 +624,10 @@ impl Dsp {
             }
         }
         live.ended = end;
+        if let (true, Some(b)) = (end, end_at) {
+            self.shared.end_at.store(b, Ordering::Relaxed);
+            self.shared.end_gen.store(generation, Ordering::Release);
+        }
         true
     }
 
@@ -613,7 +652,10 @@ impl Dsp {
                         apply_loop(&mut live.chain, &l);
                     }
                 }
-                ToDsp::Swap(s) => match (self.live.as_deref_mut(), Stepped::new(s, false)) {
+                ToDsp::Swap(mut s) => match (self.live.as_deref_mut(), {
+                    s.set_formant_preserved(self.fx.1.formant);
+                    Stepped::new(s, false)
+                }) {
                     (Some(live), s) => match live.chain.swap_stretcher(s) {
                         Ok(()) | Err(SwapError::Mismatch) => {}
                         Err(SwapError::RetireFull(s)) => {
@@ -702,6 +744,7 @@ pub(crate) fn apply_loop(chain: &mut LiveChain, l: &LoopSettings) {
     let src = chain.source_mut();
     src.set_pre_roll(l.pre_roll, l.pre_roll_every_pass);
     src.set_loop(l.region, l.crossfade_ms);
+    src.set_count(l.count);
     chain.set_gap(l.gap.unwrap_or(GapLen::Seconds(0.0)));
     chain.set_beat_secs(l.grid.map_or(0.0, |g| g.beat_len()));
     chain.set_count_in(l.count_in, l.count_in_every_pass);
@@ -822,11 +865,11 @@ impl Render {
         // runs waits for the next callback, so what is played depends on the ring's state,
         // not on how the DSP thread is scheduled meanwhile (M1-14).
         let mut ready = self.marks.slots();
+        let mut i = if playing { self.wait(out) } else { 0 };
         // Stale audio was played or dropped in this callback: the newer chain starts now
         // only if enough of it is queued to fill the callback (else it would run dry right
         // after its first blocks); otherwise with the next callback.
         let mut flushed = false;
-        let mut i = 0;
         while i < frames {
             if self.cur.is_none() && ready > 0 {
                 let fresh = self.marks.peek().is_ok_and(|m| m.generation >= flush);
@@ -910,6 +953,33 @@ impl Render {
         let start = self.counter;
         self.counter += frames as u64;
         self.publish(start, t);
+    }
+
+    /// The start delay: silence at the start of `out` while the playhead holds, before
+    /// anything queued plays (once older audio has faded out). Returns the frames used.
+    /// `rt-critical`.
+    fn wait(&mut self, out: &mut [f32]) -> usize {
+        let ch = self.channels;
+        let d = self.shared.delay.load(Ordering::Acquire);
+        let n = d.min((out.len() / ch) as u64);
+        let (a, q) = (Ordering::AcqRel, Ordering::Acquire);
+        if n == 0 || self.gain > 0.0 || self.shared.delay.compare_exchange(d, d - n, a, q).is_err()
+        {
+            return 0;
+        }
+        let n = n as usize;
+        out.get_mut(..n * ch).unwrap_or_default().fill(0.0);
+        let (generation, src) = self.last;
+        self.history.push(Segment {
+            out: self.counter,
+            len: n as u64,
+            src,
+            step: 0.0,
+            generation,
+            ended: false,
+            wraps: self.last_wraps,
+        });
+        n
     }
 
     fn finish(&mut self, m: &Mark) {

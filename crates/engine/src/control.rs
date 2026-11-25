@@ -225,8 +225,16 @@ impl<P: Playback> Control<P> {
                 self.set_state(Paused);
             }
             (Command::Stop, Playing | Paused) => {
+                // Rewind on stop goes back from where it stopped, instead of to the last
+                // start point (`SPEC-PLAY-010` AC3); the seek clamps at 0.
+                let back = self.snap.params.rewind_on_stop;
+                let to = if back > 0.0 {
+                    Time::from_secs(self.playback.position().secs() - back)
+                } else {
+                    self.last_start
+                };
                 self.playback.pause();
-                self.seek(self.last_start);
+                self.seek(to);
                 self.set_state(Ready);
             }
             (Command::Seek { pos }, Ready | Playing | Paused) => self.seek(*pos),
@@ -333,6 +341,22 @@ impl<P: Playback> Control<P> {
             }
             (Command::SetMonoProcessing(on), _) => self.set_param(None, |p| p.mono = *on),
             (Command::SetLimiter(on), _) => self.set_param(None, |p| p.limiter = *on),
+            (Command::SetFormant(on), _) => self.set_param(None, |p| p.formant = *on),
+            (Command::SetRewindOnStop(s), _) => {
+                let s = self.clamped("rewind on stop", *s, 99.0);
+                self.set_param(None, |p| p.rewind_on_stop = s);
+            }
+            (Command::SetStartDelay(s), _) => {
+                let s = self.clamped("start delay", *s, 30.0);
+                self.set_param(None, |p| p.start_delay = s);
+            }
+            (Command::SetLoopCount(n), _) => {
+                let used = n.map(|n| n.clamp(1, 999));
+                if used != *n {
+                    self.warn_clamped("loop count", format!("{n:?}"), format!("{used:?}"));
+                }
+                self.set_loop(|l| l.count = used);
+            }
             _ => self.reject(&c),
         }
     }
@@ -706,11 +730,16 @@ impl<P: Playback> Control<P> {
                 }
                 self.emit(Event::DeviceLost);
             }
-            PlaybackEvent::EndOfSong if self.snap.state == PlayState::Playing => {
+            PlaybackEvent::EndOfSong | PlaybackEvent::LoopDone
+                if self.snap.state == PlayState::Playing =>
+            {
                 self.playback.pause();
                 self.set_state(PlayState::Paused);
+                if e == PlaybackEvent::EndOfSong {
+                    self.emit(Event::SongEnded);
+                }
             }
-            PlaybackEvent::EndOfSong => {}
+            PlaybackEvent::EndOfSong | PlaybackEvent::LoopDone => {}
             PlaybackEvent::LoopWrapped { count } => {
                 for _ in 0..count {
                     self.passes += 1;

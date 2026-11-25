@@ -34,6 +34,8 @@ pub enum PlaybackEvent {
     },
     /// Playback reached the end of the song with the loop off (`SPEC-PLAY-010` AC4).
     EndOfSong,
+    /// The loop count's last pass reached B; output stopped there (`SPEC-LOOP-013` AC2).
+    LoopDone,
     /// Loop wraps heard since the last report.
     LoopWrapped {
         /// How many, at least 1.

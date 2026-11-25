@@ -128,12 +128,12 @@ impl Rig {
     }
 
     /// Frames captured so far.
-    fn frames(&self) -> usize {
+    pub(super) fn frames(&self) -> usize {
         self.buf.lock().unwrap().len() / 2
     }
 
     /// The left channel captured so far.
-    fn left(&self) -> Vec<f32> {
+    pub(super) fn left(&self) -> Vec<f32> {
         signal::channel(&self.buf.lock().unwrap(), 2, 0)
     }
 }

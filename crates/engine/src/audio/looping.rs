@@ -32,6 +32,12 @@ pub(crate) struct LoopSource {
     /// Where each run without a jump starts: (frames read, song frame, wraps so far).
     anchors: [(u64, u64, u32); ANCHORS],
     head: usize,
+    /// The loop count (`SPEC-LOOP-013` AC2), the wraps when the loop started, and B once
+    /// the last pass plays: the reader no longer loops and reading ends there.
+    count: Option<u32>,
+    base: u32,
+    stop: Option<u64>,
+    loop_region: Option<LoopRegion>,
 }
 
 impl LoopSource {
@@ -50,6 +56,10 @@ impl LoopSource {
             wrapped: 0,
             anchors: [(0, 0, 0); ANCHORS],
             head: 0,
+            count: None,
+            base: 0,
+            stop: None,
+            loop_region: None,
         }
     }
 
@@ -60,9 +70,47 @@ impl LoopSource {
 
     pub(crate) fn set_loop(&mut self, region: Option<LoopRegion>, crossfade_ms: f64) {
         self.reader.set_crossfade_ms(crossfade_ms);
-        self.reader.set_loop(region);
+        if self.region.is_none() {
+            // The loop starts: passes count from here.
+            (self.base, self.stop) = (self.wrapped, None);
+        }
         let f = |t: lento_types::Time| t.to_sample_pos(self.rate).0;
         self.region = region.map(|r| (f(r.a()), f(r.b())));
+        self.loop_region = region;
+        self.stop = self.stop.and(self.region.map(|(_, b)| b));
+        if self.stop.is_none() {
+            self.reader.set_loop(region);
+        }
+        self.arm();
+    }
+
+    /// Play `n` passes from the loop start, then end at B (`None`: loop forever).
+    /// `rt-critical`.
+    pub(crate) fn set_count(&mut self, n: Option<u32>) {
+        self.count = n;
+        // A count raised (or turned off) during the last pass loops on.
+        let last = n.is_some_and(|n| self.wrapped.wrapping_sub(self.base).saturating_add(1) >= n);
+        if !last && self.stop.take().is_some() {
+            self.reader.set_loop(self.loop_region);
+        }
+        self.arm();
+    }
+
+    /// Where reading ends: B, once the loop count's last pass plays.
+    pub(crate) fn stop_at(&self) -> Option<u64> {
+        self.stop
+    }
+
+    /// Once the last pass plays (and the playhead is before B), stop looping there.
+    fn arm(&mut self) {
+        let (Some(n), Some((_, b)), None) = (self.count, self.region, self.stop) else {
+            return;
+        };
+        if self.wrapped.wrapping_sub(self.base).saturating_add(1) >= n && self.reader.position() < b
+        {
+            self.reader.set_loop(None);
+            self.stop = Some(b);
+        }
     }
 
     /// Pre-roll in song seconds (clamped to 0–10 s, NaN ignored, as the reader does).
@@ -141,7 +189,15 @@ impl Source for LoopSource {
             let max = self
                 .region
                 .map_or(want, |(a, b)| (b.saturating_sub(a) / 2).max(1) as usize);
-            let k = (want - done).min(max);
+            let mut k = (want - done).min(max);
+            if let Some(b) = self.stop {
+                let left = b.saturating_sub(self.reader.position());
+                if left == 0 {
+                    last = SourceRead::End;
+                    break;
+                }
+                k = k.min(left as usize);
+            }
             let (p0, w0) = (self.reader.position(), self.wraps.load(Ordering::Acquire));
             last = self.reader.read(&mut out[done * ch..(done + k) * ch]);
             let SourceRead::Frames(n) = last else { break };
@@ -156,6 +212,9 @@ impl Source for LoopSource {
                 _ => p0,
             };
             self.wrapped = self.wrapped.wrapping_add(u32::from(wrapped));
+            if wrapped {
+                self.arm();
+            }
             let tail = (p1.saturating_sub(from)).min(n as u64);
             let head = n as u64 - tail;
             if tail > 0 && self.song + head != from {

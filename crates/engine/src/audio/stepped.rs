@@ -120,6 +120,12 @@ impl Stretcher for Stepped {
     fn onset_bias(&self) -> f64 {
         self.inner.onset_bias()
     }
+    fn set_formant_preserved(&mut self, on: bool) -> bool {
+        self.inner.set_formant_preserved(on)
+    }
+    fn formant_preserved(&self) -> bool {
+        self.inner.formant_preserved()
+    }
     fn latency(&self) -> Latency {
         self.inner.latency()
     }
