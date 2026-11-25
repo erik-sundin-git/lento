@@ -45,6 +45,9 @@ pub fn menus() -> Vec<Menu> {
                 i("Add marker", Act(A::AddMarker)),
                 i("Previous marker", Act(A::PrevMarker)),
                 i("Next marker", Act(A::NextMarker)),
+                Sep,
+                i("Undo loop edit", Ui(UiAction::Undo)),
+                i("Redo loop edit", Ui(UiAction::Redo)),
             ],
         },
         Menu {

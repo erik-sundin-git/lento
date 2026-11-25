@@ -3,9 +3,20 @@
 //! below 900 px (`control::placement`). The tabs are empty here; each panel of M4-15..18
 //! fills one `body` arm from its own file.
 
-use lento_control::{Placement, Shell, Tab, placement};
+use lento_control::{Placement, Shell, Tab, Undo, View, placement};
+use lento_engine::Engine;
 
-use crate::theme::MIN_CONTROL;
+use crate::loops_panel::LoopsPanel;
+use crate::theme::{MIN_CONTROL, Tokens};
+
+/// What the panels need to draw and act (each panel's state lives in its own file).
+pub struct Panels<'a> {
+    pub view: &'a mut View,
+    pub engine: &'a Engine,
+    pub tokens: &'a Tokens,
+    pub loops: &'a mut LoopsPanel,
+    pub undo: &'a mut Undo,
+}
 
 /// Width of the side drawer in logical px.
 pub const WIDTH: f32 = 340.0;
@@ -20,7 +31,7 @@ pub fn sheet_open(shell: &Shell, width: f32) -> bool {
 
 /// Draws the drawer when open, in its place for the window width `width`. Call it after the
 /// bottom panels it must sit above and before the central panel.
-pub fn show(ui: &mut egui::Ui, shell: &mut Shell, width: f32) {
+pub fn show(ui: &mut egui::Ui, shell: &mut Shell, width: f32, p: &mut Panels) {
     if !shell.drawer {
         return;
     }
@@ -28,18 +39,18 @@ pub fn show(ui: &mut egui::Ui, shell: &mut Shell, width: f32) {
         Placement::Side => {
             egui::Panel::right("drawer")
                 .exact_size(WIDTH)
-                .show(ui, |ui| content(ui, shell, f32::INFINITY));
+                .show(ui, |ui| content(ui, shell, f32::INFINITY, p));
         }
         Placement::BottomSheet => {
             egui::Panel::bottom("drawer_sheet")
                 .exact_size(SHEET_HEIGHT)
-                .show(ui, |ui| content(ui, shell, SHEET_HEIGHT));
+                .show(ui, |ui| content(ui, shell, SHEET_HEIGHT, p));
         }
     }
 }
 
 /// The tab strip and the open tab's body.
-fn content(ui: &mut egui::Ui, shell: &mut Shell, max_height: f32) {
+fn content(ui: &mut egui::Ui, shell: &mut Shell, max_height: f32, p: &mut Panels) {
     ui.horizontal_wrapped(|ui| {
         for t in Tab::ALL {
             let b = egui::Button::new(t.label())
@@ -54,13 +65,14 @@ fn content(ui: &mut egui::Ui, shell: &mut Shell, max_height: f32) {
     egui::ScrollArea::vertical()
         .max_height((max_height - MIN_CONTROL - 16.0).max(0.0))
         .auto_shrink([false, false])
-        .show(ui, |ui| body(ui, shell.tab));
+        .show(ui, |ui| body(ui, shell.tab, p));
 }
 
 /// One tab's content. Empty until its panel lands.
-fn body(ui: &mut egui::Ui, tab: Tab) {
+fn body(ui: &mut egui::Ui, tab: Tab, p: &mut Panels) {
     match tab {
-        Tab::Loops | Tab::Eq | Tab::Trainer | Tab::Export => {
+        Tab::Loops => p.loops.show(ui, p.view, p.engine, p.undo, p.tokens),
+        Tab::Eq | Tab::Trainer | Tab::Export => {
             ui.weak("Nothing here yet.");
         }
     }
