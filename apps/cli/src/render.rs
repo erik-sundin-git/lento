@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use lento_engine::GapLen;
 use lento_render::{
-    DEFAULT_TEMPLATE, Dither, ExportJob, Format, LoopExport, NameFields,
-    Progress as RenderProgress, Settings, Tags,
+    DEFAULT_TEMPLATE, Dither, ExportJob, Format, LoopExport, Marker, Mp3Mode, NameFields,
+    Progress as RenderProgress, Settings, SplitOutput, Tags, TrainerExport,
 };
 use lento_types::{Speed, Time, TimeRef};
 use serde_json::json;
@@ -20,6 +20,9 @@ use crate::exit::{CliError, Exit};
 use crate::practice::{self, Ctx};
 use crate::sess::{self, SessionCtx};
 use crate::signal::INTERRUPTED;
+
+/// Default name of a split file (SPEC-EXP-023): the marker region's number and label.
+const SPLIT_TEMPLATE: &str = "{stem}-{n}-{marker}.{ext}";
 
 pub fn run(g: &Global, r: &RenderArgs, cfg: &lento_config::Config) -> Result<Exit, CliError> {
     let file = r.input.display().to_string();
@@ -33,30 +36,67 @@ pub fn run(g: &Global, r: &RenderArgs, cfg: &lento_config::Config) -> Result<Exi
     if let (true, Err(e)) = (g.json, &res) {
         events.emit(&json!({"event": "error", "file": file, "code": e.exit().code(), "message": e.to_string()}));
     }
-    res
+    res.map(|_| Exit::Success)
 }
 
-fn render(
+/// Renders one input (all its speeds / split regions); returns the files written.
+/// `batch` calls this with its own `Global` (no progress bars) for every input.
+pub(crate) fn render(
     g: &Global,
     r: &RenderArgs,
     cfg: &lento_config::Config,
     events: &Events,
     to_stdout: bool,
-) -> Result<Exit, CliError> {
+) -> Result<Vec<PathBuf>, CliError> {
     reject_unsupported(r)?;
     let p = &r.processing;
+    let (speeds, _) = crate::settings::speed_list(p)?;
+    if speeds.len() > 1 && (to_stdout || r.split_markers) {
+        return Err(CliError::Usage(
+            "several speeds need files: not with -o - or --split-markers".into(),
+        ));
+    }
+    if r.repeat.is_some() && p.loop_count.is_some() {
+        return Err(CliError::Usage(
+            "--repeat and --loop-count are the same: give one".into(),
+        ));
+    }
+    if speeds.len() > 1 && r.output.as_deref().is_some_and(|o| !o.is_dir()) {
+        return Err(CliError::Usage(
+            "several speeds need -o DIR (or no -o), one file per speed".into(),
+        ));
+    }
+    let repeat = r.repeat.or(p.loop_count);
+    if r.trainer && repeat.is_some() {
+        return Err(CliError::Usage(
+            "--trainer sets the passes itself: drop --repeat / --loop-count".into(),
+        ));
+    }
+    if r.split_markers
+        && (p.loop_.is_some()
+            || p.range.is_some()
+            || p.from.is_some()
+            || p.to.is_some()
+            || repeat.is_some()
+            || r.trainer
+            || r.dry_run)
+    {
+        return Err(CliError::Usage(
+            "--split-markers cannot be combined with --loop, --range, --from, --to, --repeat, --trainer or --dry-run".into(),
+        ));
+    }
     let range_flags = range_refs(p)?;
     if p.loop_.is_some() && (range_flags.0.is_some() || range_flags.1.is_some()) {
         return Err(CliError::Usage(
             "--loop cannot be combined with --range, --from or --to".into(),
         ));
     }
-    let (dither, bits) = (
-        parse_dither(r.dither.as_deref().or(cfg.render.dither.as_deref()))?,
-        r.bits.as_deref().or(cfg.render.bits.as_deref()),
-    );
-    let out_is_dir = r.output.as_deref().is_some_and(Path::is_dir);
-    let format = pick_format(r.kind, bits, r.output.as_deref(), to_stdout, out_is_dir)?;
+    let dither = parse_dither(r.dither.as_deref().or(cfg.render.dither.as_deref()))?;
+    // A split writes into a directory that may not exist yet.
+    let out_is_dir = r.output.as_deref().is_some_and(Path::is_dir) || r.split_markers;
+    let format = pick_format(r, cfg, to_stdout, out_is_dir)?;
+    let mut fx_warnings = Vec::new();
+    let effects = crate::fx::resolve(p, cfg, &mut fx_warnings)?;
     refuse_terminal(to_stdout, std::io::stdout().is_terminal())?;
 
     crate::signal::install();
@@ -72,6 +112,7 @@ fn render(
     let needs_duration = has_range
         || r.dry_run
         || r.save
+        || r.split_markers
         || p.loop_.is_some()
         || p.downbeat.is_some()
         || p.bpm.is_some() && (p.pre_roll.is_some() || p.gap.is_some());
@@ -87,11 +128,13 @@ fn render(
         quality: eff.quality.value,
         bypass,
         offline_stretch: r.offline_stretch,
+        effects,
         ..Settings::default()
     };
     let ctx = Ctx { duration, session };
     settings.range = resolve_range(range_flags, &ctx, g.quiet == 0)?;
     let mut warnings = sctx.as_ref().map_or_else(Vec::new, |c| c.warnings.clone());
+    warnings.append(&mut fx_warnings);
     let pr = practice::resolve(p, session, duration, &mut warnings)?;
     if g.quiet == 0 {
         for w in &warnings {
@@ -99,7 +142,10 @@ fn render(
         }
     }
     if let Some(l) = &pr.loop_ {
-        let mut x = LoopExport::new(l.region, r.repeat.unwrap_or(1));
+        let mut x = LoopExport::new(l.region, repeat.unwrap_or(1));
+        if r.trainer {
+            x.trainer = Some(trainer_export(r, session));
+        }
         x.beat_secs = pr.beat_secs();
         x.pre_roll = pr.pre_roll_s;
         if pr.count_in > 8 && g.quiet == 0 {
@@ -130,62 +176,16 @@ fn render(
             settings.speed = Speed::from_ratio(sp).value;
         }
         settings.loop_export = Some(x);
-    } else if r.repeat.is_some() {
-        return Err(CliError::Usage("--repeat needs --loop".into()));
+    } else if repeat.is_some() || r.trainer {
+        return Err(CliError::Usage(
+            "--repeat, --loop-count and --trainer need --loop".into(),
+        ));
     }
     let pcm = job.pcm().clone();
-
-    let output = match &r.output {
-        Some(o) if !out_is_dir && !to_stdout => o.clone(),
-        other => {
-            let dir = other
-                .as_deref()
-                .filter(|_| out_is_dir)
-                .unwrap_or(Path::new("."));
-            let stem = r
-                .input
-                .file_stem()
-                .map_or_else(String::new, |s| s.to_string_lossy().into_owned());
-            let mut fields = NameFields::for_settings(&stem, format.extension(), &settings, 1);
-            let start = settings
-                .loop_export
-                .map(|x| x.region.a())
-                .or(settings.range.map(|(a, _)| a))
-                .map_or(0.0, Time::secs);
-            fields.marker = session.and_then(|s| practice::marker_before(s, start));
-            fields.loop_name = pr.loop_.as_ref().map(|l| {
-                l.name.clone().unwrap_or_else(|| {
-                    format!("{:.1}-{:.1}", l.region.a().secs(), l.region.b().secs())
-                })
-            });
-            let template = r.name_template.as_deref().unwrap_or(DEFAULT_TEMPLATE);
-            dir.join(lento_render::expand_name(template, &fields)?)
-        }
-    };
-    if r.dry_run {
-        let shown = if to_stdout { Path::new("-") } else { &output };
-        return dry_run(g, r, &settings, format, dither, shown);
-    }
-    if r.save {
-        save_session(sctx.as_ref(), &eff, bypass, &pr, &info, duration)?;
-    }
-
-    let tags =
-        (!matches!(r.tags, Some(TagsArg::None)) && !to_stdout).then(|| Tags::from_song(&info));
-    let scratch = to_stdout.then(ScratchDir::new).transpose()?;
-    let target = scratch
-        .as_ref()
-        .map_or(output.clone(), |s| s.0.join("out.wav"));
-    let export = ExportJob {
-        pcm: &pcm,
-        input_path: Some(&r.input),
-        output: &target,
-        settings,
-        format,
-        dither,
-        tags,
-        overwrite: r.overwrite || to_stdout,
-    };
+    let stem = r
+        .input
+        .file_stem()
+        .map_or_else(String::new, |s| s.to_string_lossy().into_owned());
     let human = !g.json
         && match g.progress {
             Progress::Always => true,
@@ -193,39 +193,173 @@ fn render(
             Progress::Never => false,
         };
     let file = r.input.display().to_string();
-    let mut last = -1i64;
-    let done = lento_render::export(&export, &INTERRUPTED, &mut |pr: RenderProgress| {
-        let pct = (pr.fraction() * 1000.0).floor() / 10.0;
-        if (pct as i64) != last {
-            last = pct as i64;
-            events.progress(&file, pct);
-            if human {
-                eprint!("\rrendering {pct:5.1}%");
-            }
+    let tags =
+        (!matches!(r.tags, Some(TagsArg::None)) && !to_stdout).then(|| Tags::from_song(&info));
+
+    if r.split_markers {
+        let markers: Vec<Marker> = session
+            .map(|s| s.markers.iter())
+            .into_iter()
+            .flatten()
+            .map(|m| Marker {
+                label: m.label.clone(),
+                time: Time::from_secs(m.t),
+            })
+            .collect();
+        if markers.is_empty() {
+            return Err(CliError::Usage(
+                "--split-markers needs markers in the session (see `lento session markers`)".into(),
+            ));
         }
-    })?;
-    if human {
-        eprintln!();
-    }
-    if INTERRUPTED.load(Ordering::Relaxed) {
-        // Interrupted right at the end: leave no output behind.
-        if !to_stdout {
-            let _ = std::fs::remove_file(&done.path);
+        let dir = r.output.clone().unwrap_or_else(|| PathBuf::from("."));
+        std::fs::create_dir_all(&dir).map_err(|e| CliError::Output(e.to_string()))?;
+        let export = ExportJob {
+            pcm: &pcm,
+            input_path: Some(&r.input),
+            output: &dir,
+            settings,
+            format,
+            dither,
+            tags,
+            overwrite: r.overwrite,
+        };
+        let template = r.name_template.as_deref().unwrap_or(SPLIT_TEMPLATE);
+        let out = SplitOutput {
+            template,
+            stem: &stem,
+            dir: &dir,
+        };
+        let mut last = (usize::MAX, -1i64);
+        let done = lento_render::export_split(
+            &export,
+            &markers,
+            duration,
+            out,
+            &INTERRUPTED,
+            &mut |i, pr: RenderProgress| {
+                let pct = (pr.fraction() * 1000.0).floor() / 10.0;
+                if (i, pct as i64) != last {
+                    last = (i, pct as i64);
+                    events.progress(&file, pct);
+                    if human {
+                        eprint!("\rrendering part {} {pct:5.1}%", i + 1);
+                    }
+                }
+            },
+        )?;
+        if human {
+            eprintln!();
         }
-        return Err(CliError::Render(lento_render::RenderError::Cancelled));
+        let paths: Vec<PathBuf> = done.into_iter().map(|d| d.path).collect();
+        let shown: Vec<_> = paths.iter().map(|p| p.display().to_string()).collect();
+        events.emit(&json!({"event": "done", "file": file, "outputs": shown}));
+        return Ok(paths);
     }
-    events.progress(&file, 100.0);
-    let secs = done.frames as f64 / pcm.sample_rate() as f64;
-    if let Some(s) = &scratch {
-        stream_wav(&s.0.join("out.wav"))?;
-    }
-    let shown = if to_stdout {
-        "-".to_string()
+
+    let mut outputs = Vec::new();
+    let base = settings;
+    let list: Vec<Option<Speed>> = if speeds.is_empty() {
+        vec![None]
     } else {
-        done.path.display().to_string()
+        speeds.iter().copied().map(Some).collect()
     };
-    events.emit(&json!({"event": "done", "file": file, "output": shown, "duration_s": secs}));
-    Ok(Exit::Success)
+    for (i, sp) in list.into_iter().enumerate() {
+        let mut settings = base;
+        if let Some(sp) = sp {
+            settings.speed = sp;
+        }
+        let output = match &r.output {
+            Some(o) if !out_is_dir && !to_stdout => o.clone(),
+            other => {
+                let dir = other
+                    .as_deref()
+                    .filter(|_| out_is_dir)
+                    .unwrap_or(Path::new("."));
+                let mut fields = NameFields::for_settings(&stem, format.extension(), &settings, 1);
+                let start = settings
+                    .loop_export
+                    .map(|x| x.region.a())
+                    .or(settings.range.map(|(a, _)| a))
+                    .map_or(0.0, Time::secs);
+                fields.marker = session.and_then(|s| practice::marker_before(s, start));
+                fields.loop_name = pr.loop_.as_ref().map(|l| {
+                    l.name.clone().unwrap_or_else(|| {
+                        format!("{:.1}-{:.1}", l.region.a().secs(), l.region.b().secs())
+                    })
+                });
+                let template = r.name_template.as_deref().unwrap_or(DEFAULT_TEMPLATE);
+                dir.join(lento_render::expand_name(template, &fields)?)
+            }
+        };
+        if r.dry_run {
+            let shown = if to_stdout { Path::new("-") } else { &output };
+            dry_run(g, r, &settings, format, dither, shown)?;
+            continue;
+        }
+        if r.save && i == 0 {
+            save_session(sctx.as_ref(), &eff, bypass, &pr, &info, duration)?;
+        }
+        let scratch = to_stdout.then(ScratchDir::new).transpose()?;
+        let target = scratch
+            .as_ref()
+            .map_or(output.clone(), |s| s.0.join("out.wav"));
+        let export = ExportJob {
+            pcm: &pcm,
+            input_path: Some(&r.input),
+            output: &target,
+            settings,
+            format,
+            dither,
+            tags: tags.clone(),
+            overwrite: r.overwrite || to_stdout,
+        };
+        let mut last = -1i64;
+        let done = lento_render::export(&export, &INTERRUPTED, &mut |pr: RenderProgress| {
+            let pct = (pr.fraction() * 1000.0).floor() / 10.0;
+            if (pct as i64) != last {
+                last = pct as i64;
+                events.progress(&file, pct);
+                if human {
+                    eprint!("\rrendering {pct:5.1}%");
+                }
+            }
+        })?;
+        if human {
+            eprintln!();
+        }
+        if INTERRUPTED.load(Ordering::Relaxed) {
+            // Interrupted right at the end: leave no output behind.
+            if !to_stdout {
+                let _ = std::fs::remove_file(&done.path);
+            }
+            return Err(CliError::Render(lento_render::RenderError::Cancelled));
+        }
+        events.progress(&file, 100.0);
+        let secs = done.frames as f64 / pcm.sample_rate() as f64;
+        if let Some(s) = &scratch {
+            stream_wav(&s.0.join("out.wav"))?;
+        }
+        let shown = if to_stdout {
+            "-".to_string()
+        } else {
+            done.path.display().to_string()
+        };
+        events.emit(&json!({"event": "done", "file": file, "output": shown, "duration_s": secs}));
+        outputs.push(done.path);
+    }
+    Ok(outputs)
+}
+
+/// The trainer's ramp: the session's settings (else the defaults), then the flags.
+fn trainer_export(r: &RenderArgs, session: Option<&lento_session::Session>) -> TrainerExport {
+    let t = lento_control::train::Pr::from_session(&session.cloned().unwrap_or_default()).trainer;
+    let pct = |v: f64| Speed::from_percent(v).value;
+    TrainerExport::new(
+        r.trainer_start.map_or(t.start, pct),
+        r.trainer_target.map_or(t.target, pct),
+        r.trainer_step.unwrap_or(t.step),
+        r.trainer_every.unwrap_or(t.every),
+    )
 }
 
 /// `--save`: write the effective settings of this run to the session.
@@ -331,33 +465,89 @@ fn parse_dither(s: Option<&str>) -> Result<Dither, CliError> {
     }
 }
 
+/// `128` or `128k`: kbit/s.
+fn parse_kbps(s: &str) -> Result<u16, CliError> {
+    let t = s.trim().to_ascii_lowercase();
+    t.strip_suffix('k')
+        .unwrap_or(&t)
+        .parse()
+        .map_err(|_| CliError::Usage(format!("bad --bitrate {s:?}: use kbit/s, e.g. 128k")))
+}
+
+/// The output format from `-t`, else the output extension, with the sample format
+/// (`--bits`, config) for WAV/FLAC and `--bitrate` / `--vbr-quality` for the lossy ones.
 fn pick_format(
-    kind: Option<OutType>,
-    bits: Option<&str>,
-    out: Option<&Path>,
+    r: &RenderArgs,
+    cfg: &lento_config::Config,
     to_stdout: bool,
     out_is_dir: bool,
 ) -> Result<Format, CliError> {
-    let flac = match (kind, out) {
-        (Some(k), _) => matches!(k, OutType::Flac),
-        (None, Some(o)) if !to_stdout && !out_is_dir => {
-            let f = Format::from_path(o)?;
-            matches!(f, Format::Flac16 | Format::Flac24)
-        }
-        _ => false,
+    let usage = |s: &str| CliError::Usage(s.into());
+    let kind = match (r.kind, r.output.as_deref()) {
+        (Some(k), _) => k,
+        (None, Some(o)) if !to_stdout && !out_is_dir => match Format::from_path(o)? {
+            Format::Flac16 | Format::Flac24 => OutType::Flac,
+            Format::Ogg { .. } => OutType::Ogg,
+            Format::Opus { .. } => OutType::Opus,
+            Format::Mp3(_) => OutType::Mp3,
+            _ => OutType::Wav,
+        },
+        _ => OutType::Wav,
     };
-    match (flac, bits.unwrap_or("16")) {
-        (false, "16") => Ok(Format::Wav16),
-        (false, "24") => Ok(Format::Wav24),
-        (false, "32f") => Ok(Format::Wav32f),
-        (true, "16") => Ok(Format::Flac16),
-        (true, "24") => Ok(Format::Flac24),
-        (true, "32f") => Err(CliError::Usage(
-            "FLAC cannot hold 32-bit float; use --bits 16 or 24".into(),
-        )),
-        (_, b) => Err(CliError::Usage(format!(
-            "unknown sample format {b:?}: use 16, 24 or 32f"
-        ))),
+    let lossy = !matches!(kind, OutType::Wav | OutType::Flac);
+    if lossy && r.bits.is_some() {
+        return Err(usage("--bits is for wav and flac output"));
+    }
+    if !lossy && (r.bitrate.is_some() || r.vbr_quality.is_some()) {
+        return Err(usage(
+            "--bitrate and --vbr-quality are for ogg, opus and mp3 output",
+        ));
+    }
+    let kbps = r.bitrate.as_deref().map(parse_kbps).transpose()?;
+    match kind {
+        OutType::Ogg => match (kbps, r.vbr_quality) {
+            (Some(_), _) => Err(usage("ogg is quality based: use --vbr-quality 0-10")),
+            (_, q) if q.is_some_and(|q| q > 10) => Err(usage("--vbr-quality for ogg: 0-10")),
+            (_, q) => Ok(Format::Ogg {
+                quality: q.unwrap_or(Format::DEFAULT_OGG_QUALITY),
+            }),
+        },
+        OutType::Opus => match kbps.unwrap_or(Format::DEFAULT_OPUS_KBPS) {
+            _ if r.vbr_quality.is_some() => Err(usage("opus takes --bitrate, not --vbr-quality")),
+            k @ 32..=256 => Ok(Format::Opus { kbps: k }),
+            _ => Err(usage("--bitrate for opus: 32k to 256k")),
+        },
+        OutType::Mp3 => match (kbps, r.vbr_quality) {
+            (Some(_), Some(_)) => Err(usage("give --bitrate (CBR) or --vbr-quality, not both")),
+            (Some(k @ (128 | 160 | 192 | 224 | 256 | 320)), None) => {
+                Ok(Format::Mp3(Mp3Mode::Cbr(k)))
+            }
+            (Some(_), None) => Err(usage(
+                "--bitrate for mp3: 128k, 160k, 192k, 224k, 256k or 320k",
+            )),
+            (None, q) if q.is_some_and(|q| q > 9) => Err(usage("--vbr-quality for mp3: 0-9")),
+            (None, q) => Ok(Format::Mp3(Mp3Mode::Vbr(q.unwrap_or(2)))),
+        },
+        OutType::Wav | OutType::Flac => {
+            let flac = matches!(kind, OutType::Flac);
+            match (
+                flac,
+                r.bits
+                    .as_deref()
+                    .or(cfg.render.bits.as_deref())
+                    .unwrap_or("16"),
+            ) {
+                (false, "16") => Ok(Format::Wav16),
+                (false, "24") => Ok(Format::Wav24),
+                (false, "32f") => Ok(Format::Wav32f),
+                (true, "16") => Ok(Format::Flac16),
+                (true, "24") => Ok(Format::Flac24),
+                (true, "32f") => Err(usage("FLAC cannot hold 32-bit float; use --bits 16 or 24")),
+                (_, b) => Err(CliError::Usage(format!(
+                    "unknown sample format {b:?}: use 16, 24 or 32f"
+                ))),
+            }
+        }
     }
 }
 
@@ -416,14 +606,14 @@ fn dry_run(
 }
 
 /// NDJSON events (schema 1) on stdout, or on stderr when audio uses stdout.
-struct Events {
-    json: bool,
-    stderr: bool,
-    progress: bool,
+pub(crate) struct Events {
+    pub json: bool,
+    pub stderr: bool,
+    pub progress: bool,
 }
 
 impl Events {
-    fn emit(&self, v: &serde_json::Value) {
+    pub fn emit(&self, v: &serde_json::Value) {
         if !self.json {
             return;
         }

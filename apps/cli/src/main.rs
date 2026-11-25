@@ -3,6 +3,7 @@
 
 mod args;
 mod exit;
+mod fx;
 mod info;
 mod play;
 mod practice;

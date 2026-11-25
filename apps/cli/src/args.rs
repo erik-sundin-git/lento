@@ -20,7 +20,7 @@ pub struct Cli {
     pub command: Command,
 }
 
-#[derive(Debug, Args)]
+#[derive(Debug, Clone, Args)]
 pub struct Global {
     /// More output (repeatable)
     #[arg(short, long, action = clap::ArgAction::Count, global = true)]
@@ -164,9 +164,9 @@ pub struct InfoArgs {
 }
 
 /// Flags shared by `render` (and later `play`), SPEC-CLI-004.
-#[derive(Debug, Args, Default)]
+#[derive(Debug, Clone, Args, Default)]
 pub struct Processing {
-    /// Playback speed, e.g. 70% or 0.7
+    /// Playback speed, e.g. 70% or 0.7 (render, batch: a list 60,70,85 gives one output per speed)
     #[arg(short, long, value_name = "SPEED")]
     pub speed: Option<String>,
     /// Pitch shift, e.g. -2, +3st, -2st+15c, -35c
@@ -211,9 +211,49 @@ pub struct Processing {
     /// Bypass all processing
     #[arg(long)]
     pub bypass: bool,
+    /// Stop after N passes of the loop (play) or render N passes (same as --repeat)
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..=999))]
+    pub loop_count: Option<u32>,
+    /// EQ gains by frequency, to the nearest of the ten bands, e.g. "60:+3,1k:-2"
+    #[arg(long, value_name = "FREQ:GAIN,...", allow_hyphen_values = true)]
+    pub eq: Option<String>,
+    /// EQ preset: a built-in key (flat, bass-boost, ...) or one from [eq.presets.NAME] of the config
+    #[arg(long, value_name = "NAME")]
+    pub eq_preset: Option<String>,
+    /// EQ preamp in dB (-12 to 6)
+    #[arg(long, value_name = "DB", allow_hyphen_values = true)]
+    pub preamp: Option<f32>,
+    /// Channel mode
+    #[arg(long, value_enum, value_name = "MODE")]
+    pub channel: Option<ChannelArg>,
+    /// Balance, -100 (left) to 100 (right)
+    #[arg(long, value_name = "N", allow_hyphen_values = true, value_parser = clap::value_parser!(i32).range(-100..=100))]
+    pub balance: Option<i32>,
+    /// Gain in dB
+    #[arg(long, value_name = "DB", allow_hyphen_values = true)]
+    pub gain: Option<f32>,
+    /// Fade-in length in seconds, 0-30 (export only)
+    #[arg(long, value_name = "T")]
+    pub fade_in: Option<String>,
+    /// Fade-out length in seconds, 0-30 (export only)
+    #[arg(long, value_name = "T")]
+    pub fade_out: Option<String>,
+    /// Peak-normalise to DB dBFS (default -1) after the limiter (export only)
+    #[arg(long, value_name = "DB", num_args = 0..=1, require_equals = true, default_missing_value = "-1", allow_hyphen_values = true)]
+    pub normalize: Option<f32>,
 }
 
-#[derive(Debug, Args)]
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum ChannelArg {
+    Stereo,
+    Left,
+    Right,
+    Mono,
+    Swap,
+    Invert,
+}
+
+#[derive(Debug, Clone, Args)]
 pub struct RenderArgs {
     /// Input file, or - for stdin
     #[arg(value_name = "INPUT")]
@@ -257,6 +297,30 @@ pub struct RenderArgs {
     /// Stretch in studied offline mode (sounds slightly different from playback)
     #[arg(long)]
     pub offline_stretch: bool,
+    /// Bitrate in kbit/s: Opus (32-256) or MP3 (CBR: 128, 160, 192, 224, 256, 320), e.g. 128k
+    #[arg(long, value_name = "RATE")]
+    pub bitrate: Option<String>,
+    /// Variable-bitrate quality: Ogg 0-10 (default 6), MP3 0-9 (0 best, default 2)
+    #[arg(long, value_name = "N")]
+    pub vbr_quality: Option<u8>,
+    /// Render the speed trainer's ramp over the --loop (settings from the session or the --trainer-* flags)
+    #[arg(long)]
+    pub trainer: bool,
+    /// Trainer start speed in percent
+    #[arg(long, value_name = "PCT")]
+    pub trainer_start: Option<f64>,
+    /// Trainer target speed in percent
+    #[arg(long, value_name = "PCT")]
+    pub trainer_target: Option<f64>,
+    /// Trainer step in percentage points (0.1-50)
+    #[arg(long, value_name = "POINTS")]
+    pub trainer_step: Option<f64>,
+    /// Trainer: passes per step (1-99)
+    #[arg(long, value_name = "N")]
+    pub trainer_every: Option<u32>,
+    /// Write one file per marker region of the session into the -o directory
+    #[arg(long)]
+    pub split_markers: bool,
     #[command(flatten)]
     pub processing: Processing,
 }
@@ -265,6 +329,9 @@ pub struct RenderArgs {
 pub enum OutType {
     Wav,
     Flac,
+    Ogg,
+    Opus,
+    Mp3,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
