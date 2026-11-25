@@ -814,7 +814,7 @@ pub const HELP: &[(&str, &[HelpRow])] = &[
     (
         "Session",
         &[
-            ("Ctrl+N / Ctrl+P", "next / previous playlist track"),
+            ("Ctrl+N/P", "next/previous track"),
             ("s", "save session"),
             ("q or Ctrl+C", "quit and save"),
             ("?", "this help"),
