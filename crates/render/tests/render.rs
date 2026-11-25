@@ -498,8 +498,7 @@ fn spec_exp_003_ac3_mono_song_exports_as_mono_stereo_stays_stereo() {
 
 #[test]
 fn spec_play_050_ac3_volume_is_not_applied_to_exports() {
-    // Settings has no volume field: destructuring it exhaustively makes adding one (SPEC-EXP-004,
-    // v1) a compile error here, so whoever adds it must revisit this test.
+    // Volume is only applied through `effects.gain_db` (SPEC-EXP-004); the default is `None`.
     let Settings {
         speed: _,
         pitch: _,
@@ -509,6 +508,7 @@ fn spec_play_050_ac3_volume_is_not_applied_to_exports() {
         range: _,
         offline_stretch: _,
         loop_export: _,
+        effects: _,
     } = Settings::default();
     // A 0.5-amplitude source exports at full level: no gain or mute is applied.
     let d = dir("volume");

@@ -6,6 +6,7 @@
 //! tags, temporary file + rename, overwrite rules, progress and cancel.
 
 mod driver;
+mod effects;
 mod flac;
 mod looping;
 #[cfg(feature = "mp3")]
@@ -24,6 +25,10 @@ use std::sync::atomic::AtomicBool;
 use lento_decode::Pcm;
 use lento_types::{Pitch, Quality, Speed, Time};
 
+pub use effects::{
+    BAND_RANGE_DB, ChannelMode, DEFAULT_NORMALIZE_DBFS, EQ_BANDS, Effects, MAX_FADE_SECS,
+    PREAMP_RANGE_DB,
+};
 pub use looping::LoopExport;
 pub use naming::{DEFAULT_TEMPLATE, NameFields, expand_name};
 pub use quant::{DITHER_SEED, Dither};
@@ -71,6 +76,8 @@ pub struct Settings {
     pub offline_stretch: bool,
     /// Render a loop (N passes) with pre-roll, gap and count-in instead of `range`.
     pub loop_export: Option<LoopExport>,
+    /// EQ, channel mode, balance, gain, fades and normalisation (SPEC-EXP-003/004/022).
+    pub effects: Effects,
 }
 
 impl Settings {
@@ -100,6 +107,7 @@ impl Default for Settings {
             range: None,
             offline_stretch: false,
             loop_export: None,
+            effects: Effects::default(),
         }
     }
 }

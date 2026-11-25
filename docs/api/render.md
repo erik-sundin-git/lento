@@ -6,11 +6,14 @@ Export: runs `dsp::Chain` faster than real time over a decoded `Pcm` and writes 
 pub fn render(pcm: &Pcm, s: &Settings, cancel: &AtomicBool, progress: &mut dyn FnMut(Progress)) -> Result<Rendered, RenderError>
 pub fn export(job: &ExportJob, cancel: &AtomicBool, progress: &mut dyn FnMut(Progress)) -> Result<Exported, RenderError>
 pub struct Settings { speed: Speed, pitch: Pitch, quality: Quality, bypass: bool, limiter: bool,
-                      range: Option<(Time, Option<Time>)>, offline_stretch: bool, loop_export: Option<LoopExport> }
+                      range: Option<(Time, Option<Time>)>, offline_stretch: bool, loop_export: Option<LoopExport>, effects: Effects }
                       // Copy, Default (100 %, 0 c, Best, limiter on, real-time stretch)
 pub struct LoopExport { region: LoopRegion, passes: u32 /*>=1*/, crossfade_ms: f64, beat_secs: Option<f64>, pre_roll: f64,
                         pre_roll_every_pass: bool, gap: Option<GapLen>, count_in: u8, count_in_every_pass: bool }
                         // Copy; LoopExport::new(region, passes) = no extras, 10 ms crossfade. Same fields as the engine's LoopSettings
+pub struct Effects { eq_bands: [f32;10], eq_preamp_db, eq_bypass, channel_mode: ChannelMode /*dsp re-export*/, balance /*+-100*/, mono: bool,
+                     gain_db: Option<f32>, fade_in_secs, fade_out_secs /*0..=30*/, normalize_dbfs: Option<f32> }
+                     // Copy, Default = neutral. Consts: EQ_BANDS, MAX_FADE_SECS, DEFAULT_NORMALIZE_DBFS (-1)
 pub struct Rendered { samples: Vec<f32> /*interleaved*/, sample_rate: u32, channels: u16 }  Rendered::frames()
 pub struct Progress { done: u64, total: u64 } /*output frames*/  Progress::fraction()
 pub enum Format { Wav16, Wav24, Wav32f, Flac16, Flac24, Ogg{quality:u8 /*0..=10*/}, Opus{kbps:u16 /*32..=256*/}, Mp3(Mp3Mode) }
@@ -42,11 +45,13 @@ pub enum RenderError { Cancelled, EmptyRange, SourceStopped, Engine, UnknownForm
 - **Ogg/Opus (SPEC-EXP-011 AC1/AC2, ADR 0007):** Vorbis keeps the source rate (`vorbis_rs`, VBR quality = q/10, serial 0x5eed). Opus is always 48 kHz: the render goes through `resample.rs` (offline polyphase windowed sinc), 20 ms frames, OpusHead pre-skip = encoder lookahead, end granule trims the padding, so `lento-decode` returns the exact length (sample-exact, tested). 1 or 2 channels only. Tags are Vorbis comments (TITLE/ARTIST/ALBUM/TRACKNUMBER) with the same title suffix. Out-of-range quality/bitrate gives `Encode`. Both encoders are byte-identical for the same input (tested). `Exported::frames` is the rendered frame count at the source rate (not the 48 kHz count).
 - **MP3 (SPEC-EXP-011 AC3, ADR 0007):** `Format::Mp3` always exists, but only encodes with cargo feature `mp3` (`lento-render/mp3`, off by default; the CLI forwards it). Without it `Format::from_path("x.mp3")` and `export` return `Encode("MP3 export needs the `mp3` cargo feature ...")`. LAME with the Xing/LAME header written (placeholder first frame replaced after the flush; a missing header is an `Encode` error) and `FlushGap` (the no-gap flush leaves the stream short of the padding, so the decoded length came out 1,750 frames short), so `lento-decode` returns the exact length (sample-exact, tested). Rates MPEG cannot carry (88.2/96 kHz...) are resampled to 48 kHz. 1 or 2 channels. ID3v2.4 (UTF-8) title/artist/album/track written by hand. Byte-identical for the same input. Test with `cargo test -p lento-render --features mp3`; `cargo xtask check` does not run it: the `--features mp3` CI step is waiting for owner approval (not added).
 
+- **Effects (M4-09; SPEC-EXP-003 AC1, EXP-004, EXP-022):** EQ, channel mode, balance and mono go on the chain with the engine's setters before the first `process` (they snap, no ramp). One-signal settings (left/right/mono, balance +-100, mono) swap in a 1-channel `build_live` stretcher first, like live (not with `offline_stretch`). `gain_db` is `set_volume_db` and only when `Some` (volume is not exported otherwise). Fades (raised cosine, clamped to the output length, after the 5 ms range fades) and peak normalisation (after the limiter and fades, so the final peak is the target, max 0 dBFS) run on the finished samples; both also apply to loop export. Length is never changed. Render vs a full-channel live chain with EQ + mono/left/balance: below -60 dBFS (tests/effects.rs). The engine-capture case (null backend) still has to be added to `crates/engine/src/audio/render_vs_live.rs` by the engine owner (render cannot reach its private `settle`).
+
 ## Gotchas
 - The whole render is held in memory as f32 (5 min stereo at 70 % is about 165 MB).
 - flacenc has no compression level: default settings, block 4096 (SPEC-EXP-010 AC2 "level 5" is not met exactly). flacenc writes the last short block as STREAMINFO min block size, which Symphonia rejects; `flac.rs` patches min = max.
 - With `offline_stretch`, RubberBand prints "Cannot set time ratio while studying" on stderr (the chain re-sends speed/pitch to the engine); harmless. Follow-up in dsp.
-- No resampling (SPEC-EXP-010 AC4), no fade-in/out, no trainer export (SPEC-EXP-021 AC4).
+- No resampling (SPEC-EXP-010 AC4), no trainer export (SPEC-EXP-021 AC4).
 - `{ext}` in name templates is the OUTPUT extension. `{speed}` is `75` or `72.5`.
 
 ## Typical use
