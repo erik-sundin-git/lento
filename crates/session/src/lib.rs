@@ -8,12 +8,14 @@ mod identity;
 mod migrate;
 mod model;
 mod ops;
+mod portable;
 mod restore;
 mod store;
 
 pub use autosave::{Autosave, MAX_WAIT_S, QUIET_S};
 pub use identity::{Lookup, RECENT_MAX, Recent, fast_id};
 pub use model::*;
+pub use portable::LOOPS_FORMAT;
 pub use ops::{Recalled, format_color, parse_color};
 pub use restore::{Restore, RestoredLoop};
 pub use store::{Opened, SessionError, Status, Store, session_dir_from_env};

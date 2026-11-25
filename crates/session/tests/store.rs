@@ -275,3 +275,50 @@ fn gap_unit_round_trips_and_old_files_load_as_seconds() {
     assert_eq!((old.gap_s, old.gap_in_beats()), (1.5, None));
     assert!(old.extra.contains_key("future"));
 }
+
+/// M4-07: a file written by M3 (no v1 fields) loads unchanged, takes neutral defaults for the
+/// new fields and re-saves with them.
+#[test]
+fn m3_file_migrates_additively() {
+    let st = Store::new(tmp("m3"));
+    let key = "abcdef";
+    let path = st.path_for(key).unwrap();
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(
+        &path,
+        r#"{"format":"slowdown-session","version":1,"playback":{"speed":0.8,"volume":0.9},
+        "loops":[{"id":"loop1","name":"A","a":1.0,"b":2.0,"speed_override":0.7}],
+        "notes":"hi","future":true}"#,
+    )
+    .unwrap();
+    let s = st.open(key).unwrap().session;
+    assert_eq!(s.version, 1);
+    assert_eq!(s.playback.speed, 0.8);
+    assert_eq!(s.playback.balance, 0.0);
+    assert_eq!(s.playback.channel_mode, ChannelMode::Stereo);
+    assert_eq!(s.loops[0].personal_best, None);
+    assert!(!s.loop_owns_settings);
+    st.save(key, &s).unwrap();
+    let again = fs::read_to_string(&path).unwrap();
+    assert!(again.contains("\"balance\"") && again.contains("\"future\""));
+    assert_eq!(st.open(key).unwrap().session.loops, s.loops);
+}
+
+#[test]
+fn v1_fields_round_trip() {
+    let st = Store::new(tmp("v1f"));
+    let mut s = Session::default();
+    s.playback.balance = 25.0;
+    s.playback.channel_mode = ChannelMode::Swap;
+    s.playback.rewind_on_stop_s = 5.0;
+    s.eq.preamp_db = -3.0;
+    s.loop_owns_settings = true;
+    s.save_loop(1.0, 2.0, 50.0, None, None, false);
+    s.loops[0].eq = Some(Eq { bypass: true, ..Default::default() });
+    s.loops[0].trainer_reached = Some(0.85);
+    s.loops[0].personal_best = Some(0.9);
+    st.save("abcdef", &s).unwrap();
+    let mut back = st.open("abcdef").unwrap().session;
+    back.updated = None;
+    assert_eq!(back, s);
+}
