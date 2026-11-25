@@ -35,3 +35,7 @@ tempfile = "3"
 
 [lints]
 workspace = true
+
+[features]
+# MP3 export through LAME (LGPL), off by default (ADR 0007, SPEC-EXP-011 AC3). On in the Nix package.
+mp3 = ["slowdown-render/mp3"]
