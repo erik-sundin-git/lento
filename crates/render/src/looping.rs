@@ -154,6 +154,7 @@ pub(crate) fn render(
     chain.set_pitch(s.pitch);
     chain.set_bypass(s.bypass);
     chain.set_limiter(s.limiter);
+    s.effects.apply(&mut chain, rate, s.quality, false)?;
     chain.set_gap(l.gap.unwrap_or(GapLen::Seconds(0.0)));
     chain.set_beat_secs(l.beat_secs.unwrap_or(0.0));
     chain.set_count_in(l.count_in, l.count_in_every_pass);
@@ -212,6 +213,7 @@ pub(crate) fn render(
         total: frames as u64,
     });
     fade(&mut samples, channels, rate, l.count_in == 0, true);
+    s.effects.finish(&mut samples, channels, rate);
     Ok(Rendered {
         samples,
         sample_rate: rate,

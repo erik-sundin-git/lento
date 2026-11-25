@@ -121,6 +121,8 @@ pub fn render(
     chain.set_pitch(s.pitch);
     chain.set_bypass(s.bypass);
     chain.set_limiter(s.limiter);
+    s.effects
+        .apply(&mut chain, rate, s.quality, s.offline_stretch)?;
     let base = total - target as u64;
     if s.offline_stretch {
         let st = chain.stretcher_mut();
@@ -168,6 +170,7 @@ pub fn render(
     if s.range.is_some() {
         fade_ends(&mut samples, channels, rate);
     }
+    s.effects.finish(&mut samples, channels, rate);
     Ok(Rendered {
         samples,
         sample_rate: rate,
