@@ -1,0 +1,393 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! `dsp::Chain` effects (M4-05): the channel matrix before the stretcher with a
+//! one-channel engine path and the EQ after it (SPEC-DSP-001, DSP-002, PLAY-021,
+//! PLAY-052, EXP-001).
+
+mod chain_util;
+
+use chain_util::{BLOCK, SR, VecSource, cfg, render, run_to, warmed};
+use slowdown_dsp::chain::Chain;
+use slowdown_dsp::eq::{Eq, PRESETS, preset};
+use slowdown_dsp::matrix::ChannelMode;
+use slowdown_dsp::stretch::{
+    Latency, RubberBand, RubberBandEngine, StretchConfig, StretchError, Stretcher, warm_up,
+};
+use slowdown_testkit::measure::{pitch_hz, rms_dbfs};
+use slowdown_testkit::rt::{assert_no_alloc, permit_alloc};
+use slowdown_testkit::signal::{channel, interleave, sine, stereo_pattern};
+use slowdown_testkit::{assert_no_clicks, null_test};
+use slowdown_types::{Pitch, Speed};
+use std::time::Instant;
+
+fn speed(pct: f64) -> Speed {
+    Speed::from_percent(pct).value
+}
+
+fn pitch(cents: i32) -> Pitch {
+    Pitch::from_cents(cents).value
+}
+
+/// A warmed real-time engine with `channels` channels.
+fn engine(e: RubberBandEngine, channels: usize) -> RubberBand {
+    let mut s = RubberBand::new(StretchConfig { channels, ..cfg() }, e).expect("instance");
+    warm_up(&mut s);
+    s
+}
+
+fn stereo(l: &[f32], r: &[f32]) -> Vec<f32> {
+    interleave(&[l, r])
+}
+
+fn ch(x: &[f32], c: usize, range: std::ops::Range<usize>) -> Vec<f32> {
+    channel(x, 2, c)[range].to_vec()
+}
+
+/// A stretcher that counts the samples (frames × channels) fed to it.
+struct Counting<S> {
+    s: S,
+    fed: usize,
+}
+
+impl<S: Stretcher> Stretcher for Counting<S> {
+    fn config(&self) -> StretchConfig {
+        self.s.config()
+    }
+    fn configure(&mut self, cfg: StretchConfig) -> Result<(), StretchError> {
+        self.s.configure(cfg)
+    }
+    fn live_changes_rt_safe(&self) -> bool {
+        self.s.live_changes_rt_safe()
+    }
+    fn set_speed(&mut self, speed: f64) -> f64 {
+        self.s.set_speed(speed)
+    }
+    fn set_pitch_cents(&mut self, cents: f64) -> f64 {
+        self.s.set_pitch_cents(cents)
+    }
+    fn speed(&self) -> f64 {
+        self.s.speed()
+    }
+    fn pitch_cents(&self) -> f64 {
+        self.s.pitch_cents()
+    }
+    fn onset_bias(&self) -> f64 {
+        self.s.onset_bias()
+    }
+    fn latency(&self) -> Latency {
+        self.s.latency()
+    }
+    fn samples_required(&self) -> usize {
+        self.s.samples_required()
+    }
+    fn process(&mut self, input: &[&[f32]], last: bool) -> usize {
+        self.fed += input.iter().map(|c| c.len()).sum::<usize>();
+        self.s.process(input, last)
+    }
+    fn available(&self) -> Option<usize> {
+        self.s.available()
+    }
+    fn retrieve(&mut self, output: &mut [&mut [f32]]) -> usize {
+        self.s.retrieve(output)
+    }
+    fn reset(&mut self) {
+        self.s.reset();
+    }
+}
+
+/// SPEC-DSP-001 AC1: with pitch +3 st, a +12 dB boost at 1 kHz boosts the 1 kHz *output*
+/// tone (from an 841 Hz input) by the EQ's 1 kHz gain, not by its gain at 841 Hz.
+#[test]
+fn spec_dsp_001_ac1_eq_follows_the_pitch_shift() {
+    let f_in = 1000.0 / 2f64.powf(0.25);
+    let x = sine(SR, 2.0, f_in, 0.1);
+    let run = |boost: bool| {
+        let mut c = Chain::new(
+            VecSource::new(stereo(&x, &x)),
+            warmed(RubberBandEngine::R3Finer),
+        );
+        c.set_pitch(pitch(300));
+        if boost {
+            assert_eq!(c.set_eq_band(5, 12.0), 12.0);
+        }
+        let out = render(&mut c, 512, 96_000, |_, _| {});
+        rms_dbfs(&ch(&out, 0, 48_000..90_000))
+    };
+    let gain = run(true) - run(false);
+    let eq_gain = |f: f64| {
+        let mut eq = Eq::new(SR, 1);
+        eq.set_band(5, 12.0);
+        let dry = sine(SR, 1.0, f, 0.1);
+        let mut y = dry.clone();
+        eq.process(&mut [y.as_mut_slice()]);
+        rms_dbfs(&y[24_000..]) - rms_dbfs(&dry[24_000..])
+    };
+    let (at_out, at_in) = (eq_gain(1000.0), eq_gain(f_in));
+    eprintln!("boost {gain:.2} dB; EQ at 1 kHz {at_out:.2}, at {f_in:.0} Hz {at_in:.2}");
+    assert!((gain - at_out).abs() < 0.5, "{gain:.2} vs {at_out:.2}");
+    assert!(gain > at_in + 1.0, "{gain:.2} vs pre-stretch {at_in:.2}");
+}
+
+/// SPEC-DSP-001 AC2: in `best` quality, an EQ change and a volume change are heard within
+/// 50 ms (they come after the stretcher).
+#[test]
+fn spec_dsp_001_ac2_eq_and_volume_are_heard_within_50_ms() {
+    let x = sine(SR, 4.0, 1000.0, 0.1);
+    let mut c = Chain::new(
+        VecSource::new(stereo(&x, &x)),
+        warmed(RubberBandEngine::R3Finer),
+    );
+    c.set_speed(speed(70.0));
+    let (f, g) = (48_000, 72_000);
+    let mut out = render(&mut c, 512, f, |_, _| {});
+    c.set_eq_band(5, 12.0);
+    run_to(&mut c, &mut out, 512, g, |_, _| {});
+    c.set_volume_db(-20.0);
+    run_to(&mut c, &mut out, 512, g + 4800, |_, _| {});
+    let level = |r: std::ops::Range<usize>| rms_dbfs(&ch(&out, 0, r));
+    let (before, after) = (level(f - 2400..f), level(f + 1440..f + 2400));
+    assert!(after > before + 11.0, "EQ: {before:.1} -> {after:.1} dB");
+    let (before, after) = (level(g - 2400..g), level(g + 1440..g + 2400));
+    assert!(
+        after < before - 19.0,
+        "volume: {before:.1} -> {after:.1} dB"
+    );
+}
+
+/// SPEC-PLAY-021 AC1 with effects: after EQ, matrix, balance and volume return to neutral
+/// at 100 %, the output nulls against the input below −90 dBFS again.
+#[test]
+fn effects_back_at_neutral_null_against_the_input() {
+    let input = stereo_pattern(SR, 3.0);
+    let mut c = Chain::new(
+        VecSource::new(input.clone()),
+        warmed(RubberBandEngine::R3Finer),
+    );
+    c.set_eq_band(3, 6.0);
+    c.set_eq_preamp(-3.0);
+    c.set_channel_mode(ChannelMode::Left);
+    c.set_balance(40.0);
+    c.set_volume_db(6.0);
+    let mut out = render(&mut c, 512, 24_000, |_, _| {});
+    c.set_eq_band(3, 0.0);
+    c.set_eq_preamp(0.0);
+    c.set_channel_mode(ChannelMode::Stereo);
+    c.set_balance(0.0);
+    c.set_volume_db(0.0);
+    run_to(&mut c, &mut out, 512, usize::MAX, |_, _| {});
+    let d = c.latency_frames();
+    for k in 0..2 {
+        let (i, o) = (channel(&input, 2, k), channel(&out, 2, k));
+        let n = null_test(&i[..20_000], &o[..20_000 + d], 512).expect("null");
+        assert!(n.residual_dbfs > -40.0, "ch {k}: the effects acted: {n:?}");
+        let tail = &i[i.len() - 48_000..];
+        let n = null_test(tail, &o[o.len() - 48_000 - d..], 512).expect("null");
+        assert_eq!(n.lag, d as isize);
+        assert!(n.residual_dbfs < -90.0, "ch {k} tail: {n:?}");
+    }
+}
+
+/// SPEC-EXP-001 AC1 at the chain level (the render-vs-capture test is M4-09): with mono
+/// processing (one-channel engine), an EQ preset, speed and EQ/volume changes at the same
+/// output frames, live-sized and render-sized blocks give the same output.
+#[test]
+fn spec_exp_001_ac1_eq_and_mono_render_matches_live() {
+    let input = stereo_pattern(SR, 4.0);
+    let run = |block: usize| {
+        let mut c = Chain::new(
+            VecSource::new(input.clone()),
+            warmed(RubberBandEngine::R3Finer),
+        );
+        c.set_speed(speed(80.0));
+        c.set_mono_processing(true);
+        c.apply_eq_preset(preset("bass-boost").expect("preset"));
+        assert_eq!(c.stretch_channels_pending(), Some(1));
+        assert!(
+            c.swap_stretcher(engine(RubberBandEngine::R3Finer, 1))
+                .is_ok()
+        );
+        assert_eq!(c.stretch_channels_pending(), None);
+        let mut out = Vec::new();
+        for at in [30_000, 60_000] {
+            run_to(&mut c, &mut out, block, at, |_, _| {});
+            match at {
+                30_000 => _ = c.set_eq_band(7, -6.0),
+                _ => c.set_volume_db(-3.0),
+            };
+        }
+        run_to(&mut c, &mut out, block, usize::MAX, |_, _| {});
+        assert_eq!(c.stretcher().config().channels, 1);
+        out
+    };
+    let live = run(256);
+    let rendered = run(4096);
+    assert_eq!(live.len(), rendered.len());
+    let worst = live
+        .iter()
+        .zip(&rendered)
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0f32, f32::max);
+    assert!(worst <= 1e-3, "residual {worst} (> -60 dBFS)");
+    assert!(live.chunks(2).all(|f| f[0] == f[1]), "mono: equal ears");
+}
+
+/// SPEC-PLAY-052 AC3: `left`, `right` and `mono` run a one-channel engine: half the
+/// samples go through the stretcher, and both ears get the same signal at the level
+/// a stereo engine gives. Wall time is printed, not asserted (shared CI machines).
+#[test]
+fn spec_play_052_ac3_mono_modes_stretch_one_channel() {
+    let l = sine(SR, 3.0, 440.0, 0.3);
+    let r = sine(SR, 3.0, 660.0, 0.2);
+    let input = stereo(&l, &r);
+    let run = |mode: ChannelMode, mono: bool| {
+        let s = Counting {
+            s: warmed(RubberBandEngine::R3Finer),
+            fed: 0,
+        };
+        let mut c = Chain::new(VecSource::new(input.clone()), s);
+        c.set_speed(speed(80.0));
+        c.set_channel_mode(mode);
+        if mono {
+            let s = Counting {
+                s: engine(RubberBandEngine::R3Finer, 1),
+                fed: 0,
+            };
+            assert!(c.swap_stretcher(s).is_ok());
+        }
+        let t = Instant::now();
+        let out = render(&mut c, BLOCK, 96_000, |_, _| {});
+        (out, c.stretcher().fed, t.elapsed())
+    };
+    for mode in [ChannelMode::Left, ChannelMode::Right, ChannelMode::Mono] {
+        let (two, fed2, t2) = run(mode, false);
+        let (one, fed1, t1) = run(mode, true);
+        eprintln!("{mode:?}: stereo engine {t2:?}, one channel {t1:?}");
+        let ratio = fed1 as f64 / fed2 as f64;
+        assert!((0.45..0.55).contains(&ratio), "{mode:?}: fed ratio {ratio}");
+        assert!(one.chunks(2).all(|f| f[0] == f[1]), "{mode:?}: equal ears");
+        let (a, b) = (
+            rms_dbfs(&ch(&one, 0, 24_000..96_000)),
+            rms_dbfs(&ch(&two, 0, 24_000..96_000)),
+        );
+        assert!((a - b).abs() < 0.5, "{mode:?}: {a:.2} vs {b:.2} dB");
+    }
+}
+
+/// Live round trip: stereo → `left` (one-channel engine swapped in) → stereo. The stereo
+/// target is held while the one-channel engine plays (no mono mix), the stereo engine
+/// brings the image back, and nothing clicks. Also: a one-channel engine still priming
+/// when the settings go back to stereo is dropped.
+#[test]
+fn channel_mode_round_trip_swaps_engines_without_clicks() {
+    let l = sine(SR, 5.0, 440.0, 0.3);
+    let r = sine(SR, 5.0, 660.0, 0.3);
+    let mut c = Chain::new(
+        VecSource::new(stereo(&l, &r)),
+        warmed(RubberBandEngine::R3Finer),
+    );
+    c.set_speed(speed(90.0));
+    let mut out = render(&mut c, 480, 24_000, |_, _| {});
+    c.set_channel_mode(ChannelMode::Left);
+    assert_eq!(c.stretch_channels_pending(), Some(1));
+    assert!(
+        c.swap_stretcher(engine(RubberBandEngine::R3Finer, 1))
+            .is_ok()
+    );
+    run_to(&mut c, &mut out, 480, 72_000, |_, _| {});
+    assert_eq!(c.stretcher().config().channels, 1);
+    c.set_channel_mode(ChannelMode::Stereo);
+    assert_eq!(c.stretch_channels_pending(), Some(2));
+    run_to(&mut c, &mut out, 480, 84_000, |_, _| {});
+    assert!(
+        out[2 * 48_000..].chunks(2).all(|f| f[0] == f[1]),
+        "left, and held while the one-channel engine plays"
+    );
+    assert!(
+        c.swap_stretcher(engine(RubberBandEngine::R3Finer, 2))
+            .is_ok()
+    );
+    run_to(&mut c, &mut out, 480, 150_000, |_, _| {});
+    assert_eq!(c.stretch_channels_pending(), None);
+    let right = pitch_hz(&ch(&out, 1, 120_000..150_000), SR);
+    assert!(
+        (right - 660.0).abs() < 5.0,
+        "stereo again: R at {right:.1} Hz"
+    );
+    // Left again, but back to stereo before the one-channel engine is in: it is dropped.
+    c.set_channel_mode(ChannelMode::Left);
+    assert!(
+        c.swap_stretcher(engine(RubberBandEngine::R3Finer, 1))
+            .is_ok()
+    );
+    run_to(&mut c, &mut out, 480, 151_000, |_, _| {});
+    c.set_channel_mode(ChannelMode::Stereo);
+    run_to(&mut c, &mut out, 480, 200_000, |_, _| {});
+    assert_eq!(c.stretcher().config().channels, 2);
+    assert_eq!(c.stretch_channels_pending(), None);
+    let right = pitch_hz(&ch(&out, 1, 180_000..200_000), SR);
+    assert!(
+        (right - 660.0).abs() < 5.0,
+        "still stereo: R at {right:.1} Hz"
+    );
+    for k in 0..2 {
+        assert_no_clicks(&ch(&out, k, 2000..out.len() / 2), SR);
+    }
+    while c.take_retired().is_some() {}
+}
+
+/// CLAUDE.md rule 3, SPEC-DSP-002 AC2: a long run with sweeps of every effect setter (EQ
+/// bands, preamp, presets, EQ bypass, channel modes, balance, mono processing, volume to
+/// +12 dB, bypass, speed and pitch) and one-channel/stereo swaps makes no heap operation.
+#[test]
+fn effect_sweeps_do_not_allocate() {
+    let modes = [
+        ChannelMode::Stereo,
+        ChannelMode::Left,
+        ChannelMode::Right,
+        ChannelMode::Mono,
+        ChannelMode::Swap,
+        ChannelMode::Invert,
+    ];
+    let input = stereo_pattern(SR, 12.0);
+    for e in [RubberBandEngine::R3Finer, RubberBandEngine::R3Short] {
+        let mut c = Chain::new(VecSource::new(input.clone()), warmed(e));
+        let mut spares = [Some(engine(e, 1)), Some(engine(e, 2))];
+        let mut buf = vec![0.0f32; 2 * 700];
+        let extremes = [(20.0, 1250), (200.0, -1250), (70.0, 300), (130.0, -500)];
+        assert_no_alloc(|| {
+            for i in 0..600usize {
+                let band_db = ((i * 7) % 49) as f32 / 2.0 - 12.0;
+                c.set_eq_band(i % 10, band_db);
+                c.set_balance(((i * 13) % 201) as f32 - 100.0);
+                if i % 25 == 0 {
+                    let (pct, cents) = extremes[(i / 25) % extremes.len()];
+                    c.set_speed(speed(pct));
+                    c.set_pitch(pitch(cents));
+                    c.set_eq_preamp(-((i % 13) as f32));
+                }
+                if i % 50 == 10 {
+                    c.apply_eq_preset(&PRESETS[(i / 50) % PRESETS.len()]);
+                }
+                if i % 30 == 0 && !(180..420).contains(&i) {
+                    c.set_channel_mode(modes[(i / 30) % modes.len()]);
+                }
+                match i {
+                    190 => c.set_channel_mode(ChannelMode::Left),
+                    200 => assert!(c.swap_stretcher(spares[0].take().expect("spare")).is_ok()),
+                    400 => c.set_channel_mode(ChannelMode::Stereo),
+                    410 => assert!(c.swap_stretcher(spares[1].take().expect("spare")).is_ok()),
+                    _ => {}
+                }
+                c.set_mono_processing(i % 90 >= 60 && !(180..420).contains(&i));
+                c.set_volume_db([-60.0, 0.0, 6.0, 12.0][(i / 20) % 4]);
+                if i % 80 == 40 {
+                    c.set_bypass(!c.bypass());
+                }
+                if i % 110 == 55 {
+                    c.set_eq_bypass(!c.eq_bypass());
+                }
+                c.process(&mut buf);
+            }
+        });
+        permit_alloc(|| while c.take_retired().is_some() {});
+    }
+}
