@@ -208,13 +208,13 @@ impl LoopsPanel {
             } else {
                 self.path.trim().into()
             };
-            if ui.add(b("Export")).clicked() {
+            if ui.add(b("Export pack")).clicked() {
                 self.note = view
                     .export_loops_file(&path)
                     .err()
                     .unwrap_or_else(|| view.msg.clone());
             }
-            if ui.add(b("Import")).clicked() {
+            if ui.add(b("Import pack")).clicked() {
                 self.note = match view.import_loops_file(&path) {
                     Ok(_) => view.msg.clone(),
                     Err(e) => e,
