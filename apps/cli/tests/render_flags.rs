@@ -301,10 +301,9 @@ fn loop_count_is_a_repeat_and_the_trainer_renders_a_ramp() {
     );
     assert_eq!(code(&o), 0, "{}", err(&o));
     let want = (5.333 * f64::from(RATE)) as usize;
-    // Measured 5.47 s (+0.14 s): looser than the 40 ms of the render pack's 60-65-70 % case;
-    // reported to the orchestrator as a render follow-up.
+    // Stretcher look-ahead leaves -765 frames (-0.1 s at 8 kHz; -0.05 s at 2x in the render test).
     assert!(
-        frames("t.wav").abs_diff(want) < 2000,
+        frames("t.wav").abs_diff(want) < 900,
         "{} {want}",
         frames("t.wav")
     );

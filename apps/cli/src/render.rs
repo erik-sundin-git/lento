@@ -39,6 +39,16 @@ pub fn run(g: &Global, r: &RenderArgs, cfg: &lento_config::Config) -> Result<Exi
     res.map(|_| Exit::Success)
 }
 
+/// The flag checks of `render` that need no input, so `batch` fails with exit 2 before it
+/// starts instead of once per file.
+pub(crate) fn check_flags(r: &RenderArgs, cfg: &lento_config::Config) -> Result<(), CliError> {
+    parse_dither(r.dither.as_deref().or(cfg.render.dither.as_deref()))?;
+    pick_format(r, cfg, false, true)?;
+    crate::fx::resolve(&r.processing, cfg, &mut Vec::new())?;
+    crate::settings::speed_list(&r.processing)?;
+    Ok(())
+}
+
 /// Renders one input (all its speeds / split regions); returns the files written.
 /// `batch` calls this with its own `Global` (no progress bars) for every input.
 pub(crate) fn render(
@@ -275,7 +285,12 @@ pub(crate) fn render(
                     .as_deref()
                     .filter(|_| out_is_dir)
                     .unwrap_or(Path::new("."));
-                let mut fields = NameFields::for_settings(&stem, format.extension(), &settings, 1);
+                let mut fields = NameFields::for_settings(
+                    &stem,
+                    format.extension(),
+                    &settings,
+                    r.name_index.max(1),
+                );
                 let start = settings
                     .loop_export
                     .map(|x| x.region.a())
