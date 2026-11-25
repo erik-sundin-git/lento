@@ -10,6 +10,7 @@ pub mod gui_keys;
 pub mod key;
 pub mod loopkeys;
 pub mod menu;
+pub mod mix;
 pub mod mouse;
 pub mod playhead;
 pub mod practice;
@@ -26,6 +27,7 @@ pub use key::{Code, Key, Mods, prompt_key, tui_map};
 /// The value types the frontends show and type (`Speed`, `Pitch`, `Quality`).
 pub use lento_types::{Pitch, Quality, Speed};
 pub use loopkeys::Sel;
+pub use mix::{MixAction, MixState, UserPreset};
 pub use playhead::PlayheadEstimator;
 pub use practice::{Ctx, Grid};
 pub use session::{Init, Opened, SessionCtx, Target, new_view, open_song, param_commands};

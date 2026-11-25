@@ -64,6 +64,8 @@ pub enum Action {
     Help,
     SaveSession,
     Quit,
+    /// EQ, mix, bypass and reset (`mix.rs`).
+    Mix(crate::mix::MixAction),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -172,6 +174,8 @@ pub struct Aux {
     pub hold_loop: Option<(Option<LoopRegion>, bool, f64)>,
     /// Opt-in key trace for bug reports (`LENTO_TRACE=<file>`), UI thread only.
     pub trace: Option<std::fs::File>,
+    /// Limiter, mono processing and user EQ presets (`mix.rs`).
+    pub mix: crate::mix::MixState,
 }
 
 impl Aux {
@@ -209,6 +213,7 @@ impl Default for Aux {
             hold_pos: None,
             hold_loop: None,
             trace: None,
+            mix: crate::mix::MixState::default(),
         }
     }
 }
@@ -532,7 +537,9 @@ pub fn plan(v: &mut View, action: Action) -> Plan {
             v.aux.pending_params += 1;
             vec![v.pitch_cmd()]
         }
+        Action::Mix(m) => v.mix_plan(m),
         Action::PitchReset => {
+            v.remember_pitch();
             v.pitch = Pitch::ZERO;
             v.aux.pending_params += 1;
             vec![v.pitch_cmd()]
@@ -767,6 +774,10 @@ pub const HELP: &[(&str, &[HelpRow])] = &[
             ("Shift+↑/↓", "pitch 5 cents"),
             ("R or Alt+Up", "reset pitch"),
         ],
+    ),
+    (
+        "EQ and mix",
+        &[("b", "process bypass on/off"), ("e", "EQ bypass on/off")],
     ),
     (
         "Tempo grid",

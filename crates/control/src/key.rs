@@ -143,7 +143,8 @@ pub fn tui_map(k: Key) -> Option<Action> {
         Code::Char('}') => Action::Prompt(PromptKind::B),
         Code::Char('g') => Action::Prompt(PromptKind::Goto),
         // C is the GUI map's count-in toggle; c opens the practice settings.
-        // b/B and e/E stay free for bypass and EQ (SPEC-GUI-020; SPEC-CLI-012 AC2).
+        Code::Char('b') => Action::Mix(crate::mix::MixAction::ToggleBypass),
+        Code::Char('e') => Action::Mix(crate::mix::MixAction::ToggleEq),
         Code::Char('T') => Action::ToggleTrainer,
         Code::Char('C') => Action::ToggleCount,
         Code::Char('t') => Action::Prompt(PromptKind::Trainer),

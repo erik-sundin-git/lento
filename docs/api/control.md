@@ -101,7 +101,7 @@ v.follow_playhead(t)       // keeps t at 1/3 of the width when follow is active
 - `gui_map(Key) -> Option<Action>`: player actions (play, seek, loop, markers, speed/pitch, `Ctrl+L`, `1`-`9`, `0`, `T`, `C`, pedals PgUp/PgDn). `gui_ui(Key) -> Option<UiAction>`: window things that are not `Action`s (`Open`, `Save`, `Settings`, `ZoomLoop`, `ZoomSong`, `ZoomIn`/`ZoomOut` (`Ctrl+=` / `Ctrl+-`, about the playhead), `ToggleFollow`, `Help`).
 - `gui_help() -> Vec<(group, Vec<(keys, what)>)>` for the `?` overlay. Letters are lower case; Shift is part of the key (`Shift+-` is -1 point), except for `?`.
 - GUI adapter: `apps/gui/src/keys.rs` (egui to `Key`, `Key::Plus` is shifted `=`, AltGr symbols are plain). `Ctrl+,` calls `App::open_settings()` (M3-11). `Aux::nudge_step` (seconds, default 0.01) is the plain-arrow nudge of a selected loop edge; the GUI sets it from the settings (Shift stays 100 ms, Ctrl 1 ms). `View::recall_loop_id(id)` recalls a saved loop by id.
-- Not mapped yet: `B`/`E` (bypass, SPEC-GUI-020 `[MVP]`): there is no bypass `Action`; the processing bypass needs engine work (M3 backlog).
+- `B`/`E` are mapped since M4-12 (`Action::Mix`, see "EQ & Mix").
 - Focus (`apps/gui/src/keys.rs::take`): only a focused text field blocks shortcuts; a focused button or value field keeps its plain arrows. Taken keys cancel egui's Tab/arrow focus move; Tab also drops focus. `+` is read as Shift+`=` (US layout); on layouts with a separate `+` key it steps ±1, not ±5.
 
 ## Window shell and menu
@@ -109,3 +109,12 @@ v.follow_playhead(t)       // keeps t at 1/3 of the width when follow is active
 `shell.rs` (M4-14a, SPEC-GUI-001 `[v1]`): `Shell { sidebar, drawer, tab }` (all closed by default; `toggle_sidebar`, `toggle_drawer`, `show_tab(tab)`), `Tab::{Loops, Eq, Trainer, Export}` (`ALL`, `label()`, `name()` = the config value, `from_name`), `placement(width) -> Placement::{Side, BottomSheet}` (`NARROW_BELOW` = 900 logical px). `UiAction::{ToggleSidebar, ToggleDrawer}` are `Ctrl+B` / `Ctrl+D` in the key table. The GUI saves the state to `[gui] sidebar`, `drawer` (`open`/`closed`) and `drawer_tab`.
 
 `menu.rs` (M4-14b): `menus() -> Vec<Menu{title, entries: Vec<Entry::{Item{label, to: Bound}, Separator}>}>` (File, Edit, View, Playback, Help). Entries are `Bound`s of the key table, so a click runs what the key runs (`App::run`). `shortcut(Bound) -> Option<String>` is the key text of the first binding (`Ctrl+O`); `enabled(&View, Bound)` greys entries that need a song (`duration > 0`) or a loop. A new action gets a menu row by adding it to `menus()`; a test checks every entry has a key.
+
+## EQ & Mix (`mix.rs`, M4-12)
+
+`Action::Mix(MixAction)` goes through `plan` (`View::mix_plan`). `MixAction`: `EqBand{band,db}`, `EqStep`, `Preamp`, `PreampStep`, `AutoPreamp` (DSP-012 AC3), `ToggleEq`, `ToggleBypass`, `Preset(i)` (index into `EQ_PRESETS`), `RecallPreset(n)`/`StorePreset(n)` (user slots 1..=10), `SetChannelMode`, `CycleChannelMode`, `Balance`, `BalanceStep`, `ToggleMono`, `ToggleLimiter`, `Volume(db)`, `VolumeStep`, `ResetSong`, `SpeedPreset(pct)`, `PitchToggle`.
+
+- Values live in `View::session` (`eq`, `playback.{volume,balance,channel_mode,bypass}`; saved per song). Limiter, mono processing and the user preset slots are in `view.aux.mix` (`MixState`; limiter on by default). User presets are in memory only: the config file does not write tables yet, so the frontend loads and stores them (`UserPreset{name, bands, preamp_db}`).
+- Readers: `view.eq() -> EqSettings`, `channel_mode()`, `balance()`, `volume_db()` (`-inf` muted), `mix_commands()` (everything above as engine commands; `param_commands` appends it on open). Bands, preamp and balance snap to 0.5 dB / whole points; volume is -60 dB (below: mute) to +12 dB.
+- Keys (GUI): `B` process bypass, `E` EQ bypass, `K` channel mode next, `Alt+Up/Down` volume +-1 dB, `Alt+Left/Right` balance +-10, `U`/`I` speed 50 %/75 % toggle, `Y` pitch toggle, `Alt+1-9,0` recall user preset 1-10, `Ctrl+Alt+1-9,0` store, `Ctrl+Shift+R` reset song. Terminal: `b`, `e` only.
+- Not wired: applying `Recalled.eq` of a loop (loop-owns-settings) on recall.
