@@ -121,9 +121,18 @@ pub fn run_loop(
     let mut head = PlayheadEstimator::new(t0);
     head.set_offset_ms(init.offset_ms);
     let mut auto = Autosave::new();
+    let mut trainer = lento_control::TrainerDriver::default();
     loop {
         view.aux.clock = t0.elapsed().as_secs_f64();
         drain(events, view, Duration::ZERO)?;
+        // The trainer's target action and chime, as in the window (SPEC-TRAIN-002 AC4).
+        for c in trainer.observe(view) {
+            view.note_sent(&c);
+            engine.send(c);
+        }
+        while trainer.take_chime() {
+            engine.send(lento_control::trainer_ui::chime());
+        }
         let snap = engine.snapshot();
         view.state = snap.state;
         let region = view

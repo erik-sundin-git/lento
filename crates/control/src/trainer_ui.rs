@@ -352,6 +352,18 @@ fn store_in_loop(v: &mut View, s: &TrainerSettings) {
     }
 }
 
+/// The rate [`chime`] is generated at; the engine converts it to the output rate.
+pub const CHIME_RATE: u32 = 48_000;
+
+/// The command that plays the chime once (`Command::PlayCue`): send one for each
+/// [`Driver::take_chime`] that returns true.
+pub fn chime() -> Command {
+    Command::PlayCue {
+        samples: chime_samples(CHIME_RATE).into(),
+        rate: CHIME_RATE,
+    }
+}
+
 /// A soft chime: a 880 Hz sine burst of 0.25 s with 15 ms fades, mono, at `rate`
 /// (TRAIN-002 AC4). Generated, so there is no audio file.
 pub fn chime_samples(rate: u32) -> Vec<f32> {
@@ -574,6 +586,17 @@ mod tests {
         let (mut v, mut d) = (view(), Driver::default());
         let c = d.reset(&mut v);
         assert_eq!(speeds(&c), [60.0], "stopped, then the start speed");
+    }
+
+    #[test]
+    fn the_chime_command_carries_the_sine() {
+        let Command::PlayCue { samples, rate } = chime() else {
+            panic!("a cue");
+        };
+        assert_eq!(
+            (rate, &samples[..]),
+            (CHIME_RATE, &chime_samples(48_000)[..])
+        );
     }
 
     #[test]

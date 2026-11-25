@@ -63,6 +63,7 @@ fn stretch_channels_pending(&self) -> Option<usize>;      // Some(n): build an n
 fn set_bypass(&mut self, bool);  fn set_limiter(&mut self, bool);
 fn set_gap(&mut self, GapLen);  fn set_beat_secs(&mut self, f64);   // rt-critical; beat in song seconds (60/BPM or (B-A)/beats_per_loop)
 fn set_count_in(&mut self, beats: u8, every_pass: bool);  fn start_count_in(&mut self)   // rt-critical
+fn play_cue(&mut self, pcm: Box<[f32]>) -> Option<Box<[f32]>>  // rt-critical (M4-17c): mono cue at the chain's rate, mixed once into every channel just before volume and the limiter (like the clicks: no speed, pitch or EQ); restarts; returns the replaced buffer to drop off-thread; never used by render
 #[must_use] fn swap_stretcher(&mut self, new: S) -> Result<(), SwapError<S>>;  fn take_retired(&mut self) -> Option<S>;
 fn stretch_change_pending(&self) -> bool;
 fn speed(&self) -> Speed;  fn pitch(&self) -> Pitch;  fn volume_db(&self) -> f32;  fn bypass(&self) -> bool;  fn limiter(&self) -> bool;

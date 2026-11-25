@@ -258,6 +258,8 @@ impl<P: Playback> Control<P> {
                 self.command(Command::PlayFromA);
             }
             (Command::StopTrainer, _) => self.stop_trainer(true),
+            (Command::PlayCue { samples, rate }, Playing) => self.playback.play_cue(samples, *rate),
+            (Command::PlayCue { .. }, _) => {}
             (Command::PlayFromLastStart, Ready | Playing | Paused) => {
                 self.play_from(self.last_start);
             }
