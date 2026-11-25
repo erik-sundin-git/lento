@@ -15,9 +15,12 @@ From top to bottom:
 
 [v1] A collapsible **library sidebar** on the left (recent files, folders, playlists) and a tabbed **drawer** on the right (Loops & Markers, EQ & Mix, Trainer, Export). In MVP, recent files are in the open menu and named loops are in the header.
 
+[v1] A **menu bar** above the header bar: File, Edit, View, Playback, Help. Each entry runs a `control` action and shows its keyboard shortcut. There is no icon toolbar.
+
 Criteria:
 - AC1: all regions above are present in an 1280×720 window without scrolling.
 - AC2: [v1] below 900 px width, the practice controls stack under the waveform and the drawer becomes a bottom sheet; the layout works down to 800×480.
+- AC3: [v1] every menu entry runs the same `control` action as its shortcut and shows that shortcut; an action that does not apply now (e.g. no song loaded) is greyed out.
 
 ### SPEC-GUI-002 [MVP] Waveform display
 - AC1: the overview appears within 2 s for a 5-minute song and fills in progressively while decoding.
