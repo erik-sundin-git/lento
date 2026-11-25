@@ -325,3 +325,37 @@ fn v1_fields_round_trip() {
     back.updated = None;
     assert_eq!(back, s);
 }
+
+/// SPEC-LOOP-020 AC4: with "loop owns settings" on, a loop stores and restores pitch and EQ;
+/// with it off, recall restores neither.
+#[test]
+fn loop_owns_settings_stores_and_restores_pitch_and_eq() {
+    let mut s = slowdown_session::Session::default();
+    s.playback.pitch_semitones = 3;
+    s.playback.cents = -20;
+    s.eq.preamp_db = -4.0;
+    let plain = s.save_loop(1.0, 2.0, 100.0, None, None, false);
+    s.loop_owns_settings = true;
+    let owned = s.save_loop(3.0, 4.0, 100.0, None, None, false);
+    s.playback.pitch_semitones = 0;
+    s.eq.preamp_db = 0.0;
+    let r = s.recall_loop(&owned, 100.0).unwrap();
+    assert_eq!((r.pitch_semitones, r.cents), (Some(3), Some(-20)));
+    assert_eq!(r.eq.map(|e| e.preamp_db), Some(-4.0));
+    assert_eq!(s.recall_loop(&plain, 100.0).unwrap().pitch_semitones, None);
+    s.loop_owns_settings = false;
+    assert_eq!(s.recall_loop(&owned, 100.0).unwrap().eq, None);
+}
+
+/// Imported loops with an empty or non-finite A/B are dropped.
+#[test]
+fn import_drops_invalid_loops() {
+    let mut src = slowdown_session::Session::default();
+    src.save_loop(1.0, 2.0, 100.0, None, None, false);
+    let json = src
+        .export_loops_json()
+        .replacen("\"b\": 2.0", "\"b\": 0.5", 1);
+    let mut dst = slowdown_session::Session::default();
+    assert_eq!(dst.import_loops_json(&json).unwrap(), (0, 0));
+    assert!(dst.loops.is_empty());
+}

@@ -115,7 +115,10 @@ impl Playlist {
                     .split_once(',')
                     .map(|(_, t)| t.trim().to_owned())
                     .filter(|t| !t.is_empty());
-            } else if line.starts_with('#') || line.contains("://") {
+            } else if line.starts_with('#') {
+                continue; // other directives (#EXTGRP, comments) keep the pending title
+            } else if line.contains("://") {
+                title = None; // a skipped stream URL consumes its #EXTINF title
                 continue;
             } else {
                 let p = Path::new(line);
@@ -178,8 +181,9 @@ impl Playlist {
 
 /// `path` relative to `base` (with `..` steps) when both are absolute, else `path` unchanged.
 fn relative_to(path: &Path, base: &Path) -> PathBuf {
-    if !path.is_absolute() || !base.is_absolute() {
-        return path.to_path_buf();
+    let has_dotdot = |x: &Path| x.components().any(|c| c == Component::ParentDir);
+    if !path.is_absolute() || !base.is_absolute() || has_dotdot(path) || has_dotdot(base) {
+        return path.to_path_buf(); // `..` is not normalised: relativising could point elsewhere
     }
     let (p, b): (Vec<Component>, Vec<Component>) =
         (path.components().collect(), base.components().collect());
@@ -224,6 +228,14 @@ mod tests {
         assert_eq!(p.tracks[0].title.as_deref(), Some("Café song"));
         assert_eq!(p.tracks[1].title, None);
         assert!(p.tracks.iter().all(|t| t.missing)); // kept, flagged
+        // a title belonging to a skipped URL does not leak onto the next file
+        let p = Playlist::from_m3u(
+            b"#EXTINF:1,Radio\nhttp://x\n#EXTGRP:g\nb.mp3\n",
+            Path::new("/m"),
+        );
+        assert_eq!(p.tracks[0].title, None);
+        let p = Playlist::from_m3u(b"#EXTINF:1,Kept\n#EXTGRP:g\nb.mp3\n", Path::new("/m"));
+        assert_eq!(p.tracks[0].title.as_deref(), Some("Kept"));
     }
 
     #[test]
@@ -245,6 +257,10 @@ mod tests {
         assert_eq!(
             relative_to(Path::new("/m/b/x"), Path::new("/m/a/c")),
             Path::new("../../b/x")
+        );
+        assert_eq!(
+            relative_to(Path::new("/m/../x"), Path::new("/m/a")),
+            Path::new("/m/../x")
         );
         let back = Playlist::from_m3u(&out, Path::new("/music"));
         assert_eq!(back.tracks[0].path, "/music/a/one.flac");

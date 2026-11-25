@@ -57,13 +57,20 @@ impl Session {
         if pack.format != LOOPS_FORMAT {
             return Err(serde_json::Error::custom("not a loop pack"));
         }
-        let (nl, nm) = (pack.loops.len(), pack.markers.len());
-        for mut l in pack.loops {
+        // Loops with a non-finite or empty A/B are dropped, not imported.
+        let loops: Vec<_> = (pack.loops.into_iter())
+            .filter(|l| l.a.is_finite() && l.b.is_finite() && l.a >= 0.0 && l.a < l.b)
+            .collect();
+        let markers: Vec<_> = (pack.markers.into_iter())
+            .filter(|m| m.t.is_finite() && m.t >= 0.0)
+            .collect();
+        let (nl, nm) = (loops.len(), markers.len());
+        for mut l in loops {
             l.id = fresh_id("loop", self.loops.iter().map(|x| x.id.as_str()));
             (l.slot, l.enabled) = (None, false);
             self.loops.push(l);
         }
-        for mut m in pack.markers {
+        for mut m in markers {
             m.id = fresh_id("m", self.markers.iter().map(|x| x.id.as_str()));
             self.markers.push(m);
         }
