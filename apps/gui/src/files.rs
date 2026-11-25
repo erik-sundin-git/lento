@@ -78,6 +78,8 @@ pub struct Files {
     /// There is a session to save to.
     has_session: bool,
     song_loaded: bool,
+    /// The open song's path (the Export tab reads it).
+    pub(crate) song: Option<PathBuf>,
 }
 
 impl std::fmt::Debug for Files {
@@ -105,6 +107,7 @@ impl Files {
             status: None,
             has_session: false,
             song_loaded: false,
+            song: None,
         }
     }
 
@@ -293,6 +296,7 @@ impl Files {
         if self.song_loaded {
             self.queue_save(engine, false);
         }
+        self.song = Some(init.path.clone());
         let warnings = ctx.as_ref().map(|c| c.warnings.join("; "));
         let existed = ctx.as_ref().is_some_and(|c| c.existed);
         let session = ctx.as_ref().map(|c| c.session.clone()).unwrap_or_default();

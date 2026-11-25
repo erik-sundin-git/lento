@@ -2436,7 +2436,9 @@ version = "0.1.0"
 dependencies = [
  "hound",
  "lento-audio-out",
+ "lento-decode",
  "lento-engine",
+ "lento-render",
  "lento-session",
  "lento-testkit",
  "lento-types",

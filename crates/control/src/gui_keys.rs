@@ -26,6 +26,8 @@ pub enum UiAction {
     Redo,
     /// `Ctrl+Enter`: the pass was clean (trainer manual gate, M4-17).
     TrainerConfirm,
+    /// `Ctrl+E`: the Export tab of the drawer (M4-18).
+    Export,
     Help,
 }
 
@@ -416,6 +418,7 @@ pub fn gui_bindings() -> Vec<Binding> {
         None,
         "trainer: confirm a clean pass",
     );
+    add(w, c('e'), CTRL, Ui(UiAction::Export), None, "export panel");
     add(w, c('?'), NONE, Ui(UiAction::Help), None, "this help");
     v.extend(mix_rows());
     v
