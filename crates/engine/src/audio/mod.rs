@@ -463,9 +463,6 @@ fn take_spare(spares: &mut Vec<(Key, RubberBand)>, key: Key) -> Option<RubberBan
     Some(spares.swap_remove(i).1)
 }
 
-/// A seek is pending: from now on everything in the ring is stale, so the callback fades
-/// it out and plays silence until the new chain (with exactly this generation) arrives,
-/// and the position (the target meanwhile) agrees with what is heard.
 /// The longest cue, in seconds: longer ones are cut.
 const MAX_CUE_SECS: f64 = 2.0;
 
@@ -484,6 +481,9 @@ fn cue_at_rate(samples: &[f32], from: u32, to: f64) -> Box<[f32]> {
         .collect()
 }
 
+/// A seek is pending: from now on everything in the ring is stale, so the callback fades
+/// it out and plays silence until the new chain (with exactly this generation) arrives,
+/// and the position (the target meanwhile) agrees with what is heard.
 fn flush_now<S: OutputStream>(s: &mut Session<S>) {
     s.seek_pending = true;
     let next = s.generation.wrapping_add(1).max(1);
