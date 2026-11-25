@@ -31,7 +31,7 @@ fn open_menu(h: &mut Harness<'static, App>, title: &str) {
 fn menu_titles_are_present_at_both_sizes() {
     for (w, hgt) in [(1280.0, 720.0), (800.0, 480.0)] {
         let h = harness(w, hgt, false);
-        for t in ["File", "Playback", "Loops", "View"] {
+        for t in ["File", "Edit", "View", "Playback", "Help"] {
             let r = h.get_by_label(t).rect();
             assert!(r.right() <= w, "{t} at {w}: {r:?}");
         }
@@ -69,7 +69,7 @@ fn song_entries_are_greyed_without_a_song() {
     );
     // No loop yet: the loop entries stay grey, the others do not.
     let mut h = harness(1280.0, 720.0, true);
-    open_menu(&mut h, "Loops");
+    open_menu(&mut h, "Edit");
     assert!(
         h.get_by_label_contains("Clear loop")
             .accesskit_node()
@@ -94,6 +94,12 @@ fn menu_entry_runs_the_key_action() {
     h.get_by_label_contains("Speed 100%").click();
     h.run();
     assert_eq!(h.state().view().speed.percent(), before);
+    // A window-level (`Ui`) entry runs through the same path.
+    assert!(!h.state().help_open());
+    open_menu(&mut h, "Help");
+    h.get_by_label_contains("Keyboard shortcuts").click();
+    h.run();
+    assert!(h.state().help_open());
 }
 
 #[test]

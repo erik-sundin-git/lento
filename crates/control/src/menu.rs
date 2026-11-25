@@ -35,29 +35,10 @@ pub fn menus() -> Vec<Menu> {
             ],
         },
         Menu {
-            title: "Playback",
-            entries: vec![
-                i("Play / pause", Act(A::TogglePlay)),
-                i("Play from last start", Act(A::PlayFromLastStart)),
-                i("Play from loop A", Act(A::PlayFromLoopStart)),
-                Sep,
-                i("Go to start", Act(A::GoStart)),
-                i("Go to end", Act(A::GoEnd)),
-                i("Back 2 s", Act(A::Seek(-2.0))),
-                i("Forward 2 s", Act(A::Seek(2.0))),
-                Sep,
-                i("Speed 100%", Act(A::SpeedReset)),
-                i("Reset pitch", Act(A::PitchReset)),
-                i("Count-in on / off", Act(A::ToggleCount)),
-                i("Trainer start / stop", Act(A::ToggleTrainer)),
-            ],
-        },
-        Menu {
-            title: "Loops",
+            title: "Edit",
             entries: vec![
                 i("Set A", Act(A::SetA)),
                 i("Set B", Act(A::SetB)),
-                i("Loop on / off", Act(A::ToggleLoop)),
                 i("Clear loop", Act(A::ClearLoop)),
                 i("Save loop", Act(A::SaveLoop)),
                 Sep,
@@ -77,9 +58,31 @@ pub fn menus() -> Vec<Menu> {
                 i("Zoom to song", Ui(UiAction::ZoomSong)),
                 i("Zoom to loop", Ui(UiAction::ZoomLoop)),
                 i("Follow playhead", Ui(UiAction::ToggleFollow)),
-                Sep,
-                i("Keyboard shortcuts", Ui(UiAction::Help)),
             ],
+        },
+        Menu {
+            title: "Playback",
+            entries: vec![
+                i("Play / pause", Act(A::TogglePlay)),
+                i("Play from last start", Act(A::PlayFromLastStart)),
+                i("Play from loop A", Act(A::PlayFromLoopStart)),
+                Sep,
+                i("Go to start", Act(A::GoStart)),
+                i("Go to end", Act(A::GoEnd)),
+                i("Back 2 s", Act(A::Seek(-2.0))),
+                i("Forward 2 s", Act(A::Seek(2.0))),
+                Sep,
+                i("Loop on / off", Act(A::ToggleLoop)),
+                i("Count-in on / off", Act(A::ToggleCount)),
+                i("Trainer start / stop", Act(A::ToggleTrainer)),
+                Sep,
+                i("Speed 100%", Act(A::SpeedReset)),
+                i("Reset pitch", Act(A::PitchReset)),
+            ],
+        },
+        Menu {
+            title: "Help",
+            entries: vec![i("Keyboard shortcuts", Ui(UiAction::Help))],
         },
     ]
 }
@@ -92,15 +95,18 @@ pub fn shortcut(to: Bound) -> Option<String> {
         .map(|b| key_text(b.key))
 }
 
-/// Whether the entry applies now: song actions need a song, loop actions a loop.
+/// Whether the entry applies now, as the keys do: song actions need a song, clearing or saving
+/// a loop needs a loop. The loop toggle, play from A and the speed and pitch resets work
+/// without either (the keys do), so they are never grey.
 pub fn enabled(view: &View, to: Bound) -> bool {
     use Action as A;
+    use UiAction as U;
     let song = view.duration > 0.0;
     match to {
+        Bound::Ui(U::Save | U::ZoomSong | U::ZoomLoop | U::ZoomIn | U::ZoomOut) => song,
         Bound::Ui(_) => true,
-        Bound::Act(A::PlayFromLoopStart | A::ClearLoop | A::SaveLoop) => view.region.is_some(),
-        Bound::Act(A::ToggleLoop) => view.region.is_some(),
-        Bound::Act(A::PitchReset) => song && view.pitch != lento_types::Pitch::default(),
+        Bound::Act(A::ClearLoop | A::SaveLoop) => view.region.is_some(),
+        Bound::Act(A::PlayFromLoopStart | A::ToggleLoop | A::PitchReset | A::SpeedReset) => true,
         Bound::Act(_) => song,
     }
 }
@@ -152,9 +158,27 @@ mod tests {
         );
         assert!(enabled(&v, Bound::Ui(UiAction::Open)));
         assert!(!enabled(&v, Bound::Act(Action::TogglePlay)));
+        for u in [UiAction::Save, UiAction::ZoomSong, UiAction::ZoomIn] {
+            assert!(!enabled(&v, Bound::Ui(u)), "{u:?}");
+        }
+        // The keys work without a loop or a song, so these stay live.
+        for a in [
+            Action::ToggleLoop,
+            Action::PlayFromLoopStart,
+            Action::PitchReset,
+            Action::SpeedReset,
+        ] {
+            assert!(enabled(&v, Bound::Act(a)), "{a:?}");
+        }
         v.duration = 30.0;
         assert!(enabled(&v, Bound::Act(Action::TogglePlay)));
+        assert!(enabled(&v, Bound::Ui(UiAction::Save)));
         assert!(!enabled(&v, Bound::Act(Action::ClearLoop)));
-        assert!(!enabled(&v, Bound::Act(Action::PitchReset)));
+    }
+
+    #[test]
+    fn menu_order_is_file_edit_view_playback_help() {
+        let titles: Vec<_> = menus().iter().map(|m| m.title).collect();
+        assert_eq!(titles, ["File", "Edit", "View", "Playback", "Help"]);
     }
 }

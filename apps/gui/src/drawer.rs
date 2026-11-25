@@ -9,12 +9,18 @@ use crate::theme::MIN_CONTROL;
 
 /// Width of the side drawer in logical px.
 pub const WIDTH: f32 = 340.0;
-/// The bottom sheet's height: this share of the window, at most [`SHEET_MAX`] px.
-const SHEET_SHARE: f32 = 0.45;
-const SHEET_MAX: f32 = 260.0;
+/// The bottom sheet's height in logical px. It is a layout region below the practice controls
+/// and the transport, which stay visible (SPEC-GUI-001 AC2).
+pub const SHEET_HEIGHT: f32 = 110.0;
 
-/// Draws the drawer when open, in its place for the window width `width`.
-pub fn show(ui: &mut egui::Ui, shell: &mut Shell, width: f32, height: f32) {
+/// Whether the drawer is open as a bottom sheet in a window of `width`.
+pub fn sheet_open(shell: &Shell, width: f32) -> bool {
+    shell.drawer && placement(width) == Placement::BottomSheet
+}
+
+/// Draws the drawer when open, in its place for the window width `width`. Call it after the
+/// bottom panels it must sit above and before the central panel.
+pub fn show(ui: &mut egui::Ui, shell: &mut Shell, width: f32) {
     if !shell.drawer {
         return;
     }
@@ -25,21 +31,9 @@ pub fn show(ui: &mut egui::Ui, shell: &mut Shell, width: f32, height: f32) {
                 .show(ui, |ui| content(ui, shell, f32::INFINITY));
         }
         Placement::BottomSheet => {
-            let h = (height * SHEET_SHARE).min(SHEET_MAX);
-            let ctx = ui.ctx().clone();
-            egui::Area::new(egui::Id::unique("drawer_sheet"))
-                .order(egui::Order::Foreground)
-                .anchor(egui::Align2::LEFT_BOTTOM, [0.0, 0.0])
-                .show(&ctx, |ui| {
-                    egui::Frame::new()
-                        .fill(ui.visuals().panel_fill)
-                        .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
-                        .inner_margin(egui::Margin::same(6))
-                        .show(ui, |ui| {
-                            ui.set_width(width - 12.0);
-                            content(ui, shell, h - 12.0);
-                        });
-                });
+            egui::Panel::bottom("drawer_sheet")
+                .exact_size(SHEET_HEIGHT)
+                .show(ui, |ui| content(ui, shell, SHEET_HEIGHT));
         }
     }
 }

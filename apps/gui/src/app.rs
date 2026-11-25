@@ -168,7 +168,12 @@ impl App {
     /// are saved to `path` from then on.
     pub fn apply_config(&mut self, c: &lento_config::Config, path: Option<PathBuf>) {
         self.settings.load(c);
-        let open = |v: &Option<String>, d: bool| v.as_deref().map_or(d, |s| s == "open");
+        // An unknown value keeps the default.
+        let open = |v: &Option<String>, d: bool| match v.as_deref() {
+            Some("open") => true,
+            Some("closed") => false,
+            _ => d,
+        };
         self.shell = Shell {
             sidebar: open(&c.gui.sidebar, self.shell.sidebar),
             drawer: open(&c.gui.drawer, self.shell.drawer),
@@ -333,21 +338,25 @@ impl App {
                 self.slots.show(ui, &mut self.files.view, &self.engine);
             });
         });
-        egui::Panel::top("overview")
-            .exact_size(64.0)
-            .show(ui, |ui| {
-                let rect = ui.available_rect_before_wrap();
-                self.wave.show_overview(ui, rect, &tokens);
+        // At 800x480 the bottom sheet takes the room of the overview strip and the status line.
+        let sheet = crate::drawer::sheet_open(&self.shell, screen.width());
+        if !sheet {
+            egui::Panel::top("overview")
+                .exact_size(64.0)
+                .show(ui, |ui| {
+                    let rect = ui.available_rect_before_wrap();
+                    self.wave.show_overview(ui, rect, &tokens);
+                });
+            egui::Panel::bottom("status").show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    if !self.status.is_empty() {
+                        ui.weak(&self.status);
+                    }
+                    let q = self.engine.snapshot().params.quality;
+                    ui.weak(transport::status_text(&self.info, q));
+                });
             });
-        egui::Panel::bottom("status").show(ui, |ui| {
-            ui.horizontal(|ui| {
-                if !self.status.is_empty() {
-                    ui.weak(&self.status);
-                }
-                let q = self.engine.snapshot().params.quality;
-                ui.weak(transport::status_text(&self.info, q));
-            });
-        });
+        }
         egui::Panel::bottom("practice")
             .resizable(false)
             .show(ui, |ui| {
@@ -368,7 +377,7 @@ impl App {
         if self.shell.sidebar {
             crate::sidebar::show(ui, &self.files);
         }
-        crate::drawer::show(ui, &mut self.shell, screen.width(), screen.height());
+        crate::drawer::show(ui, &mut self.shell, screen.width());
         egui::CentralPanel::default().show(ui, |ui| {
             let rect = ui.available_rect_before_wrap();
             self.wave.show_detail(ui, rect, &tokens);

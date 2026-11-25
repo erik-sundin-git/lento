@@ -77,7 +77,7 @@ fn side_drawer_is_on_the_right_and_sheet_at_the_bottom() {
     assert!(r.left() > 900.0, "{r:?}");
     let h = harness(800.0, 480.0, ThemeChoice::Dark, open(Tab::Eq));
     let r = h.get_by_label("EQ & Mix").rect();
-    assert!(r.top() > 240.0 && r.right() <= 800.0, "{r:?}");
+    assert!(r.top() > 120.0 && r.right() <= 800.0, "{r:?}");
 }
 
 #[test]
@@ -102,35 +102,78 @@ fn practice_row_fits_at_800() {
         assert!(r.right() <= 800.0 && r.left() >= 0.0, "{l}: {r:?}");
     }
 }
+/// Clicks the detail waveform at `frac` of its width and checks the seek lands on the time
+/// under the pointer.
+fn click_seeks(h: &mut Harness<'static, App>, frac: f32, what: &str) {
+    let r = h.state_mut().wave_mut().detail_rect;
+    assert!(r.height() > 10.0, "{what}: detail view is {r:?}");
+    let p = pos2(r.left() + r.width() * frac, r.top() + 5.0);
+    h.event(Event::PointerMoved(p));
+    h.step();
+    for pressed in [true, false] {
+        h.event(Event::PointerButton {
+            pos: p,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+        h.step();
+    }
+    h.run();
+    let want = h.state_mut().wave_mut().viewport.time_at(p.x - r.left());
+    let got = h.state().view().pos;
+    let one = h.state_mut().wave_mut().viewport.secs_per_px();
+    assert!(
+        (got - want).abs() <= 3.0 * one,
+        "{what}: pos {got} want {want}"
+    );
+}
 
 /// Clicking the detail waveform seeks to the time under the pointer, with the drawer open.
 #[test]
 fn drawer_keeps_the_click_mapping() {
     for (w, hgt) in [(1280.0, 720.0), (800.0, 480.0)] {
         let mut h = harness(w, hgt, ThemeChoice::Dark, open(Tab::Loops));
-        let r = h.state_mut().wave_mut().detail_rect;
-        // Near the top of the detail view: clear of the bottom sheet.
-        let p = pos2(r.left() + r.width() * 0.4, r.top() + 12.0);
-        h.event(Event::PointerMoved(p));
-        h.step();
-        for pressed in [true, false] {
-            h.event(Event::PointerButton {
-                pos: p,
-                button: PointerButton::Primary,
-                pressed,
-                modifiers: Modifiers::NONE,
-            });
-            h.step();
-        }
+        click_seeks(&mut h, 0.4, &format!("{w}"));
+    }
+}
+
+/// Toggling the sidebar and the drawer mid-session changes the detail view's width; every
+/// click still seeks to the time under the pointer.
+#[test]
+fn toggling_panels_keeps_the_click_mapping() {
+    let mut h = harness(1280.0, 720.0, ThemeChoice::Dark, Shell::default());
+    click_seeks(&mut h, 0.3, "closed");
+    let steps = [
+        (egui::Key::D, 0.7, "drawer open"),
+        (egui::Key::B, 0.4, "both open"),
+        (egui::Key::D, 0.6, "sidebar only"),
+        (egui::Key::B, 0.2, "closed again"),
+    ];
+    for (key, frac, what) in steps {
+        h.key_press_modifiers(Modifiers::CTRL, key);
         h.run();
-        let want = h.state_mut().wave_mut().viewport.time_at(p.x - r.left());
-        let got = h.state().view().pos;
-        let one = h.state_mut().wave_mut().viewport.secs_per_px();
+        click_seeks(&mut h, frac, what);
+    }
+}
+
+/// The bottom sheet is a layout region: at 800x480 the practice controls and the transport stay
+/// clickable below it (SPEC-GUI-001 AC2).
+#[test]
+fn sheet_leaves_practice_controls_and_transport_clickable() {
+    let mut h = harness(800.0, 480.0, ThemeChoice::Dark, open(Tab::Loops));
+    let sheet_top = h.get_by_label("Loops & Markers").rect().top();
+    for l in ["Play", "75%"] {
+        let r = h.get_by_label(l).rect();
         assert!(
-            (got - want).abs() <= 3.0 * one,
-            "{w}: pos {got} want {want}"
+            r.top() >= sheet_top,
+            "{l} {r:?} not below the sheet {sheet_top}"
         );
     }
+    h.get_by_label("75%").click();
+    h.run();
+    assert_eq!(h.state().view().speed.percent(), 75.0);
+    click_seeks(&mut h, 0.5, "sheet open");
 }
 
 #[test]
