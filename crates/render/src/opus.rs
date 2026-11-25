@@ -20,6 +20,7 @@ const RATE: u32 = 48_000;
 /// 20 ms at 48 kHz.
 const FRAME: usize = 960;
 
+/// A library error (Debug text).
 fn enc(e: impl std::fmt::Debug) -> RenderError {
     RenderError::Encode(format!("{e:?}"))
 }
@@ -32,7 +33,7 @@ pub fn write(
     cancel: &AtomicBool,
 ) -> Result<(), RenderError> {
     if !(32..=256).contains(&kbps) {
-        return Err(enc(format!(
+        return Err(RenderError::Encode(format!(
             "Opus bitrate {kbps} kbit/s is not in 32..=256"
         )));
     }
@@ -40,7 +41,7 @@ pub fn write(
         1 => (1usize, Channels::Mono),
         2 => (2, Channels::Stereo),
         n => {
-            return Err(enc(format!(
+            return Err(RenderError::Encode(format!(
                 "Opus export supports 1 or 2 channels, not {n}"
             )));
         }
@@ -100,4 +101,23 @@ fn opus_tags(tags: Option<&Tags>) -> Vec<u8> {
         b.extend(line.as_bytes());
     }
     b
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The encoder's own cancel check (the render is already done when it runs in `export`).
+    #[test]
+    fn cancel_stops_the_encoder() {
+        let r = Rendered {
+            samples: vec![0.0; 2 * 48_000],
+            sample_rate: 48_000,
+            channels: 2,
+        };
+        let path = std::env::temp_dir().join(format!("lento-opus-cancel-{}", std::process::id()));
+        let res = write(&path, &r, 128, None, &AtomicBool::new(true));
+        let _ = std::fs::remove_file(&path);
+        assert!(matches!(res, Err(RenderError::Cancelled)));
+    }
 }

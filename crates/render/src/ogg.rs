@@ -61,3 +61,22 @@ pub fn write(
     std::io::Write::flush(&mut out)?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The encoder's own cancel check (the render is already done when it runs in `export`).
+    #[test]
+    fn cancel_stops_the_encoder() {
+        let r = Rendered {
+            samples: vec![0.0; 2 * 48_000],
+            sample_rate: 48_000,
+            channels: 2,
+        };
+        let path = std::env::temp_dir().join(format!("lento-ogg-cancel-{}", std::process::id()));
+        let res = write(&path, &r, 6, None, &AtomicBool::new(true));
+        let _ = std::fs::remove_file(&path);
+        assert!(matches!(res, Err(RenderError::Cancelled)));
+    }
+}
