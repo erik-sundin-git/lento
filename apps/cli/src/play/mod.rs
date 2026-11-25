@@ -10,6 +10,7 @@ mod screen;
 mod tests;
 
 use std::io::{IsTerminal, Write};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
@@ -28,7 +29,7 @@ use crate::signal::INTERRUPTED;
 use keys::{from_key, prompt_key};
 use lento_control::practice::Ctx;
 use lento_control::session::{Init, apply, autosave_tick, restore, save};
-use lento_control::{PlayheadEstimator, View, plan};
+use lento_control::{Nav, PlayheadEstimator, View, plan};
 use screen::{LineScreen, PeakSource, Screen, TuiScreen};
 
 /// Poll interval for keys (30-50 ms keeps drawing smooth without a busy loop).
@@ -140,6 +141,10 @@ pub fn run_loop(
         view.take_pos(head.at(now));
         autosave_tick(view, &mut auto, sctx);
         screen.draw(view)?;
+        if view.aux.nav.request.is_some() {
+            // Next or previous track, or the song ended with a playlist: the caller loads it.
+            return Ok(try_save(view, events, sctx));
+        }
         let ended = !keys.interactive()
             && snap.state == PlayState::Paused
             && view.pos >= view.duration - 0.05;
@@ -249,11 +254,78 @@ fn wait_loaded(events: Events) -> Result<(), CliError> {
     Err(CliError::Other("load timed out".into()))
 }
 
-/// Entry point of `lento play`.
+/// The engine and its event source, kept across the tracks of a playlist.
+type Slot = (Engine, Box<dyn FnMut(Duration) -> Option<Event>>);
+
+/// The next playlist track to load: a track that cannot be decoded is marked missing and
+/// skipped (with auto-advance on).
+fn next_track(nav: &mut Nav) -> Option<PathBuf> {
+    loop {
+        let p = nav.take_request()?;
+        match lento_engine::probe(&p) {
+            Ok(_) => return Some(p),
+            Err(e) => {
+                eprintln!("lento: warning: {}: {e}", p.display());
+                if let Some(c) = nav.current {
+                    nav.list.tracks[c].missing = true;
+                }
+                nav.on_song_ended();
+            }
+        }
+    }
+}
+
+/// Entry point of `lento play`: one song, or the tracks of `--playlist FILE` one after the
+/// other (SPEC-SESS-025, SPEC-PLAY-010 AC4). Each track has its own session.
 pub fn run(g: &Global, a: &PlayArgs, cfg: &Config) -> Result<Exit, CliError> {
     reject_unsupported(a)?;
-    lento_engine::probe(&a.input)?; // exit 3/4 for a missing or undecodable file
-    let sctx = sess::open(g, cfg, &a.input)?;
+    let mut nav = match &a.playlist {
+        Some(f) => {
+            Nav::from_file(f).map_err(|e| CliError::Usage(format!("{}: {e}", f.display())))?
+        }
+        None => Nav::default(),
+    };
+    let mut input = match (&a.input, nav.first_playable()) {
+        (Some(p), _) => p.clone(),
+        (None, Some(i)) => {
+            nav.request = Some(i);
+            nav.take_request().unwrap_or_default()
+        }
+        (None, None) => {
+            return Err(CliError::Usage("the playlist has no playable track".into()));
+        }
+    };
+    let (mut slot, mut first) = (None, true);
+    let res = loop {
+        match play_track(g, a, cfg, &input, first, &mut nav, &mut slot) {
+            Ok(w) => w.iter().for_each(|w| eprintln!("lento: warning: {w}")),
+            Err(e) => break Err(e),
+        }
+        match next_track(&mut nav).filter(|_| !INTERRUPTED.load(Ordering::Relaxed)) {
+            Some(p) => (input, first) = (p, false),
+            None => break Ok(Exit::Success),
+        }
+    };
+    if let Some((engine, _)) = &slot {
+        engine.send(Command::Shutdown);
+    }
+    res
+}
+
+/// Plays one song (the first of the run, or a later playlist track) until quit, the end, or
+/// a track change. `--start`, `--paused` and the trainer and loop flags apply to the first only.
+fn play_track(
+    g: &Global,
+    a: &PlayArgs,
+    cfg: &Config,
+    input: &Path,
+    first: bool,
+    nav: &mut Nav,
+    slot: &mut Option<Slot>,
+) -> Result<Option<String>, CliError> {
+    lento_engine::probe(input)?; // exit 3/4 for a missing or undecodable file
+    nav.note_opened(input);
+    let sctx = sess::open(g, cfg, input)?;
     if let Some(c) = &sctx {
         c.warnings
             .iter()
@@ -278,8 +350,15 @@ pub fn run(g: &Global, a: &PlayArgs, cfg: &Config) -> Result<Exit, CliError> {
     };
     // `--device` is in the flag layer, so it beats `LENTO_DEVICE` and the config file.
     let device = eff.device.value.as_deref();
-    let (engine, mut events) =
-        wrap(Engine::live(EngineConfig::with_params(params), device).map_err(device_error)?);
+    if slot.is_none() {
+        let (engine, events) =
+            wrap(Engine::live(EngineConfig::with_params(params), device).map_err(device_error)?);
+        *slot = Some((engine, Box::new(events)));
+    }
+    let Some((engine, events)) = slot.as_mut() else {
+        return Err(CliError::Other("no engine".into()));
+    };
+    let (engine, events) = (&*engine, &mut **events);
     for c in crate::fx::commands(&effects, a.processing.loop_count) {
         engine.send(c);
     }
@@ -298,12 +377,25 @@ pub fn run(g: &Global, a: &PlayArgs, cfg: &Config) -> Result<Exit, CliError> {
         msg: String::new(),
         aux: lento_control::Aux {
             trace: lento_control::Aux::open_trace(),
+            nav: std::mem::take(nav),
             ..lento_control::Aux::default()
         },
     };
+    if !first {
+        // The engine still has the last track's settings: this track's own come from its
+        // session (and the flags), so a track change resets what the last one had.
+        engine.send(Command::SetSpeed(params.speed.ratio()));
+        engine.send(Command::SetPitch {
+            semitones: params.pitch.semitones(),
+            cents: params.pitch.cents(),
+        });
+        engine.send(Command::SetQuality(params.quality));
+        view.mix_commands().into_iter().for_each(|c| engine.send(c));
+    }
     let start = a
         .start
         .as_deref()
+        .filter(|_| first)
         .map(|v| {
             // The duration is only known after loading; clamping to it is the engine's job.
             let ctx = Ctx {
@@ -328,6 +420,7 @@ pub fn run(g: &Global, a: &PlayArgs, cfg: &Config) -> Result<Exit, CliError> {
         .loop_
         .as_deref()
         .and_then(|v| v.strip_prefix('@'))
+        .filter(|_| first)
         .map(str::to_owned);
     if let Some(n) = &loop_name
         && !view.session.loops.iter().any(|l| &l.name == n)
@@ -335,20 +428,24 @@ pub fn run(g: &Global, a: &PlayArgs, cfg: &Config) -> Result<Exit, CliError> {
         return Err(CliError::Usage(format!("no saved loop named {n:?}")));
     }
     let init = Init {
-        path: a.input.clone(),
+        path: input.to_path_buf(),
         start,
-        paused: a.paused,
+        paused: a.paused && first,
         offset_ms: cfg.playhead_offset_ms(),
-        flags: lento_control::train::Flags {
-            pre_roll: p.pre_roll.clone(),
-            gap: p.gap.clone(),
-            count_in: p.count_in,
-            beats_per_loop: p.beats_per_loop,
-            trainer: a.trainer,
-            trainer_start: a.trainer_start,
-            trainer_target: a.trainer_target,
-            trainer_step: a.trainer_step,
-            trainer_every: a.trainer_every,
+        flags: if first {
+            lento_control::train::Flags {
+                pre_roll: p.pre_roll.clone(),
+                gap: p.gap.clone(),
+                count_in: p.count_in,
+                beats_per_loop: p.beats_per_loop,
+                trainer: a.trainer,
+                trainer_start: a.trainer_start,
+                trainer_target: a.trainer_target,
+                trainer_step: a.trainer_step,
+                trainer_every: a.trainer_every,
+            }
+        } else {
+            Default::default()
         },
         loop_name,
     };
@@ -363,8 +460,7 @@ pub fn run(g: &Global, a: &PlayArgs, cfg: &Config) -> Result<Exit, CliError> {
         interactive,
         trace: lento_control::Aux::open_trace(),
     };
-    let title = a
-        .input
+    let title = input
         .file_name()
         .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
     let res = if a.no_tui {
@@ -374,8 +470,8 @@ pub fn run(g: &Global, a: &PlayArgs, cfg: &Config) -> Result<Exit, CliError> {
             .map_err(|e| CliError::Other(e.to_string()))?;
         let mut screen = LineScreen::new(std::io::stderr());
         let r = run_loop(
-            &engine,
-            &mut events,
+            engine,
+            events,
             &mut keys,
             &mut screen,
             &mut view,
@@ -386,11 +482,11 @@ pub fn run(g: &Global, a: &PlayArgs, cfg: &Config) -> Result<Exit, CliError> {
         r
     } else {
         let _guard = screen::Guard::new(true).map_err(|e| CliError::Other(e.to_string()))?;
-        let mut screen = TuiScreen::stdout(title, PeakSource::new(&engine))
+        let mut screen = TuiScreen::stdout(title, PeakSource::new(engine))
             .map_err(|e| CliError::Other(e.to_string()))?;
         run_loop(
-            &engine,
-            &mut events,
+            engine,
+            events,
             &mut keys,
             &mut screen,
             &mut view,
@@ -398,11 +494,8 @@ pub fn run(g: &Global, a: &PlayArgs, cfg: &Config) -> Result<Exit, CliError> {
             &init,
         )
     };
-    engine.send(Command::Shutdown);
-    if let Some(w) = res? {
-        eprintln!("lento: warning: {w}");
-    }
-    Ok(Exit::Success)
+    *nav = std::mem::take(&mut view.aux.nav);
+    res
 }
 
 fn reject_unsupported(a: &PlayArgs) -> Result<(), CliError> {

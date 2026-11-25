@@ -86,6 +86,8 @@ pub fn tui_map(k: Key) -> Option<Action> {
         return match k.code {
             Code::Char('c') if m.ctrl => Some(Action::Quit),
             Code::Char('l') if m.ctrl => Some(Action::SaveLoop),
+            Code::Char('n') if m.ctrl => Some(Action::Track(true)),
+            Code::Char('p') if m.ctrl => Some(Action::Track(false)),
             Code::Left => Some(Action::NudgeFine(-1.0)),
             Code::Right => Some(Action::NudgeFine(1.0)),
             Code::Char('0') => Some(Action::SpeedReset),
