@@ -393,6 +393,8 @@ impl App {
                 self.files.view.aux.clock = self.files.clock();
                 let v = &mut self.files.view;
                 v.msg.clear();
+                // As in the terminal player: the session may change, and a key may move the loop.
+                (v.aux.dirty, v.aux.keyed) = (true, true);
                 let p = plan(v, a);
                 for c in p.commands {
                     v.note_sent(&c);
@@ -494,6 +496,7 @@ impl App {
     fn apply(&mut self, g: Gesture) {
         self.files.view.aux.clock = self.files.clock();
         let v = &mut self.files.view;
+        (v.aux.dirty, v.aux.keyed) = (true, true); // a drag or flag move is the user's loop
         let cmds = match g {
             Gesture::MarkerMove { id, to } => {
                 v.move_marker_id(&id, to);

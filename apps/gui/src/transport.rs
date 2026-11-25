@@ -20,7 +20,11 @@ pub fn dispatch(view: &mut View, engine: &Engine, action: Action) {
 }
 
 /// Sends commands, noting each one in the view (`View::note_sent`).
+/// A button or value control is the user's change, as a key is (the A/B buttons set the loop).
 pub fn send_all(view: &mut View, engine: &Engine, commands: Vec<Command>) {
+    if !commands.is_empty() {
+        (view.aux.dirty, view.aux.keyed) = (true, true);
+    }
     for c in commands {
         view.note_sent(&c);
         engine.send(c);
