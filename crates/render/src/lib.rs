@@ -8,6 +8,8 @@
 mod driver;
 mod flac;
 mod looping;
+#[cfg(feature = "mp3")]
+mod mp3;
 mod naming;
 mod ogg;
 mod opus;
@@ -144,6 +146,15 @@ pub fn render(
     driver::render(pcm, settings, cancel, progress)
 }
 
+/// MP3 rate control (SPEC-EXP-011 AC3). Only encodable with the `mp3` feature.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mp3Mode {
+    /// VBR quality 0 (best) to 9; default 2.
+    Vbr(u8),
+    /// CBR kbit/s: 128, 160, 192, 224, 256 or 320.
+    Cbr(u16),
+}
+
 /// Output file format (SPEC-EXP-010). Default depth is 16-bit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {
@@ -160,6 +171,8 @@ pub enum Format {
     Opus {
         kbps: u16,
     },
+    /// MP3 through LAME, behind the `mp3` feature (SPEC-EXP-011 AC3).
+    Mp3(Mp3Mode),
 }
 
 impl Format {
@@ -182,6 +195,12 @@ impl Format {
             Some("opus") => Ok(Format::Opus {
                 kbps: Format::DEFAULT_OPUS_KBPS,
             }),
+            #[cfg(feature = "mp3")]
+            Some("mp3") => Ok(Format::Mp3(Mp3Mode::Vbr(2))),
+            #[cfg(not(feature = "mp3"))]
+            Some("mp3") => Err(RenderError::Encode(
+                "MP3 export needs the `mp3` cargo feature (build with --features mp3)".into(),
+            )),
             _ => Err(RenderError::UnknownFormat(path.to_path_buf())),
         }
     }
@@ -192,6 +211,7 @@ impl Format {
             Format::Flac16 | Format::Flac24 => "flac",
             Format::Ogg { .. } => "ogg",
             Format::Opus { .. } => "opus",
+            Format::Mp3(_) => "mp3",
         }
     }
 
@@ -200,7 +220,7 @@ impl Format {
         match self {
             Format::Wav16 | Format::Flac16 => Some(16),
             Format::Wav24 | Format::Flac24 => Some(24),
-            Format::Wav32f | Format::Ogg { .. } | Format::Opus { .. } => None,
+            Format::Wav32f | Format::Ogg { .. } | Format::Opus { .. } | Format::Mp3(_) => None,
         }
     }
 }
@@ -250,6 +270,12 @@ pub fn export(
         }
         Format::Ogg { quality } => ogg::write(&tmp, &r, quality, tags.as_ref(), cancel),
         Format::Opus { kbps } => opus::write(&tmp, &r, kbps, tags.as_ref(), cancel),
+        #[cfg(feature = "mp3")]
+        Format::Mp3(mode) => mp3::write(&tmp, &r, mode, tags.as_ref(), cancel),
+        #[cfg(not(feature = "mp3"))]
+        Format::Mp3(_) => Err(RenderError::Encode(
+            "MP3 export needs the `mp3` cargo feature (build with --features mp3)".into(),
+        )),
         _ => wav::write(&tmp, &r, job.format, job.dither, tags.as_ref()),
     };
     let result = written.and_then(|()| publish(&tmp, job.output, job.overwrite));

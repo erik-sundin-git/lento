@@ -1,5 +1,5 @@
 # lento-render
-Export: runs `dsp::Chain` faster than real time over a decoded `Pcm` and writes WAV, FLAC, Ogg Vorbis or Opus. Package `lento-render` (hound, flacenc, vorbis_rs, opusic-c + ogg). Uses `lento-dsp`, `-decode`, `-types`. SPEC-EXP-001/002/003/010/012/020/031/040.
+Export: runs `dsp::Chain` faster than real time over a decoded `Pcm` and writes WAV, FLAC, Ogg Vorbis, Opus or (feature `mp3`) MP3. Package `lento-render` (hound, flacenc, vorbis_rs, opusic-c + ogg). Uses `lento-dsp`, `-decode`, `-types`. SPEC-EXP-001/002/003/010/012/020/031/040.
 
 ## Public API (crate root)
 ```rust
@@ -13,7 +13,8 @@ pub struct LoopExport { region: LoopRegion, passes: u32 /*>=1*/, crossfade_ms: f
                         // Copy; LoopExport::new(region, passes) = no extras, 10 ms crossfade. Same fields as the engine's LoopSettings
 pub struct Rendered { samples: Vec<f32> /*interleaved*/, sample_rate: u32, channels: u16 }  Rendered::frames()
 pub struct Progress { done: u64, total: u64 } /*output frames*/  Progress::fraction()
-pub enum Format { Wav16, Wav24, Wav32f, Flac16, Flac24, Ogg{quality:u8 /*0..=10*/}, Opus{kbps:u16 /*32..=256*/} }
+pub enum Format { Wav16, Wav24, Wav32f, Flac16, Flac24, Ogg{quality:u8 /*0..=10*/}, Opus{kbps:u16 /*32..=256*/}, Mp3(Mp3Mode) }
+pub enum Mp3Mode { Vbr(u8 /*0..=9, default 2*/), Cbr(u16 /*128,160,192,224,256,320*/) }
                   Format::{from_path(&Path)->Result /*defaults: Ogg 6, Opus 128*/, extension(), int_bits() /*None for 32f, Ogg, Opus*/, DEFAULT_OGG_QUALITY, DEFAULT_OPUS_KBPS}
 pub enum Dither { Tpdf /*default*/, None }   pub const DITHER_SEED: u64
 pub struct ExportJob<'a> { pcm, input_path: Option<&Path>, output: &Path, settings: Settings, format: Format,
@@ -39,6 +40,7 @@ pub enum RenderError { Cancelled, EmptyRange, SourceStopped, Engine, UnknownForm
 - Channels: the file's channel count is kept (stereo stays stereo, mono stays mono).
 
 - **Ogg/Opus (SPEC-EXP-011 AC1/AC2, ADR 0007):** Vorbis keeps the source rate (`vorbis_rs`, VBR quality = q/10, serial 0x5eed). Opus is always 48 kHz: the render goes through `resample.rs` (offline polyphase windowed sinc), 20 ms frames, OpusHead pre-skip = encoder lookahead, end granule trims the padding, so `lento-decode` returns the exact length (+-1 ms tested). 1 or 2 channels only. Tags are Vorbis comments (TITLE/ARTIST/ALBUM/TRACKNUMBER) with the same title suffix. Out-of-range quality/bitrate gives `Encode`. Both encoders are byte-identical for the same input (tested). `Exported::frames` is the rendered frame count at the source rate (not the 48 kHz count).
+- **MP3 (SPEC-EXP-011 AC3, ADR 0007):** `Format::Mp3` always exists, but only encodes with cargo feature `mp3` (`lento-render/mp3`, off by default; the CLI forwards it). Without it `Format::from_path("x.mp3")` and `export` return `Encode("MP3 export needs the `mp3` cargo feature ...")`. LAME with the Xing/LAME header written (placeholder first frame replaced after the flush) and `FlushGap` (the no-gap flush leaves the stream short of the padding, so the decoded length came out 1,750 frames short), so `lento-decode` returns the exact length (+-1 ms tested). Rates MPEG cannot carry (88.2/96 kHz...) are resampled to 48 kHz. 1 or 2 channels. ID3v2.4 (UTF-8) title/artist/album/track written by hand. Byte-identical for the same input. Test with `cargo test -p lento-render --features mp3`; `cargo xtask check` does not run it yet (needs an owner-approved xtask step).
 
 ## Gotchas
 - The whole render is held in memory as f32 (5 min stereo at 70 % is about 165 MB).
