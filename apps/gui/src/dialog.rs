@@ -77,6 +77,7 @@ fn portal_usable(env: &[(String, String)], root: &Path) -> bool {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 

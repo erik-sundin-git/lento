@@ -419,22 +419,6 @@ impl Files {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn dialog_error_is_a_status_message() {
-        let err = dialog_msg(Err("no dialog".into()));
-        assert!(matches!(err, Some(Msg::Status(m)) if m == "no dialog"));
-        assert!(dialog_msg(Ok(None)).is_none());
-        assert!(matches!(
-            dialog_msg(Ok(Some("/a.wav".into()))),
-            Some(Msg::Picked(_))
-        ));
-    }
-}
-
 impl Drop for Files {
     /// The last save also happens when the window goes away without `on_exit`.
     fn drop(&mut self) {
@@ -466,5 +450,21 @@ fn writer(store: Store, jobs: mpsc::Receiver<Job>, tx: mpsc::Sender<Msg>, wake: 
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dialog_error_is_a_status_message() {
+        let err = dialog_msg(Err("no dialog".into()));
+        assert!(matches!(err, Some(Msg::Status(m)) if m == "no dialog"));
+        assert!(dialog_msg(Ok(None)).is_none());
+        assert!(matches!(
+            dialog_msg(Ok(Some("/a.wav".into()))),
+            Some(Msg::Picked(_))
+        ));
     }
 }
