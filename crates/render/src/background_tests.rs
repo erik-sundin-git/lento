@@ -204,3 +204,29 @@ fn decoding_reports_before_rendering_and_cancel_joins_it() {
         "{last:?}"
     );
 }
+
+/// The nice value of the calling thread (Linux: field 19 of `/proc/thread-self/stat`).
+#[cfg(target_os = "linux")]
+fn nice() -> i32 {
+    let st = std::fs::read_to_string("/proc/thread-self/stat").unwrap();
+    let rest: Vec<&str> = st.rsplit(") ").next().unwrap().split(' ').collect();
+    rest[16].parse().unwrap()
+}
+
+/// EXP-040 AC3: export threads run below playback, and so do the threads they start
+/// (the decode helper), while the thread that started the export keeps its priority.
+#[cfg(target_os = "linux")]
+#[test]
+fn export_threads_run_at_a_lower_priority() {
+    let before = nice();
+    let (export, helper) = std::thread::spawn(|| {
+        lower_priority();
+        (nice(), std::thread::spawn(nice).join().unwrap())
+    })
+    .join()
+    .unwrap();
+    assert_eq!(nice(), before, "the caller keeps its priority");
+    // Already at or below EXPORT_NICE (a niced test run): unchanged, never raised.
+    assert_eq!(export, before.max(EXPORT_NICE));
+    assert_eq!(helper, export, "threads the export starts inherit it");
+}

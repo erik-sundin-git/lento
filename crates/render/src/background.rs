@@ -66,6 +66,7 @@ impl Running {
         let thread = std::thread::Builder::new()
             .name("export".into())
             .spawn(move || {
+                lower_priority();
                 let last = match run(&req, &c, Some(&tx)) {
                     Ok(p) => Update::Done(p),
                     Err(RenderError::Cancelled) => Update::Cancelled,
@@ -120,6 +121,28 @@ impl Drop for Running {
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
+    }
+}
+
+/// The nice value of export threads: below playback, so an export never takes CPU time
+/// the engine's render-ahead thread needs (SPEC-EXP-040 AC3).
+const EXPORT_NICE: i32 = 10;
+
+/// Lowers the calling thread's scheduling priority to [`EXPORT_NICE`]. On Linux the nice
+/// value is per thread and inherited by threads it starts, so the decode helper
+/// (`Source::spawn`) and the encoder run lower too. Elsewhere a no-op (macOS would change the
+/// whole process). Best effort: a failure leaves the priority as it was.
+fn lower_priority() {
+    #[cfg(target_os = "linux")]
+    {
+        // Straight from the C library std already links (as `apps/cli/src/signal.rs`).
+        unsafe extern "C" {
+            fn setpriority(which: i32, who: u32, prio: i32) -> i32;
+        }
+        const PRIO_PROCESS: i32 = 0;
+        // SAFETY: plain values, no pointers. On Linux `who = 0` with PRIO_PROCESS is the
+        // calling thread only (setpriority(2), NOTES).
+        let _ = unsafe { setpriority(PRIO_PROCESS, 0, EXPORT_NICE) };
     }
 }
 
@@ -231,6 +254,7 @@ pub fn batch(
     std::thread::scope(|sc| {
         for _ in 0..job.jobs.clamp(1, job.inputs.len().max(1)) {
             sc.spawn(|| {
+                lower_priority();
                 while !cancel.load(Ordering::Relaxed) {
                     let i = next.fetch_add(1, Ordering::Relaxed);
                     let Some(song) = job.inputs.get(i) else { break };
