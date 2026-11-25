@@ -16,6 +16,7 @@ mod ogg;
 mod opus;
 mod quant;
 mod resample;
+mod split;
 mod tags;
 mod wav;
 
@@ -29,9 +30,13 @@ pub use effects::{
     BAND_RANGE_DB, ChannelMode, DEFAULT_NORMALIZE_DBFS, EQ_BANDS, Effects, MAX_FADE_SECS,
     PREAMP_RANGE_DB,
 };
-pub use looping::LoopExport;
+pub use looping::{LoopExport, MAX_PASSES, TrainerExport};
 pub use naming::{DEFAULT_TEMPLATE, NameFields, expand_name};
 pub use quant::{DITHER_SEED, Dither};
+pub use split::{
+    LEAD_LABEL, MIN_LEAD_SECS, Marker, SplitOutput, SplitRegion, export_split, split_names,
+    split_regions,
+};
 pub use tags::Tags;
 
 /// Fade at both ends of a range export (SPEC-EXP-020 AC3).
