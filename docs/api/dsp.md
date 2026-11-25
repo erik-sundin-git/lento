@@ -106,12 +106,14 @@ pub struct Matrix;  Matrix::new(sample_rate: u32, channels: usize) -> Self   // 
 fn set_mode(&mut self, ChannelMode);  fn set_balance(&mut self, f32 /* clamped ±100, NaN ignored */);
 fn set_mono_processing(&mut self, bool);                 // SPEC-PLAY-042; all setters rt-critical, ramp 10 ms
 fn mode(&self);  fn balance(&self);  fn mono_processing(&self);  fn target(&self) -> [[f32; 2]; 2];
-fn mono_source(&self) -> bool;                           // both ears get the same signal (target): stretch one channel
+fn mono_source(&self) -> bool;                           // the target sends the same signal to both ears
+fn is_ramping(&self) -> bool;  fn mono_now(&self) -> bool;   // mono_now = settled && mono_source: copy channel 0 only then
 fn process(&mut self, interleaved: &mut [f32]);          // whole frames in place; rt-critical
 ```
-- `M = B·Mode`: the mode first, then balance `B = (1−|b|/100)·I + (|b|/100)·M_side` (SPEC-PLAY-051 AC1) blends the resulting ears. Mono processing replaces both rows with their average (the mono mix of what would be heard, e.g. (L+R)/2 for stereo, (L−R)/2 for invert). Rows within 1e-6 are snapped equal, so `mono_source()` outputs are bit-identical per ear.
-- Every change crossfades all four coefficients from their current value over 10 ms (raised cosine, frame-counted, block-size independent); a change mid-ramp restarts from where it is. Settled identity and non-stereo input are a bit-exact skip.
-- `mono_source()`: true for `Left`, `Right`, `Mono`, balance ±100, mono processing, and mono input; false above two channels. It describes the target, not a ramp under way. Not wired into `Chain` yet (M4-05): the chain decides when to run a one-channel stretcher.
+- `M = B·Mode`: the mode first, then balance `B = (1−|b|/100)·I + (|b|/100)·M_side` (SPEC-PLAY-051 AC1) blends the resulting ears. Mono processing replaces both rows with their average (the mono mix of what would be heard; `Invert` counts as `Stereo` there, so it is always a sum, never L−R). Rows within 1e-6 are snapped equal, so `mono_source()` outputs are bit-identical per ear.
+- Every change crossfades all four coefficients from their current value over 10 ms (cubic Hermite, frame-counted, block-size independent); a change mid-ramp restarts from the current value *and slope*, so retargets every 2 ms do not click. Settled identity and non-stereo input are a bit-exact skip.
+- Above two channels mode and balance are ignored (pass-through). Odd trailing samples are left alone.
+- `mono_source()`: true for `Left`, `Right`, `Mono`, balance ±100, mono processing, and mono input; false above two channels. It describes the target: right after a switch the ears still crossfade, so the chain copies channel 0 only when `mono_now()` (ramp settled), else it clicks. Not wired into `Chain` yet (M4-05): the chain decides when to run a one-channel stretcher.
 
 ## Invariants and contracts
 - `build_live` is THE stretcher of live playback (engine worker) and of the default export (render): keep both on it so export matches playback (SPEC-EXP-001 AC1).

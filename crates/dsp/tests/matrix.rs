@@ -262,3 +262,96 @@ fn balance_is_clamped_and_nan_ignored() {
     m.set_mode(ChannelMode::Swap);
     assert_eq!(m.mode(), ChannelMode::Swap);
 }
+
+/// Retargets every 2 ms, mid-ramp, still give no click.
+#[test]
+fn mid_ramp_retargets_do_not_click() {
+    let (l, r) = test_stereo(1.0);
+    let mut m = Matrix::new(SR, 2);
+    let mut buf = interleave(&[&l, &r]);
+    let step = 2 * SR as usize / 500;
+    for (k, chunk) in buf.chunks_mut(step).enumerate() {
+        m.set_mode(MODES[(k * 5) % MODES.len()]);
+        m.process(chunk);
+    }
+    assert_no_clicks(&channel(&buf, 2, 0), SR);
+    assert_no_clicks(&channel(&buf, 2, 1), SR);
+}
+
+/// Block-size independence: 1-frame chunks equal one block, bit for bit.
+#[test]
+fn one_frame_chunks_equal_one_block() {
+    let (l, r) = test_stereo(0.1);
+    let run_with = |frames: usize| {
+        let mut m = Matrix::new(SR, 2);
+        let mut buf = interleave(&[&l, &r]);
+        m.set_mode(ChannelMode::Swap);
+        let (head, tail) = buf.split_at_mut(2 * 200);
+        for c in head.chunks_mut(2 * frames) {
+            m.process(c);
+        }
+        m.set_balance(-40.0);
+        for c in tail.chunks_mut(2 * frames) {
+            m.process(c);
+        }
+        buf
+    };
+    assert_eq!(run_with(1), run_with(1 << 20));
+}
+
+/// The ramp settles after exactly round(0.01 · sr) frames at other rates too.
+#[test]
+fn ramp_length_follows_the_sample_rate() {
+    for sr in [44_100u32, 96_000] {
+        let n = (0.01 * f64::from(sr)).round() as usize;
+        let mut m = Matrix::new(sr, 2);
+        m.set_mode(ChannelMode::Left);
+        let mut buf = vec![0.0; 2 * (n - 1)];
+        m.process(&mut buf);
+        assert!(m.is_ramping() && !m.mono_now(), "{sr}: settled too early");
+        m.process(&mut [0.0; 2]);
+        assert!(
+            !m.is_ramping() && m.mono_now(),
+            "{sr}: not settled after {n}"
+        );
+    }
+}
+
+/// `mono_now` waits for the ramp; `mono_source` describes the target at once.
+#[test]
+fn mono_now_waits_for_the_ramp() {
+    let mut m = Matrix::new(SR, 2);
+    m.set_mode(ChannelMode::Right);
+    assert!(m.mono_source() && !m.mono_now());
+    m.process(&mut vec![0.0; 2 * ramp_frames()]);
+    assert!(m.mono_now());
+}
+
+/// More than two channels ignore mode and balance; an odd-length buffer does not panic.
+#[test]
+fn many_channels_pass_through_and_odd_lengths_are_safe() {
+    let x: Vec<f32> = (0..600).map(|i| (i as f32 * 0.01).sin()).collect();
+    let mut m = Matrix::new(SR, 3);
+    m.set_mode(ChannelMode::Swap);
+    m.set_balance(-100.0);
+    let mut buf = x.clone();
+    m.process(&mut buf);
+    assert_eq!(buf, x);
+    assert!(!m.mono_source());
+
+    let mut m = Matrix::new(SR, 2);
+    m.set_mode(ChannelMode::Swap);
+    let mut odd = x[..7].to_vec();
+    m.process(&mut odd);
+    assert_eq!(odd[6], x[6], "the trailing half frame is left alone");
+}
+
+/// SPEC-PLAY-042: mono processing with `Invert` sums (L+R)/2, like the other modes.
+#[test]
+fn mono_processing_with_invert_sums() {
+    assert_matrix(
+        target_matrix(ChannelMode::Invert, 0.0, true),
+        [[0.5, 0.5], [0.5, 0.5]],
+        "invert + mono",
+    );
+}
