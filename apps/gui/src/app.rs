@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, mpsc};
 use std::time::Instant;
 
+use lento_control::mix::UserPreset;
 use lento_control::{
     Action, Bound, PlayheadEstimator, Shell, Tab, UiAction, View, WaveSource, gui_map, gui_ui, plan,
 };
@@ -212,6 +213,14 @@ impl App {
         for ch in all.into_iter().chain(c.file.quality.map(Change::Quality)) {
             self.apply_change(&ch);
         }
+        // User EQ presets: `[eq.presets.1]` .. `[eq.presets.10]`.
+        for (i, slot) in self.files.view.aux.mix.presets.iter_mut().enumerate() {
+            *slot = c.eq_preset(&(i + 1).to_string()).map(|p| UserPreset {
+                name: p.name,
+                bands: p.bands,
+                preamp_db: p.preamp_db,
+            });
+        }
     }
 
     /// The playhead offset in use, in ms.
@@ -246,7 +255,11 @@ impl App {
                 });
             }
             Change::NudgeMs(ms) => self.files.view.aux.nudge_step = f64::from(*ms) / 1000.0,
-            Change::Device(_) | Change::Sidebar(_) | Change::Drawer(_) | Change::DrawerTab(_) => {}
+            Change::Device(_)
+            | Change::Sidebar(_)
+            | Change::Drawer(_)
+            | Change::DrawerTab(_)
+            | Change::Preset(..) => {}
         }
     }
 
@@ -452,6 +465,7 @@ impl App {
             self.apply_change(ch);
         }
         self.settings.persist(&changes);
+        self.save_presets();
         if let Some(e) = self.settings.take_error() {
             self.status = format!("settings not saved: {e}");
         }
@@ -549,6 +563,16 @@ impl App {
             }
             Bound::Ui(u) => self.ui_action(u),
         }
+    }
+
+    /// Saves the user EQ presets stored by a key or the panel since the last frame.
+    fn save_presets(&mut self) {
+        let stored = self.files.view.aux.mix.take_stored();
+        let changes: Vec<Change> = stored
+            .into_iter()
+            .map(|(n, p)| Change::Preset(n, p))
+            .collect();
+        self.settings.persist(&changes);
     }
 
     /// Saves the panel state when it differs from `before`.

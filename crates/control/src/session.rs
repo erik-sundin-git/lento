@@ -346,6 +346,7 @@ pub fn param_commands(view: &mut View) -> Vec<Command> {
         },
     ];
     v.extend(quality.map(Command::SetQuality));
+    v.extend(view.mix_commands()); // EQ, balance, channels, volume, bypass (M4-12)
     (view.speed, view.pitch) = (speed, pitch);
     v
 }

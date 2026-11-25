@@ -106,7 +106,10 @@ fn tui_bindings_are_unchanged() {
         (ch('t'), Some(Prompt(P::Trainer))),
         // Unbound.
         (ch('z'), None),
-        (ch('b'), None),
+        (
+            ch('b'),
+            Some(Action::Mix(crate::mix::MixAction::ToggleBypass)),
+        ),
         (Key::plain(Code::Other), None),
         (Key::new(Code::Char('x'), CTRL), None),
     ];

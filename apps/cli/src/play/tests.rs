@@ -225,9 +225,12 @@ fn keys_markers_and_pedals() {
     let none = KeyModifiers::NONE;
     assert_eq!(k(KeyCode::PageDown, none), Some(Action::TogglePlay));
     assert_eq!(k(KeyCode::PageUp, none), Some(Action::PlayFromLastStart));
-    // Plain 1-9 recall a loop slot (M3-16); `b` is not ours; Alt+n is marker n.
+    // Plain 1-9 recall a loop slot (M3-16); `b` is the process bypass (M4-12); Alt+n is marker n.
     assert_eq!(k(KeyCode::Char('1'), none), Some(Action::RecallSlot(1)));
-    assert_eq!(k(KeyCode::Char('b'), none), None);
+    assert_eq!(
+        k(KeyCode::Char('b'), none),
+        Some(Action::Mix(lento_control::MixAction::ToggleBypass))
+    );
     assert_eq!(
         k(KeyCode::Char('3'), KeyModifiers::CONTROL),
         Some(Action::GotoMarker(3))

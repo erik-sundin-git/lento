@@ -36,7 +36,8 @@ pub fn load_with(flags: &Overrides, paths: Option<&Paths>, env: impl Fn(&str) ->
 ## Gotchas
 - Use `load_with` in tests (inject `Paths` in a temp dir and a fake env closure); `load` reads the real process env and XDG dirs.
 - `NoHome` is returned when a default path is needed but `paths` is `None`.
-- `keys` and `eq_presets` are parsed but "used from v1".
+- `keys` is parsed but "used from v1".
+- User EQ presets (SPEC-DSP-012 AC2) live in `[eq.presets.<key>]`: `name` (string, default the key), `preamp_db` (default 0), `bands` (exactly ten numbers, dB). Numbered slots are the keys `"1"`..`"10"`; any other key is a named preset. `Config::eq_preset(key) -> Option<EqPresetCfg{name, preamp_db, bands:[f32;10]}>` reads one (`None` if missing or malformed). `Edit::preset(slot, name, preamp_db, &bands)` writes `[eq.presets.<slot>]` through `write_edits` (that table only; the rest of the file is kept). The GUI loads slots 1..10 at startup and saves a slot when it is stored; the CLI and terminal player have no preset recall yet, so named presets are only read by `eq_preset`.
 - `Render` values are validated by the render front end, not here.
 
 ## Typical use

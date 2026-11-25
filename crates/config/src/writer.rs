@@ -16,6 +16,18 @@ pub enum EditValue {
     Float(f64),
     /// Remove the key.
     Remove,
+    /// A whole EQ preset, written to `[eq.presets.<slot>]` (`name`, `preamp_db`, `bands`).
+    /// Use [`Edit::preset`]; the edit's section and key are ignored.
+    Preset {
+        /// Numbered slot 1..=10; the table is named by it.
+        slot: u8,
+        /// Display name.
+        name: String,
+        /// Preamp in dB.
+        preamp_db: f64,
+        /// Band gains in dB.
+        bands: Vec<f64>,
+    },
 }
 
 /// One `[section] key = value` change.
@@ -40,6 +52,44 @@ impl Edit {
     }
 }
 
+impl Edit {
+    /// Stores EQ user preset `slot` as `[eq.presets.<slot>]`.
+    pub fn preset(slot: u8, name: &str, preamp_db: f64, bands: &[f64]) -> Self {
+        let value = EditValue::Preset {
+            slot,
+            name: name.to_owned(),
+            preamp_db,
+            bands: bands.to_vec(),
+        };
+        Self::new("eq", "presets", value)
+    }
+}
+
+/// Writes `[eq.presets.<slot>]`, replacing that table only.
+fn put_preset(doc: &mut DocumentMut, slot: u8, name: &str, preamp: f64, bands: &[f64]) -> bool {
+    let mut t = Table::new();
+    t.insert("name", value(name));
+    t.insert("preamp_db", value(preamp));
+    t.insert(
+        "bands",
+        value(bands.iter().copied().collect::<toml_edit::Array>()),
+    );
+    let eq = doc.entry("eq").or_insert_with(|| Item::Table(Table::new()));
+    let Some(eq) = eq.as_table_mut() else {
+        return false;
+    };
+    eq.set_implicit(true);
+    let presets = eq
+        .entry("presets")
+        .or_insert_with(|| Item::Table(Table::new()));
+    let Some(presets) = presets.as_table_mut() else {
+        return false;
+    };
+    presets.set_implicit(true);
+    presets.insert(&slot.to_string(), Item::Table(t));
+    true
+}
+
 /// Applies `edits` to the file at `path` (created when missing) and writes it back through a
 /// temporary file and a rename. Everything the edits do not touch stays as it was. Blocking:
 /// call it off the UI thread.
@@ -61,6 +111,18 @@ pub fn write_edits(path: &Path, edits: &[Edit]) -> Result<(), ConfigError> {
         .parse::<DocumentMut>()
         .map_err(|e| bad(e.to_string()))?;
     for e in edits {
+        if let EditValue::Preset {
+            slot,
+            name,
+            preamp_db,
+            bands,
+        } = &e.value
+        {
+            if !put_preset(&mut doc, *slot, name, *preamp_db, bands) {
+                return Err(bad("`eq` or `eq.presets` is not a table".into()));
+            }
+            continue;
+        }
         let slot = doc
             .entry(e.section)
             .or_insert_with(|| Item::Table(Table::new()));
@@ -72,6 +134,7 @@ pub fn write_edits(path: &Path, edits: &[Edit]) -> Result<(), ConfigError> {
                 drop(table.remove(e.key));
                 continue;
             }
+            EditValue::Preset { .. } => continue,
             EditValue::Str(s) => value(s.as_str()),
             EditValue::Int(i) => value(*i),
             EditValue::Float(f) => value(*f),

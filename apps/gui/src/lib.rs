@@ -8,6 +8,7 @@ mod files;
 mod keys;
 mod loops_panel;
 mod menu;
+pub mod mix_panel;
 pub mod settings;
 mod sidebar;
 pub mod slots;

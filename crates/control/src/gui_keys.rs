@@ -58,6 +58,101 @@ const CTRL: Mods = Mods {
     ctrl: true,
     alt: false,
 };
+const CTRL_SHIFT: Mods = Mods {
+    shift: true,
+    ctrl: true,
+    alt: false,
+};
+
+/// The EQ & Mix rows (M4-12): `E`, `B` (SPEC-GUI-020), and the keys the spec leaves open.
+fn mix_rows() -> Vec<Binding> {
+    use crate::mix::MixAction as M;
+    let alt = Mods {
+        shift: false,
+        ctrl: false,
+        alt: true,
+    };
+    let ctrl_alt = Mods {
+        shift: false,
+        ctrl: true,
+        alt: true,
+    };
+    let g = "EQ and mix";
+    let mut v = Vec::new();
+    let mut row = |code, mods, m, keys, what| {
+        v.push(Binding {
+            key: Key::new(code, mods),
+            to: Bound::Act(Action::Mix(m)),
+            group: g,
+            keys,
+            what,
+        });
+    };
+    let c = Code::Char;
+    row(
+        c('b'),
+        NONE,
+        M::ToggleBypass,
+        None,
+        "process bypass on / off",
+    );
+    row(c('e'), NONE, M::ToggleEq, None, "EQ bypass on / off");
+    row(
+        c('k'),
+        NONE,
+        M::CycleChannelMode,
+        None,
+        "channel mode: next",
+    );
+    row(
+        Code::Up,
+        alt,
+        M::VolumeStep(1.0),
+        Some("Alt+Up / Down"),
+        "volume +1 / -1 dB",
+    );
+    row(Code::Down, alt, M::VolumeStep(-1.0), None, "");
+    row(
+        Code::Left,
+        alt,
+        M::BalanceStep(-10.0),
+        Some("Alt+Left / Right"),
+        "balance -10 / +10",
+    );
+    row(Code::Right, alt, M::BalanceStep(10.0), None, "");
+    row(
+        c('u'),
+        NONE,
+        M::SpeedPreset(50.0),
+        Some("U / I"),
+        "speed 50% / 75% toggle",
+    );
+    row(c('i'), NONE, M::SpeedPreset(75.0), None, "");
+    row(c('y'), NONE, M::PitchToggle, None, "pitch off / back on");
+    row(
+        c('r'),
+        CTRL_SHIFT,
+        M::ResetSong,
+        None,
+        "reset song settings",
+    );
+    for n in 1..=10u8 {
+        let d = c((b'0' + n % 10) as char);
+        let (k1, w1, k2, w2) = if n == 1 {
+            (
+                Some("Alt+1-9, 0"),
+                "EQ preset slot 1-10",
+                Some("Ctrl+Alt+1-9, 0"),
+                "store the EQ in slot 1-10",
+            )
+        } else {
+            (None, "", None, "")
+        };
+        row(d, alt, M::RecallPreset(n), k1, w1);
+        row(d, ctrl_alt, M::StorePreset(n), k2, w2);
+    }
+    v
+}
 
 /// The whole table, in help order.
 pub fn gui_bindings() -> Vec<Binding> {
@@ -322,6 +417,7 @@ pub fn gui_bindings() -> Vec<Binding> {
         "trainer: confirm a clean pass",
     );
     add(w, c('?'), NONE, Ui(UiAction::Help), None, "this help");
+    v.extend(mix_rows());
     v
 }
 

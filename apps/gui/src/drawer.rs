@@ -76,7 +76,8 @@ fn body(ui: &mut egui::Ui, tab: Tab, p: &mut Panels) {
     match tab {
         Tab::Loops => p.loops.show(ui, p.view, p.engine, p.undo, p.tokens),
         Tab::Trainer => p.trainer.show(ui, p.view, p.engine, p.driver, p.tokens),
-        Tab::Eq | Tab::Export => {
+        Tab::Eq => crate::mix_panel::show(ui, p.view, p.engine, p.tokens),
+        Tab::Export => {
             ui.weak("Nothing here yet.");
         }
     }

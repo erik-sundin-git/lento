@@ -165,7 +165,37 @@ pub struct Config {
     pub source: Option<PathBuf>,
 }
 
+/// A user EQ preset read from `[eq.presets.<name>]` (SPEC-DSP-012 AC2).
+#[derive(Debug, Clone, PartialEq)]
+pub struct EqPresetCfg {
+    /// Display name (`name`, else the table name).
+    pub name: String,
+    /// Preamp in dB (`preamp_db`, default 0).
+    pub preamp_db: f32,
+    /// The ten band gains in dB (`bands`).
+    pub bands: [f32; 10],
+}
+
 impl Config {
+    /// The typed EQ preset `[eq.presets.<key>]`: numbered slots are `"1"` to `"10"`, other
+    /// keys are named presets. `None` when missing or when `bands` is not ten numbers.
+    pub fn eq_preset(&self, key: &str) -> Option<EqPresetCfg> {
+        let t = self.eq_presets.get(key)?;
+        let num = |v: &toml::Value| v.as_float().or_else(|| v.as_integer().map(|i| i as f64));
+        let list = t.get("bands")?.as_array()?;
+        let vals: Vec<f32> = list.iter().filter_map(num).map(|f| f as f32).collect();
+        let bands: [f32; 10] = vals.try_into().ok().filter(|_| list.len() == 10)?;
+        Some(EqPresetCfg {
+            name: t
+                .get("name")
+                .and_then(toml::Value::as_str)
+                .unwrap_or(key)
+                .to_owned(),
+            preamp_db: t.get("preamp_db").and_then(num).unwrap_or(0.0) as f32,
+            bands,
+        })
+    }
+
     /// The playhead output offset in ms (`[gui] playhead_offset_ms`), 0 when unset.
     pub fn playhead_offset_ms(&self) -> i32 {
         self.gui.playhead_offset_ms.unwrap_or(0)
