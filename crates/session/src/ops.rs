@@ -2,7 +2,7 @@
 //! Pure operations on the session model (SPEC-LOOP-020, SPEC-MARK-001/002, SPEC-SESS-010 tempo grid).
 //! No I/O. Conversions to and from `slowdown-types` live here; `extra` fields are never dropped.
 
-use crate::model::{Loop, Marker, Session, TempoGrid};
+use crate::model::{Eq, Loop, Marker, Session, TempoGrid};
 use slowdown_types::{Clamped, LoopRegion, ParseError, Time, validate_name};
 
 /// Seconds after a marker within which "previous" goes to the marker before it (SPEC-MARK-002 AC1).
@@ -17,6 +17,11 @@ pub struct Recalled {
     pub speed: Option<f64>,
     pub beat_timed: bool,
     pub pre_roll_s: f64,
+    /// Pitch, cents and EQ to restore: `Some` only with "loop owns settings" on and the loop
+    /// saved with them (SPEC-LOOP-020 AC4).
+    pub pitch_semitones: Option<i32>,
+    pub cents: Option<i32>,
+    pub eq: Option<Eq>,
 }
 
 /// Parse `#rrggbb` (case-insensitive) into 0xRRGGBB.
@@ -105,6 +110,9 @@ impl Session {
             beat_timed,
             ..Loop::default()
         });
+        if self.loop_owns_settings {
+            self.capture_loop_settings(&id);
+        }
         id
     }
 
@@ -124,6 +132,21 @@ impl Session {
         true
     }
 
+    /// Stores the current pitch, cents and EQ in loop `id` (SPEC-LOOP-020 AC4; `save_loop` does
+    /// this when "loop owns settings" is on). False if unknown.
+    pub fn capture_loop_settings(&mut self, id: &str) -> bool {
+        let (p, c, eq) = (
+            self.playback.pitch_semitones,
+            self.playback.cents,
+            self.eq.clone(),
+        );
+        let Some(l) = self.loops.iter_mut().find(|l| l.id == id) else {
+            return false;
+        };
+        (l.pitch_semitones, l.cents, l.eq) = (Some(p), Some(c), Some(eq));
+        true
+    }
+
     /// Recall by id: makes it active (SPEC-LOOP-020 AC3). Looping on, moving the playhead to A and
     /// restoring speed are the caller's job. Stored A/B are repaired, not trusted.
     pub fn recall_loop(&mut self, id: &str, duration: f64) -> Option<Recalled> {
@@ -133,6 +156,9 @@ impl Session {
             speed: l.speed_override,
             beat_timed: l.beat_timed,
             pre_roll_s: l.pre_roll_s,
+            pitch_semitones: l.pitch_semitones.filter(|_| self.loop_owns_settings),
+            cents: l.cents.filter(|_| self.loop_owns_settings),
+            eq: l.eq.clone().filter(|_| self.loop_owns_settings),
         };
         self.active_loop = Some(id.to_owned());
         Some(out)
