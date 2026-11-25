@@ -247,7 +247,9 @@ fn params_are_clamped_and_echoed() {
     )
     .pitch;
     assert_eq!((p.semitones(), p.cents()), (-2, 15));
-    assert_eq!(echo(Command::SetVolume(6.0), true).volume_db, 0.0);
+    // Up to +12 dB since M4-08 (`SPEC-PLAY-050` AC1, the limiter holds the peaks).
+    assert_eq!(echo(Command::SetVolume(6.0), false).volume_db, 6.0);
+    assert_eq!(echo(Command::SetVolume(20.0), true).volume_db, 12.0);
     assert_eq!(echo(Command::SetVolume(f32::NAN), true).volume_db, 0.0);
     let mute = echo(Command::SetVolume(f32::NEG_INFINITY), false).volume_db;
     assert_eq!(mute, f32::NEG_INFINITY);
