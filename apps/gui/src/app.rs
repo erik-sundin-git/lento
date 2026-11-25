@@ -377,7 +377,14 @@ impl App {
         if self.shell.sidebar {
             crate::sidebar::show(ui, &self.files);
         }
-        crate::drawer::show(ui, &mut self.shell, screen.width());
+        crate::drawer::show(
+            ui,
+            &mut self.shell,
+            screen.width(),
+            &mut self.files.view,
+            &self.engine,
+            &tokens,
+        );
         egui::CentralPanel::default().show(ui, |ui| {
             let rect = ui.available_rect_before_wrap();
             self.wave.show_detail(ui, rect, &tokens);
