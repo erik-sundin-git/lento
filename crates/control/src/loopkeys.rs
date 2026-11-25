@@ -282,7 +282,23 @@ impl View {
             self.msg = format!("no saved loop named \"{name}\"");
             return vec![];
         };
-        match self.session.recall_loop(&id, self.duration) {
+        self.recall_loop_by(&id, name)
+    }
+
+    /// Recalls the saved loop with this id (an overview click, SPEC-GUI-013 AC2).
+    pub fn recall_loop_id(&mut self, id: &str) -> Vec<Command> {
+        let name = self
+            .session
+            .loops
+            .iter()
+            .find(|l| l.id == id)
+            .map(|l| l.name.clone())
+            .unwrap_or_default();
+        self.recall_loop_by(id, &name)
+    }
+
+    fn recall_loop_by(&mut self, id: &str, name: &str) -> Vec<Command> {
+        match self.session.recall_loop(id, self.duration) {
             Some(r) => self.recalled(r, name),
             None => vec![],
         }

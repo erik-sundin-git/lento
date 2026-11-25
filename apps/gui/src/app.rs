@@ -6,7 +6,9 @@ use std::sync::{Arc, mpsc};
 use std::time::Instant;
 
 use slowdown_control::{PlayheadEstimator, UiAction, View, WaveSource, gui_map, gui_ui, plan};
-use slowdown_engine::{Command, Engine, EngineConfig, Event, PeakPyramid, PlayState, Receiver};
+use slowdown_engine::{
+    Command, Engine, EngineConfig, Event, LoopSettings, PeakPyramid, PlayState, Receiver,
+};
 
 use crate::files::Files;
 use crate::settings::{Change, Settings};
@@ -24,6 +26,8 @@ pub struct App {
     scale: f32,
     title: Option<String>,
     play_state: PlayState,
+    /// The engine's last loop-settings echo (tests read the settings that reached it).
+    loop_echo: Option<LoopSettings>,
     wave: WaveView,
     info: StatusInfo,
     head: PlayheadEstimator,
@@ -84,6 +88,7 @@ impl App {
             scale: 1.0,
             title: None,
             play_state: PlayState::Empty,
+            loop_echo: None,
             wave: WaveView::default(),
             info: StatusInfo {
                 device: if no_device {
@@ -160,6 +165,7 @@ impl App {
             Change::CrossfadeMs(s.crossfade_ms),
             Change::PreRoll(s.pre_roll),
             Change::CountIn(s.count_in),
+            Change::NudgeMs(s.nudge_ms),
         ];
         for ch in all.into_iter().chain(c.file.quality.map(Change::Quality)) {
             self.apply_change(&ch);
@@ -197,7 +203,8 @@ impl App {
                     every_pass,
                 });
             }
-            Change::NudgeMs(_) | Change::Device(_) => {}
+            Change::NudgeMs(ms) => self.files.view.aux.nudge_step = f64::from(*ms) / 1000.0,
+            Change::Device(_) => {}
         }
     }
 
@@ -221,6 +228,16 @@ impl App {
     /// What the player knows: speed, pitch, loop, playhead (optimistic, see `control::View`).
     pub fn view(&self) -> &View {
         &self.files.view
+    }
+
+    /// The last loop settings the engine echoed (crossfade, pre-roll, count-in).
+    pub fn loop_echo(&self) -> Option<LoopSettings> {
+        self.loop_echo
+    }
+
+    /// The stretch quality the engine runs with.
+    pub fn engine_quality(&self) -> slowdown_control::Quality {
+        self.engine.snapshot().params.quality
     }
 
     /// The player view (loop, estimated playhead, tempo grid); tests set the grid here.
@@ -260,6 +277,7 @@ impl App {
                     }
                     self.play_state = s;
                 }
+                Event::LoopChanged(l) => self.loop_echo = Some(l),
                 Event::Warning(w) => self.status = format!("{w:?}"),
                 Event::Error(e) => self.status = e.to_string(),
                 Event::DeviceLost => self.status = "Audio device lost".into(),
@@ -370,6 +388,15 @@ impl App {
                 t: m.t,
                 label: m.label.clone(),
             }));
+        self.wave.named_loops.clear();
+        self.wave.named_loops.extend(
+            self.files
+                .view
+                .session
+                .loops
+                .iter()
+                .map(|l| (l.id.clone(), l.a, l.b)),
+        );
         self.keys(&ctx);
         self.feed(&ctx);
         self.regions(ui);
@@ -424,6 +451,8 @@ impl App {
             UiAction::Settings => self.open_settings(),
             UiAction::Help => self.help = !self.help,
             UiAction::ToggleFollow => vp.toggle_follow(),
+            UiAction::ZoomIn => vp.zoom_at(vp.x_at(self.wave.playhead), 0.8),
+            UiAction::ZoomOut => vp.zoom_at(vp.x_at(self.wave.playhead), 1.25),
             UiAction::ZoomSong => vp.zoom_to_song(),
             UiAction::ZoomLoop => match self.files.view.region {
                 Some(r) => vp.zoom_to_loop(r.a().secs(), r.b().secs()),
@@ -513,6 +542,7 @@ impl App {
                 vec![]
             }
             Gesture::Click(t) => v.click_seek(t),
+            Gesture::RecallLoop(id) => v.recall_loop_id(&id),
             Gesture::NewLoop { from, to, free } => v.drag_loop(from, to, free),
             Gesture::Flag { is_a, to, free } => v.drag_flag(is_a, to, free),
             Gesture::Extend { to, free } => v.extend_loop(to, free),

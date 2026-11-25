@@ -190,3 +190,30 @@ fn saved_loops_come_back_after_reopening() {
     h.step();
     let _ = h.get_by_label("1 Loop 1");
 }
+
+#[test]
+fn overview_click_on_a_named_loop_recalls_it() {
+    use egui::{Event, Modifiers, PointerButton, pos2};
+    let (_d, mut h, _) = scene();
+    save_default(&mut h);
+    // Move the loop away; the saved one is 2-6 s of the 20 s song.
+    let c = h.state_mut().view_mut().set_region(10.0, 12.0);
+    h.state_mut().view_mut().note_sent(&c);
+    h.step();
+    let r = h.state_mut().wave_mut().overview_rect;
+    let p = pos2(r.left() + r.width() * (4.0 / 20.0), r.center().y);
+    h.event(Event::PointerMoved(p));
+    h.step();
+    for pressed in [true, false] {
+        h.event(Event::PointerButton {
+            pos: p,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+        h.step();
+    }
+    h.step();
+    let r = h.state().view().region.unwrap();
+    assert_eq!((r.a().secs(), r.b().secs()), (2.0, 6.0));
+}

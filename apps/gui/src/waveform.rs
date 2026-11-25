@@ -49,6 +49,8 @@ pub enum Gesture {
     MarkerRename(String),
     /// Context menu: delete.
     MarkerDelete(String),
+    /// Overview click inside a saved loop: recall it (SPEC-GUI-013 AC2).
+    RecallLoop(String),
 }
 
 /// A marker as drawn: session id, time in seconds, label.
@@ -101,6 +103,8 @@ pub struct WaveView {
     gesture: Option<Gesture>,
     /// Markers to draw, in time order.
     pub markers: Vec<MarkerFlag>,
+    /// Saved loops as (id, a, b) in seconds, for overview clicks.
+    pub named_loops: Vec<(String, f64, f64)>,
     /// The id of the marker being dragged.
     grab: Option<String>,
     /// Where the two views were last drawn (screen points), for hit tests in tests.
@@ -123,6 +127,7 @@ impl Default for WaveView {
             press: None,
             gesture: None,
             markers: Vec::new(),
+            named_loops: Vec::new(),
             grab: None,
             overview_rect: Rect::NOTHING,
             detail_rect: Rect::NOTHING,
@@ -390,9 +395,17 @@ impl WaveView {
                 .filter(|(_, d)| *d <= MARKER_GRAB_PX)
                 .min_by(|a, b| a.1.total_cmp(&b.1));
             // A click on a marker seeks to the marker itself (SPEC-GUI-013 AC2).
-            self.gesture = Some(Gesture::Click(
-                near.map_or_else(|| whole.time_at(x), |n| n.0),
-            ));
+            let t = whole.time_at(x);
+            // Else a click inside a saved loop recalls it (the innermost when they nest).
+            let named = self
+                .named_loops
+                .iter()
+                .filter(|(_, a, b)| (*a..=*b).contains(&t))
+                .min_by(|p, q| (p.2 - p.1).total_cmp(&(q.2 - q.1)));
+            self.gesture = Some(match (near, named) {
+                (None, Some((id, ..))) => Gesture::RecallLoop(id.clone()),
+                (n, _) => Gesture::Click(n.map_or(t, |n| n.0)),
+            });
         }
         let p = ui.painter_at(rect);
         p.rect_filled(rect, 0.0, t.bg);
