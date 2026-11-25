@@ -75,5 +75,5 @@ Commands:
   - Everything else: one review pass; the orchestrator fixes small findings directly instead of starting another agent round.
   - Docs-only and test-only changes: the orchestrator checks the diff, no reviewer.
   - Reviewer prompts are scoped to the diff plus the named spec IDs, with a capped reply length.
-- **Parallelism:** at most 3 coding agents at once. Prefer one agent doing related issues back to back while its context is fresh. Don't resume an agent after a long break; start a fresh one with the context packs.
+- **Parallelism:** at most 8 coding agents at once (owner, 2026-11-25). The vps still takes one run at a time; other checks fall back to the host. Prefer one agent doing related issues back to back while its context is fresh. Don't resume an agent after a long break; start a fresh one with the context packs.
 - **State lives in files, not chat:** progress, decisions and follow-ups go in `docs/milestones/M<n>.md` (handoff section at the top), so a new orchestrator session can start from there.

@@ -1,6 +1,6 @@
 # Plan: open-source music slow-downer (GUI + CLI)
 
-Working name: **`slowdown`** (placeholder; final name chosen at Phase 0).
+Name: **Lento** (owner, 2026-11-25; the code still says `slowdown` until the rename issue M4-R, see `docs/milestones/M4.md`).
 A clean-room, GPL-3.0-or-later alternative to Roni Music's Amazing Slow Downer. It is Linux first and portable to macOS and Windows later.
 
 This plan combines 15 research drafts written by 5 agent teams. The drafts are in [`docs/research/`](docs/research/) and contain the details, numbers and sources. Where drafts disagreed, the resolution is recorded in §2.
@@ -98,11 +98,11 @@ Each milestone ends with something that can be demoed. Issues are sized at one P
 - The owner's first hands-on findings: saved-loop delete, more than 9 loops, Open file, popover drags reaching the waveform. Issues in `docs/milestones/M3B.md`.
 
 ### M4: Matching the original's features
-- 10-band EQ with presets, the channel matrix (L/R/mono/swap/invert), and the limiter.
+- 10-band EQ with presets, the channel matrix (L/R/mono/swap/invert), and the v1 parts of the limiter (volume to +12 dB, gain-reduction meter and clip light; the limiter itself is MVP, built in M1).
 - Export to WAV, FLAC, Ogg, Opus and optionally MP3 (LAME), as a loop only or the whole song. `slowdown batch -j`.
 - Stage mode, the loops and markers drawer, the trainer panel, rewind-on-stop and hold-to-play.
-- Playlists. Video files through the FFmpeg feature, and audio CDs (later).
-- **Exit:** user stories S9–S19 pass, and every v1 item in the feature inventory is checked off.
+- Playlists (m3u/m3u8). The audio of video files through Symphonia (ADR 0002, ADR 0007; FFmpeg only later, for HE-AAC/WMA). Audio CDs after 1.0.
+- **Exit:** user stories S9–S17 and S19 pass (S18 is M6; S13 is narrowed to the channel modes, as karaoke was dropped), and every v1 item in the feature inventory is checked off.
 
 ### M5: Built-in stem splitter and mixer (moved before 1.0 by the owner, 2026-11-16)
 Design and options: [`docs/research/stems.md`](docs/research/stems.md).
