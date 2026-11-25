@@ -80,8 +80,8 @@ fn output_is_independent_of_block_size() {
 fn volume_sweeps_do_not_click_and_reach_their_targets() {
     let input = tone(1.0);
     let mut chain = Chain::new(VecSource::new(input.clone()), Fifo::new(true));
-    // The last change (at 28 800) is +3 dB, which is clamped to 0 dB.
-    let steps = [3.0, -40.0, f32::NEG_INFINITY, -6.0];
+    // The last change (at 28 800) is 0 dB (MVP range; +12 dB is tested in chain_fx.rs).
+    let steps = [0.0, -40.0, f32::NEG_INFINITY, -6.0];
     let out = render(&mut chain, 480, usize::MAX, |c, at| {
         if at < 30_000 && at % 1440 == 0 {
             c.set_volume_db(steps[at / 1440 % steps.len()]);
@@ -89,7 +89,7 @@ fn volume_sweeps_do_not_click_and_reach_their_targets() {
     });
     // Skip the tone's own onset after the limiter delay's silence (testkit follow-up).
     assert_no_clicks(&channel(&out, 2, 0)[1000..], SR);
-    assert_eq!(chain.volume_db(), 0.0, "+3 dB is clamped to 0 dB");
+    assert_eq!(chain.volume_db(), 0.0);
     // Once that change has settled, the output equals the input, delayed by the limiter.
     let d = chain.latency_frames();
     for i in 31_000..input.len() / 2 {

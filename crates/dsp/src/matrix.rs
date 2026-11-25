@@ -191,6 +191,14 @@ impl Matrix {
         !self.is_ramping() && self.mono_source()
     }
 
+    /// Settle on the target at once, with no ramp: only before any audio has been
+    /// produced, where a jump cannot click. `rt-critical`.
+    pub fn snap(&mut self) {
+        self.from = self.to;
+        self.slope = [0.0; 4];
+        self.remaining = 0;
+    }
+
     /// `rt-critical`.
     fn retarget(&mut self) {
         let to = flat(target_matrix(self.mode, self.balance, self.mono));

@@ -67,10 +67,32 @@
 //!
 //! Offline (studied) engines: priming feeds no pad, so swaps and leaving the dry lane
 //! mid-render are not supported in [`ProcessMode::Offline`].
+//!
+//! **Channel matrix** (SPEC-PLAY-051/052, before the stretcher). It is applied to the
+//! source as it enters the history, so every lane hears the same matrixed audio; new
+//! settings apply at the next grid point to frames read after it. When the target sends
+//! one signal to both ears, [`Chain::stretch_channels_pending`] asks for a one-channel
+//! engine (SPEC-PLAY-052 AC3): swapped in like any other, it is fed the channel mean
+//! (exact once [`Matrix::mono_now`]) and its output goes to every channel. While such an
+//! engine is audible, a stereo target is held back until a full-channel engine has been
+//! swapped in, so the output never collapses to a mono mix; a one-channel engine still
+//! priming when a stereo target arrives is dropped (retired). A one-channel engine is
+//! crossfaded in only when the frames around the crossfade (one start pad back) all lie
+//! at or after `mono_from`, the first history frame the settled matrix covers: frames
+//! read before the change or during its ramp hold the channel mean, not the one signal.
+//! Until then its priming retries one grid cell later, staying aligned.
+//!
+//! **EQ** (SPEC-DSP-010, after the stretcher, before the count-in): runs on the mixed
+//! output of the lanes, on all channels (no stale state when the mono path ends);
+//! [`Chain::reset_effects`] clears its state on a seek. Chain bypass also bypasses it
+//! (SPEC-PLAY-041); flat, it is a bit-exact skip. During a gap's rest it is fed silence
+//! so its tail decays; underrun and end silence skip it.
 
+use crate::eq::{BANDS, Eq, Preset};
 use crate::gap::{Gap, GapLen};
-use crate::limiter::Limiter;
+use crate::limiter::{CLIP_INDICATOR_DB, Limiter};
 use crate::loop_reader::LOOP_XFADE_RANGE_MS;
+use crate::matrix::{ChannelMode, Matrix};
 use crate::ramp::Ramp;
 use crate::stretch::{MAX_CHANNELS, ProcessMode, Stretcher};
 use slowdown_types::{Pitch, Speed};
@@ -78,6 +100,8 @@ use std::f64::consts::PI;
 
 /// Volume changes glide over this many ms (SPEC-PLAY-050 AC2, SPEC-DSP-002).
 pub const VOLUME_RAMP_MS: f64 = 20.0;
+/// Highest volume, in dB (SPEC-PLAY-050 AC1 [v1]; the limiter keeps it below the ceiling).
+pub const MAX_VOLUME_DB: f32 = 12.0;
 /// Length of the equal-gain crossfade for quality swaps and dry switches, in ms.
 pub const CROSSFADE_MS: f64 = 15.0;
 /// Speed and pitch must stay exactly neutral this long before the dry lane takes over.
@@ -253,6 +277,12 @@ struct History {
     /// One past the newest frame read.
     end: i64,
     source_ended: bool,
+    /// The channel matrix, applied to frames as they are read (SPEC-DSP-001 stage 4).
+    matrix: Matrix,
+    /// The first frame of the current settled one-signal stretch ([`Matrix::mono_now`]
+    /// for it and every frame read since); `i64::MAX` while the matrix is not there.
+    /// Conservative by up to one read (block-aligned, so block-size independent).
+    mono_from: i64,
 }
 
 impl History {
@@ -265,10 +295,21 @@ impl History {
             match src.read(&mut self.read_buf[..want * ch]) {
                 SourceRead::Frames(k) if k > 0 => {
                     let k = k.min(want);
-                    for (i, frame) in self.read_buf[..k * ch].chunks_exact(ch).enumerate() {
+                    let read = &mut self.read_buf[..k * ch];
+                    for x in read.iter_mut().filter(|x| !x.is_finite()) {
+                        *x = 0.0;
+                    }
+                    let was = self.matrix.mono_now();
+                    self.matrix.process(read);
+                    if !self.matrix.mono_now() {
+                        self.mono_from = i64::MAX;
+                    } else if !was {
+                        self.mono_from = self.end + k as i64;
+                    }
+                    for (i, frame) in read.chunks_exact(ch).enumerate() {
                         let slot = (self.end as usize + i) % self.cap;
                         for (c, &x) in frame.iter().enumerate() {
-                            self.buf[c * self.cap + slot] = if x.is_finite() { x } else { 0.0 };
+                            self.buf[c * self.cap + slot] = x;
                         }
                     }
                     self.end += k as i64;
@@ -359,6 +400,8 @@ impl Clock {
 struct Lane<S> {
     s: Option<S>,
     channels: usize,
+    /// The engine's channel count: `channels`, or 1 (fed the channel mean, output copied).
+    ech: usize,
     block: usize,
     /// Produced, not yet output: planar audio and the source frame of each frame.
     buf: Vec<f32>,
@@ -382,9 +425,11 @@ struct Lane<S> {
 
 impl<S: Stretcher> Lane<S> {
     fn new(s: Option<S>, channels: usize, block: usize) -> Self {
+        let ech = s.as_ref().map_or(channels, |s| s.config().channels);
         Self {
             s,
             channels,
+            ech,
             block,
             buf: vec![0.0; channels * block],
             pos_buf: vec![0.0; block],
@@ -405,7 +450,13 @@ impl<S: Stretcher> Lane<S> {
         self.fresh = true;
         self.junction = None;
         self.drop_left = 0;
+        self.ech = s.config().channels;
         self.s.replace(s)
+    }
+
+    /// A one-channel engine in a multichannel chain.
+    fn mono(&self) -> bool {
+        self.s.is_some() && self.ech < self.channels
     }
 
     fn warming(&self) -> bool {
@@ -510,14 +561,23 @@ impl<S: Stretcher> Lane<S> {
             return None;
         }
         let k = (end - self.in_pos).max(0) as usize;
-        for (c, plane) in feed.chunks_mut(b).take(ch).enumerate() {
-            for (i, x) in plane[..k].iter_mut().enumerate() {
-                *x = hist.get(c, self.in_pos + i as i64);
+        if self.ech < ch {
+            // The mean is exact when the channels are equal (x + x and / 2 do not round).
+            let scale = 1.0 / ch as f32;
+            for (i, x) in feed[..k].iter_mut().enumerate() {
+                let f = self.in_pos + i as i64;
+                *x = (0..ch).map(|c| hist.get(c, f)).sum::<f32>() * scale;
+            }
+        } else {
+            for (c, plane) in feed.chunks_mut(b).take(ch).enumerate() {
+                for (i, x) in plane[..k].iter_mut().enumerate() {
+                    *x = hist.get(c, self.in_pos + i as i64);
+                }
             }
         }
         let last = hist.source_ended && end >= hist.end;
         let input = planes(feed, b, 0..k);
-        s.process(&input[..ch], last);
+        s.process(&input[..self.ech], last);
         self.fresh = false;
         self.in_pos += k as i64;
         self.input_done = last;
@@ -536,7 +596,7 @@ impl<S: Stretcher> Lane<S> {
         feed: &mut [f32],
         spare: &mut [f32],
     ) -> Work {
-        let (ch, b) = (self.channels, self.block);
+        let b = self.block;
         self.target = self.target.max(goal);
         loop {
             if self.drop_left == 0 && self.junction.is_none() && self.clock.pos >= self.target {
@@ -570,7 +630,7 @@ impl<S: Stretcher> Lane<S> {
                 k = k.min(frames.ceil().max(1.0) as usize);
             }
             let mut out = planes_mut(spare, b, 0..k);
-            let got = s.retrieve(&mut out[..ch]);
+            let got = s.retrieve(&mut out[..self.ech]);
             if got == 0 {
                 return Work::Starved;
             }
@@ -600,7 +660,7 @@ impl<S: Stretcher> Lane<S> {
         feed: &mut [f32],
         spare: &mut [f32],
     ) -> Fill {
-        let (ch, b) = (self.channels, self.block);
+        let (ech, b) = (self.ech, self.block);
         if self.s.is_none() {
             return self.fill_dry(n, hist, src);
         }
@@ -626,11 +686,15 @@ impl<S: Stretcher> Lane<S> {
             if a > 0 {
                 let k = a.min(b - self.len);
                 let mut out = planes_mut(&mut self.buf, b, self.len..self.len + k);
-                let got = s.retrieve(&mut out[..ch]);
+                let got = s.retrieve(&mut out[..ech]);
                 // An engine that reports output but delivers none: an underrun, never a
                 // stale frame (review M1-06 #5).
                 if got == 0 {
                     return Fill::Starved;
+                }
+                for c in ech..self.channels {
+                    self.buf
+                        .copy_within(self.len..self.len + got, c * b + self.len);
                 }
                 for i in 0..got {
                     self.pos_buf[self.len + i] = self.clock.step();
@@ -723,6 +787,11 @@ pub struct Chain<Src, S> {
     finished: bool,
     limiter: Limiter,
     gain_reduction_db: f32,
+    /// Requested matrix settings (never processes audio); `hist.matrix` follows it.
+    want: Matrix,
+    eq: Eq,
+    /// The user's EQ bypass (the EQ is also bypassed with the chain).
+    eq_bypass: bool,
     gap: Gap,
     rate: u32,
     /// Source frame the history is read to while a gap or count-in is set (per grid cell).
@@ -749,6 +818,8 @@ impl<Src: Source, S: Stretcher> Chain<Src, S> {
                 block: b,
                 end: 0,
                 source_ended: false,
+                matrix: Matrix::new(cfg.sample_rate, ch),
+                mono_from: if ch == 1 { 0 } else { i64::MAX },
             },
             channels: ch,
             block: b,
@@ -781,6 +852,9 @@ impl<Src: Source, S: Stretcher> Chain<Src, S> {
             finished: false,
             limiter,
             gain_reduction_db: 0.0,
+            want: Matrix::new(cfg.sample_rate, ch),
+            eq: Eq::new(cfg.sample_rate, ch),
+            eq_bypass: false,
             gap: Gap::new(cfg.sample_rate),
             rate: cfg.sample_rate,
             read_to: 0,
@@ -824,6 +898,10 @@ impl<Src: Source, S: Stretcher> Chain<Src, S> {
             }
             if self.gap.resting() > 0 {
                 let k = n.min(self.gap.resting());
+                for plane in self.work.chunks_mut(b) {
+                    plane[..k].fill(0.0);
+                }
+                self.run_eq(k);
                 self.gap.shape(&mut self.work, b, k, self.frames_out, None);
                 self.post(out, r.frames, k);
                 r.frames += k;
@@ -886,6 +964,7 @@ impl<Src: Source, S: Stretcher> Chain<Src, S> {
                 continue;
             }
             self.mix(from, to, k);
+            self.run_eq(k);
             let stamps = &pick(w, &self.stretch, &self.other, &self.dry).pos_buf[..k];
             self.gap
                 .shape(&mut self.work, b, k, self.frames_out, Some(stamps));
@@ -992,23 +1071,118 @@ impl<Src: Source, S: Stretcher> Chain<Src, S> {
         }
     }
 
-    /// Set the volume in dB, from `f32::NEG_INFINITY` (mute) to 0 dB; higher values are
-    /// clamped to 0 dB and NaN is ignored (SPEC-PLAY-050). Glides over [`VOLUME_RAMP_MS`].
-    /// `rt-critical`.
+    /// Set the volume in dB, from `f32::NEG_INFINITY` (mute) to [`MAX_VOLUME_DB`]; higher
+    /// values are clamped and NaN is ignored (SPEC-PLAY-050). Glides over
+    /// [`VOLUME_RAMP_MS`]. `rt-critical`.
     pub fn set_volume_db(&mut self, db: f32) {
         if db.is_nan() {
             return;
         }
-        self.volume_db = db.min(0.0);
+        self.volume_db = db.min(MAX_VOLUME_DB);
         let gain = 10f32.powf(self.volume_db / 20.0);
         self.volume.set(gain, self.volume_len);
     }
 
     /// Turn process bypass on or off (SPEC-PLAY-041): the source plays unprocessed (no
     /// stretch or pitch; volume and the limiter still apply) from the current playhead,
-    /// through an aligned crossfade. Speed and pitch stay stored. `rt-critical`.
+    /// through an aligned crossfade. The EQ ramps to flat; the channel matrix stays. Speed,
+    /// pitch and EQ stay stored. `rt-critical`.
     pub fn set_bypass(&mut self, on: bool) {
         self.bypass = on;
+        self.eq.set_bypass(on || self.eq_bypass);
+    }
+
+    /// `rt-critical`. Set one EQ band (SPEC-DSP-010; clamped, 0.5 dB steps, ramped over
+    /// 20 ms); returns the stored value. Out-of-range bands are ignored.
+    pub fn set_eq_band(&mut self, band: usize, gain_db: f32) -> f32 {
+        self.eq.set_band(band, gain_db)
+    }
+
+    /// `rt-critical`. Set all ten EQ bands.
+    pub fn set_eq_bands(&mut self, gains_db: &[f32; BANDS]) {
+        self.eq.set_bands(gains_db);
+    }
+
+    /// `rt-critical`. Set the EQ preamp (−12..=+6 dB); returns the stored value.
+    pub fn set_eq_preamp(&mut self, db: f32) -> f32 {
+        self.eq.set_preamp(db)
+    }
+
+    /// `rt-critical`. Apply an EQ preset (bands and preamp).
+    pub fn apply_eq_preset(&mut self, preset: &Preset) {
+        self.eq.apply_preset(preset);
+    }
+
+    /// `rt-critical`. Bypass the EQ alone (ramps to flat; the gains stay stored).
+    pub fn set_eq_bypass(&mut self, on: bool) {
+        self.eq_bypass = on;
+        self.eq.set_bypass(on || self.bypass);
+    }
+
+    /// `rt-critical`. Set the channel mode (SPEC-PLAY-052); applies at the next grid point.
+    pub fn set_channel_mode(&mut self, mode: ChannelMode) {
+        self.want.set_mode(mode);
+    }
+
+    /// `rt-critical`. Set the balance, −100..=+100 (SPEC-PLAY-051); NaN is ignored.
+    pub fn set_balance(&mut self, balance: f32) {
+        self.want.set_balance(balance);
+    }
+
+    /// `rt-critical`. Mono processing (SPEC-PLAY-042): (L+R)/2 to both ears.
+    pub fn set_mono_processing(&mut self, on: bool) {
+        self.want.set_mono_processing(on);
+    }
+
+    /// The EQ (stored gains, preamp, bypass state).
+    pub fn eq(&self) -> &Eq {
+        &self.eq
+    }
+
+    /// Whether the user's EQ bypass is on (not counting chain bypass).
+    pub fn eq_bypass(&self) -> bool {
+        self.eq_bypass
+    }
+
+    /// The requested channel mode.
+    pub fn channel_mode(&self) -> ChannelMode {
+        self.want.mode()
+    }
+
+    /// The requested balance.
+    pub fn balance(&self) -> f32 {
+        self.want.balance()
+    }
+
+    /// Whether mono processing is requested.
+    pub fn mono_processing(&self) -> bool {
+        self.want.mono_processing()
+    }
+
+    /// `Some(n)` when the newest stretcher (pending, priming or playing) has a different
+    /// channel count than the matrix settings want: 1 when both ears get one signal
+    /// (`left`, `right`, `mono`, balance ±100, mono processing; SPEC-PLAY-052 AC3), else
+    /// the chain's channels. Build and warm an `n`-channel instance off-thread (same rate,
+    /// block, speed, pitch and quality) and [`Chain::swap_stretcher`] it.
+    pub fn stretch_channels_pending(&self) -> Option<usize> {
+        let want = if self.channels > 1 && self.want.mono_source() {
+            1
+        } else {
+            self.channels
+        };
+        let incoming = match self.phase {
+            Phase::Prep {
+                lane: Which::Other, ..
+            } => self.other.s.as_ref(),
+            Phase::Xfade(x) if x.to == Which::Other => self.other.s.as_ref(),
+            _ => None,
+        };
+        let newest = self
+            .pending
+            .as_ref()
+            .or(incoming)
+            .unwrap_or(self.stretcher());
+        (newest.config().channels != want).then_some(want)
     }
 
     /// Switch the output limiter on (the default) or off; off, samples are hard-clamped to
@@ -1024,6 +1198,13 @@ impl<Src: Source, S: Stretcher> Chain<Src, S> {
     /// live changes are real-time safe. A newer swap replaces one not started yet. Every
     /// instance the chain lets go waits in [`Chain::take_retired`]. `rt-critical`.
     ///
+    /// The instance may have the chain's channel count or one channel (see
+    /// [`Chain::stretch_channels_pending`]); a one-channel instance is accepted even when
+    /// the settings want stereo. It is crossfaded in only once the matrix sends one signal
+    /// and every frame it was fed is settled; if the settings are stereo when its priming
+    /// ends, it is retired instead (or, while dry plays, it follows until a full-channel
+    /// instance is swapped in).
+    ///
     /// # Errors
     /// [`SwapError::Mismatch`] (instance retired) if its rate, channels or block size
     /// differ; [`SwapError::RetireFull`] (instance handed back) if the retire queue lacks
@@ -1032,7 +1213,8 @@ impl<Src: Source, S: Stretcher> Chain<Src, S> {
     pub fn swap_stretcher(&mut self, new: S) -> Result<(), SwapError<S>> {
         let free = self.retired.iter().filter(|r| r.is_none()).count();
         let (a, b) = (self.stretcher().config(), new.config());
-        if (a.sample_rate, a.channels, a.max_block) != (b.sample_rate, b.channels, b.max_block) {
+        let channels_ok = b.channels == self.channels || b.channels == 1;
+        if (a.sample_rate, a.max_block) != (b.sample_rate, b.max_block) || !channels_ok {
             if free == 0 {
                 return Err(SwapError::RetireFull(new));
             }
@@ -1084,6 +1266,14 @@ impl<Src: Source, S: Stretcher> Chain<Src, S> {
         self.volume_db
     }
 
+    /// Clear the effects' filter state (the EQ's biquad memory; gains, ramps and the
+    /// matrix are kept), so no tail of the old position rings into the new one. The
+    /// engine calls it on a hard seek, together with the stretcher swap. `rt-critical`,
+    /// no allocation.
+    pub fn reset_effects(&mut self) {
+        self.eq.reset();
+    }
+
     /// Whether bypass is requested.
     pub fn bypass(&self) -> bool {
         self.bypass
@@ -1094,10 +1284,18 @@ impl<Src: Source, S: Stretcher> Chain<Src, S> {
         self.limiter.enabled()
     }
 
-    /// The highest limiter gain reduction during the last [`Chain::process`] call, in dB
-    /// (SPEC-DSP-030 AC4; compare with [`crate::limiter::CLIP_INDICATOR_DB`]).
+    /// The highest limiter gain reduction, in dB (≥ 0), over the frames of the last
+    /// [`Chain::process`] call only: each call replaces it, so a meter polling less often
+    /// than the audio callback keeps its own maximum (SPEC-DSP-030 AC4; compare with
+    /// [`crate::limiter::CLIP_INDICATOR_DB`]).
     pub fn gain_reduction_db(&self) -> f32 {
         self.gain_reduction_db
+    }
+
+    /// The clip light (SPEC-DSP-030 AC4): the limiter reduced gain by more than
+    /// [`CLIP_INDICATOR_DB`] during the last [`Chain::process`] call.
+    pub fn clipping(&self) -> bool {
+        self.gain_reduction_db > CLIP_INDICATOR_DB
     }
 
     /// Output delay of the chain in frames after [`Chain::source_position`]: the limiter
@@ -1238,6 +1436,7 @@ impl<Src: Source, S: Stretcher> Chain<Src, S> {
     /// that starts a crossfade does no background work, so the two engines of the
     /// crossfade are the only work in it.
     fn on_grid(&mut self) {
+        self.sync_matrix();
         match self.phase {
             Phase::Steady => self.apply_switches(),
             Phase::Prep { lane, at } if self.frames_out >= at => self.finish_prep(lane, at),
@@ -1312,7 +1511,7 @@ impl<Src: Source, S: Stretcher> Chain<Src, S> {
         } else if self.follow {
             let (pos, dry) = (self.stretch.clock.pos, self.dry.next_pos());
             let ready = !self.stretch.warming() && pos >= dry && pos < dry + 1.0 + 1e-9;
-            if ready {
+            if ready && self.mono_ready(Which::Stretch, dry) == Some(true) {
                 // Crossfade while the engine still runs at 1.0× (coherent with dry); it
                 // gets the user's speed and pitch when the crossfade ends.
                 self.phase = Phase::Xfade(Xfade {
@@ -1378,17 +1577,31 @@ impl<Src: Source, S: Stretcher> Chain<Src, S> {
             self.phase = retry;
             return;
         }
-        if w == Which::Other {
+        let ready = self.mono_ready(w, out_pos);
+        if w == Which::Other && ready.is_none() {
+            // The settings went back to stereo while it primed: drop it (room was
+            // reserved by `swap_stretcher`).
+            if let Some(s) = self.other.s.take() {
+                self.retire(s);
+            }
+            self.phase = Phase::Steady;
+        } else if w == Which::Stretch && (self.wants_dry() || ready.is_none()) {
+            // Stay on dry; a one-channel engine with a stereo target follows until a
+            // full-channel engine is swapped in (`apply_switches` takes it first).
+            self.follow = self.stretch.rt_safe();
+            self.apply_stretch_params();
+            self.phase = Phase::Steady;
+        } else if ready == Some(false) {
+            // A one-channel engine fed frames from before the matrix settled: they hold
+            // the channel mean, not the one signal. Stay aligned and wait.
+            self.phase = retry;
+        } else if w == Which::Other {
             self.phase = Phase::Xfade(Xfade {
                 from: Which::Stretch,
                 to: Which::Other,
                 at: 0,
                 rho: None,
             });
-        } else if self.wants_dry() {
-            self.follow = self.stretch.rt_safe();
-            self.apply_stretch_params();
-            self.phase = Phase::Steady;
         } else {
             self.phase = Phase::Xfade(Xfade {
                 from: Which::Dry,
@@ -1426,6 +1639,59 @@ impl<Src: Source, S: Stretcher> Chain<Src, S> {
                 }
             }
         }
+    }
+
+    /// `rt-critical`. Whether lane `w` may be crossfaded in at source frame `at`. Always
+    /// `Some(true)` for a full-channel engine. A one-channel engine is fed the channel
+    /// mean, which is the one signal only for frames the settled matrix covers
+    /// ([`History::mono_from`]): `Some(true)` once its input around `at` (one start pad
+    /// back) is all such frames, `Some(false)` until then, `None` if the target sends two
+    /// signals (it must never play).
+    fn mono_ready(&self, w: Which, at: f64) -> Option<bool> {
+        let lane = self.lane(w);
+        if !lane.mono() {
+            return Some(true);
+        }
+        let m = &self.hist.matrix;
+        if !m.mono_source() {
+            return None;
+        }
+        let from = self.hist.mono_from.saturating_add(lane.latency().0 as i64);
+        Some(m.mono_now() && at >= from as f64)
+    }
+
+    /// `rt-critical`. Bring the history's matrix to the requested settings, unless a
+    /// one-channel engine is audible and they want two signals (held until a full-channel
+    /// engine is swapped in; see the module docs).
+    fn sync_matrix(&mut self) {
+        let mono_audible = match self.phase {
+            Phase::Xfade(x) => self.lane(x.from).mono() || self.lane(x.to).mono(),
+            _ => self.lane(self.audible()).mono(),
+        };
+        if mono_audible && !self.want.mono_source() {
+            return;
+        }
+        let (m, w) = (&mut self.hist.matrix, &self.want);
+        if m.mode() != w.mode() {
+            m.set_mode(w.mode());
+        }
+        if m.balance() != w.balance() {
+            m.set_balance(w.balance());
+        }
+        if m.mono_processing() != w.mono_processing() {
+            m.set_mono_processing(w.mono_processing());
+        }
+        if !self.started {
+            // Nothing has played: no ramp from stereo, so a one-channel engine installed
+            // first never reads frames matrixed during a ramp (round-2 review).
+            m.snap();
+        }
+    }
+
+    /// `rt-critical`. The EQ over the first `k` frames of `work`.
+    fn run_eq(&mut self, k: usize) {
+        let mut p = planes_mut(&mut self.work, self.block, 0..k);
+        self.eq.process(&mut p[..self.channels]);
     }
 
     /// `rt-critical`. Measure the correlation of the two crossfading lanes over their

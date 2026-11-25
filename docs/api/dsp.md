@@ -1,5 +1,5 @@
 # slowdown-dsp
-Real-time DSP: `stretch` (engine-agnostic time-stretch + pitch shift over Rubber Band), `chain` (the MVP processing chain, SPEC-DSP-001), `matrix` (channel modes, balance, SPEC-PLAY-051/052) and `limiter` (SPEC-DSP-030/031). No I/O, starts no threads. Package `slowdown-dsp` (links librubberband via bindgen/pkg-config; feature `static`). Depends on `slowdown-types` (`Speed`, `Pitch`, `Quality`).
+Real-time DSP: `stretch` (engine-agnostic time-stretch + pitch shift over Rubber Band), `chain` (the processing chain, SPEC-DSP-001), `eq` (SPEC-DSP-010..012), `matrix` (channel modes, balance, SPEC-PLAY-051/052) and `limiter` (SPEC-DSP-030/031). No I/O, starts no threads. Package `slowdown-dsp` (links librubberband via bindgen/pkg-config; feature `static`). Depends on `slowdown-types` (`Speed`, `Pitch`, `Quality`).
 
 ## Public API (`slowdown_dsp::stretch`)
 ```rust
@@ -37,7 +37,7 @@ Audio is non-interleaved: one slice per channel, all equal length.
 
 ## Public API (`slowdown_dsp::chain`, re-exported at the crate root)
 ```rust
-pub const VOLUME_RAMP_MS: f64 = 20.0;  pub const CROSSFADE_MS: f64 = 15.0;  pub const NEUTRAL_HOLD_MS: f64 = 250.0;
+pub const VOLUME_RAMP_MS: f64 = 20.0;  pub const MAX_VOLUME_DB: f32 = 12.0;  pub const CROSSFADE_MS: f64 = 15.0;  pub const NEUTRAL_HOLD_MS: f64 = 250.0;
 pub const HISTORY_SECONDS: f64 = 2.0;  pub const HISTORY_FRAMES: usize = 65_536 /* minimum */;  pub const RETIRE_SLOTS: usize = 4;
 pub enum SourceRead { Frames(usize), NotReady, End }
 pub trait Source: Send { fn read(&mut self, out: &mut [f32]) -> SourceRead;    // interleaved whole frames; rt-critical
@@ -49,14 +49,23 @@ pub struct Chain<Src: Source, S: Stretcher>;
 Chain::new(source: Src, stretcher: S) -> Self              // allocates; channels/rate/block from stretcher.config()
 fn process(&mut self, out: &mut [f32]) -> Rendered         // interleaved, any length; rt-critical
 fn set_speed(&mut self, Speed);  fn set_pitch(&mut self, Pitch);   // rt-critical
-fn set_volume_db(&mut self, f32);                         // NEG_INFINITY (mute) ..= 0 dB, clamped; NaN ignored
+fn set_volume_db(&mut self, f32);                         // NEG_INFINITY (mute) ..= MAX_VOLUME_DB (+12), clamped; NaN ignored
+// M4-05, all rt-critical. EQ: setters return the stored (clamped, 0.5 dB) value; ramped 20 ms.
+fn set_eq_band(&mut self, band: usize, db: f32) -> f32;  fn set_eq_bands(&mut self, &[f32; BANDS]);  fn set_eq_preamp(&mut self, f32) -> f32;
+fn apply_eq_preset(&mut self, &Preset);  fn set_eq_bypass(&mut self, bool);  fn eq(&self) -> &Eq;  fn eq_bypass(&self) -> bool;
+fn reset_effects(&mut self);                              // clears EQ filter state (keeps gains); the engine calls it on a hard seek
+// Matrix (SPEC-PLAY-051/052/042): applied at the next grid point.
+fn set_channel_mode(&mut self, ChannelMode);  fn set_balance(&mut self, f32);  fn set_mono_processing(&mut self, bool);
+fn channel_mode(&self) -> ChannelMode;  fn balance(&self) -> f32;  fn mono_processing(&self) -> bool;   // requested values
+fn stretch_channels_pending(&self) -> Option<usize>;      // Some(n): build an n-channel (1 or chain channels) engine and swap it
 fn set_bypass(&mut self, bool);  fn set_limiter(&mut self, bool);
 fn set_gap(&mut self, GapLen);  fn set_beat_secs(&mut self, f64);   // rt-critical; beat in song seconds (60/BPM or (B-A)/beats_per_loop)
 fn set_count_in(&mut self, beats: u8, every_pass: bool);  fn start_count_in(&mut self)   // rt-critical
 #[must_use] fn swap_stretcher(&mut self, new: S) -> Result<(), SwapError<S>>;  fn take_retired(&mut self) -> Option<S>;
 fn stretch_change_pending(&self) -> bool;
 fn speed(&self) -> Speed;  fn pitch(&self) -> Pitch;  fn volume_db(&self) -> f32;  fn bypass(&self) -> bool;  fn limiter(&self) -> bool;
-fn gain_reduction_db(&self) -> f32;                       // max during the last process()
+fn gain_reduction_db(&self) -> f32;                       // max over the last process() call only (each call replaces it; a slower meter keeps its own max); f32::to_bits for an atomic
+fn clipping(&self) -> bool;                                // clip light: gain_reduction_db() > CLIP_INDICATOR_DB (6 dB)
 fn latency_frames(&self) -> usize;                        // limiter look-ahead, output delay after source_position()
 fn source_position(&self) -> f64;                         // source frame the next output frame plays (playhead)
 fn plays_dry(&self) -> bool;                              // dry lane audible (bypass, or neutral held 250 ms)
@@ -108,14 +117,15 @@ fn set_mono_processing(&mut self, bool);                 // SPEC-PLAY-042; all s
 fn mode(&self);  fn balance(&self);  fn mono_processing(&self);  fn target(&self) -> [[f32; 2]; 2];
 fn mono_source(&self) -> bool;                           // the target sends the same signal to both ears
 fn is_ramping(&self) -> bool;  fn mono_now(&self) -> bool;   // mono_now = settled && mono_source: copy channel 0 only then
+fn snap(&mut self);            // settle on the target with no ramp; only before any output (the chain calls it until the first process)
 fn process(&mut self, interleaved: &mut [f32]);          // whole frames in place; rt-critical
 ```
 - `M = B·Mode`: the mode first, then balance `B = (1−|b|/100)·I + (|b|/100)·M_side` (SPEC-PLAY-051 AC1) blends the resulting ears. Mono processing replaces both rows with their average (the mono mix of what would be heard; `Invert` counts as `Stereo` there, so it is always a sum, never L−R). Rows within 1e-6 are snapped equal, so `mono_source()` outputs are bit-identical per ear.
 - Every change crossfades all four coefficients from their current value over 10 ms (cubic Hermite, frame-counted, block-size independent); a change mid-ramp restarts from the current value *and slope*, so retargets every 2 ms do not click. Settled identity and non-stereo input are a bit-exact skip.
 - Above two channels mode and balance are ignored (pass-through). Odd trailing samples are left alone.
-- `mono_source()`: true for `Left`, `Right`, `Mono`, balance ±100, mono processing, and mono input; false above two channels. It describes the target: right after a switch the ears still crossfade, so the chain copies channel 0 only when `mono_now()` (ramp settled), else it clicks. Not wired into `Chain` yet (M4-05): the chain decides when to run a one-channel stretcher.
+- `mono_source()`: true for `Left`, `Right`, `Mono`, balance ±100, mono processing, and mono input; false above two channels. It describes the target: right after a switch the ears still crossfade, so the chain copies channel 0 only when `mono_now()` (ramp settled), else it clicks. `Chain` uses it (M4-05): see "Chain effects" below.
 
-## Public API (`slowdown_dsp::eq`, M4-02; not yet in `Chain`, see M4-05)
+## Public API (`slowdown_dsp::eq`, M4-02; in `Chain` since M4-05)
 ```rust
 pub const BANDS: usize = 10;  pub const BAND_HZ: [f64; 10];  pub const PEAK_Q: f64 = SQRT_2;  pub const STEP_DB: f32 = 0.5;
 pub const BAND_RANGE_DB: (f32, f32) = (-12.0, 12.0);  pub const PREAMP_RANGE_DB: (f32, f32) = (-12.0, 6.0);
@@ -147,13 +157,16 @@ pub fn auto_preamp_db(&[f32; BANDS]) -> f32;  pub fn nearest_band(freq_hz: f64) 
 - Real-time alignment: feed `latency().start_pad` frames of silence first, then discard `start_delay` output frames. `Offline` needs no alignment. **`Chain` does this itself**, for every swapped-in instance too.
 - Wrong channel count: `process` returns 0, `retrieve` returns 0. `RubberBand` is `Send`, not `Sync`.
 - After `process(.., last=true)` further `process` calls are no-ops until `reset`.
-- **Chain order:** Source → [v1 channel matrix] → stretcher → [v1 EQ] → gap/count-in → volume → limiter. One `Chain` serves live and render (SPEC-EXP-001).
+- **Chain order:** Source → channel matrix → stretcher → EQ → gap/count-in → volume → limiter. One `Chain` serves live and render (SPEC-EXP-001).
+- **Chain effects (M4-05).** The matrix runs on source frames as they enter the history (all lanes hear the same audio); a change applies at the next grid point to frames read after it, so it is heard after the engine's input lead plus latency. The EQ runs on the mixed lane output, on every channel, before the gap stage (count-in clicks are not EQ'd; during a rest it is fed silence; underrun/end silence skips it). Chain bypass also bypasses the EQ (SPEC-PLAY-041) but not the matrix. Flat EQ and identity matrix are bit-exact skips, so neutral still nulls (SPEC-PLAY-021).
+- **One-channel engine (SPEC-PLAY-052 AC3).** `swap_stretcher` accepts an instance with 1 channel or the chain's count (same rate and block), a 1-channel one even when the settings want stereo (it is then retired when its priming ends, or follows while dry plays until a full-channel instance arrives). A 1-channel engine is fed the channel mean (exact when the ears are equal). It is crossfaded in only when the matrix is settled (`mono_now`) and the crossfade's source frame minus the engine's start pad is ≥ `mono_from`, the first history frame read after the settled matrix (block-aligned, conservative): frames read before the change or during its 10 ms ramp would give the mean instead of the one signal (`left` would play (L+R)/2 for about one stretcher latency). Until then its priming retries each grid cell, staying aligned; it takes over about when the outgoing stereo engine plays the new mode cleanly (the mode change itself is heard as before). Its output is copied to every channel: half the stretcher work in `left`/`right`/`mono`/balance ±100/mono processing. The chain never builds engines: the owner polls `stretch_channels_pending()` (it looks at the newest instance: pending, priming or playing) and swaps. While a 1-channel engine is audible, a stereo target is **held** (output stays as before, never a mono mix) until a full-channel engine's crossfade ends; a 1-channel engine still priming when the target turns stereo is retired instead. Render (M4-09): swap the 1-channel engine in before the first `process` (applies at once) to match live playback. Before the first `process` the matrix snaps to the settings (no ramp from stereo), so such an engine plays the one signal from frame 0. A continuous balance or mode drag keeps resetting `mono_from`, so a 1-channel engine waits until the drag stops; the outgoing engine plays meanwhile (bounded by user input, no starvation of audio). `stretcher().config().channels` may be 1.
+- **EQ reset:** the EQ always runs on all channels (no stale state after the mono path; after a stereo→mono switch the two channel states converge to within rounding, so ears are equal to ~1e-6, bit-equal only when mono from the start). On a hard seek the engine (M4-08) calls `Chain::reset_effects()` together with the stretcher swap, so a boosted band's tail does not ring into the new position (rt-critical, no allocation).
 - **Chain is block-size independent:** engines get whole `max_block` blocks only when they run dry, the source is read in block-aligned requests into a history ring, background work and switch decisions run on an output grid of one `max_block`, ramps and crossfades count frames, and an underrun inserts exactly one block of silence. Same calls at the same output frames → identical output (tested with speed/pitch changes, bypass, a swap and a stall). Requests take effect at the next grid point (≤ one block).
 - **Chain `process` never allocates** (tested at speed/pitch extremes, with bypass toggles and a swap). `Rendered.frames < requested` only when `ended`; `starved` counts underrun silence (one block per stall; the playhead holds). An engine that reports output but delivers none is an underrun. Non-finite input samples become 0.
 - **Live speed/pitch:** passed to the engine at once if `live_changes_rt_safe()`; otherwise only stored, never sent from `process`, and `stretch_change_pending()` turns true. Then build + warm a new instance with `chain.speed()`/`chain.pitch()` off-thread and `swap_stretcher` it.
 - **Lanes and switches:** a stretch lane, a second engine lane (swap) and a dry lane read the history and stamp frames with source positions. A swap primes the fresh engine in the background (a bounded credit per grid cell, ≈ half the steady work) toward the playhead predicted for its scheduled cell, then crossfades once it is aligned. Crossfade: 15 ms raised cosine, gains compensated for the lanes' measured correlation (equal gain for coherent lanes, no swell or dip; ±0.4 dB measured on every switch). Measured playhead spread: swap 10 ms, bypass toggles 13 ms; no repeats, no clicks. Worst engine work per `process` call through switches ≤ 1.75 × steady (0.2×/1.0×/2.0× tested by frame counting).
 - **Bypass and neutral settings** (100 %, 0 c held for `NEUTRAL_HOLD_MS`; any other value leaves at once) play the dry lane: R3 is not transparent at neutral (≈ −37 dBFS null), so the chain switches to dry to meet SPEC-PLAY-021 AC1. While dry plays, an RT-safe engine *follows* it at 1.0×/0 c (≈ steady work), so leaving dry is an immediate crossfade; the engine gets the user's speed/pitch when the crossfade ends and glides there. Non-RT-safe engines are re-primed in the background first. Bypass keeps volume and limiter and never changes stored speed/pitch. Requested before the first output frame, a switch applies at once.
-- **Limiter:** on by default; linked channels; below −1 dBFS the signal passes bit-exact (only delayed). Off: gain 1 and a hard clamp to ±1.0 (SPEC-DSP-031). End of stream flushes its delay with silence before `ended`.
+- **Limiter:** on by default; volume up to +12 dB relies on it (SPEC-PLAY-050 AC1, DSP-030 AC1 tested with +12 dB EQ and volume); linked channels; below −1 dBFS the signal passes bit-exact (only delayed). Off: gain 1 and a hard clamp to ±1.0 (SPEC-DSP-031). End of stream flushes its delay with silence before `ended`.
 
 ## Gotchas
 - `R2Mixed` is for internal comparison only (not user-selectable); R2 speed changes allocate. Quality → engine: the policy is the one line in `slowdown_types::Quality::engine()`; use `RubberBandEngine::for_quality(q)`.
