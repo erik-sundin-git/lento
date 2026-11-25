@@ -4,6 +4,7 @@
 //! output limiter (`limiter`). No I/O, no threads.
 
 pub mod chain;
+pub mod eq;
 pub mod gap;
 pub mod limiter;
 pub mod loop_reader;
