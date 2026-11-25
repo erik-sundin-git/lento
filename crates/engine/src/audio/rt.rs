@@ -217,8 +217,8 @@ impl Fx {
     }
 }
 
-/// [`Fx`] in atomics; `seq` counts stores and is bumped after the values, so a reader
-/// that saw a `seq` has values at least that new (a newer store bumps it again).
+/// [`Fx`] in atomics behind a sequence lock: `seq` is odd while a store is in progress, and
+/// a load that overlapped a store is dropped (the next step loads again).
 #[derive(Debug, Default)]
 struct FxCells {
     seq: AtomicU32,
@@ -233,8 +233,11 @@ struct FxCells {
 }
 
 impl FxCells {
+    /// The control thread is the only writer.
     fn store(&self, fx: &Fx) {
         let r = Ordering::Relaxed;
+        self.seq.fetch_add(1, r);
+        std::sync::atomic::fence(Ordering::Release);
         for (a, b) in self.bands.iter().zip(fx.eq.bands) {
             a.store(b.to_bits(), r);
         }
@@ -248,9 +251,12 @@ impl FxCells {
         self.seq.fetch_add(1, Ordering::Release);
     }
 
-    /// `rt-critical`.
-    fn load(&self) -> (u32, Fx) {
+    /// A consistent copy and its `seq`, or `None` if a store was in progress. `rt-critical`.
+    fn load(&self) -> Option<(u32, Fx)> {
         let seq = self.seq.load(Ordering::Acquire);
+        if seq % 2 == 1 {
+            return None;
+        }
         let r = Ordering::Relaxed;
         let fx = Fx {
             eq: EqSettings {
@@ -264,7 +270,8 @@ impl FxCells {
             limiter: self.limiter.load(r),
             formant: self.formant.load(r),
         };
-        (seq, fx)
+        std::sync::atomic::fence(Ordering::Acquire);
+        (self.seq.load(r) == seq).then_some((seq, fx))
     }
 }
 
@@ -312,7 +319,11 @@ impl Shared {
         self.volume.store(p.volume_db.to_bits(), r);
         self.bypass.store(p.bypass, r);
         let fx = Fx::of(p);
-        if self.fx.load().1 != fx || self.fx.seq.load(Ordering::Relaxed) == 0 {
+        if self
+            .fx
+            .load()
+            .is_none_or(|(seq, old)| old != fx || seq == 0)
+        {
             self.fx.store(&fx);
         }
     }
@@ -472,8 +483,9 @@ impl Dsp {
             live.chain.set_bypass(bypass);
             self.applied = Some(params);
         }
-        let (seq, fx) = self.shared.fx.load();
-        if self.fx.0 != Some(seq) {
+        if let Some((seq, fx)) = self.shared.fx.load()
+            && self.fx.0 != Some(seq)
+        {
             apply_fx(&mut live.chain, &fx, &self.fx.1);
             self.fx = (Some(seq), fx);
         }

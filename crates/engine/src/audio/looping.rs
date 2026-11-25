@@ -88,7 +88,9 @@ impl LoopSource {
     /// `rt-critical`.
     pub(crate) fn set_count(&mut self, n: Option<u32>) {
         self.count = n;
-        if n.is_none() && self.stop.take().is_some() {
+        // A count raised (or turned off) during the last pass loops on.
+        let last = n.is_some_and(|n| self.wrapped.wrapping_sub(self.base).saturating_add(1) >= n);
+        if !last && self.stop.take().is_some() {
             self.reader.set_loop(self.loop_region);
         }
         self.arm();

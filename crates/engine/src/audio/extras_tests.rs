@@ -12,6 +12,29 @@ use super::transitions_audio::{self, Rig};
 use super::worker;
 use super::*;
 
+/// Review round 1: raising the loop count during the last pass loops on, and the new
+/// count is kept (`SPEC-LOOP-013` AC2).
+#[test]
+fn raising_the_count_in_the_last_pass_loops_on() {
+    let Some(pcm) = song() else { return };
+    let s = Time::from_secs;
+    let mut src = looping::LoopSource::new(lento_decode::Cursor::new(pcm), 48_000, 2);
+    src.seek(48_000);
+    src.set_loop(Some(LoopRegion::new(s(1.0), s(1.1), s(10.0)).value), 10.0);
+    src.set_count(Some(1));
+    assert_eq!(src.stop_at(), Some(52_800), "one pass: the last");
+    src.set_count(Some(3));
+    assert_eq!(src.stop_at(), None, "loops on");
+    let mut buf = vec![0.0; 2 * 512];
+    let mut read = 0;
+    while let lento_dsp::SourceRead::Frames(n) = lento_dsp::Source::read(&mut src, &mut buf) {
+        read += n;
+        assert!(read < 48_000, "never ended");
+    }
+    assert_eq!((src.wrapped(), src.stop_at()), (2, Some(52_800)));
+    assert_eq!(read, 3 * 4_800, "three passes of 0.1 s");
+}
+
 /// The first captured frame from `from` on with sound in it.
 fn first_sound(r: &Rig, from: usize) -> Option<usize> {
     let left = r.left();

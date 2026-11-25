@@ -225,9 +225,16 @@ impl<P: Playback> Control<P> {
                 self.set_state(Paused);
             }
             (Command::Stop, Playing | Paused) => {
-                self.playback.pause();
+                // Rewind on stop goes back from where it stopped, instead of to the last
+                // start point (`SPEC-PLAY-010` AC3); the seek clamps at 0.
                 let back = self.snap.params.rewind_on_stop;
-                self.seek(Time::from_secs(self.last_start.secs() - back));
+                let to = if back > 0.0 {
+                    Time::from_secs(self.playback.position().secs() - back)
+                } else {
+                    self.last_start
+                };
+                self.playback.pause();
+                self.seek(to);
                 self.set_state(Ready);
             }
             (Command::Seek { pos }, Ready | Playing | Paused) => self.seek(*pos),

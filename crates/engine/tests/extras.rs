@@ -40,22 +40,29 @@ fn stop_rewinds_from_the_last_start() {
         [Event::Warning(EngineWarning::Clamped(_))]
     ));
     assert_eq!(engine.snapshot().params.rewind_on_stop, 99.0);
-    let stop_from = |start: f64| {
-        engine.send(Command::Seek {
-            pos: Time::from_secs(start),
-        });
+    // Play from `start`, move on to `at` (NoAudio moves the playhead only on a seek: as if
+    // it had played there), then stop.
+    let stop_from = |start: f64, at: f64| {
+        let seek = |s: f64| {
+            engine.send(Command::Seek {
+                pos: Time::from_secs(s),
+            })
+        };
+        seek(start);
         engine.send(Command::Play);
+        seek(at);
         engine.send(Command::Stop);
         wait(&events, |e| {
             matches!(e, Event::StateChanged(PlayState::Ready))
         });
         engine.snapshot().position.secs()
     };
+    // `SPEC-PLAY-010` AC3: back from where it stopped, not from the last start.
     engine.send(Command::SetRewindOnStop(5.0));
-    assert_eq!(stop_from(8.0), 3.0);
-    assert_eq!(stop_from(3.0), 0.0, "clamped at the start");
+    assert_eq!(stop_from(2.0, 8.0), 3.0);
+    assert_eq!(stop_from(1.0, 3.0), 0.0, "clamped at the start");
     engine.send(Command::SetRewindOnStop(0.0));
-    assert_eq!(stop_from(4.0), 4.0, "off: the last start");
+    assert_eq!(stop_from(4.0, 7.0), 4.0, "off: the last start");
 }
 
 struct Live {

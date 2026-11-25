@@ -40,8 +40,8 @@ Re-exported: `Peaks` and `PeakPyramid` (from analysis, waveform data for front e
 `SetQuality(Quality)`, `SetBypass(bool)`, effects (M4-08): `SetEq{band, db}` (band ≥ 10 rejected),
 `SetEqBands{bands, preamp_db}` (a preset, session or loop recall in one command), `SetEqPreamp(f32)`,
 `SetEqBypass(bool)`, `SetChannelMode(ChannelMode)`, `SetBalance(f32)`, `SetMonoProcessing(bool)`,
-`SetLimiter(bool)`, extras (M4-13a): `SetRewindOnStop(f64)` (Stop goes to last start − s, clamped
-at 0; `SPEC-PLAY-010` AC3), `SetStartDelay(f64)` (silence before every play from stopped/paused;
+`SetLimiter(bool)`, extras (M4-13a): `SetRewindOnStop(f64)` (Stop goes back s from where it stopped, clamped
+at 0, instead of to the last start; `SPEC-PLAY-010` AC3), `SetStartDelay(f64)` (silence before every play from stopped/paused;
 a seek or pause cancels it; `SPEC-LOOP-013` AC1), `SetFormant(bool)` (M4-13b, `SPEC-PLAY-030` AC6: the DSP step sets it on the chain's audible
 engine every step and on each swapped-in spare; an engine without the option ignores it),
 `SetLoopCount(Option<u32>)` (1–999 passes then
@@ -159,8 +159,8 @@ points (0.1–50), every: u32 passes (1–99)}` (`#[non_exhaustive]`, `::new(..)
   `audio::rt_tests::dsp_step_and_callback_do_not_allocate` (play, seek, swap, speed/pitch/
   volume/bypass, pause, song end). The DSP thread's only syscall is its idle `park_timeout`
   (2 ms), outside the step; the callback never wakes it.
-- Effects (M4-08): `Shared::set_params` stores EQ, matrix and limiter settings in atomics plus a
-  `seq` bumped after them; the DSP step applies only what changed (an unchanged EQ is not
+- Effects (M4-08): `Shared::set_params` stores EQ, matrix and limiter settings in atomics behind a
+  seqlock (`seq` odd while storing; a torn load is skipped and retried next step); the DSP step applies only what changed (an unchanged EQ is not
   retargeted, so flat stays bit-exact). A seek's new chain gets them in `rt::live` before its
   first frame (the matrix snaps; its EQ starts with clean filter state, which is what
   `Chain::reset_effects` is for inside one chain — never needed here). The DSP step adds the
@@ -176,9 +176,12 @@ points (0.1–50), every: u32 passes (1–99)}` (`#[non_exhaustive]`, `::new(..)
   one-channel key when the matrix wants it.
 - Start delay: `play()` (from not playing) stores `start_delay × rate` frames in `Shared::delay`;
   the callback (`Render::wait`, rt-critical, CAS) plays that much silence before the ring once
-  the old audio has faded (gain 0), with the playhead held. `pause` and every seek store 0.
+  the old audio has faded (gain 0), with the playhead held. `pause` and every seek store 0: a
+  seek cancels the delay. Known limit: a Play that comes while a pause is still fading out
+  (≤ 5 ms) skips the delay.
 - Loop count: `LoopSource::set_count` (via `apply_loop`). Passes count per chain from the loop
-  start (a seek restarts them, as the control side's passes). When the last pass starts (and the
+  start; every seek restarts the count (as the control side's passes). Raising the count (or
+  `None`) during the last pass loops on. When the last pass starts (and the
   playhead is before B), the reader's loop is turned off and `LoopSource::read` ends at B; the DSP
   step cuts the stretcher tail there (as at the song end) and publishes B in `Shared::end_at` /
   `end_gen`, so `position()` reports exactly B and `poll_event` returns `LoopDone`. Play after

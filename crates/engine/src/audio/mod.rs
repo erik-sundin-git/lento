@@ -41,7 +41,7 @@ use lento_audio_out::{
     AudioOutput, DEFAULT_BUFFER_FRAMES, Event as OutEvent, OutputRequest, OutputStream,
 };
 use lento_decode::Pcm;
-use lento_dsp::stretch::{MAX_CHANNELS, RubberBand};
+use lento_dsp::stretch::{MAX_CHANNELS, RubberBand, Stretcher};
 use lento_dsp::{Matrix, SwapError};
 use lento_types::{Speed, Time};
 use rtrb::{Consumer, Producer, PushError};
@@ -341,9 +341,11 @@ where
         };
         let generation = s.generation.wrapping_add(1).max(1);
         let mut live = rt::live(&s.pcm, s.target, stretcher, &self.params, generation);
-        if let Some(one) = one
-            && let Err(SwapError::RetireFull(st)) =
-                live.chain.swap_stretcher(Stepped::new(one, true))
+        if let Some(mut one) = one
+            && let Err(SwapError::RetireFull(st)) = live.chain.swap_stretcher({
+                one.set_formant_preserved(self.params.formant);
+                Stepped::new(one, true)
+            })
         {
             self.worker.bury(st);
         }
