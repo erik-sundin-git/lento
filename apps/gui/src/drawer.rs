@@ -3,11 +3,12 @@
 //! below 900 px (`control::placement`). The tabs are empty here; each panel of M4-15..18
 //! fills one `body` arm from its own file.
 
-use lento_control::{Placement, Shell, Tab, Undo, View, placement};
+use lento_control::{Placement, Shell, Tab, TrainerDriver, Undo, View, placement};
 use lento_engine::Engine;
 
 use crate::loops_panel::LoopsPanel;
 use crate::theme::{MIN_CONTROL, Tokens};
+use crate::trainer_panel::TrainerPanel;
 
 /// What the panels need to draw and act (each panel's state lives in its own file).
 pub struct Panels<'a> {
@@ -16,6 +17,8 @@ pub struct Panels<'a> {
     pub tokens: &'a Tokens,
     pub loops: &'a mut LoopsPanel,
     pub undo: &'a mut Undo,
+    pub trainer: &'a mut TrainerPanel,
+    pub driver: &'a mut TrainerDriver,
 }
 
 /// Width of the side drawer in logical px.
@@ -72,7 +75,8 @@ fn content(ui: &mut egui::Ui, shell: &mut Shell, max_height: f32, p: &mut Panels
 fn body(ui: &mut egui::Ui, tab: Tab, p: &mut Panels) {
     match tab {
         Tab::Loops => p.loops.show(ui, p.view, p.engine, p.undo, p.tokens),
-        Tab::Eq | Tab::Trainer | Tab::Export => {
+        Tab::Trainer => p.trainer.show(ui, p.view, p.engine, p.driver, p.tokens),
+        Tab::Eq | Tab::Export => {
             ui.weak("Nothing here yet.");
         }
     }

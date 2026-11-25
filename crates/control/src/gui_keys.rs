@@ -24,6 +24,8 @@ pub enum UiAction {
     /// Undo / redo of the loop's A and B (`Ctrl+Z` / `Ctrl+Shift+Z`, M4-16b).
     Undo,
     Redo,
+    /// `Ctrl+Enter`: the pass was clean (trainer manual gate, M4-17).
+    TrainerConfirm,
     Help,
 }
 
@@ -310,6 +312,14 @@ pub fn gui_bindings() -> Vec<Binding> {
         Ui(UiAction::Redo),
         None,
         "redo loop edit",
+    );
+    add(
+        w,
+        Code::Enter,
+        CTRL,
+        Ui(UiAction::TrainerConfirm),
+        None,
+        "trainer: confirm a clean pass",
     );
     add(w, c('?'), NONE, Ui(UiAction::Help), None, "this help");
     v

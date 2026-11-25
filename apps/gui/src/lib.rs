@@ -13,6 +13,7 @@ mod sidebar;
 pub mod slots;
 pub mod theme;
 pub mod trainer;
+mod trainer_panel;
 pub mod transport;
 pub mod value;
 pub mod waveform;
