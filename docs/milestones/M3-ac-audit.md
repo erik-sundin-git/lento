@@ -92,6 +92,8 @@ The frame-time spikes may also be real work (a frame that rebuilds the whole wav
 
 ## Manual checklist for the owner
 
+**Owner result 2026-11-25:** the manual checklist and the S1–S8 exit test **passed, except M5 (Ctrl+O / Open does not open a file)**, the known bug M3B-03. Drop and `slowdown-gui FILE` work.
+
 Record the result next to each item (device, numbers, date).
 
 - [ ] **M1 loopback ±20 ms** (PLAY-012 AC1): follow `docs/testing/playhead-loopback.md` at 50, 100 and 150 % on your device. Pass: median and worst error within ±20 ms.
