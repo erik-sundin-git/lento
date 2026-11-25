@@ -23,12 +23,12 @@ use lento_audio_out::{
     AudioOutput, Clock, ManualClock, NullOutput, NullStream, OutputError, OutputRequest, RenderFn,
 };
 use lento_decode::{Pcm, open};
-use lento_render::{Settings, render};
+use lento_render::{Effects, Settings, render};
 use lento_testkit::{measure::null_test, signal};
 use lento_types::{Pitch, Quality, Speed, Time};
 
 use super::tests::{settle, underruns};
-use crate::{AudioPlayback, Params, Playback, PlaybackEvent};
+use crate::{AudioPlayback, ChannelMode, EQ_BANDS, EqSettings, Params, Playback, PlaybackEvent};
 
 const SR: u32 = 48_000;
 const SECS: f64 = 4.0;
@@ -226,6 +226,43 @@ fn play_fade_in(interleaved: &mut [f32]) {
     }
 }
 
+/// Null-tests `rendered` against `captured` per channel; pushes the measurements to
+/// `report` and anything over the `(residual dBFS, envelope dB)` limits to `failures`.
+fn compare(
+    name: &str,
+    rendered: &[f32],
+    captured: &[f32],
+    (residual_dbfs, envelope_db): (f64, f64),
+    report: &mut Vec<String>,
+    failures: &mut Vec<String>,
+) {
+    let mut worst = f64::MIN;
+    let mut worst_env = 0.0f64;
+    for ch in 0..2 {
+        let r = signal::channel(rendered, 2, ch);
+        let a = signal::channel(captured, 2, ch);
+        let t = null_test(&r, &a, SR as usize).unwrap();
+        report.push(format!(
+            "{name} ch{ch}: lag {} corr {:.4} residual {:.1} dBFS ({:.1} dB rel)",
+            t.lag, t.correlation, t.residual_dbfs, t.residual_db
+        ));
+        worst = worst.max(t.residual_dbfs);
+        let (env_db, at) = envelope_diff_db(&r, &a, t.lag);
+        report.push(format!(
+            "{name} ch{ch}: envelope worst {env_db:.2} dB at window {at}"
+        ));
+        worst_env = worst_env.max(env_db);
+    }
+    if worst > residual_dbfs {
+        failures.push(format!("{name}: {worst:.1} dBFS > {residual_dbfs}"));
+    }
+    if worst_env > envelope_db {
+        failures.push(format!(
+            "{name}: envelope {worst_env:.2} dB > {envelope_db}"
+        ));
+    }
+}
+
 #[test]
 fn render_matches_live_playback() {
     let _serial = SERIAL
@@ -265,32 +302,14 @@ fn render_matches_live_playback() {
             },
             None,
         );
-        let mut worst = f64::MIN;
-        let mut worst_env = 0.0f64;
-        for ch in 0..2 {
-            let r = signal::channel(&rendered, 2, ch);
-            let a = signal::channel(&captured, 2, ch);
-            let t = null_test(&r, &a, SR as usize).unwrap();
-            report.push(format!(
-                "{name} ch{ch}: lag {} corr {:.4} residual {:.1} dBFS ({:.1} dB rel)",
-                t.lag, t.correlation, t.residual_dbfs, t.residual_db
-            ));
-            worst = worst.max(t.residual_dbfs);
-            let (env_db, at) = envelope_diff_db(&r, &a, t.lag);
-            report.push(format!(
-                "{name} ch{ch}: envelope worst {env_db:.2} dB at window {at}"
-            ));
-            worst_env = worst_env.max(env_db);
-        }
-        if worst > c.residual_dbfs {
-            failures.push(format!("{name}: {worst:.1} dBFS > {}", c.residual_dbfs));
-        }
-        if worst_env > c.envelope_db {
-            failures.push(format!(
-                "{name}: envelope {worst_env:.2} dB > {}",
-                c.envelope_db
-            ));
-        }
+        compare(
+            name,
+            &rendered,
+            &captured,
+            (c.residual_dbfs, c.envelope_db),
+            &mut report,
+            &mut failures,
+        );
     }
     eprintln!("{}", report.join("\n"));
     assert!(failures.is_empty(), "{}", failures.join("\n"));
@@ -341,4 +360,74 @@ fn render_range_matches_live_playback_after_seek() {
             "ch{ch}: envelope {env_db:.2} dB at window {at}"
         );
     }
+}
+
+/// EQ (preamp, some bands boosted and cut) with a channel mode or balance (SPEC-EXP-001 AC1
+/// with effects): the render's `Settings::effects` against live playback with the same
+/// settings in `Params`. Mono and left swap in a one-channel stretcher on both paths.
+#[test]
+fn render_with_effects_matches_live_playback() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut bands = [0.0f32; EQ_BANDS];
+    bands[1] = 6.0;
+    bands[3] = -9.0;
+    bands[5] = 4.5;
+    bands[8] = -6.0;
+    let preamp_db = -3.0;
+    // (name, speed %, semitones, channel mode, balance)
+    let cases: &[(&str, f64, i32, ChannelMode, f32)] = &[
+        ("eq + mono 70% -2st", 70.0, -2, ChannelMode::Mono, 0.0),
+        ("eq + mono 100%", 100.0, 0, ChannelMode::Mono, 0.0),
+        ("eq + left 85% +3st", 85.0, 3, ChannelMode::Left, 0.0),
+        ("eq + balance 40 100%", 100.0, 0, ChannelMode::Stereo, 40.0),
+    ];
+    let mut report = Vec::new();
+    let mut failures = Vec::new();
+    for (i, &(name, pct, st, channel_mode, balance)) in cases.iter().enumerate() {
+        let pcm = song(&format!("fx{i}"));
+        let speed = Speed::from_percent(pct).value;
+        let pitch = Pitch::from_parts(st, 0).value;
+        let effects = Effects {
+            eq_bands: bands,
+            eq_preamp_db: preamp_db,
+            channel_mode,
+            balance,
+            ..Effects::default()
+        };
+        let settings = Settings {
+            speed,
+            pitch,
+            effects,
+            ..Settings::default()
+        };
+        let mut rendered = render(&pcm, &settings, &AtomicBool::new(false), &mut |_| {})
+            .unwrap()
+            .samples;
+        play_fade_in(&mut rendered);
+        let params = Params {
+            speed,
+            pitch,
+            eq: EqSettings {
+                bands,
+                preamp_db,
+                bypass: false,
+            },
+            channel_mode,
+            balance,
+            ..Params::default()
+        };
+        let captured = live(&pcm, &params, None);
+        compare(
+            name,
+            &rendered,
+            &captured,
+            (-60.0, 0.1),
+            &mut report,
+            &mut failures,
+        );
+    }
+    eprintln!("{}", report.join("\n"));
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

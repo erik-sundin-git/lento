@@ -6,8 +6,10 @@
 //! rules, the key help, the practice helpers and the waveform source. No UI toolkit here.
 
 pub mod actions;
+pub mod drawer;
 pub mod gui_keys;
 pub mod key;
+pub mod loop_edit;
 pub mod loopkeys;
 pub mod menu;
 pub mod mix;
@@ -18,20 +20,26 @@ pub mod session;
 pub mod shell;
 pub mod slots;
 pub mod train;
+pub mod trainer_ui;
+pub mod undo;
 pub mod viewport;
 pub mod wave;
 
 pub use actions::{Action, Aux, HELP, HelpRow, Plan, Prompt, PromptKind, View, plan, snap_text};
+pub use drawer::{LoopRow, MarkerRow};
 pub use gui_keys::{Binding, Bound, UiAction, gui_bindings, gui_help, gui_map, gui_ui};
 pub use key::{Code, Key, Mods, prompt_key, tui_map};
 /// The value types the frontends show and type (`Speed`, `Pitch`, `Quality`).
 pub use lento_types::{Pitch, Quality, Speed};
+pub use loop_edit::Audition;
 pub use loopkeys::Sel;
 pub use mix::{MixAction, MixState, UserPreset};
 pub use playhead::PlayheadEstimator;
 pub use practice::{Ctx, Grid};
 pub use session::{Init, Opened, SessionCtx, Target, new_view, open_song, param_commands};
 pub use shell::{NARROW_BELOW, Placement, Shell, Tab, placement};
+pub use trainer_ui::{AtTarget, Driver as TrainerDriver};
+pub use undo::Undo;
 pub use viewport::Viewport;
 pub use wave::{WaveColumns, WaveSource};
 

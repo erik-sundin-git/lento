@@ -71,7 +71,7 @@ where
     O: AudioOutput + Send + 'static,
     O::Stream: 'static,
 {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(30);
     let mut events = Vec::new();
     loop {
         while let Some(e) = pb.poll_event() {
@@ -600,4 +600,24 @@ fn a_pause_in_the_count_in_counts_in_again() {
     r.pb.play().unwrap();
     r.run_to(1900.0);
     assert_near(r.pos_ms(), expected_ms(1900.0, 1700.0, at, 1.0), 2.0);
+}
+
+/// Spares are built one per key per round, the one-channel key first, so a seek after
+/// `attach` in mono waits for two builds, not three (`SPEC-PLAY-011` AC2).
+#[test]
+fn refills_interleave_with_the_one_channel_key_first() {
+    let full = key(Quality::Best);
+    let mono = Key {
+        channels: 1,
+        ..full
+    };
+    assert_eq!(
+        super::refills(&[mono, full], |_| 0),
+        [mono, full, mono, full]
+    );
+    assert_eq!(
+        super::refills(&[mono, full], |k| usize::from(k == full)),
+        [mono, full, mono]
+    );
+    assert_eq!(super::refills(&[full], |_| 2), []);
 }

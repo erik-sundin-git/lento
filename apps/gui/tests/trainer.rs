@@ -118,23 +118,6 @@ fn the_trainer_needs_a_loop() {
 }
 
 #[test]
-fn the_popover_edits_the_settings() {
-    let (_d, mut h) = scene(true);
-    h.get_by_label("Trainer settings").click();
-    for _ in 0..4 {
-        h.step();
-    }
-    for l in ["Start", "Target", "Step", "Every"] {
-        let _ = h.get_by_label(l);
-    }
-    // Drag-values: a key-driven change through the model is the same path as the widget's.
-    let pr = &mut h.state_mut().view_mut().aux.pr;
-    pr.trainer.every = 3;
-    h.step();
-    let _ = h.get_by_label("60 -> 100 %, +5 every 3");
-}
-
-#[test]
 fn settings_survive_a_reopen() {
     let (d, mut h) = scene(true);
     h.state_mut().view_mut().aux.pr.trainer.step = 2.5;

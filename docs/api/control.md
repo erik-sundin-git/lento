@@ -118,3 +118,28 @@ v.follow_playhead(t)       // keeps t at 1/3 of the width when follow is active
 - Readers: `view.eq() -> EqSettings`, `channel_mode()`, `balance()`, `volume_db()` (`-inf` muted), `mix_commands()` (everything above as engine commands; `param_commands` appends it on open). Bands, preamp and balance snap to 0.5 dB / whole points; volume is -60 dB (below: mute) to +12 dB.
 - Keys (GUI): `B` process bypass, `E` EQ bypass, `K` channel mode next, `Alt+Up/Down` volume +-1 dB, `Alt+Left/Right` balance +-10, `U`/`I` speed 50 %/75 % toggle, `Y` pitch toggle, `Alt+1-9,0` recall user preset 1-10, `Ctrl+Alt+1-9,0` store, `Ctrl+Shift+R` reset song. Terminal: `b`, `e` only.
 - Not wired: applying `Recalled.eq` of a loop (loop-owns-settings) on recall.
+
+## Loops & Markers drawer (M4-16a)
+
+`drawer.rs` (SPEC-GUI-013 AC4, MARK-002 AC3, GUI-010 AC6, LOOP-020 AC7): pure `View` methods, each marks `aux.dirty`.
+- `loop_rows() -> Vec<LoopRow{id, name, a, b, slot, active, reached, best}>` (time order; `reached`/`best` are speed ratios from `Loop.trainer_reached`/`personal_best`), `marker_rows() -> Vec<MarkerRow{id, number, label, t}>`, `percent_text(ratio)`.
+- `set_loop_times(id, a, b)` / `set_loop_text(id, a, b)` (typed `1:23.5`, `@3`, marker names; a bad text keeps both, message in `msg`): ordered and clamped like any loop; the active loop's live region follows (returns `SetLoop`). `parse_time(text)`.
+- `loop_between_markers(id1, id2)` (either order, plays from A), `loop_from_marker(id)` (to the next marker; none after the last).
+- `export_loops_file(path)` / `import_loops_file(path) -> Result<(loops, markers)>` over `Session::export_loops_json`/`import_loops_json`.
+
+## Loop helpers and undo (M4-16b)
+
+`loop_edit.rs` (SPEC-LOOP-004 AC1/AC2/AC4, LOOP-003 AC5, GUI-010 AC5): `View::shift_loop(forward)` (by its own length; the song's ends stop it, the length stays), `reset_loop_start()` (A to 0), `reset_loop_end()` (B to the song end); halve/double are `scale_loop(0.5/2.0)` (`Action::HalveLoop`/`DoubleLoop`).
+- `snap_edge(t, tol_secs, window: Option<(&[f32] mono, t0, rate)>)`: nearest marker within `tol`, else the nearest zero crossing, else `t`; `grid_snaps()` (a tempo grid snaps instead). The GUI calls it for un-Ctrl'd drags with `tol` = 8 px.
+- `Audition { enabled (default true), start(view, point), tick(view) }`: after a nudge seek 0.25 s before the point and play, 0.5 s later pause and seek back (`aux.clock`). Nothing while playing or with no song. `moved_point(before, after)` names the nudged edge.
+- `undo::Undo`: `observe(&View, song)` once per frame turns any loop change into a step (up to `DEPTH` = 50, cleared on a new song number); `undo(&mut View)`/`redo` return the commands; `can_undo`/`can_redo`. `Ctrl+Z` / `Ctrl+Shift+Z` are `UiAction::{Undo, Redo}` (also in the Edit menu). Every loop change counts, including a recall, a trainer region change and a typed edit, so these use up the 50 steps too.
+
+## Trainer panel logic (M4-17)
+
+`trainer_ui.rs` (SPEC-TRAIN-001 AC5, TRAIN-002 AC1-AC4; exported as `TrainerDriver`, `AtTarget`): `Driver` sits beside `View` (the GUI's `App` owns one).
+- `Opts { at_target: AtTarget::{Keep, Stop, Again}, gate, resume, chime (default on) }`, stored per song in `Session.trainer.extra` (`Opts::load/store`; keys `at_target`, `gate`, `resume`, `chime`). `driver.opts` is public; call `opts.store(&mut view.session)` after a change.
+- `start(view)` (needs a loop; `StartTrainer`, or with the gate `SetSpeed(start)` + `PlayFromA`; `resume` starts at the active loop's `trainer_reached` when it lies inside the ramp; the settings are also written to the loop's `trainer`), `stop()`, `toggle(view)`, `reset(view)` (stop, speed back to start), `running(view)`, `gate_speed()`, `confirmed()`.
+- `confirm(view)` (`Ctrl+Enter`, `UiAction::TrainerConfirm`): marks the current pass clean. `on_wrap(view)` on each `Event::LoopWrapped`: with the gate, a confirmed pass counts; after `every` clean passes the speed steps toward the target (the step is sent when the wrap is heard, so it lands a few ms after the wrap, unlike the engine ramp). A speed change by hand ends a gate run.
+- `observe(view)` once per frame: loads `Opts` when the song changes, records `trainer_reached` and `personal_best` (ratios) on the active saved loop while a ramp runs (marks the session dirty), and when the target is reached once: counts a chime and runs the `AtTarget` action (`Stop` = `StopTrainer`, `Again` = `StartTrainer` again). `take_chime()` is true once per target reached.
+- `chime_samples(rate)`: a generated 0.25 s, 880 Hz sine burst with fades. **There is no engine command that plays it yet** (the engine has no click-injection API; adding one is an engine API change that needs the owner's approval): the GUI only shows a status line.
+- The practice row's `T` key and toggle go through the driver, not `Action::ToggleTrainer`'s planner path (the GUI intercepts it).

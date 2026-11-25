@@ -6,7 +6,7 @@ use std::sync::{Arc, mpsc};
 use std::time::Instant;
 
 use lento_control::{
-    Bound, PlayheadEstimator, Shell, Tab, UiAction, View, WaveSource, gui_map, gui_ui, plan,
+    Action, Bound, PlayheadEstimator, Shell, Tab, UiAction, View, WaveSource, gui_map, gui_ui, plan,
 };
 use lento_engine::{
     Command, Engine, EngineConfig, Event, LoopSettings, PeakPyramid, PlayState, Receiver,
@@ -42,6 +42,13 @@ pub struct App {
     files: Files,
     settings: Settings,
     slots: Slots,
+    loops: crate::loops_panel::LoopsPanel,
+    /// Loop undo and the audition after a nudge (M4-16b).
+    undo: lento_control::Undo,
+    audition: lento_control::Audition,
+    /// The trainer panel and its extras (M4-17).
+    trainer_panel: crate::trainer_panel::TrainerPanel,
+    driver: lento_control::TrainerDriver,
     /// The open marker rename prompt: marker id and text.
     renaming: Option<(String, String)>,
     help: bool,
@@ -111,6 +118,11 @@ impl App {
             files,
             settings: Settings::default(),
             slots: Slots::default(),
+            loops: Default::default(),
+            undo: Default::default(),
+            audition: Default::default(),
+            trainer_panel: Default::default(),
+            driver: Default::default(),
             renaming: None,
             help: false,
             shell: Shell::default(),
@@ -308,6 +320,12 @@ impl App {
                     self.play_state = s;
                 }
                 Event::LoopChanged(l) => self.loop_echo = Some(l),
+                Event::LoopWrapped { .. } => {
+                    for c in self.driver.on_wrap(&mut self.files.view) {
+                        self.files.view.note_sent(&c);
+                        self.engine.send(c);
+                    }
+                }
                 Event::Warning(w) => self.status = format!("{w:?}"),
                 Event::Error(e) => self.status = e.to_string(),
                 Event::DeviceLost => self.status = "Audio device lost".into(),
@@ -366,7 +384,13 @@ impl App {
             .exact_size(52.0)
             .show(ui, |ui| {
                 ui.horizontal_centered(|ui| {
-                    crate::trainer::show(ui, &mut self.files.view, &self.engine, &tokens);
+                    crate::trainer::show(
+                        ui,
+                        &mut self.files.view,
+                        &self.engine,
+                        &tokens,
+                        &mut self.driver,
+                    );
                 });
             });
         egui::Panel::bottom("transport")
@@ -377,14 +401,16 @@ impl App {
         if self.shell.sidebar {
             crate::sidebar::show(ui, &self.files);
         }
-        crate::drawer::show(
-            ui,
-            &mut self.shell,
-            screen.width(),
-            &mut self.files.view,
-            &self.engine,
-            &tokens,
-        );
+        let mut panels = crate::drawer::Panels {
+            view: &mut self.files.view,
+            engine: &self.engine,
+            tokens: &tokens,
+            loops: &mut self.loops,
+            undo: &mut self.undo,
+            trainer: &mut self.trainer_panel,
+            driver: &mut self.driver,
+        };
+        crate::drawer::show(ui, &mut self.shell, screen.width(), &mut panels);
         egui::CentralPanel::default().show(ui, |ui| {
             let rect = ui.available_rect_before_wrap();
             self.wave.show_detail(ui, rect, &tokens);
@@ -449,6 +475,7 @@ impl App {
         let shell = self.shell;
         self.keys(&ctx);
         self.feed(&ctx);
+        self.loop_edits();
         self.regions(ui);
         self.save_shell(shell);
         if let Some(g) = self.wave.take_gesture() {
@@ -478,16 +505,36 @@ impl App {
     /// Runs what a key or a menu entry is bound to.
     fn run(&mut self, to: Bound) {
         match to {
+            Bound::Act(Action::ToggleTrainer) => {
+                let v = &mut self.files.view;
+                v.msg.clear();
+                let c = self.driver.toggle(v);
+                for c in c {
+                    self.send(c);
+                }
+                self.status = self.files.view.msg.clone();
+            }
             Bound::Act(a) => {
                 self.files.view.aux.clock = self.files.clock();
                 let v = &mut self.files.view;
                 v.msg.clear();
                 // As in the terminal player: the session may change, and a key may move the loop.
                 (v.aux.dirty, v.aux.keyed) = (true, true);
+                let before = v.region.map(|r| (r.a().secs(), r.b().secs()));
                 let p = plan(v, a);
                 for c in p.commands {
                     v.note_sent(&c);
                     self.engine.send(c);
+                }
+                // A nudge (arrows or Ctrl+arrows on a selected edge) auditions the moved point.
+                if matches!(a, Action::Seek(_) | Action::NudgeFine(_)) {
+                    let after = v.region.map(|r| (r.a().secs(), r.b().secs()));
+                    if let Some(pt) = lento_control::loop_edit::moved_point(before, after) {
+                        for c in self.audition.start(v, pt) {
+                            v.note_sent(&c);
+                            self.engine.send(c);
+                        }
+                    }
                 }
                 if let Some(c) = v.sync_grid() {
                     self.engine.send(c);
@@ -529,6 +576,19 @@ impl App {
             UiAction::Help => self.help = !self.help,
             UiAction::ToggleSidebar => self.shell.toggle_sidebar(),
             UiAction::ToggleDrawer => self.shell.toggle_drawer(),
+            UiAction::TrainerConfirm => self.driver.confirm(&mut self.files.view),
+            UiAction::Undo => {
+                let c = self.undo.undo(&mut self.files.view);
+                for c in c {
+                    self.send(c);
+                }
+            }
+            UiAction::Redo => {
+                let c = self.undo.redo(&mut self.files.view);
+                for c in c {
+                    self.send(c);
+                }
+            }
             UiAction::ToggleFollow => vp.toggle_follow(),
             UiAction::ZoomIn => vp.zoom_at(vp.x_at(self.wave.playhead), 0.8),
             UiAction::ZoomOut => vp.zoom_at(vp.x_at(self.wave.playhead), 1.25),
@@ -538,6 +598,48 @@ impl App {
                 None => vp.zoom_to_song(),
             },
         }
+    }
+
+    /// Per frame: loop undo steps, and the end of an audition (M4-16b).
+    fn loop_edits(&mut self) {
+        self.undo
+            .observe(&self.files.view, self.engine.snapshot().song);
+        self.files.view.aux.clock = self.files.clock();
+        for c in self.audition.tick(&mut self.files.view) {
+            self.send(c);
+        }
+        for c in self.driver.observe(&mut self.files.view) {
+            self.send(c);
+        }
+        // No engine path plays the chime yet (it needs an engine command): say so in the status.
+        while self.driver.take_chime() {
+            self.status = "Trainer reached its target".into();
+        }
+    }
+
+    /// An edge dragged to `t`, snapped to a marker or a zero crossing within 8 px when no
+    /// tempo grid snaps it (SPEC-GUI-010 AC5, M4-16b).
+    fn snap_edge(&self, t: f64) -> f64 {
+        let v = &self.files.view;
+        if v.grid_snaps() {
+            return t;
+        }
+        let tol = 8.0 * self.wave.viewport.secs_per_px();
+        let mut window = Vec::new();
+        let mut from = 0.0;
+        let mut rate = 1.0;
+        if let Some(pcm) = self.source.pcm() {
+            rate = f64::from(pcm.sample_rate());
+            let ch = usize::from(pcm.channels().max(1));
+            // Centred on `t` and capped, so a far zoom-out still looks on both sides.
+            let half = tol.min(f64::from(1u32 << 17) / rate);
+            from = (t - half).max(0.0);
+            let n = (2.0 * half * rate) as usize + 2;
+            let mut buf = vec![0.0f32; n * ch];
+            let got = pcm.read(pcm.frame_at(from), &mut buf);
+            window = buf.chunks(ch).take(got).map(|f| f[0]).collect();
+        }
+        v.snap_edge(t, tol, Some((&window, from, rate)))
     }
 
     /// Per frame: the song's waveform from `WaveSource`, the engine snapshot into the player
@@ -603,6 +705,32 @@ impl App {
     /// loop starts a new one (SPEC-LOOP-001 AC2).
     fn apply(&mut self, g: Gesture) {
         self.files.view.aux.clock = self.files.clock();
+        // Ctrl (free) turns snapping off.
+        let g = match g {
+            Gesture::NewLoop {
+                from,
+                to,
+                free: false,
+            } => Gesture::NewLoop {
+                from: self.snap_edge(from),
+                to: self.snap_edge(to),
+                free: false,
+            },
+            Gesture::Flag {
+                is_a,
+                to,
+                free: false,
+            } => Gesture::Flag {
+                is_a,
+                to: self.snap_edge(to),
+                free: false,
+            },
+            Gesture::Extend { to, free: false } => Gesture::Extend {
+                to: self.snap_edge(to),
+                free: false,
+            },
+            g => g,
+        };
         let v = &mut self.files.view;
         (v.aux.dirty, v.aux.keyed) = (true, true); // a drag or flag move is the user's loop
         let cmds = match g {

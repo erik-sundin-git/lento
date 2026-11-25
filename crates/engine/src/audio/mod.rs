@@ -313,8 +313,14 @@ where
         } else {
             asked
         };
+        // While a one-channel spare is still being built, the seek's send is deferred to a
+        // later tick, so the new chain starts on it (as the render does) instead of swapping
+        // it in while playing (SPEC-EXP-001 AC1 with mono). `refills` builds it first.
+        let mono_building = mono.is_some_and(|k| {
+            self.in_flight.contains(&k) && !self.spares.iter().any(|(x, _)| *x == k)
+        });
         if s.seek_pending {
-            if let Some(st) = take_spare(&mut self.spares, key) {
+            if !mono_building && let Some(st) = take_spare(&mut self.spares, key) {
                 self.send_chain(st, mono);
             }
         } else if let Some(k) = swap_key
@@ -322,13 +328,18 @@ where
         {
             self.send(ToDsp::Swap(st), k);
         }
-        for k in [Some(key), mono].into_iter().flatten() {
-            let have = |v: &[Key]| v.iter().filter(|x| **x == k).count();
-            let spares = self.spares.iter().filter(|(x, _)| *x == k).count();
-            while self.failed != Some(k) && spares + have(&self.in_flight) < SPARES {
-                self.worker.build(k);
-                self.in_flight.push(k);
-            }
+        let keys: Vec<Key> = [mono, Some(key)]
+            .into_iter()
+            .flatten()
+            .filter(|k| self.failed != Some(*k))
+            .collect();
+        let have = |k: Key| {
+            self.spares.iter().filter(|(x, _)| *x == k).count()
+                + self.in_flight.iter().filter(|x| **x == k).count()
+        };
+        for k in refills(&keys, have) {
+            self.worker.build(k);
+            self.in_flight.push(k);
         }
     }
 
@@ -422,6 +433,21 @@ where
 fn end_at_b<S: OutputStream>(s: &Session<S>) -> Option<u64> {
     let at_b = s.shared.end_gen.load(Ordering::Acquire) == s.generation;
     at_b.then(|| s.shared.end_at.load(Ordering::Relaxed))
+}
+
+/// The builds that top every key in `keys` up to `SPARES`, one per key per round in the
+/// order given (the one-channel key first), so after `attach` the first two builds give a
+/// spare of each and a seek waits for no more than that (`SPEC-PLAY-011` AC2).
+fn refills(keys: &[Key], have: impl Fn(Key) -> usize) -> Vec<Key> {
+    let need: Vec<usize> = keys
+        .iter()
+        .map(|&k| SPARES.saturating_sub(have(k)))
+        .collect();
+    let rounds = need.iter().copied().max().unwrap_or(0);
+    (0..rounds)
+        .flat_map(|r| keys.iter().zip(&need).filter(move |(_, n)| **n > r))
+        .map(|(k, _)| *k)
+        .collect()
 }
 
 fn take_spare(spares: &mut Vec<(Key, RubberBand)>, key: Key) -> Option<RubberBand> {

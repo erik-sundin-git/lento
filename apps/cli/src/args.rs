@@ -20,7 +20,7 @@ pub struct Cli {
     pub command: Command,
 }
 
-#[derive(Debug, Args)]
+#[derive(Debug, Clone, Args)]
 pub struct Global {
     /// More output (repeatable)
     #[arg(short, long, action = clap::ArgAction::Count, global = true)]
@@ -98,6 +98,8 @@ pub enum Command {
     /// Render a file with speed, pitch and loop settings applied
     #[command(visible_alias = "export")]
     Render(Box<RenderArgs>),
+    /// Render many files with the same settings into one directory
+    Batch(Box<BatchArgs>),
     /// Play a file in the terminal
     Play(Box<PlayArgs>),
 }
@@ -154,6 +156,23 @@ pub enum SessionCmd {
         #[arg(required = true, value_name = "KEY=VALUE")]
         pairs: Vec<String>,
     },
+    /// Print the song's named loops and markers as a JSON pack (to share them)
+    Export {
+        #[arg(value_name = "FILE")]
+        file: PathBuf,
+    },
+    /// Add the loops and markers of a pack (a file, or - for stdin) to the song's session
+    Import {
+        #[arg(value_name = "FILE")]
+        file: PathBuf,
+        #[arg(value_name = "PACK")]
+        pack: PathBuf,
+    },
+    /// Edit the session as JSON in $VISUAL or $EDITOR; invalid JSON is refused
+    Edit {
+        #[arg(value_name = "FILE")]
+        file: PathBuf,
+    },
 }
 
 #[derive(Debug, Args)]
@@ -164,9 +183,9 @@ pub struct InfoArgs {
 }
 
 /// Flags shared by `render` (and later `play`), SPEC-CLI-004.
-#[derive(Debug, Args, Default)]
+#[derive(Debug, Clone, Args, Default)]
 pub struct Processing {
-    /// Playback speed, e.g. 70% or 0.7
+    /// Playback speed, e.g. 70% or 0.7 (render, batch: a list 60,70,85 gives one output per speed)
     #[arg(short, long, value_name = "SPEED")]
     pub speed: Option<String>,
     /// Pitch shift, e.g. -2, +3st, -2st+15c, -35c
@@ -211,9 +230,49 @@ pub struct Processing {
     /// Bypass all processing
     #[arg(long)]
     pub bypass: bool,
+    /// Stop after N passes of the loop (play) or render N passes (same as --repeat)
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..=999))]
+    pub loop_count: Option<u32>,
+    /// EQ gains by frequency, to the nearest of the ten bands, e.g. "60:+3,1k:-2"
+    #[arg(long, value_name = "FREQ:GAIN,...", allow_hyphen_values = true)]
+    pub eq: Option<String>,
+    /// EQ preset: a built-in key (flat, bass-boost, ...) or one from [eq.presets.NAME] of the config
+    #[arg(long, value_name = "NAME")]
+    pub eq_preset: Option<String>,
+    /// EQ preamp in dB (-12 to 6)
+    #[arg(long, value_name = "DB", allow_hyphen_values = true)]
+    pub preamp: Option<f32>,
+    /// Channel mode
+    #[arg(long, value_enum, value_name = "MODE")]
+    pub channel: Option<ChannelArg>,
+    /// Balance, -100 (left) to 100 (right)
+    #[arg(long, value_name = "N", allow_hyphen_values = true, value_parser = clap::value_parser!(i32).range(-100..=100))]
+    pub balance: Option<i32>,
+    /// Gain in dB
+    #[arg(long, value_name = "DB", allow_hyphen_values = true)]
+    pub gain: Option<f32>,
+    /// Fade-in length in seconds, 0-30 (export only)
+    #[arg(long, value_name = "T")]
+    pub fade_in: Option<String>,
+    /// Fade-out length in seconds, 0-30 (export only)
+    #[arg(long, value_name = "T")]
+    pub fade_out: Option<String>,
+    /// Peak-normalise to DB dBFS (default -1) after the limiter (export only)
+    #[arg(long, value_name = "DB", num_args = 0..=1, require_equals = true, default_missing_value = "-1", allow_hyphen_values = true)]
+    pub normalize: Option<f32>,
 }
 
-#[derive(Debug, Args)]
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum ChannelArg {
+    Stereo,
+    Left,
+    Right,
+    Mono,
+    Swap,
+    Invert,
+}
+
+#[derive(Debug, Clone, Default, Args)]
 pub struct RenderArgs {
     /// Input file, or - for stdin
     #[arg(value_name = "INPUT")]
@@ -257,14 +316,130 @@ pub struct RenderArgs {
     /// Stretch in studied offline mode (sounds slightly different from playback)
     #[arg(long)]
     pub offline_stretch: bool,
+    /// Bitrate in kbit/s: Opus (32-256) or MP3 (CBR: 128, 160, 192, 224, 256, 320), e.g. 128k
+    #[arg(long, value_name = "RATE")]
+    pub bitrate: Option<String>,
+    /// Variable-bitrate quality: Ogg 0-10 (default 6), MP3 0-9 (0 best, default 2)
+    #[arg(long, value_name = "N")]
+    pub vbr_quality: Option<u8>,
+    /// Render the speed trainer's ramp over the --loop (settings from the session or the --trainer-* flags)
+    #[arg(long)]
+    pub trainer: bool,
+    /// Trainer start speed in percent
+    #[arg(long, value_name = "PCT")]
+    pub trainer_start: Option<f64>,
+    /// Trainer target speed in percent
+    #[arg(long, value_name = "PCT")]
+    pub trainer_target: Option<f64>,
+    /// Trainer step in percentage points (0.1-50)
+    #[arg(long, value_name = "POINTS")]
+    pub trainer_step: Option<f64>,
+    /// Trainer: passes per step (1-99)
+    #[arg(long, value_name = "N")]
+    pub trainer_every: Option<u32>,
+    /// Write one file per marker region of the session into the -o directory
+    #[arg(long)]
+    pub split_markers: bool,
+    /// `{n}` of the name template (batch: the input's number, from 1)
+    #[arg(skip)]
+    pub name_index: usize,
     #[command(flatten)]
     pub processing: Processing,
+}
+
+/// `lento batch` (SPEC-CLI-020): the output flags of `render` for many inputs.
+#[derive(Debug, Clone, Args)]
+pub struct BatchArgs {
+    /// Audio files, or quoted patterns like "songs/*.mp3" (`*` and `?` in the file name)
+    #[arg(required = true, value_name = "INPUT")]
+    pub inputs: Vec<String>,
+    /// Directory for the outputs (created when missing)
+    #[arg(long, value_name = "DIR", required = true)]
+    pub out_dir: PathBuf,
+    /// Files rendered at the same time (default: the number of CPU cores)
+    #[arg(short, long, value_name = "N", value_parser = clap::value_parser!(u16).range(1..=256))]
+    pub jobs: Option<u16>,
+    /// Output format (default: wav)
+    #[arg(short = 't', long = "type", value_enum)]
+    pub kind: Option<OutType>,
+    /// Sample format
+    #[arg(long, value_parser = ["16", "24", "32f"])]
+    pub bits: Option<String>,
+    /// Dither for 16-bit output
+    #[arg(long, value_parser = ["tpdf", "none"])]
+    pub dither: Option<String>,
+    /// Overwrite existing outputs
+    #[arg(short = 'y', long)]
+    pub overwrite: bool,
+    /// Copy tags from the input or write none
+    #[arg(long, value_enum)]
+    pub tags: Option<Tags>,
+    /// Output name: {stem} {ext} {speed} {pitch} {marker} {loop} {n} (default {stem}-{speed}.{ext})
+    #[arg(long, value_name = "TEMPLATE")]
+    pub name_template: Option<String>,
+    /// Passes of the --loop to render (1-999)
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..=999))]
+    pub repeat: Option<u32>,
+    /// Stretch in studied offline mode
+    #[arg(long)]
+    pub offline_stretch: bool,
+    /// Bitrate in kbit/s: Opus (32-256) or MP3 (CBR), e.g. 128k
+    #[arg(long, value_name = "RATE")]
+    pub bitrate: Option<String>,
+    /// Variable-bitrate quality: Ogg 0-10, MP3 0-9
+    #[arg(long, value_name = "N")]
+    pub vbr_quality: Option<u8>,
+    /// Render the speed trainer's ramp over the --loop
+    #[arg(long)]
+    pub trainer: bool,
+    /// Trainer start speed in percent
+    #[arg(long, value_name = "PCT")]
+    pub trainer_start: Option<f64>,
+    /// Trainer target speed in percent
+    #[arg(long, value_name = "PCT")]
+    pub trainer_target: Option<f64>,
+    /// Trainer step in percentage points (0.1-50)
+    #[arg(long, value_name = "POINTS")]
+    pub trainer_step: Option<f64>,
+    /// Trainer: passes per step (1-99)
+    #[arg(long, value_name = "N")]
+    pub trainer_every: Option<u32>,
+    #[command(flatten)]
+    pub processing: Processing,
+}
+
+impl From<&BatchArgs> for RenderArgs {
+    /// The `render` flags of a batch; the caller sets `input`, `output` and `name_index`.
+    fn from(b: &BatchArgs) -> Self {
+        RenderArgs {
+            kind: b.kind,
+            bits: b.bits.clone(),
+            dither: b.dither.clone(),
+            overwrite: b.overwrite,
+            tags: b.tags,
+            name_template: b.name_template.clone(),
+            repeat: b.repeat,
+            offline_stretch: b.offline_stretch,
+            bitrate: b.bitrate.clone(),
+            vbr_quality: b.vbr_quality,
+            trainer: b.trainer,
+            trainer_start: b.trainer_start,
+            trainer_target: b.trainer_target,
+            trainer_step: b.trainer_step,
+            trainer_every: b.trainer_every,
+            processing: b.processing.clone(),
+            ..RenderArgs::default()
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
 pub enum OutType {
     Wav,
     Flac,
+    Ogg,
+    Opus,
+    Mp3,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]

@@ -18,6 +18,9 @@ pub fn run(g: &Global, cfg: &lento_config::Config, c: &SessionCmd) -> Result<Exi
     match c {
         SessionCmd::Show { file } => show(g, cfg, file),
         SessionCmd::Set { file, pairs } => set(g, cfg, file, pairs),
+        SessionCmd::Export { file } => export(g, cfg, file),
+        SessionCmd::Import { file, pack } => import(g, cfg, file, pack),
+        SessionCmd::Edit { file } => edit(g, cfg, file),
     }
 }
 
@@ -144,6 +147,90 @@ fn set(
             .map_err(|e| CliError::Other(e.to_string()))?;
         crate::write_stdout(&(d + "\n"))?;
     }
+    Ok(Exit::Success)
+}
+
+/// `session export FILE`: the named loops and markers as a shareable JSON pack on stdout.
+fn export(g: &Global, cfg: &lento_config::Config, file: &Path) -> Result<Exit, CliError> {
+    let c = open(g, cfg, file)?;
+    crate::write_stdout(&(c.session.export_loops_json().trim_end().to_owned() + "\n"))?;
+    Ok(Exit::Success)
+}
+
+/// `session import FILE PACK`: adds a pack's loops and markers (`-` reads stdin). A wrong
+/// file is refused and the session stays as it was.
+fn import(
+    g: &Global,
+    cfg: &lento_config::Config,
+    file: &Path,
+    pack: &Path,
+) -> Result<Exit, CliError> {
+    let c = open(g, cfg, file)?;
+    let text = if pack == Path::new("-") {
+        std::io::read_to_string(std::io::stdin())
+    } else {
+        std::fs::read_to_string(pack)
+    }
+    .map_err(|e| CliError::Other(format!("{}: {e}", pack.display())))?;
+    let mut s = c.session.clone();
+    let (loops, markers) = s
+        .import_loops_json(&text)
+        .map_err(|e| CliError::Other(format!("{} is not a loop pack: {e}", pack.display())))?;
+    let info = lento_engine::probe(file)?;
+    s.media.title = info.title.clone().or(s.media.title);
+    s.media.duration_s = info.duration_secs().or(s.media.duration_s);
+    s.media.sample_rate = Some(info.sample_rate);
+    sess::save(&c, &s)?;
+    if g.quiet == 0 {
+        let plural = |n: usize, w: &str| format!("{n} {w}{}", if n == 1 { "" } else { "s" });
+        eprintln!(
+            "lento: imported {} and {}",
+            plural(loops, "loop"),
+            plural(markers, "marker")
+        );
+    }
+    Ok(Exit::Success)
+}
+
+/// `session edit FILE`: the session as JSON in `$VISUAL` / `$EDITOR`. What comes back must be
+/// a session of this format; anything else is refused and nothing is saved.
+fn edit(g: &Global, cfg: &lento_config::Config, file: &Path) -> Result<Exit, CliError> {
+    let editor = ["VISUAL", "EDITOR"]
+        .iter()
+        .find_map(|k| std::env::var(k).ok().filter(|v| !v.trim().is_empty()))
+        .ok_or_else(|| CliError::Other("set $EDITOR (or $VISUAL) to edit a session".into()))?;
+    let c = open(g, cfg, file)?;
+    let before =
+        serde_json::to_string_pretty(&c.session).map_err(|e| CliError::Other(e.to_string()))?;
+    let tmp = std::env::temp_dir().join(format!("lento-session-{}.json", std::process::id()));
+    std::fs::write(&tmp, &before).map_err(|e| CliError::Other(e.to_string()))?;
+    // The editor line may carry arguments (`code -w`), so it goes through the shell.
+    let status = std::process::Command::new("sh")
+        .args(["-c", &format!("{editor} \"$@\""), "lento-edit"])
+        .arg(&tmp)
+        .status();
+    let after = std::fs::read_to_string(&tmp);
+    let _ = std::fs::remove_file(&tmp);
+    if !status.is_ok_and(|s| s.success()) {
+        return Err(CliError::Other(format!("the editor {editor:?} failed")));
+    }
+    let after = after.map_err(|e| CliError::Other(e.to_string()))?;
+    let s: Session = serde_json::from_str(&after)
+        .map_err(|e| CliError::Other(format!("the edited session is not valid JSON: {e}")))?;
+    if s.format != lento_session::FORMAT {
+        return Err(CliError::Other(format!(
+            "the edited session has format {:?}, not {:?}",
+            s.format,
+            lento_session::FORMAT
+        )));
+    }
+    if after.trim() == before.trim() {
+        if g.quiet == 0 {
+            eprintln!("lento: session unchanged");
+        }
+        return Ok(Exit::Success);
+    }
+    sess::save(&c, &s)?;
     Ok(Exit::Success)
 }
 

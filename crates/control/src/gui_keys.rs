@@ -21,6 +21,11 @@ pub enum UiAction {
     /// The library sidebar / the drawer (`Ctrl+B` / `Ctrl+D`, M4-14).
     ToggleSidebar,
     ToggleDrawer,
+    /// Undo / redo of the loop's A and B (`Ctrl+Z` / `Ctrl+Shift+Z`, M4-16b).
+    Undo,
+    Redo,
+    /// `Ctrl+Enter`: the pass was clean (trainer manual gate, M4-17).
+    TrainerConfirm,
     Help,
 }
 
@@ -389,6 +394,27 @@ pub fn gui_bindings() -> Vec<Binding> {
         Ui(UiAction::ToggleDrawer),
         None,
         "drawer on / off",
+    );
+    add(w, c('z'), CTRL, Ui(UiAction::Undo), None, "undo loop edit");
+    add(
+        w,
+        c('z'),
+        Mods {
+            shift: true,
+            ctrl: true,
+            alt: false,
+        },
+        Ui(UiAction::Redo),
+        None,
+        "redo loop edit",
+    );
+    add(
+        w,
+        Code::Enter,
+        CTRL,
+        Ui(UiAction::TrainerConfirm),
+        None,
+        "trainer: confirm a clean pass",
     );
     add(w, c('?'), NONE, Ui(UiAction::Help), None, "this help");
     v.extend(mix_rows());

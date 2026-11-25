@@ -1,16 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The speed trainer in the practice row (M3-15b; SPEC-TRAIN-001, SPEC-GUI-001 AC1).
 //!
-//! One toggle with a one-line summary and a thin progress bar; a small popover edits start,
-//! target, step and every. Starting and stopping go through `Action::ToggleTrainer`, so the
-//! rule "needs a loop" is the planner's, as in the terminal.
+//! One toggle with a one-line summary and a thin progress bar. The settings are the
+//! drawer's Trainer tab (`trainer_panel.rs`, M4-17); the toggle runs the same `TrainerDriver`.
 
 use lento_control::train::Pr;
-use lento_control::{Action, Speed, View};
+use lento_control::{TrainerDriver, View};
 use lento_engine::Engine;
 
 use crate::theme::{MIN_CONTROL, Tokens};
-use crate::transport::dispatch;
+use crate::transport::send_all;
 
 /// `60 -> 100 %, +5 every 2` (and `, pass 3` while running).
 pub fn summary(pr: &Pr) -> String {
@@ -31,8 +30,14 @@ pub fn summary(pr: &Pr) -> String {
 }
 
 /// The toggle, summary, progress bar and settings popover.
-pub fn show(ui: &mut egui::Ui, view: &mut View, engine: &Engine, t: &Tokens) {
-    let running = view.aux.pr.running();
+pub fn show(
+    ui: &mut egui::Ui,
+    view: &mut View,
+    engine: &Engine,
+    t: &Tokens,
+    driver: &mut TrainerDriver,
+) {
+    let running = driver.running(view);
     let mut b = egui::Button::new(egui::RichText::new("Trainer").color(if running {
         t.on_accent
     } else {
@@ -47,9 +52,13 @@ pub fn show(ui: &mut egui::Ui, view: &mut View, engine: &Engine, t: &Tokens) {
         .on_disabled_hover_text("the trainer needs a loop: set A and B first");
     r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Trainer".to_string()));
     if r.clicked() {
-        dispatch(view, engine, Action::ToggleTrainer);
+        let c = driver.toggle(view);
+        send_all(view, engine, c);
     }
-    ui.weak(summary(&view.aux.pr));
+    ui.weak(match driver.gate_speed() {
+        Some(sp) => format!("gate: {sp:.1} %, Ctrl+Enter confirms a clean pass"),
+        None => summary(&view.aux.pr),
+    });
     if let Some(p) = view.aux.pr.progress.filter(|p| p.running) {
         ui.add(
             egui::ProgressBar::new(p.progress.clamp(0.0, 1.0))
@@ -57,59 +66,5 @@ pub fn show(ui: &mut egui::Ui, view: &mut View, engine: &Engine, t: &Tokens) {
                 .desired_height(4.0)
                 .fill(t.accent),
         );
-    }
-    ui.menu_button("Trainer settings", |ui| settings(ui, view));
-}
-
-fn settings(ui: &mut egui::Ui, view: &mut View) {
-    let mut s = view.aux.pr.trainer;
-    let (mut start, mut target) = (s.start.percent(), s.target.percent());
-    let mut changed = false;
-    egui::Grid::new("trainer-settings").show(ui, |ui| {
-        ui.label("Start");
-        changed |= ui
-            .add(
-                egui::DragValue::new(&mut start)
-                    .range(20.0..=200.0)
-                    .suffix(" %"),
-            )
-            .changed();
-        ui.end_row();
-        ui.label("Target");
-        changed |= ui
-            .add(
-                egui::DragValue::new(&mut target)
-                    .range(20.0..=200.0)
-                    .suffix(" %"),
-            )
-            .changed();
-        ui.end_row();
-        ui.label("Step");
-        changed |= ui
-            .add(
-                egui::DragValue::new(&mut s.step)
-                    .range(0.1..=50.0)
-                    .suffix(" %"),
-            )
-            .changed();
-        ui.end_row();
-        ui.label("Every");
-        changed |= ui
-            .add(
-                egui::DragValue::new(&mut s.every)
-                    .range(1..=99)
-                    .suffix(" passes"),
-            )
-            .changed();
-        ui.end_row();
-    });
-    if changed {
-        s.start = Speed::from_percent(start).value;
-        s.target = Speed::from_percent(target).value;
-        view.aux.pr.trainer = s;
-        view.aux.dirty = true;
-    }
-    if view.aux.pr.running() {
-        ui.weak("applies at the next start");
     }
 }

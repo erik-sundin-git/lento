@@ -139,6 +139,11 @@ impl PassSource<'_> {
         }
     }
 
+    /// Any pass is within `frames` song frames of B (the next wrap may change the speed).
+    fn near_wrap(&self, frames: u64) -> bool {
+        self.b.saturating_sub(self.reader.position()) < frames
+    }
+
     /// The last pass is within `frames` song frames of B.
     fn near_end(&self, frames: u64) -> bool {
         self.last && self.b.saturating_sub(self.reader.position()) < frames
@@ -251,7 +256,8 @@ pub(crate) fn render(
         if cancel.load(Ordering::Relaxed) {
             return Err(RenderError::Cancelled);
         }
-        let step = if chain.source_mut().near_end(near) {
+        let trainer_seam = l.trainer.is_some() && chain.source_mut().near_wrap(near);
+        let step = if trainer_seam || chain.source_mut().near_end(near) {
             32
         } else {
             CHUNK

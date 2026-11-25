@@ -10,6 +10,7 @@ Commands:
   info     Show duration, format, tags and session status of files
   session  Show or change the stored session of a file
   render   Render a file with speed, pitch and loop settings applied [alias: export]
+  batch    Render many files with the same settings into one directory
   play     Play a file in the terminal
   help     Print this message or the help of the given subcommand(s)
 

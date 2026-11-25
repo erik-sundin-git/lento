@@ -2,7 +2,9 @@
 //! `lento` command-line interface (SPEC-CLI-*). Thin client of the shared engine.
 
 mod args;
+mod batch;
 mod exit;
+mod fx;
 mod info;
 mod play;
 mod practice;
@@ -51,6 +53,7 @@ fn run(cli: &Cli, no_color: bool) -> Result<Exit, CliError> {
     let processing = match &cli.command {
         Command::Render(r) => &r.processing,
         Command::Play(p) => &p.processing,
+        Command::Batch(b) => &b.processing,
         Command::Info(_) | Command::Session(_) => &default_processing,
     };
     let (mut layer, clamp_warnings) = settings::flag_layer(&cli.global, processing)?;
@@ -77,6 +80,7 @@ fn run(cli: &Cli, no_color: bool) -> Result<Exit, CliError> {
         Command::Session(c) => session_cmd::run(&cli.global, &loaded.config, c),
         Command::Render(r) => render::run(&cli.global, r, &loaded.config),
         Command::Play(p) => play::run(&cli.global, p, &loaded.config),
+        Command::Batch(b) => batch::run(&cli.global, b, &loaded.config),
     }
 }
 

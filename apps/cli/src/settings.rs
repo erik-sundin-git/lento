@@ -8,6 +8,18 @@ use lento_types::{Pitch, Speed, TimeRef};
 use crate::args::{Global, Processing};
 use crate::exit::CliError;
 
+/// The speeds of `--speed` (a comma-separated list is one output per speed, SPEC-EXP-030 AC5)
+/// and the clamp warnings. Empty without the flag.
+pub fn speed_list(p: &Processing) -> Result<(Vec<Speed>, Vec<String>), CliError> {
+    let (mut list, mut warnings) = (Vec::new(), Vec::new());
+    for part in p.speed.iter().flat_map(|s| s.split(',')) {
+        let c = Speed::parse(part.trim()).map_err(|e| CliError::Usage(e.to_string()))?;
+        warnings.extend(c.warning.map(|w| w.to_string()));
+        list.push(c.value);
+    }
+    Ok((list, warnings))
+}
+
 /// Flag layer plus warnings to print on stderr.
 pub fn flag_layer(g: &Global, p: &Processing) -> Result<(Layer, Vec<String>), CliError> {
     let mut warnings = Vec::new();
@@ -15,10 +27,11 @@ pub fn flag_layer(g: &Global, p: &Processing) -> Result<(Layer, Vec<String>), Cl
         quality: g.quality.map(Into::into),
         ..Layer::default()
     };
-    if let Some(s) = &p.speed {
-        let c = Speed::parse(s).map_err(|e| CliError::Usage(e.to_string()))?;
-        warnings.extend(c.warning.map(|w| w.to_string()));
-        layer.speed = Some(c.value);
+    if p.speed.is_some() {
+        // A list (`60,70,85`) is validated here; `render` and `batch` walk through it.
+        let (list, w) = speed_list(p)?;
+        warnings.extend(w);
+        layer.speed = list.first().copied();
     }
     if let Some(s) = &p.pitch {
         let c = Pitch::parse(s).map_err(|e| CliError::Usage(e.to_string()))?;
