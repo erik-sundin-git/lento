@@ -120,22 +120,16 @@ fn mix_rows() -> Vec<Binding> {
         NONE,
         M::SpeedPreset(50.0),
         Some("U / I"),
-        "speed 50% / 75% and back to 100%",
+        "speed 50% / 75% toggle",
     );
     row(c('i'), NONE, M::SpeedPreset(75.0), None, "");
-    row(
-        c('y'),
-        NONE,
-        M::PitchToggle,
-        None,
-        "pitch off / back to the last pitch",
-    );
+    row(c('y'), NONE, M::PitchToggle, None, "pitch off / back on");
     row(
         c('r'),
         CTRL_SHIFT,
         M::ResetSong,
         None,
-        "reset speed, pitch, volume, balance, channels, EQ",
+        "reset song settings",
     );
     for n in 1..=10u8 {
         let d = c((b'0' + n % 10) as char);
