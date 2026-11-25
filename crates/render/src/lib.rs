@@ -9,7 +9,10 @@ mod driver;
 mod flac;
 mod looping;
 mod naming;
+mod ogg;
+mod opus;
 mod quant;
+mod resample;
 mod tags;
 mod wav;
 
@@ -149,10 +152,22 @@ pub enum Format {
     Wav32f,
     Flac16,
     Flac24,
+    /// Ogg Vorbis, VBR quality 0..=10 (SPEC-EXP-011 AC1).
+    Ogg {
+        quality: u8,
+    },
+    /// Opus in Ogg, 32..=256 kbit/s, always 48 kHz (SPEC-EXP-011 AC2).
+    Opus {
+        kbps: u16,
+    },
 }
 
 impl Format {
-    /// 16-bit WAV or FLAC by extension (`wav`, `flac`, any case); other extensions are an error.
+    pub const DEFAULT_OGG_QUALITY: u8 = 6;
+    pub const DEFAULT_OPUS_KBPS: u16 = 128;
+
+    /// Default format for an extension (`wav`, `flac`, `ogg`, `opus`, any case): 16-bit
+    /// WAV/FLAC, Vorbis quality 6, Opus 128 kbit/s. Other extensions are an error.
     pub fn from_path(path: &Path) -> Result<Format, RenderError> {
         let ext = path
             .extension()
@@ -161,6 +176,12 @@ impl Format {
         match ext.as_deref() {
             Some("wav") => Ok(Format::Wav16),
             Some("flac") => Ok(Format::Flac16),
+            Some("ogg") => Ok(Format::Ogg {
+                quality: Format::DEFAULT_OGG_QUALITY,
+            }),
+            Some("opus") => Ok(Format::Opus {
+                kbps: Format::DEFAULT_OPUS_KBPS,
+            }),
             _ => Err(RenderError::UnknownFormat(path.to_path_buf())),
         }
     }
@@ -169,6 +190,8 @@ impl Format {
         match self {
             Format::Wav16 | Format::Wav24 | Format::Wav32f => "wav",
             Format::Flac16 | Format::Flac24 => "flac",
+            Format::Ogg { .. } => "ogg",
+            Format::Opus { .. } => "opus",
         }
     }
 
@@ -177,7 +200,7 @@ impl Format {
         match self {
             Format::Wav16 | Format::Flac16 => Some(16),
             Format::Wav24 | Format::Flac24 => Some(24),
-            Format::Wav32f => None,
+            Format::Wav32f | Format::Ogg { .. } | Format::Opus { .. } => None,
         }
     }
 }
@@ -225,6 +248,8 @@ pub fn export(
         Format::Flac16 | Format::Flac24 => {
             flac::write(&tmp, &r, job.format, job.dither, tags.as_ref())
         }
+        Format::Ogg { quality } => ogg::write(&tmp, &r, quality, tags.as_ref(), cancel),
+        Format::Opus { kbps } => opus::write(&tmp, &r, kbps, tags.as_ref(), cancel),
         _ => wav::write(&tmp, &r, job.format, job.dither, tags.as_ref()),
     };
     let result = written.and_then(|()| publish(&tmp, job.output, job.overwrite));
