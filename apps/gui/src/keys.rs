@@ -63,6 +63,10 @@ pub fn take(ctx: &egui::Context, bound: impl Fn(Key) -> bool) -> Vec<Key> {
     }
     // A focused widget (a value field) keeps its plain arrows; other shortcuts still work.
     let focused = ctx.memory(|m| m.focused().is_some());
+    // A focused playlist row owns Ctrl/Shift+Up/Down (reorder), which are pitch keys elsewhere.
+    let in_list = ctx
+        .data(|d| d.get_temp::<bool>(egui::Id::NULL.with("playlist_row_focus")))
+        .unwrap_or(false);
     let mut tab = false;
     let out = ctx.input_mut(|i| {
         let mut out = vec![];
@@ -74,6 +78,10 @@ pub fn take(ctx: &egui::Context, bound: impl Fn(Key) -> bool) -> Vec<Key> {
                 ..
             } = e
                 && !(focused && is_arrow(*key) && modifiers.is_none())
+                && !(in_list
+                    && matches!(key, egui::Key::ArrowUp | egui::Key::ArrowDown)
+                    && (modifiers.ctrl || modifiers.command || modifiers.shift)
+                    && !modifiers.alt)
                 && let Some(k) = to_key(*key, *modifiers)
                 && bound(k)
             {

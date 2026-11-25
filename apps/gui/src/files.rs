@@ -28,6 +28,8 @@ enum Msg {
     SaveFailed(String),
     /// A note for the status line.
     Status(String),
+    /// A playlist helper finished (`playlists.rs`).
+    Playlist(crate::playlists::PlMsg),
 }
 
 /// What the dialog's outcome means: a file, a message, or nothing (cancelled).
@@ -78,6 +80,8 @@ pub struct Files {
     /// There is a session to save to.
     has_session: bool,
     song_loaded: bool,
+    /// Where the sidebar was drawn last frame (a drop there adds to the playlist).
+    pub(crate) list_rect: Option<egui::Rect>,
 }
 
 impl std::fmt::Debug for Files {
@@ -105,6 +109,7 @@ impl Files {
             status: None,
             has_session: false,
             song_loaded: false,
+            list_rect: None,
         }
     }
 
@@ -135,6 +140,11 @@ impl Files {
     /// The session view of the open song (what is saved).
     pub fn view(&self) -> &View {
         &self.view
+    }
+
+    /// Shows a message on the status line.
+    pub(crate) fn set_status(&mut self, m: String) {
+        self.status = Some(m);
     }
 
     /// A message for the status line, once.
@@ -181,10 +191,33 @@ impl Files {
 
     /// A file dropped on the window. Ctrl+O and Ctrl+S come through the key map (`keys`).
     pub fn handle_input(&mut self, ctx: &egui::Context) {
-        let dropped = ctx.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf()));
-        if let Some(p) = dropped {
-            self.open(p);
-        }
+        let dropped: Vec<_> = ctx.input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .map(|f| f.path().to_path_buf())
+                .collect()
+        });
+        let over = self
+            .list_rect
+            .take()
+            .zip(ctx.pointer_latest_pos())
+            .is_some_and(|(r, p)| r.contains(p));
+        crate::playlists::dropped(self, dropped, over);
+    }
+
+    /// Runs `f` on a helper thread; its message comes back through `tick`.
+    pub(crate) fn spawn_list(
+        &self,
+        f: impl FnOnce() -> Option<crate::playlists::PlMsg> + Send + 'static,
+    ) {
+        let (tx, wake) = (self.tx.clone(), self.wake.clone());
+        std::thread::spawn(move || {
+            if let Some(m) = f() {
+                let _ = tx.send(Msg::Playlist(m));
+                wake.request_repaint();
+            }
+        });
     }
 
     /// Ctrl+S: save the session now.
@@ -215,6 +248,7 @@ impl Files {
                 Msg::Opened(p, None) => self.commit(engine, p, None),
                 Msg::Recent(r) => self.recent = r,
                 Msg::Status(m) => self.status = Some(m),
+                Msg::Playlist(m) => crate::playlists::done(self, m),
                 Msg::Saved { manual } => {
                     if manual {
                         self.status = Some("Session saved".into());
@@ -225,6 +259,10 @@ impl Files {
                     self.status = Some(format!("session not saved: {e}"));
                 }
             }
+        }
+        // The playlist asked for a track (the end of a song, next/previous, a click).
+        if let Some(p) = self.view.aux.nav.take_request() {
+            self.open(p);
         }
         if !self.song_loaded {
             return;
@@ -296,12 +334,22 @@ impl Files {
         let warnings = ctx.as_ref().map(|c| c.warnings.join("; "));
         let existed = ctx.as_ref().is_some_and(|c| c.existed);
         let session = ctx.as_ref().map(|c| c.session.clone()).unwrap_or_default();
-        let (speed, pitch) = (self.view.speed, self.view.pitch);
+        let mut nav = std::mem::take(&mut self.view.aux.nav);
+        nav.note_opened(&init.path);
+        // A song of the playlist starts from its own session (defaults if it has none); a
+        // song opened by hand keeps the speed and pitch it was playing at.
+        let reset = nav.current.is_some();
+        let (speed, pitch) = if reset {
+            Default::default()
+        } else {
+            (self.view.speed, self.view.pitch)
+        };
         self.view = new_view(
             if existed { session } else { Session::default() },
             speed,
             pitch,
         );
+        self.view.aux.nav = nav;
         self.has_session = ctx.is_some();
         self.auto = Autosave::new();
         if let Some(w) = &self.writer {
@@ -312,7 +360,7 @@ impl Files {
         }
         self.song_loaded = true;
         self.view.duration = engine.snapshot().duration.map_or(0.0, |d| d.secs());
-        if self.view.session != Session::default() {
+        if self.view.session != Session::default() || reset {
             // Speed and pitch: `param_commands` updates the view and returns the commands.
             param_commands(&mut self.view)
                 .into_iter()
