@@ -5,7 +5,7 @@
 #![allow(clippy::unwrap_used)] // Tests panic on purpose.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use lento_decode::{Pcm, open};
 use lento_render::*;
@@ -108,7 +108,7 @@ fn spec_exp_011_out_of_range_settings_are_errors() {
 #[test]
 fn spec_exp_011_round_trip_length_pitch_and_resample() {
     for (format, ext) in formats() {
-        for in_rate in [44_100, 48_000] {
+        for in_rate in [44_100, 48_000, 96_000] {
             let d = dir(&format!("rt-{ext}-{in_rate}"));
             let pcm = song(&d, in_rate, 2.0);
             let out = d.join(format!("o.{ext}"));
@@ -116,7 +116,7 @@ fn spec_exp_011_round_trip_length_pitch_and_resample() {
             // Opus is always 48 kHz; Vorbis keeps the source rate.
             let want_rate = if ext == "opus" { 48_000 } else { in_rate };
             let want = u64::from(want_rate) * 2;
-            let tol = u64::from(want_rate) / 1000; // 1 ms
+            let tol = 1; // sample-exact: at most one frame off
             // `frames` counts rendered frames at the source rate.
             assert_eq!(e.frames, u64::from(in_rate) * 2, "{ext}");
             let back = open(&out).unwrap().decode(|_| {}).unwrap();
@@ -156,6 +156,12 @@ fn spec_exp_012_tags_and_title_suffix() {
         assert_eq!(info.title.as_deref(), Some("Solo (75.0%)"), "{ext}");
         assert_eq!(info.artist.as_deref(), Some("Anna"), "{ext}");
         assert_eq!(info.album.as_deref(), Some("Etudes"), "{ext}");
+        // Vorbis comments are plain text in the stream: the track number is there too.
+        let raw = std::fs::read(&out).unwrap();
+        assert!(
+            raw.windows(13).any(|w| w == b"TRACKNUMBER=3"),
+            "{ext} track"
+        );
         // Without tags: none written.
         export_to(&pcm, &out, format, None, &AtomicBool::new(false)).unwrap();
         assert_eq!(open(&out).unwrap().info().title, None, "{ext}");
@@ -168,15 +174,36 @@ fn spec_exp_031_cancel_leaves_nothing() {
         let d = dir(&format!("cancel-{ext}"));
         let pcm = song(&d, 48_000, 1.0);
         let out = d.join(format!("o.{ext}"));
-        let cancel = AtomicBool::new(true);
-        let r = export_to(&pcm, &out, format, None, &cancel);
-        assert!(matches!(r, Err(RenderError::Cancelled)));
-        let left: Vec<_> = std::fs::read_dir(&d)
-            .unwrap()
-            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-            .filter(|n| n != "in.wav")
-            .collect();
-        assert!(left.is_empty(), "{left:?}");
+        // Cancel before anything runs, and from the last progress call: the render is done by
+        // then, so the encoder's own cancel check and the temp-file clean-up run.
+        for late in [false, true] {
+            let cancel = AtomicBool::new(!late);
+            let job = ExportJob {
+                pcm: &pcm,
+                input_path: None,
+                output: &out,
+                settings: Settings::default(),
+                format,
+                dither: Dither::Tpdf,
+                tags: None,
+                overwrite: true,
+            };
+            let r = export(&job, &cancel, &mut |p| {
+                if late && p.done >= p.total {
+                    cancel.store(true, Ordering::SeqCst);
+                }
+            });
+            assert!(
+                matches!(r, Err(RenderError::Cancelled)),
+                "{ext} late={late}"
+            );
+            let left: Vec<_> = std::fs::read_dir(&d)
+                .unwrap()
+                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .filter(|n| n != "in.wav")
+                .collect();
+            assert!(left.is_empty(), "{ext} late={late}: {left:?}");
+        }
     }
 }
 
