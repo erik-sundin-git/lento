@@ -6,6 +6,7 @@ mod dialog;
 mod drawer;
 mod files;
 mod keys;
+mod loops_panel;
 mod menu;
 pub mod settings;
 mod sidebar;

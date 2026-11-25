@@ -109,3 +109,18 @@ v.follow_playhead(t)       // keeps t at 1/3 of the width when follow is active
 `shell.rs` (M4-14a, SPEC-GUI-001 `[v1]`): `Shell { sidebar, drawer, tab }` (all closed by default; `toggle_sidebar`, `toggle_drawer`, `show_tab(tab)`), `Tab::{Loops, Eq, Trainer, Export}` (`ALL`, `label()`, `name()` = the config value, `from_name`), `placement(width) -> Placement::{Side, BottomSheet}` (`NARROW_BELOW` = 900 logical px). `UiAction::{ToggleSidebar, ToggleDrawer}` are `Ctrl+B` / `Ctrl+D` in the key table. The GUI saves the state to `[gui] sidebar`, `drawer` (`open`/`closed`) and `drawer_tab`.
 
 `menu.rs` (M4-14b): `menus() -> Vec<Menu{title, entries: Vec<Entry::{Item{label, to: Bound}, Separator}>}>` (File, Edit, View, Playback, Help). Entries are `Bound`s of the key table, so a click runs what the key runs (`App::run`). `shortcut(Bound) -> Option<String>` is the key text of the first binding (`Ctrl+O`); `enabled(&View, Bound)` greys entries that need a song (`duration > 0`) or a loop. A new action gets a menu row by adding it to `menus()`; a test checks every entry has a key.
+
+## Loops & Markers drawer (M4-16a)
+
+`drawer.rs` (SPEC-GUI-013 AC4, MARK-002 AC3, GUI-010 AC6, LOOP-020 AC7): pure `View` methods, each marks `aux.dirty`.
+- `loop_rows() -> Vec<LoopRow{id, name, a, b, slot, active, reached, best}>` (time order; `reached`/`best` are speed ratios from `Loop.trainer_reached`/`personal_best`), `marker_rows() -> Vec<MarkerRow{id, number, label, t}>`, `percent_text(ratio)`.
+- `set_loop_times(id, a, b)` / `set_loop_text(id, a, b)` (typed `1:23.5`, `@3`, marker names; a bad text keeps both, message in `msg`): ordered and clamped like any loop; the active loop's live region follows (returns `SetLoop`). `parse_time(text)`.
+- `loop_between_markers(id1, id2)` (either order, plays from A), `loop_from_marker(id)` (to the next marker; none after the last).
+- `export_loops_file(path)` / `import_loops_file(path) -> Result<(loops, markers)>` over `Session::export_loops_json`/`import_loops_json`.
+
+## Loop helpers and undo (M4-16b)
+
+`loop_edit.rs` (SPEC-LOOP-004 AC1/AC2/AC4, LOOP-003 AC5, GUI-010 AC5): `View::shift_loop(forward)` (by its own length; the song's ends stop it, the length stays), `reset_loop_start()` (A to 0), `reset_loop_end()` (B to the song end); halve/double are `scale_loop(0.5/2.0)` (`Action::HalveLoop`/`DoubleLoop`).
+- `snap_edge(t, tol_secs, window: Option<(&[f32] mono, t0, rate)>)`: nearest marker within `tol`, else the nearest zero crossing, else `t`; `grid_snaps()` (a tempo grid snaps instead). The GUI calls it for un-Ctrl'd drags with `tol` = 8 px.
+- `Audition { enabled (default true), start(view, point), tick(view) }`: after a nudge seek 0.25 s before the point and play, 0.5 s later pause and seek back (`aux.clock`). Nothing while playing or with no song. `moved_point(before, after)` names the nudged edge.
+- `undo::Undo`: `observe(&View, song)` once per frame turns any loop change into a step (up to `DEPTH` = 50, cleared on a new song number); `undo(&mut View)`/`redo` return the commands; `can_undo`/`can_redo`. `Ctrl+Z` / `Ctrl+Shift+Z` are `UiAction::{Undo, Redo}` (also in the Edit menu).
