@@ -218,13 +218,16 @@ impl Driver {
         }
         g.clean = 0;
         let (cur, target) = (g.tenths, g.settings.target.tenths());
+        if cur == target {
+            return vec![];
+        }
         let step = (g.settings.step * 10.0).round().clamp(1.0, 500.0) as i32;
         g.tenths = if cur < target {
             (cur + step).min(target)
         } else {
             (cur - step).max(target)
         };
-        let (tenths, at_target) = (g.tenths, g.tenths == target && cur != target);
+        let (tenths, at_target) = (g.tenths, g.tenths == target);
         let speed = Speed::from_tenths(tenths).value;
         let mut c = vec![set_speed(v, speed)];
         if at_target {
@@ -287,8 +290,10 @@ impl Driver {
             AtTarget::Stop => self.stop(),
             AtTarget::Again => {
                 let s = v.aux.pr.trainer;
-                self.fired = false;
+                // Engine ramp: `fired` stays set until a frame shows the restarted ramp below
+                // the target (the `_` arm of `observe_run`), so the old frame cannot re-fire.
                 if let Some(g) = self.gate.as_mut() {
+                    self.fired = false;
                     (g.tenths, g.clean, g.confirmed) = (s.start.tenths(), 0, false);
                     vec![set_speed(v, s.start)]
                 } else {
@@ -495,6 +500,44 @@ mod tests {
         let r = run(&v, 70.0);
         d.observe_run(&mut v, r);
         assert!(!d.take_chime(), "chime off");
+    }
+
+    #[test]
+    fn ramp_again_fires_once_until_the_engine_shows_the_restart() {
+        let (mut v, mut d) = (view(), Driver::default());
+        d.opts.at_target = AtTarget::Again;
+        let r = run(&v, 70.0);
+        let c = d.observe_run(&mut v, r);
+        assert!(c.iter().any(|c| matches!(c, Command::StartTrainer(_))));
+        // The engine has not echoed the restart yet: the same frame again.
+        assert!(d.observe_run(&mut v, r).is_empty());
+        assert!(d.take_chime() && !d.take_chime(), "one chime");
+        // The restarted ramp shows up, then reaches the target again: fires again.
+        let r = run(&v, 60.0);
+        assert!(d.observe_run(&mut v, r).is_empty());
+        let r = run(&v, 70.0);
+        assert!(!d.observe_run(&mut v, r).is_empty());
+    }
+
+    /// SPEC-TRAIN-001 AC8 through the gate with every pass confirmed: passes 1–2 at 60 %,
+    /// 3–4 at 65 %, 5 onward at 70 %, target reached at the start of pass 5.
+    #[test]
+    fn worked_example_through_the_gate() {
+        let (mut v, mut d) = (view(), Driver::default());
+        d.opts.gate = true;
+        assert_eq!(speeds(&d.start(&mut v)), [60.0]);
+        let mut heard = vec![d.gate_speed().unwrap()];
+        for pass in 1..=6 {
+            d.confirm(&mut v);
+            d.on_wrap(&mut v);
+            heard.push(d.gate_speed().unwrap());
+            assert_eq!(
+                d.take_chime(),
+                pass == 4,
+                "target reached once, after pass 4"
+            );
+        }
+        assert_eq!(heard, [60.0, 60.0, 65.0, 65.0, 70.0, 70.0, 70.0]);
     }
 
     #[test]

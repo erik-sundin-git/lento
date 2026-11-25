@@ -631,8 +631,10 @@ impl App {
         if let Some(pcm) = self.source.pcm() {
             rate = f64::from(pcm.sample_rate());
             let ch = usize::from(pcm.channels().max(1));
-            from = (t - tol).max(0.0);
-            let n = ((2.0 * tol * rate) as usize + 2).min(1 << 18);
+            // Centred on `t` and capped, so a far zoom-out still looks on both sides.
+            let half = tol.min(f64::from(1u32 << 17) / rate);
+            from = (t - half).max(0.0);
+            let n = (2.0 * half * rate) as usize + 2;
             let mut buf = vec![0.0f32; n * ch];
             let got = pcm.read(pcm.frame_at(from), &mut buf);
             window = buf.chunks(ch).take(got).map(|f| f[0]).collect();

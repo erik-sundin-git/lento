@@ -123,7 +123,7 @@ v.follow_playhead(t)       // keeps t at 1/3 of the width when follow is active
 `loop_edit.rs` (SPEC-LOOP-004 AC1/AC2/AC4, LOOP-003 AC5, GUI-010 AC5): `View::shift_loop(forward)` (by its own length; the song's ends stop it, the length stays), `reset_loop_start()` (A to 0), `reset_loop_end()` (B to the song end); halve/double are `scale_loop(0.5/2.0)` (`Action::HalveLoop`/`DoubleLoop`).
 - `snap_edge(t, tol_secs, window: Option<(&[f32] mono, t0, rate)>)`: nearest marker within `tol`, else the nearest zero crossing, else `t`; `grid_snaps()` (a tempo grid snaps instead). The GUI calls it for un-Ctrl'd drags with `tol` = 8 px.
 - `Audition { enabled (default true), start(view, point), tick(view) }`: after a nudge seek 0.25 s before the point and play, 0.5 s later pause and seek back (`aux.clock`). Nothing while playing or with no song. `moved_point(before, after)` names the nudged edge.
-- `undo::Undo`: `observe(&View, song)` once per frame turns any loop change into a step (up to `DEPTH` = 50, cleared on a new song number); `undo(&mut View)`/`redo` return the commands; `can_undo`/`can_redo`. `Ctrl+Z` / `Ctrl+Shift+Z` are `UiAction::{Undo, Redo}` (also in the Edit menu).
+- `undo::Undo`: `observe(&View, song)` once per frame turns any loop change into a step (up to `DEPTH` = 50, cleared on a new song number); `undo(&mut View)`/`redo` return the commands; `can_undo`/`can_redo`. `Ctrl+Z` / `Ctrl+Shift+Z` are `UiAction::{Undo, Redo}` (also in the Edit menu). Every loop change counts, including a recall, a trainer region change and a typed edit, so these use up the 50 steps too.
 
 ## Trainer panel logic (M4-17)
 
