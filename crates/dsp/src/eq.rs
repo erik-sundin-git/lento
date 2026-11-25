@@ -377,6 +377,23 @@ impl Eq {
         }
     }
 
+    /// Settle on the targets with no glide (coefficients and preamp jump there). Only
+    /// before any output: a chain calls it until its first frame, so a new chain (a seek,
+    /// an export) starts with the settings instead of gliding from flat. `rt-critical`.
+    pub(crate) fn snap(&mut self) {
+        for b in &mut self.bands {
+            b.gain.snap();
+            b.applied = b.gain.value();
+            b.c = b.coefs(b.applied);
+            b.target = b.c;
+            b.dc = [0.0; 5];
+        }
+        self.pre.snap();
+        self.pre_target = f64::from(self.pre.value());
+        (self.pre_c, self.pre_d) = (self.pre_target, 0.0);
+        (self.seg, self.moving) = (0, false);
+    }
+
     /// Point every ramp at its effective target.
     fn retarget(&mut self) {
         let len = self.ramp_segs;

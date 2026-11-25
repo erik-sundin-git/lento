@@ -102,3 +102,59 @@ fn matroska_end_padding() {
         assert_matches_reference(name, &pcm, &r, FRAMES as u64);
     }
 }
+
+/// SPEC-PLAY-001 AC2 [v1]: the audio track of MOV, M4V, Matroska and WebM video files opens
+/// with the encoder delay removed (same timeline as the audio-only reference), and the
+/// title falls back to the file name (SPEC-PLAY-003).
+#[test]
+fn video_files_open_with_trimmed_audio() {
+    let Some(r) = reference() else { return };
+    for name in ["video_mov", "video_m4v", "video_mkv", "video_webm"] {
+        let Some(path) = lento_testkit::fixture(name) else {
+            return;
+        };
+        let src = open(&path).expect(name);
+        let file = path.file_name().expect("name").to_string_lossy();
+        assert_eq!(src.info().display_title(), file, "{name}: title");
+        let pcm = src.decode(|_| {}).expect(name);
+        // AAC in Matroska carries no DiscardPadding, so the end padding stays like raw ADTS
+        // (+256 frames); the start is exact (lag 0 in the check).
+        let frames = if name == "video_mkv" {
+            FRAMES + 256
+        } else {
+            FRAMES
+        };
+        assert_matches_reference(name, &pcm, &r, frames as u64);
+    }
+}
+
+/// SPEC-PLAY-001 AC2/AC4: a video without an audio track, and WMA, give one clear error
+/// that names the file; WMA and HE-AAC point to FFmpeg (ADR 0002/0007).
+#[test]
+fn no_audio_track_and_wma_errors_are_clear() {
+    let Some(silent) = lento_testkit::fixture("video_silent") else {
+        return;
+    };
+    let e = open(&silent).expect_err("video without audio");
+    assert!(matches!(e.kind, ErrorKind::NoAudioTrack), "{e}");
+    assert!(e.to_string().contains("video_silent"), "{e}");
+
+    let Some(wma) = lento_testkit::fixture("wma") else {
+        return;
+    };
+    let e = open(&wma).expect_err("wma");
+    assert!(e.to_string().contains("wma"), "{e}");
+    assert!(
+        e.to_string().contains("FFmpeg"),
+        "WMA error must say FFmpeg: {e}"
+    );
+
+    let Some(he) = lento_testkit::fixture("he_aac") else {
+        return;
+    };
+    let e = open(&he).expect_err("he-aac");
+    assert!(
+        e.to_string().contains("he_aac") && e.to_string().contains("FFmpeg"),
+        "{e}"
+    );
+}

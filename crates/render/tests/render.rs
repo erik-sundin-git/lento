@@ -237,7 +237,7 @@ fn spec_exp_010_format_from_extension() {
         Format::Flac16
     );
     assert!(matches!(
-        Format::from_path(Path::new("a.mp3")),
+        Format::from_path(Path::new("a.xyz")),
         Err(RenderError::UnknownFormat(_))
     ));
     assert!(matches!(

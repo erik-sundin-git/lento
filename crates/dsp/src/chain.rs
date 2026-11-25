@@ -1437,6 +1437,13 @@ impl<Src: Source, S: Stretcher> Chain<Src, S> {
     /// crossfade are the only work in it.
     fn on_grid(&mut self) {
         self.sync_matrix();
+        if !self.started {
+            // Nothing has played: volume and EQ start at their settings, not gliding from
+            // 0 dB / flat (M4-08 review: a seek at low volume blipped; SPEC-DSP-002,
+            // SPEC-PLAY-050 AC2). A new chain is a seek or an export start.
+            self.volume.snap();
+            self.eq.snap();
+        }
         match self.phase {
             Phase::Steady => self.apply_switches(),
             Phase::Prep { lane, at } if self.frames_out >= at => self.finish_prep(lane, at),

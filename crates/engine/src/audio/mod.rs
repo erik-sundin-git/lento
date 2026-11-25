@@ -21,6 +21,10 @@ mod stepped;
 mod worker;
 
 #[cfg(test)]
+mod extras_tests;
+#[cfg(test)]
+mod fx_tests;
+#[cfg(test)]
 mod render_vs_live;
 #[cfg(test)]
 mod rt_tests;
@@ -37,12 +41,14 @@ use lento_audio_out::{
     AudioOutput, DEFAULT_BUFFER_FRAMES, Event as OutEvent, OutputRequest, OutputStream,
 };
 use lento_decode::Pcm;
-use lento_dsp::stretch::{MAX_CHANNELS, RubberBand};
+use lento_dsp::stretch::{MAX_CHANNELS, RubberBand, Stretcher};
+use lento_dsp::{Matrix, SwapError};
 use lento_types::{Speed, Time};
 use rtrb::{Consumer, Producer, PushError};
 
 use crate::{EngineError, LoopSettings, Params, Playback, PlaybackEvent, TrainerSettings};
 use rt::{Shared, ToDsp, Trash};
+use stepped::Stepped;
 use worker::{Key, Worker};
 
 /// Pre-warmed spare stretchers kept ready, so a seek or pause rarely waits for one.
@@ -66,7 +72,7 @@ pub struct AudioPlayback<O: AudioOutput> {
     /// Warmed stretchers not in use yet.
     spares: Vec<(Key, RubberBand)>,
     /// Builds asked for and not back yet.
-    in_flight: usize,
+    in_flight: Vec<Key>,
     /// Set when a build failed; no more are asked for this key.
     failed: Option<Key>,
     /// The loop settings, the region only while looping is on.
@@ -117,6 +123,8 @@ struct Session<S: OutputStream> {
     /// The last loop start's target (s), while no other seek came: a pause still there
     /// (in the count-in) resumes with the count-in.
     loop_target: Option<f64>,
+    /// Messages pushed to the DSP thread (wrapping), compared with [`Shared::wanted`].
+    sent: u32,
     /// Wraps already reported, for a generation; ring underruns already reported.
     wraps: (u32, u32),
     underruns: u64,
@@ -144,7 +152,7 @@ impl<O: AudioOutput> AudioPlayback<O> {
             params: Params::default(),
             session: None,
             spares: Vec::new(),
-            in_flight: 0,
+            in_flight: Vec::new(),
             failed: None,
             looping: LoopSettings::default(),
             trainer: (None, 0, 0),
@@ -164,6 +172,17 @@ where
             quality: self.params.quality,
             ..s.key
         })
+    }
+
+    /// The one-channel key while the matrix sends one signal to both ears of a song with
+    /// more channels (`SPEC-PLAY-052` AC3: half the stretcher work).
+    fn mono_key(&self) -> Option<Key> {
+        let key = self.key().filter(|k| k.channels > 1)?;
+        let mut m = Matrix::new(key.rate, key.channels);
+        m.set_mode(self.params.channel_mode);
+        m.set_balance(self.params.balance);
+        m.set_mono_processing(self.params.mono);
+        m.mono_source().then_some(Key { channels: 1, ..key })
     }
 
     /// Open a stream and start a DSP thread for `pcm`.
@@ -235,6 +254,7 @@ where
             loop_dirty: false,
             loop_start: false,
             loop_target: None,
+            sent: 0,
             wraps: (0, 0),
             underruns: 0,
             retired: 0,
@@ -252,16 +272,19 @@ where
     /// drop trash off-thread, send a waiting seek or swap, and keep spares coming.
     fn service(&mut self) {
         while let Ok(b) = self.worker.built.try_recv() {
-            self.in_flight = self.in_flight.saturating_sub(1);
+            if let Some(i) = self.in_flight.iter().position(|k| *k == b.key) {
+                self.in_flight.swap_remove(i);
+            }
             match b.stretcher {
                 Ok(s) => self.spares.push((b.key, s)),
                 Err(_) => self.failed = Some(b.key),
             }
         }
         let key = self.key();
+        let mono = self.mono_key();
         let (keep, old): (Vec<_>, Vec<_>) = std::mem::take(&mut self.spares)
             .into_iter()
-            .partition(|(k, _)| Some(*k) == key);
+            .partition(|(k, _)| Some(*k) == key || Some(*k) == mono);
         self.spares = keep;
         if !old.is_empty() {
             self.worker.bury(old);
@@ -276,30 +299,56 @@ where
         }
         if s.loop_dirty && s.generation != 0 {
             s.loop_dirty = s.to_dsp.push(ToDsp::Loop(self.looping)).is_err();
+            s.sent = s.sent.wrapping_add(u32::from(!s.loop_dirty));
             unpark(s);
         }
+        // The engine the chain asks for, if it asked after every message arrived.
+        let wanted = s.shared.wanted.load(Ordering::Acquire);
+        let asked = ((wanted >> 32) as u32 == s.sent).then_some(wanted as u32 as usize);
+        let asked = asked
+            .filter(|&n| n != 0)
+            .map(|channels| Key { channels, ..key });
+        let swap_key = if s.swap_pending {
+            mono.or(Some(key))
+        } else {
+            asked
+        };
         if s.seek_pending {
             if let Some(st) = take_spare(&mut self.spares, key) {
-                self.send_chain(st);
+                self.send_chain(st, mono);
             }
-        } else if s.swap_pending
-            && let Some(st) = take_spare(&mut self.spares, key)
+        } else if let Some(k) = swap_key
+            && let Some(st) = take_spare(&mut self.spares, k)
         {
-            self.send(ToDsp::Swap(st), key);
+            self.send(ToDsp::Swap(st), k);
         }
-        while self.failed != Some(key) && self.spares.len() + self.in_flight < SPARES {
-            self.worker.build(key);
-            self.in_flight += 1;
+        for k in [Some(key), mono].into_iter().flatten() {
+            let have = |v: &[Key]| v.iter().filter(|x| **x == k).count();
+            let spares = self.spares.iter().filter(|(x, _)| *x == k).count();
+            while self.failed != Some(k) && spares + have(&self.in_flight) < SPARES {
+                self.worker.build(k);
+                self.in_flight.push(k);
+            }
         }
     }
 
-    /// Start a new chain at the seek target.
-    fn send_chain(&mut self, stretcher: RubberBand) {
+    /// Start a new chain at the seek target, with a one-channel engine for `mono` if a
+    /// spare is ready (installed before the first frame, `docs/api/dsp.md`).
+    fn send_chain(&mut self, stretcher: RubberBand, mono: Option<Key>) {
+        let one = mono.and_then(|k| take_spare(&mut self.spares, k));
         let Some(s) = self.session.as_mut() else {
             return;
         };
         let generation = s.generation.wrapping_add(1).max(1);
         let mut live = rt::live(&s.pcm, s.target, stretcher, &self.params, generation);
+        if let Some(mut one) = one
+            && let Err(SwapError::RetireFull(st)) = live.chain.swap_stretcher({
+                one.set_formant_preserved(self.params.formant);
+                Stepped::new(one, true)
+            })
+        {
+            self.worker.bury(st);
+        }
         rt::apply_loop(&mut live.chain, &self.looping);
         if s.loop_start {
             rt::start_loop(&mut live.chain, &self.looping);
@@ -317,6 +366,7 @@ where
         });
         match s.to_dsp.push(ToDsp::Chain(live)) {
             Ok(()) => {
+                s.sent = s.sent.wrapping_add(1);
                 s.generation = generation;
                 s.shared.flush.store(generation, Ordering::Release);
                 s.seek_pending = false;
@@ -335,6 +385,7 @@ where
         };
         match s.to_dsp.push(m) {
             Ok(()) => {
+                s.sent = s.sent.wrapping_add(1);
                 s.swap_pending = false;
                 unpark(s);
             }
@@ -352,7 +403,10 @@ where
         match s.shared.stamp.load(16) {
             // The end was heard: the playhead stays at the end (`SPEC-PLAY-010` AC4).
             Some(st) if st.generation == s.generation && st.ended => {
-                let end = s.pcm.frames_ready() as f64;
+                let end = match end_at_b(s) {
+                    Some(b) => b as f64,
+                    None => s.pcm.frames_ready() as f64,
+                };
                 Some((end, true))
             }
             Some(st) if st.generation == s.generation => {
@@ -362,6 +416,12 @@ where
             _ => Some((s.target * s.rate, false)),
         }
     }
+}
+
+/// B, if the newest chain ended there (the loop count, `SPEC-LOOP-013` AC2).
+fn end_at_b<S: OutputStream>(s: &Session<S>) -> Option<u64> {
+    let at_b = s.shared.end_gen.load(Ordering::Acquire) == s.generation;
+    at_b.then(|| s.shared.end_at.load(Ordering::Relaxed))
 }
 
 fn take_spare(spares: &mut Vec<(Key, RubberBand)>, key: Key) -> Option<RubberBand> {
@@ -413,6 +473,10 @@ where
         s.stream
             .play()
             .map_err(|e| EngineError::Output(e.to_string()))?;
+        if !s.playing {
+            let delay = (self.params.start_delay * s.rate).round() as u64;
+            s.shared.delay.store(delay, Ordering::Release);
+        }
         s.playing = true;
         s.end_sent = false;
         s.shared.playing.store(true, Ordering::Release);
@@ -425,6 +489,7 @@ where
             return;
         };
         s.shared.playing.store(false, Ordering::Release);
+        s.shared.delay.store(0, Ordering::Release);
         s.playing = false;
         // Play resumes exactly where the listener was (`SPEC-PLAY-010` AC1): what is
         // still in the ring and the device buffer lies ahead of that, so start afresh.
@@ -479,7 +544,10 @@ where
         let s = self.session.as_mut()?;
         if s.playing && ended && !s.end_sent {
             s.end_sent = true;
-            return Some(PlaybackEvent::EndOfSong);
+            return Some(match end_at_b(s) {
+                Some(_) => PlaybackEvent::LoopDone,
+                None => PlaybackEvent::EndOfSong,
+            });
         }
         // Only wraps of the newest chain: older ones heard after a seek belong to the loop
         // before it, which the control thread has stopped counting.
@@ -524,7 +592,7 @@ where
     }
 
     fn wants_poll(&self) -> bool {
-        self.session.is_some() || self.in_flight > 0
+        self.session.is_some() || !self.in_flight.is_empty()
     }
 
     fn set_loop(&mut self, settings: &LoopSettings) {
@@ -543,6 +611,13 @@ where
     fn cancel_trainer(&mut self) {
         self.change_trainer(None, NO_STOP_SPEED);
     }
+
+    fn take_gain_reduction_db(&mut self) -> f32 {
+        let s = self.session.as_ref();
+        s.map_or(0.0, |s| {
+            f32::from_bits(s.shared.gr.swap(0, Ordering::Relaxed))
+        })
+    }
 }
 
 /// A `stop_speed` no params match: the stop keeps no rendered step.
@@ -560,6 +635,8 @@ where
             s.end_sent = false;
             s.loop_start = loop_start;
             s.loop_target = loop_start.then_some(s.target);
+            // A seek during the start delay cancels it.
+            s.shared.delay.store(0, Ordering::Release);
             flush_now(s);
         }
         self.service();

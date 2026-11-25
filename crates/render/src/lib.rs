@@ -8,8 +8,13 @@
 mod driver;
 mod flac;
 mod looping;
+#[cfg(feature = "mp3")]
+mod mp3;
 mod naming;
+mod ogg;
+mod opus;
 mod quant;
+mod resample;
 mod tags;
 mod wav;
 
@@ -141,6 +146,15 @@ pub fn render(
     driver::render(pcm, settings, cancel, progress)
 }
 
+/// MP3 rate control (SPEC-EXP-011 AC3). Only encodable with the `mp3` feature.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mp3Mode {
+    /// VBR quality 0 (best) to 9; default 2.
+    Vbr(u8),
+    /// CBR kbit/s: 128, 160, 192, 224, 256 or 320.
+    Cbr(u16),
+}
+
 /// Output file format (SPEC-EXP-010). Default depth is 16-bit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {
@@ -149,10 +163,24 @@ pub enum Format {
     Wav32f,
     Flac16,
     Flac24,
+    /// Ogg Vorbis, VBR quality 0..=10 (SPEC-EXP-011 AC1).
+    Ogg {
+        quality: u8,
+    },
+    /// Opus in Ogg, 32..=256 kbit/s, always 48 kHz (SPEC-EXP-011 AC2).
+    Opus {
+        kbps: u16,
+    },
+    /// MP3 through LAME, behind the `mp3` feature (SPEC-EXP-011 AC3).
+    Mp3(Mp3Mode),
 }
 
 impl Format {
-    /// 16-bit WAV or FLAC by extension (`wav`, `flac`, any case); other extensions are an error.
+    pub const DEFAULT_OGG_QUALITY: u8 = 6;
+    pub const DEFAULT_OPUS_KBPS: u16 = 128;
+
+    /// Default format for an extension (`wav`, `flac`, `ogg`, `opus`, any case): 16-bit
+    /// WAV/FLAC, Vorbis quality 6, Opus 128 kbit/s. Other extensions are an error.
     pub fn from_path(path: &Path) -> Result<Format, RenderError> {
         let ext = path
             .extension()
@@ -161,6 +189,18 @@ impl Format {
         match ext.as_deref() {
             Some("wav") => Ok(Format::Wav16),
             Some("flac") => Ok(Format::Flac16),
+            Some("ogg") => Ok(Format::Ogg {
+                quality: Format::DEFAULT_OGG_QUALITY,
+            }),
+            Some("opus") => Ok(Format::Opus {
+                kbps: Format::DEFAULT_OPUS_KBPS,
+            }),
+            #[cfg(feature = "mp3")]
+            Some("mp3") => Ok(Format::Mp3(Mp3Mode::Vbr(2))),
+            #[cfg(not(feature = "mp3"))]
+            Some("mp3") => Err(RenderError::Encode(
+                "MP3 export needs the `mp3` cargo feature (build with --features mp3)".into(),
+            )),
             _ => Err(RenderError::UnknownFormat(path.to_path_buf())),
         }
     }
@@ -169,6 +209,9 @@ impl Format {
         match self {
             Format::Wav16 | Format::Wav24 | Format::Wav32f => "wav",
             Format::Flac16 | Format::Flac24 => "flac",
+            Format::Ogg { .. } => "ogg",
+            Format::Opus { .. } => "opus",
+            Format::Mp3(_) => "mp3",
         }
     }
 
@@ -177,7 +220,7 @@ impl Format {
         match self {
             Format::Wav16 | Format::Flac16 => Some(16),
             Format::Wav24 | Format::Flac24 => Some(24),
-            Format::Wav32f => None,
+            Format::Wav32f | Format::Ogg { .. } | Format::Opus { .. } | Format::Mp3(_) => None,
         }
     }
 }
@@ -225,6 +268,14 @@ pub fn export(
         Format::Flac16 | Format::Flac24 => {
             flac::write(&tmp, &r, job.format, job.dither, tags.as_ref())
         }
+        Format::Ogg { quality } => ogg::write(&tmp, &r, quality, tags.as_ref(), cancel),
+        Format::Opus { kbps } => opus::write(&tmp, &r, kbps, tags.as_ref(), cancel),
+        #[cfg(feature = "mp3")]
+        Format::Mp3(mode) => mp3::write(&tmp, &r, mode, tags.as_ref(), cancel),
+        #[cfg(not(feature = "mp3"))]
+        Format::Mp3(_) => Err(RenderError::Encode(
+            "MP3 export needs the `mp3` cargo feature (build with --features mp3)".into(),
+        )),
         _ => wav::write(&tmp, &r, job.format, job.dither, tags.as_ref()),
     };
     let result = written.and_then(|()| publish(&tmp, job.output, job.overwrite));

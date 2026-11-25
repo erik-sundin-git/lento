@@ -34,6 +34,8 @@ pub enum PlaybackEvent {
     },
     /// Playback reached the end of the song with the loop off (`SPEC-PLAY-010` AC4).
     EndOfSong,
+    /// The loop count's last pass reached B; output stopped there (`SPEC-LOOP-013` AC2).
+    LoopDone,
     /// Loop wraps heard since the last report.
     LoopWrapped {
         /// How many, at least 1.
@@ -88,6 +90,12 @@ pub trait Playback: Send + 'static {
     /// the old one.
     fn cancel_trainer(&mut self) {
         self.set_trainer(None);
+    }
+
+    /// The limiter's highest gain reduction in dB (≥ 0) since the last call
+    /// (`SPEC-DSP-030` AC4). The default is 0.
+    fn take_gain_reduction_db(&mut self) -> f32 {
+        0.0
     }
 }
 

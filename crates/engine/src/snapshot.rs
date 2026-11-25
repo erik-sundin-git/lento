@@ -11,7 +11,8 @@ use std::sync::atomic::{
 
 use lento_types::{Pitch, Quality, Speed, Time};
 
-use crate::{Params, PlayState};
+use crate::effects::{self, EqSettings};
+use crate::{EQ_BANDS, Params, PlayState};
 
 /// A consistent copy of the player state; see [`crate::Engine::snapshot`].
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -28,6 +29,16 @@ pub struct PlayerSnapshot {
     pub duration: Option<Time>,
     /// Counts songs loaded since start; 0 before the first.
     pub song: u64,
+    /// The limiter's gain reduction in dB (≥ 0): the peak of the audio rendered lately,
+    /// falling 20 dB/s (`SPEC-DSP-030` AC4). Rendered about 50 ms before it is heard.
+    pub limiter_gr_db: f32,
+}
+
+impl PlayerSnapshot {
+    /// The clip light: the limiter reduces gain by more than 6 dB (`SPEC-DSP-030` AC4).
+    pub fn clipping(&self) -> bool {
+        self.limiter_gr_db > crate::CLIP_INDICATOR_DB
+    }
 }
 
 impl Default for PlayerSnapshot {
@@ -39,6 +50,7 @@ impl Default for PlayerSnapshot {
             position: Time::ZERO,
             duration: None,
             song: 0,
+            limiter_gr_db: 0.0,
         }
     }
 }
@@ -57,6 +69,17 @@ pub(crate) struct SnapshotCell {
     position: AtomicU64,
     duration: AtomicU64,
     song: AtomicU64,
+    eq: [AtomicU32; EQ_BANDS],
+    preamp: AtomicU32,
+    eq_bypass: AtomicBool,
+    mode: AtomicU8,
+    balance: AtomicU32,
+    mono: AtomicBool,
+    limiter: AtomicBool,
+    gr: AtomicU32,
+    rewind: AtomicU64,
+    delay: AtomicU64,
+    formant: AtomicBool,
 }
 
 impl SnapshotCell {
@@ -86,6 +109,20 @@ impl SnapshotCell {
         let duration = s.duration.map_or(f64::NAN, Time::secs);
         self.duration.store(duration.to_bits(), r);
         self.song.store(s.song, r);
+        let p = &s.params;
+        for (a, b) in self.eq.iter().zip(p.eq.bands) {
+            a.store(b.to_bits(), r);
+        }
+        self.preamp.store(p.eq.preamp_db.to_bits(), r);
+        self.eq_bypass.store(p.eq.bypass, r);
+        self.mode.store(effects::mode_index(p.channel_mode), r);
+        self.balance.store(p.balance.to_bits(), r);
+        self.mono.store(p.mono, r);
+        self.limiter.store(p.limiter, r);
+        self.gr.store(s.limiter_gr_db.to_bits(), r);
+        self.rewind.store(p.rewind_on_stop.to_bits(), r);
+        self.delay.store(p.start_delay.to_bits(), r);
+        self.formant.store(p.formant, r);
         self.seq.store(seq.wrapping_add(2), Ordering::Release);
     }
 
@@ -120,6 +157,18 @@ impl SnapshotCell {
             let position = self.position.load(r);
             let duration = f64::from_bits(self.duration.load(r));
             let song = self.song.load(r);
+            let eq = EqSettings {
+                bands: std::array::from_fn(|i| f32::from_bits(self.eq[i].load(r))),
+                preamp_db: f32::from_bits(self.preamp.load(r)),
+                bypass: self.eq_bypass.load(r),
+            };
+            let mode = effects::mode_at(self.mode.load(r));
+            let balance = f32::from_bits(self.balance.load(r));
+            let (mono, limiter) = (self.mono.load(r), self.limiter.load(r));
+            let gr = f32::from_bits(self.gr.load(r));
+            let rewind_on_stop = f64::from_bits(self.rewind.load(r));
+            let start_delay = f64::from_bits(self.delay.load(r));
+            let formant = self.formant.load(r);
             fence(Ordering::Acquire);
             if self.seq.load(r) != before {
                 continue;
@@ -133,10 +182,19 @@ impl SnapshotCell {
                     volume_db: f32::from_bits(volume),
                     quality: Quality::ALL[usize::from(quality).min(Quality::ALL.len() - 1)],
                     bypass,
+                    eq,
+                    channel_mode: mode,
+                    balance,
+                    mono,
+                    limiter,
+                    rewind_on_stop,
+                    start_delay,
+                    formant,
                 },
                 position: Time::from_secs(f64::from_bits(position)),
                 duration: (!duration.is_nan()).then(|| Time::from_secs(duration)),
                 song,
+                limiter_gr_db: gr,
             });
         }
         None
@@ -158,15 +216,29 @@ mod tests {
                 volume_db: f32::NEG_INFINITY,
                 quality: Quality::Fast,
                 bypass: true,
+                eq: EqSettings {
+                    bands: [1.5, -2.0, 0.0, 3.0, 0.5, -12.0, 12.0, 0.0, 4.5, -0.5],
+                    preamp_db: -3.5,
+                    bypass: true,
+                },
+                channel_mode: crate::ChannelMode::Invert,
+                balance: -42.5,
+                mono: true,
+                limiter: false,
+                rewind_on_stop: 5.5,
+                start_delay: 30.0,
+                formant: true,
             },
             position: Time::from_secs(12.5),
             duration: Some(Time::from_secs(300.0)),
             song: 7,
+            limiter_gr_db: 7.25,
         };
         let cell = SnapshotCell::new(&PlayerSnapshot::default());
         assert_eq!(cell.load(), PlayerSnapshot::default());
         cell.store(&s);
         assert_eq!(cell.load(), s);
+        assert!(s.clipping() && !PlayerSnapshot::default().clipping());
         assert_eq!(cell.try_load(1), Some(s));
         assert_eq!(cell.try_load(0), None);
     }

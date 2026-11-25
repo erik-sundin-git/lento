@@ -12,6 +12,7 @@ use lento_dsp::GapLen;
 use lento_types::{LoopRegion, Pitch, RangeWarning, Speed, Time};
 
 use crate::api::clamp_volume;
+use crate::effects;
 use crate::reaper::Reaper;
 use crate::snapshot::{PlayerSnapshot, SnapshotCell};
 use crate::{
@@ -28,6 +29,9 @@ const OPENER_WAIT: Duration = Duration::from_secs(1);
 
 /// How often `Event::Position` is sent while playing (`SPEC-PLAY-012`: at least 30 Hz).
 const POSITION_EVERY: Duration = Duration::from_millis(30);
+
+/// How fast the gain-reduction meter in the snapshot falls, in dB per second.
+const GR_FALL_DB_PER_S: f32 = 20.0;
 
 /// Messages from the engine's own helper threads.
 pub(crate) enum Internal {
@@ -83,6 +87,8 @@ pub(crate) struct Control<P> {
     ///
     /// [`Engine::song_pcm`]: crate::Engine::song_pcm
     current: SongSlot,
+    /// When the gain-reduction meter was last updated.
+    gr_at: Instant,
 }
 
 /// The current song's audio for front ends: set before `Loaded` is sent, cleared on unload.
@@ -115,6 +121,7 @@ impl<P: Playback> Control<P> {
             reaper: Reaper::new("engine-reaper"),
             sent: (Time::ZERO, Instant::now()),
             current: SongSlot::default(),
+            gr_at: Instant::now(),
         }
     }
 
@@ -218,8 +225,16 @@ impl<P: Playback> Control<P> {
                 self.set_state(Paused);
             }
             (Command::Stop, Playing | Paused) => {
+                // Rewind on stop goes back from where it stopped, instead of to the last
+                // start point (`SPEC-PLAY-010` AC3); the seek clamps at 0.
+                let back = self.snap.params.rewind_on_stop;
+                let to = if back > 0.0 {
+                    Time::from_secs(self.playback.position().secs() - back)
+                } else {
+                    self.last_start
+                };
                 self.playback.pause();
-                self.seek(self.last_start);
+                self.seek(to);
                 self.set_state(Ready);
             }
             (Command::Seek { pos }, Ready | Playing | Paused) => self.seek(*pos),
@@ -301,6 +316,47 @@ impl<P: Playback> Control<P> {
             }
             (Command::SetQuality(q), _) => self.set_param(None, |p| p.quality = *q),
             (Command::SetBypass(b), _) => self.set_param(None, |p| p.bypass = *b),
+            (Command::SetEq { band, db }, _) if *band < crate::EQ_BANDS => {
+                let (v, w) = effects::band_db(*db);
+                self.set_param(w, |p| p.eq.bands[*band] = v);
+            }
+            (Command::SetEqBands { bands, preamp_db }, _) => {
+                let bands = bands.map(|b| {
+                    let (v, w) = effects::band_db(b);
+                    self.warn(w);
+                    v
+                });
+                let (pre, w) = effects::preamp_db(*preamp_db);
+                self.set_param(w, |p| (p.eq.bands, p.eq.preamp_db) = (bands, pre));
+            }
+            (Command::SetEqPreamp(db), _) => {
+                let (v, w) = effects::preamp_db(*db);
+                self.set_param(w, |p| p.eq.preamp_db = v);
+            }
+            (Command::SetEqBypass(on), _) => self.set_param(None, |p| p.eq.bypass = *on),
+            (Command::SetChannelMode(m), _) => self.set_param(None, |p| p.channel_mode = *m),
+            (Command::SetBalance(b), _) => {
+                let (v, w) = effects::balance(*b);
+                self.set_param(w, |p| p.balance = v);
+            }
+            (Command::SetMonoProcessing(on), _) => self.set_param(None, |p| p.mono = *on),
+            (Command::SetLimiter(on), _) => self.set_param(None, |p| p.limiter = *on),
+            (Command::SetFormant(on), _) => self.set_param(None, |p| p.formant = *on),
+            (Command::SetRewindOnStop(s), _) => {
+                let s = self.clamped("rewind on stop", *s, 99.0);
+                self.set_param(None, |p| p.rewind_on_stop = s);
+            }
+            (Command::SetStartDelay(s), _) => {
+                let s = self.clamped("start delay", *s, 30.0);
+                self.set_param(None, |p| p.start_delay = s);
+            }
+            (Command::SetLoopCount(n), _) => {
+                let used = n.map(|n| n.clamp(1, 999));
+                if used != *n {
+                    self.warn_clamped("loop count", format!("{n:?}"), format!("{used:?}"));
+                }
+                self.set_loop(|l| l.count = used);
+            }
             _ => self.reject(&c),
         }
     }
@@ -308,10 +364,14 @@ impl<P: Playback> Control<P> {
     fn set_param(&mut self, warning: Option<RangeWarning>, f: impl FnOnce(&mut crate::Params)) {
         f(&mut self.snap.params);
         self.playback.set_params(&self.snap.params);
+        self.warn(warning);
+        self.emit(Event::ParamsChanged(self.snap.params));
+    }
+
+    fn warn(&self, warning: Option<RangeWarning>) {
         if let Some(w) = warning {
             self.emit(Event::Warning(EngineWarning::Clamped(w)));
         }
-        self.emit(Event::ParamsChanged(self.snap.params));
     }
 
     /// Stop the trainer, if running, keeping the speed (`SPEC-TRAIN-001` AC7).
@@ -620,6 +680,12 @@ impl<P: Playback> Control<P> {
         if self.song.is_some() {
             self.snap.position = self.playback.position();
         }
+        // The meter holds peaks and falls at a fixed rate, so a front end polling less
+        // often than this still sees them.
+        let fall = self.gr_at.elapsed().as_secs_f32() * GR_FALL_DB_PER_S;
+        self.gr_at = Instant::now();
+        let gr = self.playback.take_gain_reduction_db();
+        self.snap.limiter_gr_db = gr.max(self.snap.limiter_gr_db - fall).max(0.0);
         let (sent, at) = self.sent;
         let playing = self.snap.state == PlayState::Playing;
         if playing && self.snap.position != sent && at.elapsed() >= POSITION_EVERY {
@@ -664,11 +730,16 @@ impl<P: Playback> Control<P> {
                 }
                 self.emit(Event::DeviceLost);
             }
-            PlaybackEvent::EndOfSong if self.snap.state == PlayState::Playing => {
+            PlaybackEvent::EndOfSong | PlaybackEvent::LoopDone
+                if self.snap.state == PlayState::Playing =>
+            {
                 self.playback.pause();
                 self.set_state(PlayState::Paused);
+                if e == PlaybackEvent::EndOfSong {
+                    self.emit(Event::SongEnded);
+                }
             }
-            PlaybackEvent::EndOfSong => {}
+            PlaybackEvent::EndOfSong | PlaybackEvent::LoopDone => {}
             PlaybackEvent::LoopWrapped { count } => {
                 for _ in 0..count {
                     self.passes += 1;

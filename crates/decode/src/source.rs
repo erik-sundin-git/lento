@@ -115,7 +115,16 @@ pub fn open(path: &Path) -> Result<Source, DecodeError> {
             FormatOptions::default(),
             MetadataOptions::default(),
         )
-        .map_err(|e| err(map_err(e, ErrorKind::UnknownFormat)))?;
+        .map_err(|e| {
+            let kind = map_err(e, ErrorKind::UnknownFormat);
+            err(
+                if matches!(kind, ErrorKind::UnknownFormat) && is_asf(path) {
+                    ErrorKind::NotYetSupported("WMA (needs the FFmpeg build feature)")
+                } else {
+                    kind
+                },
+            )
+        })?;
     let track = format
         .default_track(TrackType::Audio)
         .ok_or_else(|| err(ErrorKind::NoAudioTrack))?
@@ -179,6 +188,21 @@ pub fn open(path: &Path) -> Result<Source, DecodeError> {
 
 fn corrupt(msg: &str) -> ErrorKind {
     ErrorKind::Corrupt(msg.to_string())
+}
+
+/// True when the file starts with the ASF header GUID (WMA/WMV): recognised only to give a
+/// clear "needs FFmpeg" error (SPEC-PLAY-001 AC2).
+fn is_asf(path: &Path) -> bool {
+    use std::io::Read;
+    const ASF_HEADER: [u8; 16] = [
+        0x30, 0x26, 0xb2, 0x75, 0x8e, 0x66, 0xcf, 0x11, 0xa6, 0xd9, 0x00, 0xaa, 0x00, 0x62, 0xce,
+        0x6c,
+    ];
+    let mut head = [0u8; 16];
+    std::fs::File::open(path)
+        .and_then(|mut f| f.read_exact(&mut head))
+        .is_ok()
+        && head == ASF_HEADER
 }
 
 fn map_err(e: SymError, unsupported: ErrorKind) -> ErrorKind {
