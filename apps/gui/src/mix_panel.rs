@@ -115,6 +115,7 @@ fn bands(ui: &mut egui::Ui, view: &View, acts: &mut Vec<MixAction>) {
     let eq = view.eq();
     for row in 0..EQ_BANDS / PER_ROW {
         ui.horizontal(|ui| {
+            #[allow(clippy::needless_range_loop)] // `i` also indexes the view's bands
             for i in row * PER_ROW..(row + 1) * PER_ROW {
                 ui.vertical(|ui| {
                     ui.set_width(58.0);
