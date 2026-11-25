@@ -19,13 +19,13 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use slowdown_audio_out::{
+use lento_audio_out::{
     AudioOutput, Clock, ManualClock, NullOutput, NullStream, OutputError, OutputRequest, RenderFn,
 };
-use slowdown_decode::{Pcm, open};
-use slowdown_render::{Settings, render};
-use slowdown_testkit::{measure::null_test, signal};
-use slowdown_types::{Pitch, Quality, Speed, Time};
+use lento_decode::{Pcm, open};
+use lento_render::{Settings, render};
+use lento_testkit::{measure::null_test, signal};
+use lento_types::{Pitch, Quality, Speed, Time};
 
 use super::tests::{settle, underruns};
 use crate::{AudioPlayback, Params, Playback, PlaybackEvent};
@@ -58,7 +58,7 @@ impl AudioOutput for Capture {
 }
 
 fn song(name: &str) -> Pcm {
-    let dir = std::env::temp_dir().join(format!("slowdown-render-vs-live-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("lento-render-vs-live-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join(format!("{name}.wav"));
     let spec = hound::WavSpec {

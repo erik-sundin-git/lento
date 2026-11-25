@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #![allow(clippy::unwrap_used)] // Tests panic on purpose.
-use slowdown_session::*;
+use lento_session::*;
 use std::{fs, path::PathBuf};
 
 fn tmp(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("slowdown-sess-{}-{name}", std::process::id()));
+    let d = std::env::temp_dir().join(format!("lento-sess-{}-{name}", std::process::id()));
     let _ = fs::remove_dir_all(&d);
     fs::create_dir_all(&d).unwrap();
     d
@@ -45,7 +45,7 @@ fn leftover_temp_does_not_corrupt_and_is_replaced() {
     st.save("abcdef", &s).unwrap();
     let p = st.path_for("abcdef").unwrap();
     let junk = p.with_file_name(".abcdef.1.0.tmp");
-    fs::write(&junk, b"{\"format\": \"slowdown-ses").unwrap(); // killed mid-write
+    fs::write(&junk, b"{\"format\": \"lento-ses").unwrap(); // killed mid-write
     let o = st.open("abcdef").unwrap();
     assert_eq!((o.status, o.session.position_s), (Status::Loaded, 5.0));
     s.position_s = 9.0;
@@ -115,7 +115,7 @@ fn partial_sections_get_neutral_defaults() {
     fs::create_dir_all(p.parent().unwrap()).unwrap();
     fs::write(
         &p,
-        r#"{"format":"slowdown-session","version":1,"playback":{"newknob":true}}"#,
+        r#"{"format":"lento-session","version":1,"playback":{"newknob":true}}"#,
     )
     .unwrap();
     let o = st.open("abcdef").unwrap();
@@ -131,7 +131,7 @@ fn newer_version_is_read_only_and_never_overwritten() {
     let st = Store::new(tmp("newer"));
     let p = st.path_for("abcdef").unwrap();
     fs::create_dir_all(p.parent().unwrap()).unwrap();
-    let text = r#"{"format":"slowdown-session","version":2,"position_s":3.0,"future":{"x":1}}"#;
+    let text = r#"{"format":"lento-session","version":2,"position_s":3.0,"future":{"x":1}}"#;
     fs::write(&p, text).unwrap();
     let o = st.open("abcdef").unwrap();
     assert_eq!((&o.status, o.session.position_s), (&Status::ReadOnly, 3.0));
@@ -149,7 +149,7 @@ fn unknown_fields_round_trip() {
     fs::create_dir_all(p.parent().unwrap()).unwrap();
     fs::write(
         &p,
-        r#"{"format":"slowdown-session","version":1,"zzz":[1,2],
+        r#"{"format":"lento-session","version":1,"zzz":[1,2],
         "playback":{"speed":0.5,"newknob":true},"loops":[{"id":"l","a":1.0,"b":2.0,"color":"red"}],
         "markers":[{"id":"m","t":1.0,"label":"x","icon":"star"}]}"#,
     )
@@ -169,19 +169,19 @@ fn env_override_and_bad_keys() {
     let dir = |vars: &'static [(&str, &str)]| {
         session_dir_from_env(move |k| vars.iter().find(|v| v.0 == k).map(|v| v.1.to_string()))
     };
-    let both = &[("SLOWDOWN_SESSION_DIR", "/x/s"), ("XDG_DATA_HOME", "/d")];
+    let both = &[("LENTO_SESSION_DIR", "/x/s"), ("XDG_DATA_HOME", "/d")];
     assert_eq!(dir(both), Some("/x/s".into()));
     assert_eq!(
         dir(&[("XDG_DATA_HOME", "/d")]),
-        Some("/d/slowdown/sessions".into())
+        Some("/d/lento/sessions".into())
     );
     // empty and relative values are ignored; HOME fallback
     let rel = &[
-        ("SLOWDOWN_SESSION_DIR", ""),
+        ("LENTO_SESSION_DIR", ""),
         ("XDG_DATA_HOME", "rel"),
         ("HOME", "/h"),
     ];
-    assert_eq!(dir(rel), Some("/h/.local/share/slowdown/sessions".into()));
+    assert_eq!(dir(rel), Some("/h/.local/share/lento/sessions".into()));
     assert_eq!(dir(&[]), None);
     let st = Store::new("/nonexistent");
     assert!(matches!(st.path_for("../x"), Err(SessionError::BadKey)));
@@ -286,7 +286,7 @@ fn m3_file_migrates_additively() {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(
         &path,
-        r#"{"format":"slowdown-session","version":1,"playback":{"speed":0.8,"volume":0.9},
+        r#"{"format":"lento-session","version":1,"playback":{"speed":0.8,"volume":0.9},
         "loops":[{"id":"loop1","name":"A","a":1.0,"b":2.0,"speed_override":0.7}],
         "notes":"hi","future":true}"#,
     )
@@ -330,7 +330,7 @@ fn v1_fields_round_trip() {
 /// with it off, recall restores neither.
 #[test]
 fn loop_owns_settings_stores_and_restores_pitch_and_eq() {
-    let mut s = slowdown_session::Session::default();
+    let mut s = lento_session::Session::default();
     s.playback.pitch_semitones = 3;
     s.playback.cents = -20;
     s.eq.preamp_db = -4.0;
@@ -350,12 +350,68 @@ fn loop_owns_settings_stores_and_restores_pitch_and_eq() {
 /// Imported loops with an empty or non-finite A/B are dropped.
 #[test]
 fn import_drops_invalid_loops() {
-    let mut src = slowdown_session::Session::default();
+    let mut src = lento_session::Session::default();
     src.save_loop(1.0, 2.0, 100.0, None, None, false);
     let json = src
         .export_loops_json()
         .replacen("\"b\": 2.0", "\"b\": 0.5", 1);
-    let mut dst = slowdown_session::Session::default();
+    let mut dst = lento_session::Session::default();
     assert_eq!(dst.import_loops_json(&json).unwrap(), (0, 0));
     assert!(dst.loops.is_empty());
+}
+
+/// M4-R: files and folders from before the rename to Lento still work.
+#[test]
+fn legacy_slowdown_format_and_dir_are_adopted() {
+    let root = std::env::temp_dir().join(format!("lento-legacy-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let d = Dir(root);
+    fs::create_dir_all(d.path().join("slowdown/sessions")).unwrap();
+    fs::write(d.path().join("slowdown/sessions/x"), b"1").unwrap();
+    let lento = d.path().join("lento");
+    adopt_legacy_dir(&lento);
+    assert!(lento.join("sessions/x").exists() && !d.path().join("slowdown").exists());
+    fs::create_dir_all(d.path().join("slowdown")).unwrap();
+    adopt_legacy_dir(&lento); // the new folder exists: nothing moves
+    assert!(d.path().join("slowdown").exists());
+
+    let mut s = Session::default();
+    s.save_loop(1.0, 2.0, 10.0, None, None, false);
+    let pack = s
+        .export_loops_json()
+        .replace(LOOPS_FORMAT, "slowdown-loops");
+    assert_eq!(Session::default().import_loops_json(&pack).unwrap(), (1, 0));
+}
+
+struct Dir(PathBuf);
+impl Dir {
+    fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+impl Drop for Dir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// M4-R: a session written as "slowdown-session" opens, and saving writes "lento-session".
+#[test]
+fn legacy_session_format_opens_and_resaves_as_lento() {
+    let st = Store::new(tmp("legacy"));
+    let p = st.path_for("abcdef").unwrap();
+    fs::create_dir_all(p.parent().unwrap()).unwrap();
+    fs::write(
+        &p,
+        r#"{"format":"slowdown-session","version":1,"position_s":3.0}"#,
+    )
+    .unwrap();
+    let o = st.open("abcdef").unwrap();
+    assert_eq!(o.session.position_s, 3.0);
+    st.save("abcdef", &o.session).unwrap();
+    assert!(
+        fs::read_to_string(&p)
+            .unwrap()
+            .contains("\"lento-session\"")
+    );
 }

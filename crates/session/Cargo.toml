@@ -1,5 +1,5 @@
 [package]
-name = "slowdown-session"
+name = "lento-session"
 description = "Per-song session model, storage and migrations"
 version.workspace = true
 edition.workspace = true
@@ -11,7 +11,7 @@ publish = false
 blake3 = "1.8"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-slowdown-types = { path = "../types" }
+lento-types = { path = "../types" }
 
 [lints]
 workspace = true

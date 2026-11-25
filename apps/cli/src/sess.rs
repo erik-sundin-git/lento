@@ -4,11 +4,11 @@
 
 use std::path::{Path, PathBuf};
 
-use slowdown_config::{Config, Layer, Settings};
-pub use slowdown_control::session::SessionCtx;
-use slowdown_control::session::Target;
-use slowdown_session::{Lookup, Session, Status, Store};
-use slowdown_types::{Pitch, Quality, Speed};
+use lento_config::{Config, Layer, Settings};
+pub use lento_control::session::SessionCtx;
+use lento_control::session::Target;
+use lento_session::{Lookup, Session, Status, Store};
+use lento_types::{Pitch, Quality, Speed};
 
 use crate::args::Global;
 use crate::exit::CliError;

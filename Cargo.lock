@@ -2381,6 +2381,172 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 
 [[package]]
+name = "lento-analysis"
+version = "0.1.0"
+
+[[package]]
+name = "lento-audio-out"
+version = "0.1.0"
+dependencies = [
+ "cpal",
+ "lento-testkit",
+ "rtrb",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "lento-cli"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "crossterm",
+ "insta",
+ "lento-config",
+ "lento-control",
+ "lento-engine",
+ "lento-render",
+ "lento-session",
+ "lento-testkit",
+ "lento-types",
+ "ratatui",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "lento-config"
+version = "0.1.0"
+dependencies = [
+ "directories",
+ "lento-types",
+ "thiserror 2.0.21",
+ "toml",
+ "toml_edit",
+]
+
+[[package]]
+name = "lento-control"
+version = "0.1.0"
+dependencies = [
+ "hound",
+ "lento-audio-out",
+ "lento-engine",
+ "lento-session",
+ "lento-testkit",
+ "lento-types",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "lento-decode"
+version = "0.1.0"
+dependencies = [
+ "lento-testkit",
+ "symphonia",
+ "symphonia-adapter-libopus",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "lento-dsp"
+version = "0.1.0"
+dependencies = [
+ "bindgen",
+ "lento-testkit",
+ "lento-types",
+ "pkg-config",
+ "rustfft",
+]
+
+[[package]]
+name = "lento-engine"
+version = "0.1.0"
+dependencies = [
+ "crossbeam-channel",
+ "hound",
+ "lento-analysis",
+ "lento-audio-out",
+ "lento-decode",
+ "lento-dsp",
+ "lento-render",
+ "lento-testkit",
+ "lento-types",
+ "rtrb",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "lento-gui"
+version = "0.1.0"
+dependencies = [
+ "eframe",
+ "egui",
+ "egui_kittest",
+ "hound",
+ "lento-config",
+ "lento-control",
+ "lento-engine",
+ "lento-session",
+ "lento-types",
+ "rfd",
+ "tempfile",
+]
+
+[[package]]
+name = "lento-platform"
+version = "0.1.0"
+
+[[package]]
+name = "lento-render"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "flacenc",
+ "hound",
+ "lento-decode",
+ "lento-dsp",
+ "lento-testkit",
+ "lento-types",
+ "mp3lame-encoder",
+ "ogg",
+ "opusic-c",
+ "rustfft",
+ "thiserror 2.0.21",
+ "vorbis_rs",
+]
+
+[[package]]
+name = "lento-session"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "lento-types",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "lento-testkit"
+version = "0.1.0"
+dependencies = [
+ "realfft",
+]
+
+[[package]]
+name = "lento-types"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4177,172 +4343,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "slowdown-analysis"
-version = "0.1.0"
-
-[[package]]
-name = "slowdown-audio-out"
-version = "0.1.0"
-dependencies = [
- "cpal",
- "rtrb",
- "slowdown-testkit",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "slowdown-cli"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "clap",
- "crossterm",
- "insta",
- "ratatui",
- "serde",
- "serde_json",
- "slowdown-config",
- "slowdown-control",
- "slowdown-engine",
- "slowdown-render",
- "slowdown-session",
- "slowdown-testkit",
- "slowdown-types",
- "tempfile",
- "thiserror 2.0.21",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "slowdown-config"
-version = "0.1.0"
-dependencies = [
- "directories",
- "slowdown-types",
- "thiserror 2.0.21",
- "toml",
- "toml_edit",
-]
-
-[[package]]
-name = "slowdown-control"
-version = "0.1.0"
-dependencies = [
- "hound",
- "serde_json",
- "slowdown-audio-out",
- "slowdown-engine",
- "slowdown-session",
- "slowdown-testkit",
- "slowdown-types",
- "tempfile",
-]
-
-[[package]]
-name = "slowdown-decode"
-version = "0.1.0"
-dependencies = [
- "slowdown-testkit",
- "symphonia",
- "symphonia-adapter-libopus",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "slowdown-dsp"
-version = "0.1.0"
-dependencies = [
- "bindgen",
- "pkg-config",
- "rustfft",
- "slowdown-testkit",
- "slowdown-types",
-]
-
-[[package]]
-name = "slowdown-engine"
-version = "0.1.0"
-dependencies = [
- "crossbeam-channel",
- "hound",
- "rtrb",
- "slowdown-analysis",
- "slowdown-audio-out",
- "slowdown-decode",
- "slowdown-dsp",
- "slowdown-render",
- "slowdown-testkit",
- "slowdown-types",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "slowdown-gui"
-version = "0.1.0"
-dependencies = [
- "eframe",
- "egui",
- "egui_kittest",
- "hound",
- "rfd",
- "slowdown-config",
- "slowdown-control",
- "slowdown-engine",
- "slowdown-session",
- "slowdown-types",
- "tempfile",
-]
-
-[[package]]
-name = "slowdown-platform"
-version = "0.1.0"
-
-[[package]]
-name = "slowdown-render"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "flacenc",
- "hound",
- "mp3lame-encoder",
- "ogg",
- "opusic-c",
- "rustfft",
- "slowdown-decode",
- "slowdown-dsp",
- "slowdown-testkit",
- "slowdown-types",
- "thiserror 2.0.21",
- "vorbis_rs",
-]
-
-[[package]]
-name = "slowdown-session"
-version = "0.1.0"
-dependencies = [
- "blake3",
- "serde",
- "serde_json",
- "slowdown-types",
-]
-
-[[package]]
-name = "slowdown-testkit"
-version = "0.1.0"
-dependencies = [
- "realfft",
-]
-
-[[package]]
-name = "slowdown-types"
-version = "0.1.0"
-dependencies = [
- "proptest",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "smallvec"
 version = "1.16.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5842,7 +5842,7 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 name = "xtask"
 version = "0.1.0"
 dependencies = [
- "slowdown-testkit",
+ "lento-testkit",
 ]
 
 [[package]]

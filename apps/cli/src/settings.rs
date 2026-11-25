@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Turns parsed flags into a `slowdown-config` flag layer (top precedence layer),
+//! Turns parsed flags into a `lento-config` flag layer (top precedence layer),
 //! collecting the clamp warnings of SPEC-CLI-003 AC2.
 
-use slowdown_config::Layer;
-use slowdown_types::{Pitch, Speed, TimeRef};
+use lento_config::Layer;
+use lento_types::{Pitch, Speed, TimeRef};
 
 use crate::args::{Global, Processing};
 use crate::exit::CliError;
@@ -36,8 +36,8 @@ pub fn flag_layer(g: &Global, p: &Processing) -> Result<(Layer, Vec<String>), Cl
 mod tests {
     use super::*;
     use crate::args::QualityArg;
-    use slowdown_config::{Overrides, Paths, Source, load_with};
-    use slowdown_types::Quality;
+    use lento_config::{Overrides, Paths, Source, load_with};
+    use lento_types::Quality;
 
     fn global(q: Option<QualityArg>) -> Global {
         Global {
@@ -106,7 +106,7 @@ mod tests {
             config_file: file,
             session_dir: dir.path().join("s"),
         };
-        let env = |k: &str| (k == "SLOWDOWN_DEVICE").then(|| "env-dev".to_string());
+        let env = |k: &str| (k == "LENTO_DEVICE").then(|| "env-dev".to_string());
         let (flags, _) =
             flag_layer(&global(Some(QualityArg::Fast)), &Processing::default()).unwrap();
         let l = load_with(

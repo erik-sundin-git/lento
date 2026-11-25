@@ -4,7 +4,7 @@ expression: out(&o)
 ---
 Show duration, format, tags and session status of files
 
-Usage: slowdown info [OPTIONS] <FILE>...
+Usage: lento info [OPTIONS] <FILE>...
 
 Arguments:
   <FILE>...  Audio files to describe

@@ -3,13 +3,13 @@
 //! of it, and a live-playback chain over a looping source.
 #![allow(dead_code, clippy::unwrap_used)]
 
-use slowdown_decode::{Pcm, open};
-use slowdown_dsp::chain::{Chain, Source, SourceRead};
-use slowdown_dsp::stretch::{
+use lento_decode::{Pcm, open};
+use lento_dsp::chain::{Chain, Source, SourceRead};
+use lento_dsp::stretch::{
     ProcessMode, RubberBand, RubberBandEngine, StretchConfig, Stretcher, warm_up,
 };
-use slowdown_testkit::signal::{click_track, interleave, log_chirp, sine};
-use slowdown_types::{Pitch, Quality, Speed};
+use lento_testkit::signal::{click_track, interleave, log_chirp, sine};
+use lento_types::{Pitch, Quality, Speed};
 
 pub const SR: u32 = 48_000;
 pub const CLIP_SECS: f64 = 6.0;
@@ -40,7 +40,7 @@ pub fn clip() -> Vec<f32> {
 
 /// Write `samples` (interleaved stereo) as a 32-bit float WAV and decode it, like the CLI.
 pub fn pcm_of(samples: &[f32], name: &str) -> Pcm {
-    let path = std::env::temp_dir().join(format!("slowdown-{name}-{}.wav", std::process::id()));
+    let path = std::env::temp_dir().join(format!("lento-{name}-{}.wav", std::process::id()));
     let spec = hound::WavSpec {
         channels: 2,
         sample_rate: SR,

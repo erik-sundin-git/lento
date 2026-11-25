@@ -12,12 +12,12 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::Receiver;
-use slowdown_decode::Pcm;
-use slowdown_engine::{
+use lento_decode::Pcm;
+use lento_engine::{
     Command, Engine, EngineConfig, EngineError, EngineWarning, Event, Params, PlayState, Playback,
     PlaybackEvent,
 };
-use slowdown_types::Time;
+use lento_types::Time;
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 /// How long to watch for unexpected extra events after the expected ones.
@@ -25,7 +25,7 @@ const QUIET: Duration = Duration::from_millis(20);
 
 /// The fixture used for loads: 10 s of 16-bit WAV.
 pub fn song() -> Option<PathBuf> {
-    slowdown_testkit::fixture("wav16")
+    lento_testkit::fixture("wav16")
 }
 
 /// A short, comparable name for an event; `None` for decode progress, which arrives
@@ -226,7 +226,7 @@ impl Drop for Harness {
 pub fn make_fifo() -> PathBuf {
     static N: AtomicU32 = AtomicU32::new(0);
     let n = N.fetch_add(1, Ordering::Relaxed);
-    let name = format!("slowdown-engine-{}-{n}.fifo", std::process::id());
+    let name = format!("lento-engine-{}-{n}.fifo", std::process::id());
     let path = std::env::temp_dir().join(name);
     let _ = std::fs::remove_file(&path);
     let ok = std::process::Command::new("mkfifo").arg(&path).status();

@@ -1,11 +1,11 @@
-# Command line: `slowdown`
+# Command line: `lento`
 
 The CLI is a thin client of the shared engine: every flag maps to a setting defined elsewhere in this spec, so CLI and GUI results are identical. Value syntax (time, speed, pitch) is in [README.md](README.md) and [playback.md](playback.md).
 
 ## General
 
 ### SPEC-CLI-001 [MVP] Structure and help
-- AC1: git-style subcommands: `slowdown <command> [flags] [args]`. `slowdown --help`, `slowdown <command> --help` and `slowdown --version` work.
+- AC1: git-style subcommands: `lento <command> [flags] [args]`. `lento --help`, `lento <command> --help` and `lento --version` work.
 - AC2: human-readable messages and progress go to **stderr**; data (JSON, audio on `-o -`) goes to **stdout**.
 - AC3: progress bars appear only when stderr is a terminal; `--progress never|auto|always` overrides.
 - AC4: `NO_COLOR` and `--no-color` turn off colour.
@@ -45,23 +45,23 @@ AC1: an explicit flag overrides the session value for this run only; `--save` wr
 ## Subcommands
 
 ### SPEC-CLI-010 [MVP] `render` (alias `export`)
-`slowdown render INPUT -o OUTPUT [flags]`
+`lento render INPUT -o OUTPUT [flags]`
 - Flags: `-o, --output PATH` (`-` = stdout), `-t, --type wav|flac` ([v1] `ogg|opus|mp3|raw`), `--bits 16|24|32f`, `--rate HZ`, `--dither tpdf|none`, `-y, --overwrite`, `--tags copy|none`, `--save`, `--offline-stretch` (stretch in studied offline mode; sounds slightly different from playback).
 - [v1] `--repeat N` (loop export), `--trainer`, `--split-markers`, `--name-template TEMPLATE`, `--bitrate RATE`, `--speed` with a comma-separated list.
-- AC1: `slowdown render in.mp3 -o out.wav --speed 70% --pitch -2st+15c` writes a 16-bit WAV whose length is `1/0.7` of the input ±1 ms.
+- AC1: `lento render in.mp3 -o out.wav --speed 70% --pitch -2st+15c` writes a 16-bit WAV whose length is `1/0.7` of the input ±1 ms.
 - AC2: `INPUT` may be `-` (stdin); the input is read fully into memory. If the format can't be detected, `-t` on the input side (`--input-type`) names it.
 - AC3: `-o -` writes streaming WAV (size fields set to 0xFFFFFFFF) to stdout, and refuses to write audio to a terminal (exit 2).
 - AC4: with `--json`, stdout carries NDJSON events: `progress` (`file`, `pct`), `done` (`file`, `output`, `duration_s`), `error` (`file`, `code`, `message`); each event has `"schema":1`. When audio goes to stdout, the events go to stderr.
 - AC5: `--dry-run` prints the effective settings and output names without rendering.
 
 ### SPEC-CLI-011 [MVP] `info`
-`slowdown info FILE...`
+`lento info FILE...`
 - AC1: prints duration, format, codec, sample rate, channels, bit depth (when known), tags and session status (none / stored, with counts of loops and markers).
 - AC2: `--json` prints one JSON document (an array for several files) with `"schema":1`.
 - AC3: [v1] `--waveform N` adds N min/max peak pairs. [v2] `--tempo`, `--key`.
 
 ### SPEC-CLI-012 [MVP] `play` (terminal player)
-`slowdown play FILE [flags]`
+`lento play FILE [flags]`
 - Flags: `--start T`, `--paused`, `--no-tui` (plain status line on stderr; keys still read when stdin is a terminal), `--device NAME`. [v1] `--headless` (no terminal UI, no key input; for control over IPC), `--input-ipc-server PATH`.
 - AC1: the screen shows title, a block-character waveform overview with playhead, A/B brackets and marker ticks, the time and duration, speed, pitch, loop state, trainer progress and CPU use, and works in an 80×24 terminal and over SSH.
 - AC2: keys follow the GUI map (`gui.md`, `SPEC-GUI-020`) wherever a terminal can deliver them, plus `q` (quit and save), `s` (save session) and `?` (key help). Keys a terminal cannot deliver have an alternative shown in the help.
@@ -70,19 +70,19 @@ AC1: an explicit flag overrides the session value for this run only; `--save` wr
 - AC5: [v1] keymap overrides from `[keys]` in the config file.
 
 ### SPEC-CLI-013 [MVP] `session`
-- `slowdown session show FILE` (`--json`): print the stored session.
-- `slowdown session set FILE key=value…`: e.g. `speed=70% pitch=-2`.
-- `slowdown session path FILE`: print the session file path.
-- `slowdown session reset FILE`: reset settings (`SPEC-SESS-024`); `--all` deletes the session after confirmation (or with `-y`).
-- `slowdown session markers FILE list|add NAME T|remove NAME`, `slowdown session loops FILE list|add NAME A-B|remove NAME`.
-- [v1] `slowdown session edit FILE` opens `$EDITOR`; `session export FILE > pack.json` and `session import FILE pack.json` share loops and markers.
+- `lento session show FILE` (`--json`): print the stored session.
+- `lento session set FILE key=value…`: e.g. `speed=70% pitch=-2`.
+- `lento session path FILE`: print the session file path.
+- `lento session reset FILE`: reset settings (`SPEC-SESS-024`); `--all` deletes the session after confirmation (or with `-y`).
+- `lento session markers FILE list|add NAME T|remove NAME`, `lento session loops FILE list|add NAME A-B|remove NAME`.
+- [v1] `lento session edit FILE` opens `$EDITOR`; `session export FILE > pack.json` and `session import FILE pack.json` share loops and markers.
 - AC1: `set` rejects unknown keys (exit 2) and validates values like the flags do.
 
 ### SPEC-CLI-020 [v1] `batch`
-`slowdown batch INPUTS... --out-dir DIR [flags]`: inputs are files or quoted globs. `-j N` parallel jobs. Each output is named by `--name-template` (default `{stem}-{speed}.{ext}`). Behaviour per `SPEC-EXP-030`.
+`lento batch INPUTS... --out-dir DIR [flags]`: inputs are files or quoted globs. `-j N` parallel jobs. Each output is named by `--name-template` (default `{stem}-{speed}.{ext}`). Behaviour per `SPEC-EXP-030`.
 
 ### SPEC-CLI-021 [v1] `ctl`
-`slowdown ctl COMMAND [args]` sends one action to a running player (TUI or GUI) over the IPC socket (`SPEC-INPUT-040`). Examples: `ctl toggle`, `ctl speed -5%`, `ctl loop toggle`, `ctl get position --json`, `ctl raw 'JSON'`. Exit 7 when no player runs.
+`lento ctl COMMAND [args]` sends one action to a running player (TUI or GUI) over the IPC socket (`SPEC-INPUT-040`). Examples: `ctl toggle`, `ctl speed -5%`, `ctl loop toggle`, `ctl get position --json`, `ctl raw 'JSON'`. Exit 7 when no player runs.
 
 ### SPEC-CLI-022 [v1] `devices`, `completions`, `man`, `config`
 - `devices`: list output devices (`--json`).
@@ -93,8 +93,8 @@ AC1: an explicit flag overrides the session value for this run only; `--save` wr
 ## Configuration
 
 ### SPEC-CLI-030 [MVP] Config file and environment
-- AC1: config at `$XDG_CONFIG_HOME/slowdown/config.toml`, shared with the GUI, with sections `[defaults]`, `[audio]`, `[render]`, `[keys]` and `[eq.presets.NAME]`.
-- AC2: environment variables `SLOWDOWN_CONFIG`, `SLOWDOWN_SESSION_DIR`, `SLOWDOWN_DEVICE`, `SLOWDOWN_LOG` (log filter); [v1] `SLOWDOWN_ENGINE`, `SLOWDOWN_IPC`.
+- AC1: config at `$XDG_CONFIG_HOME/lento/config.toml`, shared with the GUI, with sections `[defaults]`, `[audio]`, `[render]`, `[keys]` and `[eq.presets.NAME]`.
+- AC2: environment variables `LENTO_CONFIG`, `LENTO_SESSION_DIR`, `LENTO_DEVICE`, `LENTO_LOG` (log filter); [v1] `LENTO_ENGINE`, `LENTO_IPC`.
 - AC3: precedence per `README.md`. An unknown config key gives a warning, not an error.
 
 ### SPEC-CLI-031 [v1] Stability

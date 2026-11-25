@@ -3,7 +3,7 @@
 //! stamps with it (M2-05b3). The chain's stamps match each engine's own offline output to
 //! 0.1 ms, but R3 plays the energy of a transient early at low speed, by up to 30 ms at
 //! 20%. The count-in is placed against the audible onset: the first 1 ms window within
-//! 10 dB of the transient's peak (`slowdown_testkit::audible_onsets`), not the -60 dB
+//! 10 dB of the transient's peak (`lento_testkit::audible_onsets`), not the -60 dB
 //! pre-ringing that starts up to 16 ms earlier still.
 //!
 //! Tables hold (internal speed, bias in ms), measured on 50 impulses at varied phases

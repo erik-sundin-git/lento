@@ -4,9 +4,9 @@
 #![allow(clippy::unwrap_used)]
 use std::sync::Arc;
 
-use slowdown_audio_out::Timing;
-use slowdown_decode::Pcm;
-use slowdown_types::{Quality, Speed};
+use lento_audio_out::Timing;
+use lento_decode::Pcm;
+use lento_types::{Quality, Speed};
 
 use super::rt::{self, Shared, ToDsp, Trash};
 use super::worker::{self, Key};
@@ -22,13 +22,8 @@ pub(super) const LOOKAHEAD_MS: f64 = 4.0;
 
 /// The 10 s, 48 kHz stereo reference song, fully decoded.
 pub(super) fn song() -> Option<Pcm> {
-    let path = slowdown_testkit::fixture("ref")?;
-    Some(
-        slowdown_decode::open(&path)
-            .unwrap()
-            .decode(|_| {})
-            .unwrap(),
-    )
+    let path = lento_testkit::fixture("ref")?;
+    Some(lento_decode::open(&path).unwrap().decode(|_| {}).unwrap())
 }
 
 pub(super) fn key(quality: Quality) -> Key {
@@ -47,7 +42,7 @@ pub(super) fn params(percent: f64) -> Params {
 }
 
 /// Loop settings with this region (looping on while `Some`) and crossfade.
-pub(super) fn looped(region: Option<slowdown_types::LoopRegion>, ms: f64) -> crate::LoopSettings {
+pub(super) fn looped(region: Option<lento_types::LoopRegion>, ms: f64) -> crate::LoopSettings {
     crate::LoopSettings {
         region,
         enabled: region.is_some(),
@@ -177,7 +172,7 @@ fn dsp_step_and_callback_do_not_allocate() {
     let (mut seek, mut fast, mut end) = (Some(seek), Some(fast), Some(end));
     let mut swap_at = None;
     let mut primed = None;
-    let (_, allocs) = slowdown_testkit::rt::count_allocs(|| {
+    let (_, allocs) = lento_testkit::rt::count_allocs(|| {
         for i in 0..400 {
             match i {
                 20 => t.seek(seek.take().unwrap()),
@@ -186,7 +181,7 @@ fn dsp_step_and_callback_do_not_allocate() {
                     swap_at = Some(t.p.trash.slots());
                 }
                 150 => t.shared.set_params(&Params {
-                    pitch: slowdown_types::Pitch::from_cents(-215).value,
+                    pitch: lento_types::Pitch::from_cents(-215).value,
                     ..params(120.0)
                 }),
                 180 => t.shared.set_params(&Params {
@@ -300,11 +295,11 @@ fn mono_is_mapped_to_both_output_channels() {
 fn no_alloc_while_waiting_for_the_decoder_or_without_a_chain() {
     use std::io::Write;
     use std::time::{Duration, Instant};
-    let Some(path) = slowdown_testkit::fixture("wav16") else {
+    let Some(path) = lento_testkit::fixture("wav16") else {
         return;
     };
     let bytes = std::fs::read(&path).unwrap();
-    let name = format!("slowdown-engine-rt-{}.fifo", std::process::id());
+    let name = format!("lento-engine-rt-{}.fifo", std::process::id());
     let fifo = std::env::temp_dir().join(name);
     let _ = std::fs::remove_file(&fifo);
     let made = std::process::Command::new("mkfifo").arg(&fifo).status();
@@ -319,7 +314,7 @@ fn no_alloc_while_waiting_for_the_decoder_or_without_a_chain() {
             let _ = go_rx.recv();
         })
     };
-    let job = slowdown_decode::open(&fifo).unwrap().spawn(|_| {});
+    let job = lento_decode::open(&fifo).unwrap().spawn(|_| {});
     let pcm = job.pcm().clone();
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut seen = 0;
@@ -344,7 +339,7 @@ fn no_alloc_while_waiting_for_the_decoder_or_without_a_chain() {
     }
     let mut idle = Pipes::new(&p);
     let mut spare = Some(worker::build(key(Quality::Fast)).unwrap());
-    let (_, allocs) = slowdown_testkit::rt::count_allocs(|| {
+    let (_, allocs) = lento_testkit::rt::count_allocs(|| {
         for i in 0..150 {
             if i == 10 {
                 let _ = idle.p.to_dsp.push(ToDsp::Swap(spare.take().unwrap()));
@@ -380,12 +375,12 @@ fn loop_commands_and_wraps_do_not_allocate() {
         1,
     ));
     t.shared.playing.store(true, Ordering::Release);
-    let s = slowdown_types::Time::from_secs;
-    let lp = |b| Some(slowdown_types::LoopRegion::new(s(1.0), s(b), s(10.0)).value);
+    let s = lento_types::Time::from_secs;
+    let lp = |b| Some(lento_types::LoopRegion::new(s(1.0), s(b), s(10.0)).value);
     for _ in 0..4 {
         t.callback();
     }
-    let (_, allocs) = slowdown_testkit::rt::count_allocs(|| {
+    let (_, allocs) = lento_testkit::rt::count_allocs(|| {
         for i in 0..200 {
             let m = match i {
                 0 => Some(ToDsp::Loop(looped(lp(1.1), 10.0))),
@@ -455,8 +450,8 @@ fn click_song() -> Pcm {
 }
 
 fn write_click_song() -> Pcm {
-    let x = slowdown_testkit::seam::bpm_click_track(RATE, 1.5, 240.0, 0, 0.8);
-    let name = format!("slowdown-trainer-{}.wav", std::process::id());
+    let x = lento_testkit::seam::bpm_click_track(RATE, 1.5, 240.0, 0, 0.8);
+    let name = format!("lento-trainer-{}.wav", std::process::id());
     let path = std::env::temp_dir().join(name);
     let spec = hound::WavSpec {
         channels: 2,
@@ -468,10 +463,7 @@ fn write_click_song() -> Pcm {
     x.iter()
         .for_each(|&v| (0..2).for_each(|_| w.write_sample(v).unwrap()));
     w.finalize().unwrap();
-    let pcm = slowdown_decode::open(&path)
-        .unwrap()
-        .decode(|_| {})
-        .unwrap();
+    let pcm = lento_decode::open(&path).unwrap().decode(|_| {}).unwrap();
     let _ = std::fs::remove_file(&path);
     pcm
 }
@@ -517,15 +509,15 @@ fn trainer_clicks_at(
         assert!((s - w).abs() < 1e-9, "pass {k}: {s} not {w}");
     }
     let p = Params {
-        pitch: slowdown_types::Pitch::from_cents(cents).value,
+        pitch: lento_types::Pitch::from_cents(cents).value,
         ..params(from)
     };
     let mut t = Pipes::new(&p);
     let mut live = rt::live(pcm, 0.5, worker::build(key(Quality::Best)).unwrap(), &p, 1);
-    let s = slowdown_types::Time::from_secs;
-    let region = slowdown_types::LoopRegion::new(s(0.5), s(1.0), s(1.5)).value;
+    let s = lento_types::Time::from_secs;
+    let region = lento_types::LoopRegion::new(s(0.5), s(1.0), s(1.5)).value;
     let with_gap = crate::LoopSettings {
-        gap: Some(slowdown_dsp::GapLen::Seconds(gap)),
+        gap: Some(lento_dsp::GapLen::Seconds(gap)),
         ..looped(Some(region), 10.0)
     };
     rt::apply_loop(&mut live.chain, &with_gap);
@@ -542,7 +534,7 @@ fn trainer_clicks_at(
     let secs: f64 = speeds.iter().map(|s| 0.5 / s + gap).sum::<f64>() + 0.3;
     let calls = (secs * f64::from(RATE) / f64::from(DEFAULT_BUFFER_FRAMES)) as usize;
     let mut out = Vec::with_capacity((calls + 1) * DEFAULT_BUFFER_FRAMES as usize);
-    let (_, allocs) = slowdown_testkit::rt::count_allocs(|| {
+    let (_, allocs) = lento_testkit::rt::count_allocs(|| {
         for _ in 0..calls {
             t.callback();
             out.extend(t.buf.iter().step_by(2));
@@ -581,7 +573,7 @@ fn trainer_clicks_at(
 /// transient smear, up to 16 ms before the peak at 50 % and ±3 ms from click to click;
 /// the peaks scatter ≤ 1.5 ms inside a pass.
 fn click_times(out: &[f32]) -> Vec<f64> {
-    slowdown_testkit::onset::onsets(out, RATE)
+    lento_testkit::onset::onsets(out, RATE)
         .into_iter()
         .map(|t| {
             let a = (t * f64::from(RATE)) as usize;
@@ -655,8 +647,8 @@ fn dropped_in_the_dry_lead(clear_loop: bool) {
     let p = params(100.0);
     let mut t = Pipes::new(&p);
     let mut live = rt::live(&pcm, 0.5, worker::build(key(Quality::Best)).unwrap(), &p, 1);
-    let s = slowdown_types::Time::from_secs;
-    let region = slowdown_types::LoopRegion::new(s(0.5), s(1.0), s(1.5)).value;
+    let s = lento_types::Time::from_secs;
+    let region = lento_types::LoopRegion::new(s(0.5), s(1.0), s(1.5)).value;
     live.chain.source_mut().set_loop(Some(region), 10.0);
     let pct = |v: f64| Speed::from_percent(v).value;
     live.trainer = Some(rt::Run {
@@ -672,7 +664,7 @@ fn dropped_in_the_dry_lead(clear_loop: bool) {
         let l = t.p.dsp.live().unwrap();
         (
             l.chain.speed(),
-            slowdown_dsp::stretch::Stretcher::speed(l.chain.stretcher()),
+            lento_dsp::stretch::Stretcher::speed(l.chain.stretcher()),
             l.chain.stretcher().pending(),
             l.early,
         )
@@ -698,7 +690,7 @@ fn dropped_in_the_dry_lead(clear_loop: bool) {
             .store(pct(100.0).tenths(), Ordering::Release);
         t.shared.trainer.store(0, Ordering::Release);
     }
-    let (_, allocs) = slowdown_testkit::rt::count_allocs(|| {
+    let (_, allocs) = lento_testkit::rt::count_allocs(|| {
         for _ in 0..40 {
             t.callback();
         }
@@ -736,8 +728,8 @@ fn dry_before_the_wrap(read_wrap: bool) -> (Pipes, u64, Vec<Speed>) {
     let p = params(100.0);
     let mut t = Pipes::new(&p);
     let mut live = rt::live(&pcm, 0.5, worker::build(key(Quality::Best)).unwrap(), &p, 1);
-    let s = slowdown_types::Time::from_secs;
-    let region = slowdown_types::LoopRegion::new(s(0.5), s(1.0), s(1.5)).value;
+    let s = lento_types::Time::from_secs;
+    let region = lento_types::LoopRegion::new(s(0.5), s(1.0), s(1.5)).value;
     live.chain.source_mut().set_loop(Some(region), 10.0);
     t.seek(live);
     t.shared.playing.store(true, Ordering::Release);
@@ -789,12 +781,12 @@ fn clearing_the_loop_drops_an_early_request() {
     assert!(t.p.to_dsp.push(ToDsp::Loop(looped(None, 10.0))).is_ok());
     // Room in the ring, so the step renders (and trains) at once.
     t.render();
-    let (_, allocs) = slowdown_testkit::rt::count_allocs(|| {
+    let (_, allocs) = lento_testkit::rt::count_allocs(|| {
         assert!(t.p.dsp.step());
     });
     assert_eq!(allocs, 0);
     let l = t.p.dsp.live().unwrap();
-    let engine = slowdown_dsp::stretch::Stretcher::speed(l.chain.stretcher());
+    let engine = lento_dsp::stretch::Stretcher::speed(l.chain.stretcher());
     assert_eq!(l.chain.speed(), pct(100.0));
     assert_eq!(
         (engine, l.early, l.chain.stretcher().pending()),
@@ -839,9 +831,9 @@ fn extras_run(
     };
     let mut t = Pipes::new(&p);
     let mut live = rt::live(&pcm, 0.5, worker::build(key(quality)).unwrap(), &p, 1);
-    let s = slowdown_types::Time::from_secs;
-    let region = slowdown_types::LoopRegion::new(s(0.5), s(1.0), s(1.5)).value;
-    let grid = slowdown_types::TempoGrid::new(240.0, s(0.0), 4).value;
+    let s = lento_types::Time::from_secs;
+    let region = lento_types::LoopRegion::new(s(0.5), s(1.0), s(1.5)).value;
+    let grid = lento_types::TempoGrid::new(240.0, s(0.0), 4).value;
     let l = crate::LoopSettings {
         region: Some(region),
         enabled: true,
@@ -855,7 +847,7 @@ fn extras_run(
     let calls = (secs * f64::from(RATE) / f64::from(DEFAULT_BUFFER_FRAMES)) as usize;
     let mut out = Vec::with_capacity((calls + 1) * DEFAULT_BUFFER_FRAMES as usize);
     let mut stamps = Vec::with_capacity(calls);
-    let (_, allocs) = slowdown_testkit::rt::count_allocs(|| {
+    let (_, allocs) = lento_testkit::rt::count_allocs(|| {
         for i in 0..calls {
             if i == 20 {
                 assert!(t.p.to_dsp.push(ToDsp::Loop(l)).is_ok());
@@ -870,7 +862,7 @@ fn extras_run(
     (out, stamps)
 }
 
-fn extras(pre_roll: f64, every: bool, gap: Option<slowdown_dsp::GapLen>) -> crate::LoopSettings {
+fn extras(pre_roll: f64, every: bool, gap: Option<lento_dsp::GapLen>) -> crate::LoopSettings {
     crate::LoopSettings {
         pre_roll,
         pre_roll_every_pass: every,
@@ -915,7 +907,7 @@ fn pre_roll_first_pass_and_every_pass() {
 /// jumps during the gap: it holds, then goes on (and goes back only at a wrap).
 #[test]
 fn a_gap_lengthens_each_pass_by_its_output_time() {
-    use slowdown_dsp::GapLen;
+    use lento_dsp::GapLen;
     for (percent, gap, gap_secs) in [
         (100.0, GapLen::Seconds(0.3), 0.3),
         (150.0, GapLen::Seconds(0.3), 0.3),
@@ -984,7 +976,7 @@ fn the_count_in_ends_one_beat_before_a() {
             ..crate::LoopSettings::default()
         };
         let (out, _) = extras_run(l, percent, quality, 4.0 * beat + 0.5 / speed + 0.3);
-        let mut on = slowdown_testkit::audible_onsets(&out, RATE);
+        let mut on = lento_testkit::audible_onsets(&out, RATE);
         on.dedup_by(|t, first| *t - *first < 0.06);
         let at = format!("{quality:?} at {percent}");
         assert!(on.len() >= 5, "{at}: {on:?}");
@@ -1014,13 +1006,13 @@ fn trainer_steps_land_on_the_wraps_with_a_gap() {
 /// read, a wrap's frame is known and never changes.
 #[test]
 fn the_wrap_frame_is_known_inside_the_crossfade() {
-    use slowdown_dsp::Source;
+    use lento_dsp::Source;
     let pcm = click_song();
     for chunk in [37, 100, 239, 241, 512] {
         let mut src =
-            super::looping::LoopSource::new(slowdown_decode::Cursor::new(pcm.clone()), RATE, 2);
-        let s = slowdown_types::Time::from_secs;
-        let region = slowdown_types::LoopRegion::new(s(0.5), s(0.6), s(1.5)).value;
+            super::looping::LoopSource::new(lento_decode::Cursor::new(pcm.clone()), RATE, 2);
+        let s = lento_types::Time::from_secs;
+        let region = lento_types::LoopRegion::new(s(0.5), s(0.6), s(1.5)).value;
         src.seek(24_000);
         src.set_loop(Some(region), 5.0);
         let mut buf = vec![0.0; 2 * chunk];
@@ -1028,7 +1020,7 @@ fn the_wrap_frame_is_known_inside_the_crossfade() {
         for _ in 0..(30_000 / chunk) {
             assert!(matches!(
                 src.read(&mut buf),
-                slowdown_dsp::SourceRead::Frames(_)
+                lento_dsp::SourceRead::Frames(_)
             ));
             let n = src.wrapped();
             for (w, known) in seen.iter_mut().enumerate().skip(1) {

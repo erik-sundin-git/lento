@@ -5,8 +5,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, mpsc};
 use std::time::Instant;
 
-use slowdown_control::{PlayheadEstimator, UiAction, View, WaveSource, gui_map, gui_ui, plan};
-use slowdown_engine::{
+use lento_control::{PlayheadEstimator, UiAction, View, WaveSource, gui_map, gui_ui, plan};
+use lento_engine::{
     Command, Engine, EngineConfig, Event, LoopSettings, PeakPyramid, PlayState, Receiver,
 };
 
@@ -152,7 +152,7 @@ impl App {
 
     /// Applies the config at startup: appearance, offset and the practice defaults; settings
     /// are saved to `path` from then on.
-    pub fn apply_config(&mut self, c: &slowdown_config::Config, path: Option<PathBuf>) {
+    pub fn apply_config(&mut self, c: &lento_config::Config, path: Option<PathBuf>) {
         self.settings.load(c);
         if let Some(p) = path {
             self.settings.save_to(p);
@@ -236,7 +236,7 @@ impl App {
     }
 
     /// The stretch quality the engine runs with.
-    pub fn engine_quality(&self) -> slowdown_control::Quality {
+    pub fn engine_quality(&self) -> lento_control::Quality {
         self.engine.snapshot().params.quality
     }
 
@@ -562,12 +562,12 @@ pub fn run(file: Option<PathBuf>) -> eframe::Result {
         renderer: eframe::Renderer::Wgpu,
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1280.0, 720.0])
-            .with_title("slowdown")
-            .with_app_id("slowdown-gui"), // matches slowdown-gui.desktop (Wayland app_id, X11 class)
+            .with_title("Lento")
+            .with_app_id("lento-gui"), // matches lento-gui.desktop (Wayland app_id, X11 class)
         ..Default::default()
     };
     eframe::run_native(
-        "slowdown",
+        "lento",
         opts,
         Box::new(move |cc| {
             let cfg = EngineConfig::default();
@@ -584,10 +584,10 @@ pub fn run(file: Option<PathBuf>) -> eframe::Result {
             };
             let mut app = App::new(&cc.egui_ctx, engine, rx, startup, None);
             // Blocking, but before the first frame.
-            let loaded = slowdown_config::load(&slowdown_config::Overrides::default()).ok();
+            let loaded = lento_config::load(&lento_config::Overrides::default()).ok();
             if let Some(l) = &loaded {
                 let path = l.config.source.clone();
-                let path = path.or_else(|| slowdown_config::Paths::system().map(|p| p.config_file));
+                let path = path.or_else(|| lento_config::Paths::system().map(|p| p.config_file));
                 app.apply_config(&l.config, path);
             }
             app.set_session_dir(loaded.map(|l| l.config.session_dir));

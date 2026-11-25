@@ -1,5 +1,5 @@
 [package]
-name = "slowdown-testkit"
+name = "lento-testkit"
 description = "Dev-only test helpers: signal generators and audio assertions"
 version.workspace = true
 edition.workspace = true

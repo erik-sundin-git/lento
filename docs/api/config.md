@@ -1,5 +1,5 @@
-# slowdown-config
-Loads the TOML config file, `SLOWDOWN_*` env and CLI flag overrides as separate layers and resolves them. Package `slowdown-config`. Uses `slowdown-types`.
+# lento-config
+Loads the TOML config file, `LENTO_*` env and CLI flag overrides as separate layers and resolves them. Package `lento-config`. Uses `lento-types`.
 
 ## Public API (crate root)
 ```rust
@@ -27,8 +27,8 @@ pub fn load_with(flags: &Overrides, paths: Option<&Paths>, env: impl Fn(&str) ->
 
 ## Invariants
 - Precedence: flag > env > session > file > built-in default (`Setting::source` says which won).
-- Env keys read: `SLOWDOWN_DEVICE`, `SLOWDOWN_SESSION_DIR`, `SLOWDOWN_LOG`, `SLOWDOWN_CONFIG`; empty values count as unset. Only `device` comes from env as a settings-layer value.
-- Config file: `--config` > `SLOWDOWN_CONFIG` > default path. A missing default file is fine; a missing explicitly named file is an error.
+- Env keys read: `LENTO_DEVICE`, `LENTO_SESSION_DIR`, `LENTO_LOG`, `LENTO_CONFIG`; empty values count as unset. Only `device` comes from env as a settings-layer value.
+- Config file: `--config` > `LENTO_CONFIG` > default path. A missing default file is fine; a missing explicitly named file is an error.
 - Bad or unknown keys never fail loading: they become `Warning`s (bad value -> key unset, lower layer/default applies).
 - `[gui] playhead_offset_ms` is file-only (no env or flag layer); a non-integer is a warning and leaves it unset.
 - Device `None` means system default.

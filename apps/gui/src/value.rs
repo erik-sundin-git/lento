@@ -8,10 +8,10 @@
 //! `Gesture`s; the practice row turns them into `control::Action`s, so every change goes
 //! through `plan` and `View` (optimistic) like any key.
 
-use slowdown_control::actions::commit;
-use slowdown_control::{Action, Prompt, PromptKind, View};
-use slowdown_control::{Pitch, Speed};
-use slowdown_engine::Engine;
+use lento_control::actions::commit;
+use lento_control::{Action, Prompt, PromptKind, View};
+use lento_control::{Pitch, Speed};
+use lento_engine::Engine;
 
 use crate::theme::{MIN_CONTROL, Tokens};
 use crate::transport::{dispatch, send_all};

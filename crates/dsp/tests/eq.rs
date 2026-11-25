@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The graphic EQ (M4-02): SPEC-DSP-002, DSP-010, DSP-011, DSP-012 AC1/AC3/AC4.
 
-use slowdown_dsp::eq::{BAND_HZ, BANDS, Eq, PRESETS, auto_preamp_db, nearest_band, preset};
-use slowdown_testkit::assert_no_clicks;
-use slowdown_testkit::rt::assert_no_alloc;
-use slowdown_testkit::signal::{interleave, sine};
+use lento_dsp::eq::{BAND_HZ, BANDS, Eq, PRESETS, auto_preamp_db, nearest_band, preset};
+use lento_testkit::assert_no_clicks;
+use lento_testkit::rt::assert_no_alloc;
+use lento_testkit::signal::{interleave, sine};
 
 const RATES: [u32; 4] = [44_100, 48_000, 96_000, 192_000];
 

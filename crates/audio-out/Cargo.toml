@@ -1,5 +1,5 @@
 [package]
-name = "slowdown-audio-out"
+name = "lento-audio-out"
 description = "Audio output abstraction (cpal backend)"
 version.workspace = true
 edition.workspace = true
@@ -22,4 +22,4 @@ thiserror = "2"
 workspace = true
 
 [dev-dependencies]
-slowdown-testkit = { path = "../testkit" }
+lento-testkit = { path = "../testkit" }

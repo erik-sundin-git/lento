@@ -4,8 +4,8 @@
 //! This binary holds a single test because it changes the process environment.
 #![allow(clippy::unwrap_used)] // Tests panic on purpose when loading fails.
 
-use slowdown_config::{Overrides, Paths, Source, load};
-use slowdown_types::Quality;
+use lento_config::{Overrides, Paths, Source, load};
+use lento_types::Quality;
 use std::{fs, path::PathBuf};
 
 #[test]
@@ -17,8 +17,7 @@ fn spec_cli_030_ac1_xdg_paths_with_temporary_home() {
     // or writes the environment while it runs. `vars_os` cannot panic on
     // non-UTF-8 variables.
     unsafe {
-        let ours =
-            std::env::vars_os().filter(|(k, _)| k.to_string_lossy().starts_with("SLOWDOWN_"));
+        let ours = std::env::vars_os().filter(|(k, _)| k.to_string_lossy().starts_with("LENTO_"));
         for (k, _) in ours {
             std::env::remove_var(k);
         }
@@ -29,14 +28,14 @@ fn spec_cli_030_ac1_xdg_paths_with_temporary_home() {
     #[cfg(target_os = "linux")]
     {
         let paths = Paths::system().unwrap();
-        assert_eq!(paths.config_file, home.join(".config/slowdown/config.toml"));
-        let sessions = home.join(".local/share/slowdown/sessions");
+        assert_eq!(paths.config_file, home.join(".config/lento/config.toml"));
+        let sessions = home.join(".local/share/lento/sessions");
         assert_eq!(paths.session_dir, sessions);
 
         // SAFETY: as above.
         unsafe { std::env::set_var("XDG_CONFIG_HOME", &xdg) };
         let paths = Paths::system().unwrap();
-        assert_eq!(paths.config_file, xdg.join("slowdown/config.toml"));
+        assert_eq!(paths.config_file, xdg.join("lento/config.toml"));
     }
     #[cfg(not(target_os = "linux"))]
     let _ = &xdg;

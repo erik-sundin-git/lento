@@ -198,7 +198,7 @@ pub const LIVE_BLOCK: usize = 512;
 pub fn build_live(
     sample_rate: u32,
     channels: usize,
-    quality: slowdown_types::Quality,
+    quality: lento_types::Quality,
 ) -> Result<RubberBand, StretchError> {
     let cfg = StretchConfig {
         sample_rate,

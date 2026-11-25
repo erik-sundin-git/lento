@@ -7,9 +7,9 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender, select};
-use slowdown_decode::{DecodeError, DecodeJob, ErrorKind, Pcm, Progress, SongInfo, Source};
-use slowdown_dsp::GapLen;
-use slowdown_types::{LoopRegion, Pitch, RangeWarning, Speed, Time};
+use lento_decode::{DecodeError, DecodeJob, ErrorKind, Pcm, Progress, SongInfo, Source};
+use lento_dsp::GapLen;
+use lento_types::{LoopRegion, Pitch, RangeWarning, Speed, Time};
 
 use crate::api::clamp_volume;
 use crate::reaper::Reaper;
@@ -256,18 +256,18 @@ impl<P: Playback> Control<P> {
             }
             (Command::SetLooping(on), _) => self.set_loop(|l| l.enabled = *on),
             (Command::SetLoopCrossfade(ms), _) => {
-                let (lo, hi) = slowdown_dsp::loop_reader::LOOP_XFADE_RANGE_MS;
+                let (lo, hi) = lento_dsp::loop_reader::LOOP_XFADE_RANGE_MS;
                 let ms = if ms.is_nan() { lo } else { ms.clamp(lo, hi) };
                 self.set_loop(|l| l.crossfade_ms = ms);
             }
             (Command::SetTempoGrid(g), _) => self.set_loop(|l| l.grid = *g),
             (Command::SetPreRoll { secs, every_pass }, _) => {
-                let max = slowdown_dsp::loop_reader::MAX_PRE_ROLL_SECS;
+                let max = lento_dsp::loop_reader::MAX_PRE_ROLL_SECS;
                 let secs = self.clamped("pre-roll", *secs, max);
                 self.set_loop(|l| (l.pre_roll, l.pre_roll_every_pass) = (secs, *every_pass));
             }
             (Command::SetGap(g), _) => {
-                use slowdown_dsp::gap::{MAX_GAP_BEATS, MAX_GAP_SECS};
+                use lento_dsp::gap::{MAX_GAP_BEATS, MAX_GAP_SECS};
                 let g = g.map(|g| match g {
                     GapLen::Seconds(v) => GapLen::Seconds(self.clamped("gap", v, MAX_GAP_SECS)),
                     GapLen::Beats(v) => GapLen::Beats(self.clamped("gap beats", v, MAX_GAP_BEATS)),
@@ -275,7 +275,7 @@ impl<P: Playback> Control<P> {
                 self.set_loop(|l| l.gap = g);
             }
             (Command::SetCountIn { beats, every_pass }, _) => {
-                let max = slowdown_dsp::gap::MAX_COUNT_IN;
+                let max = lento_dsp::gap::MAX_COUNT_IN;
                 let n = (*beats).min(max);
                 if n != *beats {
                     self.warn_clamped("count-in", beats.to_string(), n.to_string());
@@ -476,7 +476,7 @@ impl<P: Playback> Control<P> {
             .spawn(move || {
                 let _ = tx.send(Internal::Opened(
                     generation,
-                    slowdown_decode::open(&path).map(Box::new),
+                    lento_decode::open(&path).map(Box::new),
                 ));
             });
         match spawned {
@@ -726,8 +726,8 @@ mod tests {
 
     use super::*;
     use crate::NoAudio;
-    use slowdown_decode::ErrorKind;
-    use slowdown_types::TempoGrid;
+    use lento_decode::ErrorKind;
+    use lento_types::TempoGrid;
 
     /// A control state machine driven by hand, without its thread.
     struct Rig {
@@ -758,7 +758,7 @@ mod tests {
         /// Load `path`, delivering the open result by hand, until the song is current.
         fn load_now(&mut self, path: PathBuf) {
             self.c.command(Command::Load { path: path.clone() });
-            let source = slowdown_decode::open(&path).unwrap();
+            let source = lento_decode::open(&path).unwrap();
             let g = self.c.load_gen;
             self.c.internal(Internal::Opened(g, Ok(Box::new(source))));
             let deadline = Instant::now() + Duration::from_secs(10);
@@ -780,7 +780,7 @@ mod tests {
     /// Review fix 2: a later `Load` that fails does not mute the current song's progress.
     #[test]
     fn progress_is_tagged_with_the_song_not_the_latest_load() {
-        let Some(path) = slowdown_testkit::fixture("wav16") else {
+        let Some(path) = lento_testkit::fixture("wav16") else {
             return;
         };
         let mut r = rig();
@@ -803,7 +803,7 @@ mod tests {
     /// Review fix 1: a decode that fails partway keeps the decoded part playing.
     #[test]
     fn decode_failure_partway_truncates_the_song() {
-        let Some(path) = slowdown_testkit::fixture("wav16") else {
+        let Some(path) = lento_testkit::fixture("wav16") else {
             return;
         };
         let mut r = rig();
@@ -828,7 +828,7 @@ mod tests {
     /// moment, not the one from the last tick (the song end once read 9.9907 s of 10).
     #[test]
     fn a_state_change_publishes_the_current_position() {
-        let Some(path) = slowdown_testkit::fixture("wav16") else {
+        let Some(path) = lento_testkit::fixture("wav16") else {
             return;
         };
         let mut r = rig();
@@ -846,7 +846,7 @@ mod tests {
     /// target (the cursor waits for the decoder); it is never clamped to `frames_ready`.
     #[test]
     fn seek_with_unknown_length_is_not_clamped_to_decoded_frames() {
-        let Some(path) = slowdown_testkit::fixture("wav16") else {
+        let Some(path) = lento_testkit::fixture("wav16") else {
             return;
         };
         let mut r = rig();
@@ -866,13 +866,13 @@ mod tests {
     /// reset by a nudge); play from A.
     #[test]
     fn loop_passes_and_play_from_a() {
-        let Some(path) = slowdown_testkit::fixture("wav16") else {
+        let Some(path) = lento_testkit::fixture("wav16") else {
             return;
         };
         let mut r = rig();
         r.load_now(path);
         let (t, dur) = (Time::from_secs, r.c.snap.duration.unwrap());
-        let region = |b| Some(slowdown_types::LoopRegion::new(t(0.2), t(b), dur).value);
+        let region = |b| Some(lento_types::LoopRegion::new(t(0.2), t(b), dur).value);
         let passes = |r: &mut Rig, count: u32| {
             r.c.playback_event(PlaybackEvent::LoopWrapped { count });
             let got = r.events.try_iter().filter_map(|e| match e {
@@ -918,7 +918,7 @@ mod tests {
     /// ramp down, stop and restart, a manual speed stops it.
     #[test]
     fn trainer_steps_every_n_passes_to_the_target() {
-        let Some(path) = slowdown_testkit::fixture("wav16") else {
+        let Some(path) = lento_testkit::fixture("wav16") else {
             return;
         };
         let mut r = rig();
@@ -1000,7 +1000,7 @@ mod tests {
     /// old loop at once, and a loop set while it loads applies to the new song.
     #[test]
     fn loop_regions_fit_the_song_and_survive_its_load() {
-        let Some(path) = slowdown_testkit::fixture("wav16") else {
+        let Some(path) = lento_testkit::fixture("wav16") else {
             return;
         };
         let t = Time::from_secs;
@@ -1036,7 +1036,7 @@ mod tests {
         r.c.command(Command::SetTempoGrid(Some(
             TempoGrid::new(120.0, t(0.0), 4).value,
         )));
-        let source = slowdown_decode::open(&path).unwrap();
+        let source = lento_decode::open(&path).unwrap();
         r.c.internal(Internal::Opened(r.c.load_gen, Ok(Box::new(source))));
         let deadline = Instant::now() + Duration::from_secs(10);
         while r.c.snap.loading {
@@ -1052,7 +1052,7 @@ mod tests {
     /// fitted when decoding finishes.
     #[test]
     fn loop_set_while_decoding_is_fitted_when_the_length_is_known() {
-        let Some(path) = slowdown_testkit::fixture("wav16") else {
+        let Some(path) = lento_testkit::fixture("wav16") else {
             return;
         };
         let t = Time::from_secs;
@@ -1064,7 +1064,7 @@ mod tests {
             LoopRegion::new(t(0.1), t(1000.0), t(2000.0)).value,
         )));
         assert!(r.c.loops.region.unwrap().b() > dur, "not clamped yet");
-        let pcm = slowdown_decode::open(&path).unwrap().decode(|_| {});
+        let pcm = lento_decode::open(&path).unwrap().decode(|_| {});
         r.c.decoded(pcm);
         assert!(r.c.loops.region.unwrap().b() <= dur, "fitted once decoded");
         assert!(r.c.loops.enabled);
@@ -1075,7 +1075,7 @@ mod tests {
     /// and grid); `PlayFromA` starts at A − pre-roll, clamped to the song start.
     #[test]
     fn pre_roll_gap_and_count_in_commands() {
-        let Some(path) = slowdown_testkit::fixture("wav16") else {
+        let Some(path) = lento_testkit::fixture("wav16") else {
             return;
         };
         let mut r = rig();

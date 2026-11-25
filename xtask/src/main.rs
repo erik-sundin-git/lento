@@ -153,10 +153,7 @@ fn check() -> Result<(), String> {
         .output()
         .is_ok()
     {
-        run(&[
-            "desktop-file-validate",
-            "packaging/nix/slowdown-gui.desktop",
-        ])?;
+        run(&["desktop-file-validate", "packaging/nix/lento-gui.desktop"])?;
     }
     names()?;
     eprintln!("xtask check: all green");
@@ -166,13 +163,13 @@ fn check() -> Result<(), String> {
 /// Rewrite the golden render references from the current build.
 fn golden_update() -> Result<(), String> {
     // Single-threaded here; the child inherits it.
-    unsafe { std::env::set_var("SLOWDOWN_GOLDEN_UPDATE", "1") };
+    unsafe { std::env::set_var("LENTO_GOLDEN_UPDATE", "1") };
     run(&[
         "cargo",
         "test",
         "-q",
         "-p",
-        "slowdown-render",
+        "lento-render",
         "--test",
         "golden",
         "renders_match_references",
@@ -186,10 +183,7 @@ fn golden_update() -> Result<(), String> {
 /// Timing budgets: ignored tests, run in release, output shown (the figures matter).
 fn bench_check() -> Result<(), String> {
     let mut ok = true;
-    for (pkg, test) in [
-        ("slowdown-render", "budget"),
-        ("slowdown-analysis", "pyramid"),
-    ] {
+    for (pkg, test) in [("lento-render", "budget"), ("lento-analysis", "pyramid")] {
         let status = Command::new("cargo")
             .args([
                 "test",
@@ -353,13 +347,13 @@ fn dist() -> Result<(), String> {
             "--release",
             "--locked",
             "-p",
-            "slowdown-cli",
+            "lento-cli",
             "-p",
-            "slowdown-gui",
+            "lento-gui",
             "-p",
-            "slowdown-dsp",
+            "lento-dsp",
         ])
-        .args(["--features", "slowdown-dsp/static"])
+        .args(["--features", "lento-dsp/static"])
         .current_dir(&root))?;
     let (arch, loader) = match std::env::consts::ARCH {
         "x86_64" => ("x86_64", "/lib64/ld-linux-x86-64.so.2"),
@@ -368,9 +362,9 @@ fn dist() -> Result<(), String> {
     };
     let third = stage.join("third_party");
     let table = native_sources(&root, &third)?;
-    let name = format!("slowdown-{v}-linux-{arch}");
+    let name = format!("lento-{v}-linux-{arch}");
     let bin = stage.join(&name);
-    for exe in ["slowdown", "slowdown-gui"] {
+    for exe in ["lento", "lento-gui"] {
         let dst = bin.join(exe);
         copy(&root.join("target/release").join(exe), &dst)?;
         sh(Command::new("strip").arg("--strip-all").arg(&dst))?;
@@ -430,7 +424,7 @@ fn dist() -> Result<(), String> {
     tar_gz(&stage, &name, &bin_tar)?;
 
     // Corresponding Source: tracked files at HEAD plus every vendored crate.
-    let src_name = format!("slowdown-{v}-src");
+    let src_name = format!("lento-{v}-src");
     let src = stage.join(&src_name);
     std::fs::create_dir_all(&src).map_err(|e| e.to_string())?;
     let archive = stage.join("tree.tar");
@@ -480,9 +474,9 @@ fn dist() -> Result<(), String> {
     Ok(())
 }
 
-/// Generate every format fixture (see `slowdown_testkit::fixtures`).
+/// Generate every format fixture (see `lento_testkit::fixtures`).
 fn fixtures() -> Result<(), String> {
-    use slowdown_testkit::fixtures;
+    use lento_testkit::fixtures;
     let dir = fixtures::fixtures_dir();
     eprintln!("fixtures: generating into {}", dir.display());
     let paths = fixtures::generate_all(&dir).map_err(|e| format!("fixtures: {e}"))?;
@@ -508,7 +502,7 @@ const NAME_ALLOWED: &[&str] = &[
 /// Trademarks of the original product. Matched case-insensitively.
 const FORBIDDEN: &[&str] = &[
     "amazing slow downer",
-    "amazingslowdowner",
+    "amazinglentoer",
     "ronimusic",
     "roni music",
 ];

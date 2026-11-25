@@ -4,11 +4,11 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use slowdown_decode::{Pcm, WaitStatus};
-use slowdown_dsp::stretch::{
+use lento_decode::{Pcm, WaitStatus};
+use lento_dsp::stretch::{
     LIVE_BLOCK, ProcessMode, RubberBand, RubberBandEngine, StretchConfig, Stretcher, build_live,
 };
-use slowdown_dsp::{Chain, SeekSource, Source, SourceRead};
+use lento_dsp::{Chain, SeekSource, Source, SourceRead};
 
 use crate::{Progress, RANGE_FADE_MS, RenderError, Rendered, Settings};
 

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! `slowdown play` (SPEC-CLI-012), player core: key input, a minimal frame or a status
+//! `lento play` (SPEC-CLI-012), player core: key input, a minimal frame or a status
 //! line, and the session on open and on quit. Key reading and drawing stay on this (the UI)
 //! thread; engine events are drained without blocking.
 
 mod keys;
-pub use slowdown_control::fmt_time;
+pub use lento_control::fmt_time;
 mod screen;
 #[cfg(test)]
 mod tests;
@@ -14,22 +14,22 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{self, Event as Term, KeyCode, KeyEvent, KeyEventKind};
-use slowdown_config::Config;
-use slowdown_engine::{
+use lento_config::Config;
+use lento_engine::{
     Command, Engine, EngineConfig, EngineError, EngineWarning, Event, Params, PlayState, Receiver,
 };
-use slowdown_session::Autosave;
-use slowdown_types::{LoopRegion, Time, TimeRef};
+use lento_session::Autosave;
+use lento_types::{LoopRegion, Time, TimeRef};
 
 use crate::args::{Global, PlayArgs};
 use crate::exit::{CliError, Exit};
 use crate::sess::{self, SessionCtx};
 use crate::signal::INTERRUPTED;
 use keys::{from_key, prompt_key};
+use lento_control::practice::Ctx;
+use lento_control::session::{Init, apply, autosave_tick, restore, save};
+use lento_control::{PlayheadEstimator, View, plan};
 use screen::{LineScreen, PeakSource, Screen, TuiScreen};
-use slowdown_control::practice::Ctx;
-use slowdown_control::session::{Init, apply, autosave_tick, restore, save};
-use slowdown_control::{PlayheadEstimator, View, plan};
 
 /// Poll interval for keys (30-50 ms keeps drawing smooth without a busy loop).
 const TICK: Duration = Duration::from_millis(40);
@@ -49,7 +49,7 @@ pub trait Keys {
 
 struct TermKeys {
     interactive: bool,
-    /// Every terminal event as crossterm reports it (`SLOWDOWN_TRACE`).
+    /// Every terminal event as crossterm reports it (`LENTO_TRACE`).
     trace: Option<std::fs::File>,
 }
 
@@ -179,8 +179,8 @@ pub fn run_loop(
 
 /// One key: the help overlay, the open prompt, or an action. Sends the commands and returns
 /// the plan (commands already sent) and a short name for the trace.
-fn handle_key(engine: &Engine, view: &mut View, key: KeyEvent) -> (slowdown_control::Plan, String) {
-    let mut p = slowdown_control::Plan::default();
+fn handle_key(engine: &Engine, view: &mut View, key: KeyEvent) -> (lento_control::Plan, String) {
+    let mut p = lento_control::Plan::default();
     if view.aux.help {
         let a = &mut view.aux;
         match key.code {
@@ -226,7 +226,7 @@ fn trace_state(v: &View) -> String {
         v.pos,
         v.state,
         v.aux.sel,
-        slowdown_control::snap_text(v),
+        lento_control::snap_text(v),
         v.aux.prompt.as_ref().map(|p| p.kind),
         v.msg
     )
@@ -249,15 +249,15 @@ fn wait_loaded(events: Events) -> Result<(), CliError> {
     Err(CliError::Other("load timed out".into()))
 }
 
-/// Entry point of `slowdown play`.
+/// Entry point of `lento play`.
 pub fn run(g: &Global, a: &PlayArgs, cfg: &Config) -> Result<Exit, CliError> {
     reject_unsupported(a)?;
-    slowdown_engine::probe(&a.input)?; // exit 3/4 for a missing or undecodable file
+    lento_engine::probe(&a.input)?; // exit 3/4 for a missing or undecodable file
     let sctx = sess::open(g, cfg, &a.input)?;
     if let Some(c) = &sctx {
         c.warnings
             .iter()
-            .for_each(|w| eprintln!("slowdown: warning: {w}"));
+            .for_each(|w| eprintln!("lento: warning: {w}"));
     }
     let eff = cfg.resolve(sctx.as_ref().and_then(sess::layer).as_ref());
     let params = Params {
@@ -266,7 +266,7 @@ pub fn run(g: &Global, a: &PlayArgs, cfg: &Config) -> Result<Exit, CliError> {
         quality: eff.quality.value,
         ..Params::default()
     };
-    // `--device` is in the flag layer, so it beats `SLOWDOWN_DEVICE` and the config file.
+    // `--device` is in the flag layer, so it beats `LENTO_DEVICE` and the config file.
     let device = eff.device.value.as_deref();
     let (engine, mut events) =
         wrap(Engine::live(EngineConfig::with_params(params), device).map_err(device_error)?);
@@ -283,9 +283,9 @@ pub fn run(g: &Global, a: &PlayArgs, cfg: &Config) -> Result<Exit, CliError> {
         looping: false,
         session,
         msg: String::new(),
-        aux: slowdown_control::Aux {
-            trace: slowdown_control::Aux::open_trace(),
-            ..slowdown_control::Aux::default()
+        aux: lento_control::Aux {
+            trace: lento_control::Aux::open_trace(),
+            ..lento_control::Aux::default()
         },
     };
     let start = a
@@ -307,7 +307,7 @@ pub fn run(g: &Global, a: &PlayArgs, cfg: &Config) -> Result<Exit, CliError> {
     let p = &a.processing;
     for (v, f) in [(&p.pre_roll, "--pre-roll"), (&p.gap, "--gap")] {
         if let Some(v) = v {
-            slowdown_control::train::check_span(v, f).map_err(CliError::Usage)?;
+            lento_control::train::check_span(v, f).map_err(CliError::Usage)?;
         }
     }
     // `--loop @name` recalls a saved loop; the other `--loop` forms are for `render`.
@@ -326,7 +326,7 @@ pub fn run(g: &Global, a: &PlayArgs, cfg: &Config) -> Result<Exit, CliError> {
         start,
         paused: a.paused,
         offset_ms: cfg.playhead_offset_ms(),
-        flags: slowdown_control::train::Flags {
+        flags: lento_control::train::Flags {
             pre_roll: p.pre_roll.clone(),
             gap: p.gap.clone(),
             count_in: p.count_in,
@@ -348,7 +348,7 @@ pub fn run(g: &Global, a: &PlayArgs, cfg: &Config) -> Result<Exit, CliError> {
     }
     let mut keys = TermKeys {
         interactive,
-        trace: slowdown_control::Aux::open_trace(),
+        trace: lento_control::Aux::open_trace(),
     };
     let title = a
         .input
@@ -387,7 +387,7 @@ pub fn run(g: &Global, a: &PlayArgs, cfg: &Config) -> Result<Exit, CliError> {
     };
     engine.send(Command::Shutdown);
     if let Some(w) = res? {
-        eprintln!("slowdown: warning: {w}");
+        eprintln!("lento: warning: {w}");
     }
     Ok(Exit::Success)
 }

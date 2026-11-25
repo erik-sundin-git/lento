@@ -2,7 +2,7 @@
 //! Keyboard shortcuts (SPEC-GUI-020): egui events to `control::Key`, and the `?` overlay
 //! drawn from the same table (`control::gui_help`).
 
-use slowdown_control::{Code, Key, Mods};
+use lento_control::{Code, Key, Mods};
 
 /// An egui key press as a `control::Key`; `None` for keys the map has no name for.
 pub fn to_key(key: egui::Key, m: egui::Modifiers) -> Option<Key> {
@@ -115,7 +115,7 @@ pub fn help_window(ctx: &egui::Context) -> bool {
             // The theme's touch-sized rows would make the list taller than the window.
             ui.spacing_mut().interact_size.y = 16.0;
             ui.spacing_mut().item_spacing.y = 2.0;
-            let groups = slowdown_control::gui_help();
+            let groups = lento_control::gui_help();
             ui.horizontal_top(|ui| {
                 for half in groups.chunks(groups.len().div_ceil(2)) {
                     ui.vertical(|ui| {
@@ -144,7 +144,7 @@ pub fn help_window(ctx: &egui::Context) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use slowdown_control::{Action, gui_map, gui_ui, plan};
+    use lento_control::{Action, gui_map, gui_ui, plan};
 
     fn press(key: egui::Key, m: egui::Modifiers) -> Option<Key> {
         to_key(key, m)
@@ -215,10 +215,10 @@ mod tests {
     /// are what the key must send (SPEC-GUI-020 AC1).
     #[test]
     fn bindings_plan_commands() {
-        use slowdown_engine::Command as C;
+        use lento_engine::Command as C;
         let fresh = || {
-            let mut v = slowdown_control::new_view(
-                slowdown_session::Session::default(),
+            let mut v = lento_control::new_view(
+                lento_session::Session::default(),
                 Default::default(),
                 Default::default(),
             );
@@ -226,7 +226,7 @@ mod tests {
             v.pos = 10.0;
             v
         };
-        for b in slowdown_control::gui_bindings() {
+        for b in lento_control::gui_bindings() {
             let Some(a) = gui_map(b.key) else {
                 assert!(gui_ui(b.key).is_some());
                 continue;

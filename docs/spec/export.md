@@ -66,7 +66,7 @@ Export one file per marker region (marker i to marker i+1; the last region runs 
 ## Batch
 
 ### SPEC-EXP-030 [v1] Batch export
-- AC1: export many files with the same settings, from the CLI (`slowdown batch`) or [v1] the GUI's playlist menu.
+- AC1: export many files with the same settings, from the CLI (`lento batch`) or [v1] the GUI's playlist menu.
 - AC2: up to N files are processed in parallel (default: number of CPU cores).
 - AC3: one failing file does not stop the batch; the summary lists the failures and the CLI exits with code 8.
 - AC4: by default each file's own session supplies loops and markers referenced by name; settings given for the batch override session values.

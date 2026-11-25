@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! CLAUDE.md rule 3 / ADR 0001 §4: after `warm_up`, `process`/`retrieve` make no allocations.
 //!
-//! Heap operations are counted by `slowdown_testkit::rt`, which interposes the C `malloc`
+//! Heap operations are counted by `lento_testkit::rt`, which interposes the C `malloc`
 //! family, so the C++ `new` inside librubberband is seen as well as Rust allocations.
 //! Counting is per thread, so the test harness does not interfere.
 
 mod common;
 
 use common::{BLOCK, sine};
-use slowdown_dsp::stretch::{
+use lento_dsp::stretch::{
     ProcessMode, RubberBand, RubberBandEngine, StretchConfig, Stretcher, warm_up,
 };
-use slowdown_testkit::rt::count_allocs as count;
+use lento_testkit::rt::count_allocs as count;
 
 fn cfg() -> StretchConfig {
     StretchConfig {

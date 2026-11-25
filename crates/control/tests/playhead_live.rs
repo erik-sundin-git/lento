@@ -10,9 +10,9 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use slowdown_audio_out::{ManualClock, NullOutput};
-use slowdown_control::PlayheadEstimator;
-use slowdown_engine::{AudioPlayback, Command, Engine, EngineConfig, Event, PlayState, Receiver};
+use lento_audio_out::{ManualClock, NullOutput};
+use lento_control::PlayheadEstimator;
+use lento_engine::{AudioPlayback, Command, Engine, EngineConfig, Event, PlayState, Receiver};
 
 const FRAME: Duration = Duration::from_nanos(16_666_667); // 60 Hz
 
@@ -25,7 +25,7 @@ struct Rig {
 
 impl Rig {
     fn new() -> Option<Self> {
-        let path = slowdown_testkit::fixture("wav16")?;
+        let path = lento_testkit::fixture("wav16")?;
         let clock = Arc::new(ManualClock::default());
         let pb = AudioPlayback::new(NullOutput::new(clock.clone())).unwrap();
         let (engine, events) = Engine::with_playback(EngineConfig::default(), pb).unwrap();
@@ -42,7 +42,7 @@ impl Rig {
 
     /// The stream clock as an `Instant`, so the estimator sees the manual time.
     fn now(&self) -> Instant {
-        self.t0 + Duration::from_nanos(slowdown_audio_out::Clock::now_ns(&*self.clock))
+        self.t0 + Duration::from_nanos(lento_audio_out::Clock::now_ns(&*self.clock))
     }
 
     /// One 60 Hz frame later: moves the clock, then waits until the engine has published a
@@ -51,7 +51,7 @@ impl Rig {
     ///
     /// The flag is true if the frame was disturbed: the engine reported an xrun, or the
     /// position stalled (a dry ring) and the clock had to move on by more frames.
-    fn frame(&self, after: f64) -> (slowdown_engine::PlayerSnapshot, bool) {
+    fn frame(&self, after: f64) -> (lento_engine::PlayerSnapshot, bool) {
         std::thread::sleep(Duration::from_millis(15)); // lets the DSP thread refill the ring
         self.clock.advance_and_settle(FRAME, FRAME);
         let mut disturbed = false;
@@ -98,7 +98,7 @@ fn run(speed: f64) {
     // Each attempt seeks back to 1 s, so the 10 s fixture never runs out.
     for _ in 0..8 {
         rig.engine.send(Command::Seek {
-            pos: slowdown_types::Time::from_secs(1.0),
+            pos: lento_types::Time::from_secs(1.0),
         });
         // Start-up reports the seek target until the first block is heard: run until it moves.
         // After a restart the snapshot can still show the old position for a frame or two, so

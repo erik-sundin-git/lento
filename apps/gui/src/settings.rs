@@ -8,8 +8,8 @@
 use std::path::PathBuf;
 use std::sync::mpsc;
 
-use slowdown_config::{Config, Edit, EditValue, write_edits};
-use slowdown_control::Quality;
+use lento_config::{Config, Edit, EditValue, write_edits};
+use lento_control::Quality;
 
 use crate::theme::{ThemeChoice, clamp_scale};
 

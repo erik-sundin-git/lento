@@ -6,10 +6,10 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use egui_kittest::Harness;
-use slowdown_engine::{Engine, EngineConfig, PeakPyramid};
-use slowdown_gui::App;
-use slowdown_gui::theme::{Theme, ThemeChoice};
-use slowdown_gui::waveform::WaveView;
+use lento_engine::{Engine, EngineConfig, PeakPyramid};
+use lento_gui::App;
+use lento_gui::theme::{Theme, ThemeChoice};
+use lento_gui::waveform::WaveView;
 
 const RATE: u32 = 44_100;
 

@@ -2,7 +2,7 @@
 //! The settings writer keeps comments and unknown keys (M3-11, SPEC-GUI-015).
 #![allow(clippy::unwrap_used)] // Tests panic on purpose.
 
-use slowdown_config::{Edit, EditValue, Overrides, load_with, write_edits};
+use lento_config::{Edit, EditValue, Overrides, load_with, write_edits};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -15,13 +15,13 @@ fn path(name: &str) -> PathBuf {
     dir.join("config.toml")
 }
 
-fn reload(p: &Path) -> slowdown_config::Loaded {
+fn reload(p: &Path) -> lento_config::Loaded {
     let flags = Overrides {
         config: Some(p.to_path_buf()),
         ..Overrides::default()
     };
     load_with(&flags, None, |k| {
-        (k == "SLOWDOWN_SESSION_DIR").then(|| "/tmp/s".to_owned())
+        (k == "LENTO_SESSION_DIR").then(|| "/tmp/s".to_owned())
     })
     .unwrap()
 }

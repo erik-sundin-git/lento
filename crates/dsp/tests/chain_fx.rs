@@ -6,18 +6,18 @@
 mod chain_util;
 
 use chain_util::{BLOCK, Fifo, SR, VecSource, cfg, render, run_to, warmed};
-use slowdown_dsp::chain::{Chain, MAX_VOLUME_DB};
-use slowdown_dsp::eq::{Eq, PRESETS, preset};
-use slowdown_dsp::limiter::CEILING_DBFS;
-use slowdown_dsp::matrix::ChannelMode;
-use slowdown_dsp::stretch::{
+use lento_dsp::chain::{Chain, MAX_VOLUME_DB};
+use lento_dsp::eq::{Eq, PRESETS, preset};
+use lento_dsp::limiter::CEILING_DBFS;
+use lento_dsp::matrix::ChannelMode;
+use lento_dsp::stretch::{
     Latency, RubberBand, RubberBandEngine, StretchConfig, StretchError, Stretcher, warm_up,
 };
-use slowdown_testkit::measure::{pitch_hz, rms_dbfs};
-use slowdown_testkit::rt::{assert_no_alloc, permit_alloc};
-use slowdown_testkit::signal::{channel, interleave, sine, stereo_pattern};
-use slowdown_testkit::{assert_no_clicks, null_test};
-use slowdown_types::{Pitch, Speed};
+use lento_testkit::measure::{pitch_hz, rms_dbfs};
+use lento_testkit::rt::{assert_no_alloc, permit_alloc};
+use lento_testkit::signal::{channel, interleave, sine, stereo_pattern};
+use lento_testkit::{assert_no_clicks, null_test};
+use lento_types::{Pitch, Speed};
 use std::time::Instant;
 
 fn speed(pct: f64) -> Speed {

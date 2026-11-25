@@ -8,10 +8,10 @@ use std::sync::Arc;
 
 use egui::{Event, Modifiers, PointerButton, Pos2, pos2};
 use egui_kittest::Harness;
-use slowdown_control::{Action, plan};
-use slowdown_engine::{Engine, EngineConfig, PeakPyramid};
-use slowdown_gui::App;
-use slowdown_types::{TempoGrid, Time};
+use lento_control::{Action, plan};
+use lento_engine::{Engine, EngineConfig, PeakPyramid};
+use lento_gui::App;
+use lento_types::{TempoGrid, Time};
 
 const RATE: u32 = 44_100;
 const DUR: f64 = 30.0;

@@ -1,21 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Loop, tempo-grid and session flags (M2-08a): SPEC-CLI-002, SPEC-CLI-004 AC1,
 //! SPEC-SESS-001 AC4 (CLI side), SPEC-EXP-031 AC1. Every run is a subprocess with its own
-//! `SLOWDOWN_SESSION_DIR`, so nothing mutates this test process's environment.
+//! `LENTO_SESSION_DIR`, so nothing mutates this test process's environment.
 
 #![allow(clippy::unwrap_used)]
 use std::path::Path;
 use std::process::{Command, Output};
 
-use slowdown_session::{Lookup, Session, Store};
+use lento_session::{Lookup, Session, Store};
 
 fn run(home: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_slowdown"))
+    Command::new(env!("CARGO_BIN_EXE_lento"))
         .args(args)
         .env_clear()
         .env("HOME", home)
         .env("XDG_CONFIG_HOME", home.join("config"))
-        .env("SLOWDOWN_SESSION_DIR", home.join("sessions"))
+        .env("LENTO_SESSION_DIR", home.join("sessions"))
         .output()
         .unwrap()
 }
@@ -243,7 +243,7 @@ fn name_fields_marker_loop_and_n() {
     s.add_marker(1.0, 4.0, Some("verse"));
     s.save_loop(2.0, 3.0, 4.0, Some("lick"), None, false);
     f.store()
-        .save_for(&f.song, &slowdown_session::fast_id(&f.song).unwrap(), &s)
+        .save_for(&f.song, &lento_session::fast_id(&f.song).unwrap(), &s)
         .unwrap();
     let t = "{stem}_{marker}_{loop}_{n}.{ext}";
     let v = f.dry_json(&["--loop", "@lick", "--name-template", t]);
@@ -269,7 +269,7 @@ fn name_fields_marker_loop_and_n() {
 #[test]
 fn spec_sess_001_ac4_changed_file_warns_and_relinks_only_with_the_flag() {
     let f = Fixture::new(2);
-    let key = slowdown_session::fast_id(&f.song).unwrap();
+    let key = lento_session::fast_id(&f.song).unwrap();
     let mut s = Session::default();
     s.playback.speed = 0.7;
     f.store().save_for(&f.song, &key, &s).unwrap();
@@ -316,7 +316,7 @@ fn spec_sess_001_ac4_changed_file_warns_and_relinks_only_with_the_flag() {
     assert!(
         f.store()
             .open(&key)
-            .is_ok_and(|o| o.status == slowdown_session::Status::Fresh)
+            .is_ok_and(|o| o.status == lento_session::Status::Fresh)
     );
 }
 
@@ -449,7 +449,7 @@ fn spec_cli_011_ac1_info_reports_session_status_with_counts() {
     s.add_marker(1.0, 2.0, Some("b"));
     s.save_loop(0.1, 0.9, 2.0, Some("lick"), None, false);
     f.store()
-        .save_for(&f.song, &slowdown_session::fast_id(&f.song).unwrap(), &s)
+        .save_for(&f.song, &lento_session::fast_id(&f.song).unwrap(), &s)
         .unwrap();
     assert_eq!(
         info(&[]),
@@ -491,7 +491,7 @@ fn bypass_comes_from_the_session_and_beats_per_loop_on_a_range_warns() {
 }
 
 fn store_file(f: &Fixture) -> std::path::PathBuf {
-    let key = slowdown_session::fast_id(&f.song).unwrap();
+    let key = lento_session::fast_id(&f.song).unwrap();
     let p = f.store().path_for(&key).unwrap();
     std::fs::create_dir_all(p.parent().unwrap()).unwrap();
     p
@@ -525,11 +525,7 @@ fn session_set_on_a_newer_version_session_fails_with_exit_5_and_changes_nothing(
     let f = Fixture::new(2);
     let song = f.song.to_str().unwrap();
     let p = store_file(&f);
-    std::fs::write(
-        &p,
-        br#"{"format":"slowdown-session","version":99,"future":1}"#,
-    )
-    .unwrap();
+    std::fs::write(&p, br#"{"format":"lento-session","version":99,"future":1}"#).unwrap();
     let before = std::fs::read(&p).unwrap();
     let o = f.run(&["session", "set", song, "speed=80%"]);
     assert_eq!(code(&o), 5, "{}", err(&o));
@@ -626,7 +622,7 @@ fn render_applies_the_sessions_every_pass() {
     assert!((secs(&f, &[]) - 4.5).abs() < 0.002);
     let mut s = f.session();
     s.practice.every_pass = true;
-    let key = slowdown_session::fast_id(&f.song).unwrap();
+    let key = lento_session::fast_id(&f.song).unwrap();
     f.store().save_for(&f.song, &key, &s).unwrap();
     assert!(
         (secs(&f, &[]) - 5.0).abs() < 0.002,

@@ -1,4 +1,4 @@
-# `slowdown-engine` context pack
+# `lento-engine` context pack
 
 The player engine. Front ends send `Command`s and read `Event`s; a control thread owns the
 state machine. Live audio is `AudioPlayback` (M1-09b) behind the `Playback` seam.
@@ -9,7 +9,7 @@ state machine. Live audio is `AudioPlayback` (M1-09b) behind the `Playback` seam
 Engine::new(EngineConfig) -> Result<(Engine, Receiver<Event>), EngineError>   // NoAudio (no sound)
 Engine::live(EngineConfig, device: Option<&str>) -> Result<(Engine, Receiver<Event>), EngineError>  // cpal output (M2-07c)
 Engine::with_playback(EngineConfig, impl Playback) -> Result<(Engine, Receiver<Event>), EngineError>
-AudioPlayback::<O: slowdown_audio_out::AudioOutput>::new(output: O) -> Result<Self, EngineError>  // impl Playback
+AudioPlayback::<O: lento_audio_out::AudioOutput>::new(output: O) -> Result<Self, EngineError>  // impl Playback
 // e.g. Engine::with_playback(cfg, AudioPlayback::new(NullOutput::new(clock))?)
 engine.send(Command)            // never blocks; ignored after shutdown
 engine.snapshot() -> PlayerSnapshot   // lock-free (seqlock): state, loading, params, position, duration, song

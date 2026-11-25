@@ -1,5 +1,5 @@
-# slowdown-audio-out
-Audio output behind the `AudioOutput`/`OutputStream` traits (ADR 0003): cpal backend and a deterministic headless null backend, sharing latency/xrun/device-loss monitoring. Package `slowdown-audio-out`.
+# lento-audio-out
+Audio output behind the `AudioOutput`/`OutputStream` traits (ADR 0003): cpal backend and a deterministic headless null backend, sharing latency/xrun/device-loss monitoring. Package `lento-audio-out`.
 
 ## Public API (crate root)
 ```rust

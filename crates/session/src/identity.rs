@@ -175,7 +175,7 @@ mod tests {
     fn tmp() -> PathBuf {
         static N: AtomicU32 = AtomicU32::new(0);
         let d = std::env::temp_dir().join(format!(
-            "slowdown-ident-{}-{}",
+            "lento-ident-{}-{}",
             std::process::id(),
             N.fetch_add(1, Ordering::Relaxed)
         ));

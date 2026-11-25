@@ -4,13 +4,11 @@
 mod chain_util;
 
 use chain_util::{BLOCK, Fifo, SR, VecSource, render, run_to, warmed};
-use slowdown_dsp::stretch::{RubberBandEngine, Stretcher};
-use slowdown_dsp::{Chain, GapLen, LoopReader};
-use slowdown_testkit::signal::{channel, interleave, sine};
-use slowdown_testkit::{
-    assert_no_alloc, assert_no_clicks, audible_onsets, bpm_click_track, onsets,
-};
-use slowdown_types::{LoopRegion, Speed, Time};
+use lento_dsp::stretch::{RubberBandEngine, Stretcher};
+use lento_dsp::{Chain, GapLen, LoopReader};
+use lento_testkit::signal::{channel, interleave, sine};
+use lento_testkit::{assert_no_alloc, assert_no_clicks, audible_onsets, bpm_click_track, onsets};
+use lento_types::{LoopRegion, Speed, Time};
 
 fn chain<S: Stretcher>(mono: &[f32], (a, b): (f64, f64), s: S) -> Chain<LoopReader<VecSource>, S> {
     let mut r = LoopReader::new(VecSource::new(interleave(&[mono, mono])), SR, 2);
@@ -204,7 +202,7 @@ fn process_never_allocates_with_gap_and_count_in() {
     let mut c = chain(&tone, (0.3, 0.5), warmed(RubberBandEngine::R3Finer));
     c.set_speed(Speed::from_percent(70.0).value);
     let mut buf = vec![0.0f32; BLOCK * 2];
-    slowdown_testkit::rt::permit_alloc(|| c.process(&mut buf));
+    lento_testkit::rt::permit_alloc(|| c.process(&mut buf));
     assert_no_alloc(|| {
         for i in 0..400 {
             match i {

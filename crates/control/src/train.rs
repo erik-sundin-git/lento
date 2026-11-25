@@ -3,9 +3,9 @@
 //! SPEC-LOOP-010/011/012/032). Plain state plus pure helpers on `View`; the engine
 //! commands come out of `plan` and `View::practice_commands`.
 
-use slowdown_engine::{Command, GapLen, TrainerProgress, TrainerSettings};
-use slowdown_session::Session;
-use slowdown_types::{Speed, TempoGrid};
+use lento_engine::{Command, GapLen, TrainerProgress, TrainerSettings};
+use lento_session::Session;
+use lento_types::{Speed, TempoGrid};
 
 use crate::actions::View;
 use crate::practice::{Grid, parse_span};

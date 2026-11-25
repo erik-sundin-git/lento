@@ -6,8 +6,8 @@
 //! then and in tests. Every method is called on the control thread only, never on a
 //! real-time thread, and must not block for long.
 
-use slowdown_decode::Pcm;
-use slowdown_types::{Speed, Time};
+use lento_decode::Pcm;
+use lento_types::{Speed, Time};
 
 use crate::{EngineError, LoopSettings, Params, TrainerSettings};
 

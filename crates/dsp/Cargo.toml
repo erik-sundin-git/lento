@@ -1,5 +1,5 @@
 [package]
-name = "slowdown-dsp"
+name = "lento-dsp"
 description = "Real-time DSP: time-stretch, pitch, processing chain, limiter (no I/O, no threads)"
 version.workspace = true
 edition.workspace = true
@@ -13,7 +13,7 @@ links = "rubberband"
 static = []
 
 [dependencies]
-slowdown-types = { path = "../types" }
+lento-types = { path = "../types" }
 
 [build-dependencies]
 bindgen = "0.72"
@@ -21,7 +21,7 @@ pkg-config = "0.3"
 
 [dev-dependencies]
 rustfft = "6"
-slowdown-testkit = { path = "../testkit" }
+lento-testkit = { path = "../testkit" }
 
 [lints]
 workspace = true

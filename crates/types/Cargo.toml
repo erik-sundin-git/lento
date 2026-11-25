@@ -1,5 +1,5 @@
 [package]
-name = "slowdown-types"
+name = "lento-types"
 description = "Shared plain data types (speed, pitch, time, loops, markers)"
 version.workspace = true
 edition.workspace = true

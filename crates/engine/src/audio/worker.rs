@@ -6,8 +6,8 @@
 use std::thread::JoinHandle;
 
 use crossbeam_channel::{Receiver, Sender};
-use slowdown_dsp::stretch::{RubberBand, StretchError, build_live};
-use slowdown_types::Quality;
+use lento_dsp::stretch::{RubberBand, StretchError, build_live};
+use lento_types::Quality;
 
 /// What a stretcher is built for. A spare fits a chain only if its key matches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

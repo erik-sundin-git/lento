@@ -5,7 +5,7 @@ use super::{
     Latency, MAX_CHANNELS, MAX_PITCH_CENTS, ProcessMode, SPEED_RANGE, StretchConfig, StretchError,
     Stretcher, ffi,
 };
-use slowdown_types::{Quality, StretchEngineKind};
+use lento_types::{Quality, StretchEngineKind};
 use std::ptr::NonNull;
 
 /// Which Rubber Band engine an instance uses. Fixed at construction (SPEC-PLAY-040).
@@ -28,7 +28,7 @@ impl RubberBandEngine {
     }
 }
 
-/// The one-to-one mapping from the shared engine kind (`slowdown-types`), the only place
+/// The one-to-one mapping from the shared engine kind (`lento-types`), the only place
 /// the two enums meet.
 impl From<StretchEngineKind> for RubberBandEngine {
     fn from(kind: StretchEngineKind) -> Self {
@@ -355,7 +355,7 @@ impl Stretcher for RubberBand {
 mod tests {
     use super::*;
     use crate::chain::{Chain, Source, SourceRead};
-    use slowdown_types::{Pitch, Speed};
+    use lento_types::{Pitch, Speed};
 
     const LEN: usize = 48_000;
 

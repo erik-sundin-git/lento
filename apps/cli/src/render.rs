@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! `slowdown render` / `export` (SPEC-CLI-010): flags to `slowdown_render::export`,
+//! `lento render` / `export` (SPEC-CLI-010): flags to `lento_render::export`,
 //! progress (SPEC-CLI-001 AC3, SPEC-CLI-010 AC4) and Ctrl-C.
 
 use std::io::{IsTerminal, Write};
@@ -7,13 +7,13 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use serde_json::json;
-use slowdown_engine::GapLen;
-use slowdown_render::{
+use lento_engine::GapLen;
+use lento_render::{
     DEFAULT_TEMPLATE, Dither, ExportJob, Format, LoopExport, NameFields,
     Progress as RenderProgress, Settings, Tags,
 };
-use slowdown_types::{Speed, Time, TimeRef};
+use lento_types::{Speed, Time, TimeRef};
+use serde_json::json;
 
 use crate::args::{Global, OutType, Progress, RenderArgs, Tags as TagsArg};
 use crate::exit::{CliError, Exit};
@@ -21,7 +21,7 @@ use crate::practice::{self, Ctx};
 use crate::sess::{self, SessionCtx};
 use crate::signal::INTERRUPTED;
 
-pub fn run(g: &Global, r: &RenderArgs, cfg: &slowdown_config::Config) -> Result<Exit, CliError> {
+pub fn run(g: &Global, r: &RenderArgs, cfg: &lento_config::Config) -> Result<Exit, CliError> {
     let file = r.input.display().to_string();
     let to_stdout = r.output.as_deref() == Some(Path::new("-"));
     let events = Events {
@@ -39,7 +39,7 @@ pub fn run(g: &Global, r: &RenderArgs, cfg: &slowdown_config::Config) -> Result<
 fn render(
     g: &Global,
     r: &RenderArgs,
-    cfg: &slowdown_config::Config,
+    cfg: &lento_config::Config,
     events: &Events,
     to_stdout: bool,
 ) -> Result<Exit, CliError> {
@@ -60,7 +60,7 @@ fn render(
     refuse_terminal(to_stdout, std::io::stdout().is_terminal())?;
 
     crate::signal::install();
-    let (info, job) = slowdown_engine::start_decode(&r.input)?;
+    let (info, job) = lento_engine::start_decode(&r.input)?;
     let sctx = sess::open(g, cfg, &r.input)?;
     let session = sctx.as_ref().map(|c| &c.session);
     let eff = cfg.resolve(sctx.as_ref().and_then(sess::layer).as_ref());
@@ -95,7 +95,7 @@ fn render(
     let pr = practice::resolve(p, session, duration, &mut warnings)?;
     if g.quiet == 0 {
         for w in &warnings {
-            eprintln!("slowdown: warning: {w}");
+            eprintln!("lento: warning: {w}");
         }
     }
     if let Some(l) = &pr.loop_ {
@@ -104,7 +104,7 @@ fn render(
         x.pre_roll = pr.pre_roll_s;
         if pr.count_in > 8 && g.quiet == 0 {
             eprintln!(
-                "slowdown: warning: count-in {} clamped to 8 beats",
+                "lento: warning: count-in {} clamped to 8 beats",
                 pr.count_in
             );
         }
@@ -122,7 +122,7 @@ fn render(
             && g.quiet == 0
         {
             eprintln!(
-                "slowdown: warning: the count-in and gaps in beats need a tempo: give --bpm or --beats-per-loop"
+                "lento: warning: the count-in and gaps in beats need a tempo: give --bpm or --beats-per-loop"
             );
         }
         // A recalled loop brings its stored speed unless --speed was given.
@@ -159,7 +159,7 @@ fn render(
                 })
             });
             let template = r.name_template.as_deref().unwrap_or(DEFAULT_TEMPLATE);
-            dir.join(slowdown_render::expand_name(template, &fields)?)
+            dir.join(lento_render::expand_name(template, &fields)?)
         }
     };
     if r.dry_run {
@@ -194,7 +194,7 @@ fn render(
         };
     let file = r.input.display().to_string();
     let mut last = -1i64;
-    let done = slowdown_render::export(&export, &INTERRUPTED, &mut |pr: RenderProgress| {
+    let done = lento_render::export(&export, &INTERRUPTED, &mut |pr: RenderProgress| {
         let pct = (pr.fraction() * 1000.0).floor() / 10.0;
         if (pct as i64) != last {
             last = pct as i64;
@@ -212,7 +212,7 @@ fn render(
         if !to_stdout {
             let _ = std::fs::remove_file(&done.path);
         }
-        return Err(CliError::Render(slowdown_render::RenderError::Cancelled));
+        return Err(CliError::Render(lento_render::RenderError::Cancelled));
     }
     events.progress(&file, 100.0);
     let secs = done.frames as f64 / pcm.sample_rate() as f64;
@@ -231,10 +231,10 @@ fn render(
 /// `--save`: write the effective settings of this run to the session.
 fn save_session(
     sctx: Option<&SessionCtx>,
-    eff: &slowdown_config::Settings,
+    eff: &lento_config::Settings,
     bypass: bool,
     pr: &practice::Practice,
-    info: &slowdown_engine::SongInfo,
+    info: &lento_engine::SongInfo,
     duration: Time,
 ) -> Result<(), CliError> {
     // --no-session (or a missing song): nothing to write.
@@ -299,7 +299,7 @@ fn resolve_range(
     let resolve = |t: &TimeRef| {
         let c = t.resolve(ctx).map_err(|e| CliError::Usage(e.to_string()))?;
         if let (true, Some(w)) = (warn, &c.warning) {
-            eprintln!("slowdown: warning: {w}");
+            eprintln!("lento: warning: {w}");
         }
         Ok::<_, CliError>(c.value)
     };
@@ -452,8 +452,8 @@ impl ScratchDir {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.subsec_nanos());
-        let dir = std::env::temp_dir().join(format!("slowdown-{}-{nanos}", std::process::id()));
-        std::fs::create_dir(&dir).map_err(slowdown_render::RenderError::Io)?;
+        let dir = std::env::temp_dir().join(format!("lento-{}-{nanos}", std::process::id()));
+        std::fs::create_dir(&dir).map_err(lento_render::RenderError::Io)?;
         Ok(ScratchDir(dir))
     }
 }
@@ -466,8 +466,8 @@ impl Drop for ScratchDir {
 
 /// The song length: the container's figure, else wait for the decode to end.
 fn known_duration(
-    info: &slowdown_engine::SongInfo,
-    job: &slowdown_engine::DecodeJob,
+    info: &lento_engine::SongInfo,
+    job: &lento_engine::DecodeJob,
 ) -> Result<f64, CliError> {
     if let Some(d) = info.duration_secs() {
         return Ok(d);
@@ -475,7 +475,7 @@ fn known_duration(
     while !job.is_finished() {
         if INTERRUPTED.load(Ordering::Relaxed) {
             job.cancel();
-            return Err(CliError::Render(slowdown_render::RenderError::Cancelled));
+            return Err(CliError::Render(lento_render::RenderError::Cancelled));
         }
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -487,14 +487,14 @@ fn known_duration(
 /// output error (5).
 fn stream_wav(path: &Path) -> Result<(), CliError> {
     use std::io::Read;
-    let io = |e| CliError::Render(slowdown_render::RenderError::Io(e));
+    let io = |e| CliError::Render(lento_render::RenderError::Io(e));
     let mut f = std::fs::File::open(path).map_err(io)?;
     let mut out = std::io::stdout().lock();
     let mut buf = vec![0u8; 64 * 1024];
     let mut first = true;
     loop {
         if INTERRUPTED.load(Ordering::Relaxed) {
-            return Err(CliError::Render(slowdown_render::RenderError::Cancelled));
+            return Err(CliError::Render(lento_render::RenderError::Cancelled));
         }
         let n = f.read(&mut buf).map_err(io)?;
         if n == 0 {

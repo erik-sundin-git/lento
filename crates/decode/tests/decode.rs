@@ -8,9 +8,9 @@ use std::time::Duration;
 mod common;
 
 use common::{decode, lag, left};
-use slowdown_decode::{CHUNK_FRAMES, Cursor, ErrorKind, StopReason, open};
-use slowdown_testkit::fixture;
-use slowdown_testkit::fixtures::FRAMES;
+use lento_decode::{CHUNK_FRAMES, Cursor, ErrorKind, StopReason, open};
+use lento_testkit::fixture;
+use lento_testkit::fixtures::FRAMES;
 
 /// The click in the reference's left channel (1.000 s).
 const CLICK_FRAME: usize = 48_000;
@@ -201,7 +201,7 @@ fn refusals_are_clear() {
 
 /// A spawned decode whose progress callback blocks at the first report until released.
 /// Returns the job, the first progress report and the release handle.
-fn blocked_job(name: &str) -> Option<(slowdown_decode::DecodeJob, mpsc::Sender<()>)> {
+fn blocked_job(name: &str) -> Option<(lento_decode::DecodeJob, mpsc::Sender<()>)> {
     let path = fixture(name)?;
     let (started_tx, started_rx) = mpsc::channel();
     let (release_tx, release_rx) = mpsc::channel::<()>();

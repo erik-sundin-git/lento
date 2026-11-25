@@ -11,27 +11,41 @@ mod writer;
 
 pub use writer::{Edit, EditValue, write_edits};
 
-use slowdown_types::{Pitch, Quality, RangeWarning, Speed};
+use lento_types::{Pitch, Quality, RangeWarning, Speed};
 use std::{collections::BTreeMap, fmt, io, path::PathBuf};
 use toml::Table;
 
 /// Where the config file and the session store live by default.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Paths {
-    /// `$XDG_CONFIG_HOME/slowdown/config.toml` on Linux.
+    /// `$XDG_CONFIG_HOME/lento/config.toml` on Linux.
     pub config_file: PathBuf,
-    /// `$XDG_DATA_HOME/slowdown/sessions` on Linux.
+    /// `$XDG_DATA_HOME/lento/sessions` on Linux.
     pub session_dir: PathBuf,
 }
 
 impl Paths {
     /// The platform paths, or `None` when no home directory is known.
     pub fn system() -> Option<Paths> {
-        let dirs = directories::ProjectDirs::from("", "", "slowdown")?;
+        let dirs = directories::ProjectDirs::from("", "", "lento")?;
+        // Data from before the rename to Lento (M4-R) moves over once.
+        adopt_legacy_dir(dirs.config_dir());
+        adopt_legacy_dir(dirs.data_dir());
         Some(Paths {
             config_file: dirs.config_dir().join("config.toml"),
             session_dir: dirs.data_dir().join("sessions"),
         })
+    }
+}
+
+/// Moves `<parent>/slowdown` to `dir` (`<parent>/lento`) once, when only the old one
+/// exists: data from before the rename to Lento (M4-R). Errors leave both untouched.
+pub fn adopt_legacy_dir(dir: &std::path::Path) {
+    let Some(old) = dir.parent().map(|p| p.join("slowdown")) else {
+        return;
+    };
+    if !dir.exists() && old.is_dir() {
+        let _ = std::fs::rename(&old, dir);
     }
 }
 
@@ -44,7 +58,7 @@ pub struct Layer {
     pub pitch: Option<Pitch>,
     /// Quality (`[defaults] quality`, `--quality`).
     pub quality: Option<Quality>,
-    /// Output device (`[audio] device`, `SLOWDOWN_DEVICE`, `--device`).
+    /// Output device (`[audio] device`, `LENTO_DEVICE`, `--device`).
     pub device: Option<String>,
 }
 
@@ -124,7 +138,7 @@ pub struct Practice {
 pub struct Config {
     /// `[defaults]` and `[audio]` from the config file.
     pub file: Layer,
-    /// `SLOWDOWN_*` environment variables.
+    /// `LENTO_*` environment variables.
     pub env: Layer,
     /// Command-line flags.
     pub flags: Layer,
@@ -138,9 +152,9 @@ pub struct Config {
     pub keys: BTreeMap<String, String>,
     /// `[eq.presets.NAME]` tables, used from v1.
     pub eq_presets: BTreeMap<String, Table>,
-    /// The session store (`SLOWDOWN_SESSION_DIR`, else the XDG default).
+    /// The session store (`LENTO_SESSION_DIR`, else the XDG default).
     pub session_dir: PathBuf,
-    /// The log filter (`SLOWDOWN_LOG`).
+    /// The log filter (`LENTO_LOG`).
     pub log: Option<String>,
     /// The config file that was read, if any.
     pub source: Option<PathBuf>,
@@ -273,12 +287,12 @@ pub fn load_with(
 ) -> Result<Loaded, ConfigError> {
     let env = |k: &str| env(k).filter(|v| !v.is_empty());
     let mut warnings = Vec::new();
-    let session_dir = env("SLOWDOWN_SESSION_DIR").map(PathBuf::from);
+    let session_dir = env("LENTO_SESSION_DIR").map(PathBuf::from);
     let session_dir = session_dir.or_else(|| paths.map(|p| p.session_dir.clone()));
     let mut config = Config {
         file: Layer::default(),
         env: Layer {
-            device: env("SLOWDOWN_DEVICE"),
+            device: env("LENTO_DEVICE"),
             ..Layer::default()
         },
         flags: flags.flags.clone(),
@@ -288,13 +302,13 @@ pub fn load_with(
         keys: BTreeMap::new(),
         eq_presets: BTreeMap::new(),
         session_dir: session_dir.ok_or(ConfigError::NoHome)?,
-        log: env("SLOWDOWN_LOG"),
+        log: env("LENTO_LOG"),
         source: None,
     };
 
-    // The file: `--config` > `SLOWDOWN_CONFIG` > the default path.
+    // The file: `--config` > `LENTO_CONFIG` > the default path.
     let explicit = flags.config.clone();
-    let explicit = explicit.or_else(|| env("SLOWDOWN_CONFIG").map(PathBuf::from));
+    let explicit = explicit.or_else(|| env("LENTO_CONFIG").map(PathBuf::from));
     let named = explicit.is_some();
     let default = || {
         paths

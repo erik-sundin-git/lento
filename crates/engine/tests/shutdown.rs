@@ -8,7 +8,7 @@ mod common;
 
 use std::time::{Duration, Instant};
 
-use slowdown_engine::{Command, Engine, EngineConfig, Event, PlayState};
+use lento_engine::{Command, Engine, EngineConfig, Event, PlayState};
 
 fn threads() -> usize {
     std::fs::read_dir("/proc/self/task").unwrap().count()
@@ -56,7 +56,7 @@ fn shutdown_leaves_no_threads() {
     drop(engine);
     assert!(settles_to(before), "threads: {} vs {before}", threads());
 
-    // The rest needs a fixture. `fixture` panics if `SLOWDOWN_REQUIRE_FIXTURES` is set
+    // The rest needs a fixture. `fixture` panics if `LENTO_REQUIRE_FIXTURES` is set
     // (CI) and otherwise prints why it skips.
     let Some(path) = common::song() else { return };
 

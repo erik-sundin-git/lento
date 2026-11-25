@@ -12,7 +12,7 @@ fn run(args: &[&str]) -> Output {
 
 /// Runs with an isolated HOME / XDG so the user's real config is never read.
 fn run_in(home: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_slowdown"))
+    Command::new(env!("CARGO_BIN_EXE_lento"))
         .args(args)
         .env_clear()
         .env("HOME", home)
@@ -197,7 +197,7 @@ fn explicit_config_file_warns_on_unknown_keys_and_flags_are_validated() {
 #[test]
 fn default_config_location_is_read_from_xdg() {
     let home = tempfile::tempdir().unwrap();
-    let dir = home.path().join("config/slowdown");
+    let dir = home.path().join("config/lento");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("config.toml"), "[defaults]\nmystery = 1\n").unwrap();
     let o = run_in(home.path(), &["info", "/nonexistent.wav"]);
@@ -206,8 +206,8 @@ fn default_config_location_is_read_from_xdg() {
 
 #[test]
 fn info_json_for_generated_fixture() {
-    let Some(path) = slowdown_testkit::fixture("wav16") else {
-        eprintln!("skipping: fixtures unavailable (set SLOWDOWN_REQUIRE_FIXTURES=1 to fail)");
+    let Some(path) = lento_testkit::fixture("wav16") else {
+        eprintln!("skipping: fixtures unavailable (set LENTO_REQUIRE_FIXTURES=1 to fail)");
         return;
     };
     let o = run(&["--json", "info", path.to_str().unwrap()]);
@@ -277,7 +277,7 @@ fn info_json_partial_failure_keeps_array_aligned() {
 #[test]
 fn broken_default_config_exits_1_but_explicit_exits_2() {
     let home = tempfile::tempdir().unwrap();
-    let dir = home.path().join("config/slowdown");
+    let dir = home.path().join("config/lento");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("config.toml"), "this is = = not toml").unwrap();
     let o = run_in(home.path(), &["info", "x.wav"]);
@@ -520,7 +520,7 @@ fn sigint_cancels_with_130_and_leaves_no_files() {
     let dir = tempfile::tempdir().unwrap();
     let (i, o) = (dir.path().join("in.wav"), dir.path().join("out.wav"));
     sine_wav(&i, 1500);
-    let mut child = Command::new(env!("CARGO_BIN_EXE_slowdown"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_lento"))
         .args([
             "render",
             i.to_str().unwrap(),
@@ -560,7 +560,7 @@ fn sigint_cancels_with_130_and_leaves_no_files() {
 
 fn run_env(env: &[(&str, &str)], args: &[&str]) -> Output {
     let home = tempfile::tempdir().unwrap();
-    Command::new(env!("CARGO_BIN_EXE_slowdown"))
+    Command::new(env!("CARGO_BIN_EXE_lento"))
         .args(args)
         .env_clear()
         .env("HOME", home.path())

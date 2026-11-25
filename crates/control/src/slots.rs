@@ -103,11 +103,11 @@ impl View {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
-    use slowdown_types::{Pitch, Speed};
+    use lento_types::{Pitch, Speed};
 
     fn view_with_loop() -> View {
         let mut v = crate::new_view(
-            slowdown_session::Session::default(),
+            lento_session::Session::default(),
             Speed::NORMAL,
             Pitch::default(),
         );
@@ -132,7 +132,7 @@ mod tests {
     #[test]
     fn save_without_a_loop_does_nothing() {
         let mut v = crate::new_view(
-            slowdown_session::Session::default(),
+            lento_session::Session::default(),
             Speed::NORMAL,
             Pitch::default(),
         );

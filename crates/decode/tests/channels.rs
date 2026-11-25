@@ -5,7 +5,7 @@
 
 #![allow(clippy::unwrap_used)]
 
-use slowdown_decode::open;
+use lento_decode::open;
 
 const RATE: u32 = 8000;
 const FRAMES: usize = 4000;
@@ -45,7 +45,7 @@ fn wav(ch: u16, mask: Option<u32>, hot: usize) -> std::path::PathBuf {
     // Unique per call: tests run in parallel and each deletes its file after decoding.
     static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let name = format!("slowdown-ch{ch}-{hot}-{}-{n}.wav", std::process::id());
+    let name = format!("lento-ch{ch}-{hot}-{}-{n}.wav", std::process::id());
     let p = std::env::temp_dir().join(name);
     std::fs::write(&p, b).unwrap();
     p

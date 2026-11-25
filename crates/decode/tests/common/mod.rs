@@ -2,8 +2,8 @@
 //! Helpers shared by the decode integration tests.
 #![allow(dead_code)] // each test binary uses a subset
 
-use slowdown_decode::{Pcm, open};
-use slowdown_testkit::fixture;
+use lento_decode::{Pcm, open};
+use lento_testkit::fixture;
 
 /// Decode fixture `name` fully; `None` when its tools are missing (a message was printed).
 pub fn decode(name: &str) -> Option<Pcm> {
@@ -57,13 +57,13 @@ pub fn assert_matches_reference(name: &str, pcm: &Pcm, ref_left: &[f32], frames:
         "{name}: end"
     );
 
-    let mut c = slowdown_decode::Cursor::new(pcm.clone());
+    let mut c = lento_decode::Cursor::new(pcm.clone());
     c.seek(5.0);
     assert_eq!(c.position(), 240_000, "{name}: seek target");
     let mut after = vec![0.0; 2 * 48_000];
     assert_eq!(
         c.read(&mut after),
-        slowdown_decode::ReadStatus::Frames(48_000),
+        lento_decode::ReadStatus::Frames(48_000),
         "{name}"
     );
     let after: Vec<f32> = after.chunks(2).map(|f| f[0]).collect();

@@ -2,11 +2,11 @@
 //! The channel matrix (M4-03): SPEC-PLAY-051 (balance), SPEC-PLAY-052 (channel modes),
 //! SPEC-PLAY-042 (mono processing) and SPEC-DSP-002 AC2 (no allocation on changes).
 
-use slowdown_dsp::matrix::{ChannelMode, MATRIX_RAMP_MS, Matrix, target_matrix};
-use slowdown_testkit::assert_no_clicks;
-use slowdown_testkit::measure::rms_dbfs;
-use slowdown_testkit::rt::assert_no_alloc;
-use slowdown_testkit::signal::{channel, interleave, sine};
+use lento_dsp::matrix::{ChannelMode, MATRIX_RAMP_MS, Matrix, target_matrix};
+use lento_testkit::assert_no_clicks;
+use lento_testkit::measure::rms_dbfs;
+use lento_testkit::rt::assert_no_alloc;
+use lento_testkit::signal::{channel, interleave, sine};
 
 const SR: u32 = 48_000;
 const MODES: [ChannelMode; 6] = [

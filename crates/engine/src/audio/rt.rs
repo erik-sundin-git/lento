@@ -16,12 +16,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
 use std::time::Duration;
 
+use lento_audio_out::Timing;
+use lento_decode::{Cursor, Pcm, ReadStatus};
+use lento_dsp::stretch::RubberBand;
+use lento_dsp::{Chain, GapLen, SeekSource, Source, SourceRead, SwapError};
+use lento_types::{Pitch, Speed};
 use rtrb::{Consumer, Producer, PushError};
-use slowdown_audio_out::Timing;
-use slowdown_decode::{Cursor, Pcm, ReadStatus};
-use slowdown_dsp::stretch::RubberBand;
-use slowdown_dsp::{Chain, GapLen, SeekSource, Source, SourceRead, SwapError};
-use slowdown_types::{Pitch, Speed};
 
 use super::looping::LoopSource;
 use super::position::{History, Segment, StampCell};
@@ -29,7 +29,7 @@ use super::stepped::Stepped;
 use crate::{LoopSettings, Params, TrainerSettings};
 
 /// Frames per DSP block: the chain's grid.
-pub(crate) const BLOCK: usize = slowdown_dsp::stretch::LIVE_BLOCK;
+pub(crate) const BLOCK: usize = lento_dsp::stretch::LIVE_BLOCK;
 
 /// How long the DSP thread sleeps when the ring is full or it has nothing to play.
 const IDLE: Duration = Duration::from_millis(2);

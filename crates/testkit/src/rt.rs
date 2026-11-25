@@ -292,7 +292,7 @@ mod tests {
         }
         let ((), n) = count_allocs(|| {
             // SAFETY: a NUL-terminated literal; the copy is freed with the matching `free`.
-            unsafe { hook::free(strdup(c"slowdown".as_ptr()).cast()) }
+            unsafe { hook::free(strdup(c"lento".as_ptr()).cast()) }
         });
         assert_eq!(n, 2, "strdup's malloc and the free");
     }

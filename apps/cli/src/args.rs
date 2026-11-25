@@ -5,11 +5,11 @@
 use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use slowdown_types::Quality;
+use lento_types::Quality;
 
 #[derive(Debug, Parser)]
 #[command(
-    name = "slowdown",
+    name = "lento",
     version,
     about = "Practice audio: slow down, transpose and loop music"
 )]

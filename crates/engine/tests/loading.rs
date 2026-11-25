@@ -8,8 +8,8 @@ mod common;
 use std::time::Duration;
 
 use common::{Harness, song};
-use slowdown_engine::{Command, EngineError, Event, PlayState, PlaybackEvent};
-use slowdown_types::{Pitch, Speed, Time};
+use lento_engine::{Command, EngineError, Event, PlayState, PlaybackEvent};
+use lento_types::{Pitch, Speed, Time};
 
 /// Progress events climb to 1.0, then `Decoded` gives the exact length.
 #[test]
@@ -36,7 +36,7 @@ fn load_reports_progress() {
     assert!(!fractions.is_empty());
     assert!(fractions.is_sorted(), "{fractions:?}");
     assert_eq!(fractions.last(), Some(&1.0));
-    assert_eq!(frames, slowdown_testkit::fixtures::FRAMES as u64);
+    assert_eq!(frames, lento_testkit::fixtures::FRAMES as u64);
     assert_eq!(duration, Time::from_secs(10.0));
     assert_eq!(h.engine.snapshot().duration, Some(duration));
     assert_eq!(h.engine.snapshot().song, 1);
@@ -153,7 +153,7 @@ fn attach_failure_keeps_the_current_song() {
 fn truncated_file_plays_what_it_has() {
     let Some(path) = song() else { return };
     let bytes = std::fs::read(&path).unwrap();
-    let cut = std::env::temp_dir().join(format!("slowdown-engine-cut-{}.wav", std::process::id()));
+    let cut = std::env::temp_dir().join(format!("lento-engine-cut-{}.wav", std::process::id()));
     std::fs::write(&cut, &bytes[..bytes.len() * 6 / 10]).unwrap();
     let h = Harness::new();
     h.load_song();
@@ -405,10 +405,7 @@ fn song_pcm_follows_load_and_unload() {
     }
     h.wait_decoded();
     let pcm = h.engine.song_pcm().unwrap();
-    assert_eq!(
-        pcm.length(),
-        Some(slowdown_testkit::fixtures::FRAMES as u64)
-    );
+    assert_eq!(pcm.length(), Some(lento_testkit::fixtures::FRAMES as u64));
     h.run_until(Command::Unload, "Empty");
     assert!(h.engine.song_pcm().is_none());
 }

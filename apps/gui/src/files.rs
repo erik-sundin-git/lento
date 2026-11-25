@@ -8,12 +8,10 @@ use std::sync::mpsc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use slowdown_control::session::{Init, apply, restore};
-use slowdown_control::{
-    Opened, SessionCtx, View, new_view, open_song, param_commands, session::sync,
-};
-use slowdown_engine::{Command, Engine, EngineWarning, Event};
-use slowdown_session::{Autosave, QUIET_S, Recent, Session, Store};
+use lento_control::session::{Init, apply, restore};
+use lento_control::{Opened, SessionCtx, View, new_view, open_song, param_commands, session::sync};
+use lento_engine::{Command, Engine, EngineWarning, Event};
+use lento_session::{Autosave, QUIET_S, Recent, Session, Store};
 
 /// What a helper thread reports back.
 enum Msg {
@@ -165,7 +163,7 @@ impl Files {
     pub fn open(&self, path: PathBuf) {
         let (tx, wake, store) = (self.tx.clone(), self.wake.clone(), self.store.clone());
         std::thread::spawn(move || {
-            let msg = match slowdown_engine::probe(&path) {
+            let msg = match lento_engine::probe(&path) {
                 Err(e) => Msg::Failed(path, e.to_string()),
                 Ok(_) => match store.as_ref().map(|s| open_song(s, &path)).transpose() {
                     Ok(o) => Msg::Opened(path, o),

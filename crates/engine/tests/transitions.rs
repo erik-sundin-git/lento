@@ -8,8 +8,8 @@
 mod common;
 
 use common::{Harness, song};
-use slowdown_engine::{Command, PlayState};
-use slowdown_types::{Quality, Time};
+use lento_engine::{Command, PlayState};
+use lento_types::{Quality, Time};
 
 /// A fresh engine in state `s`. Playing and Paused last started at 3 s and have the
 /// playhead at 4 s, so `Stop` visibly returns to the last start point.
@@ -22,7 +22,7 @@ fn engine_in(s: PlayState) -> Harness {
             h.run(Command::Load { path: fifo }, 2);
         }
         PlayState::Error => {
-            let path = "/nonexistent/slowdown-test.wav".into();
+            let path = "/nonexistent/lento-test.wav".into();
             h.run(Command::Load { path }, 4);
         }
         PlayState::Ready | PlayState::Playing | PlayState::Paused => {

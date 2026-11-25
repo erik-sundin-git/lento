@@ -1,5 +1,5 @@
 [package]
-name = "slowdown-control"
+name = "lento-control"
 description = "Toolkit-free actions, planner, viewport and session wiring shared by the frontends"
 version.workspace = true
 edition.workspace = true
@@ -9,15 +9,15 @@ publish = false
 
 [dependencies]
 serde_json = "1"
-slowdown-engine = { path = "../engine" }
-slowdown-session = { path = "../session" }
-slowdown-types = { path = "../types" }
+lento-engine = { path = "../engine" }
+lento-session = { path = "../session" }
+lento-types = { path = "../types" }
 
 [dev-dependencies]
 hound = "3.5.1"
 tempfile = "3"
-slowdown-audio-out = { path = "../audio-out" }
-slowdown-testkit = { path = "../testkit" }
+lento-audio-out = { path = "../audio-out" }
+lento-testkit = { path = "../testkit" }
 
 [lints]
 workspace = true

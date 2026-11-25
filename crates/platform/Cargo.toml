@@ -1,5 +1,5 @@
 [package]
-name = "slowdown-platform"
+name = "lento-platform"
 description = "OS integration: MPRIS, MIDI, hotkeys, portals"
 version.workspace = true
 edition.workspace = true

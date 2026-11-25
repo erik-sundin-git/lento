@@ -1,11 +1,11 @@
 # CLAUDE.md
 
 ## Project
-`slowdown` (placeholder name) is an open-source, **clean-room** alternative to a commercial music slow-downer: practice software for musicians.
+**Lento** (crates `lento-*`, binaries `lento` and `lento-gui`; renamed from the placeholder `slowdown` in M4-R) is an open-source, **clean-room** alternative to a commercial music slow-downer: practice software for musicians.
 - It slows audio down or speeds it up without changing pitch.
 - It shifts pitch, plays A-B loops, sets markers and has a speed trainer.
 - It also has an EQ and export. (Karaoke/vocal removal was dropped by the owner.)
-- It ships as a GUI (`slowdown-gui`) and a CLI (`slowdown`) that share one engine.
+- It ships as a GUI (`lento-gui`) and a CLI (`lento`) that share one engine.
 - It is Linux first and portable to macOS and Windows later.
 
 **Status: M1 (core engine + CLI render).** Current work and handoff notes: `docs/milestones/M1.md`. Roadmap: `PLAN.md`. Background research: `docs/research/` (read only when an issue points to it).
@@ -32,9 +32,9 @@
 Commands:
 - `cargo xtask check` runs everything CI runs (fmt, clippy, tests, `cargo deny`, the vendor-name grep). Run it before opening a PR.
 - `nix develop` gives the toolchain and native libraries (NixOS: add any new tool or library to `flake.nix`, never install globally). Run one-off commands with `nix develop -c <cmd>`.
-- `cargo test -p slowdown-<crate>` tests one crate (packages are `slowdown-<dir>`). `cargo run -p slowdown-cli -- render in.wav -o out.wav --speed 70%` renders a file (from M1).
+- `cargo test -p lento-<crate>` tests one crate (packages are `lento-<dir>`). `cargo run -p lento-cli -- render in.wav -o out.wav --speed 70%` renders a file (from M1).
 - Tests run headless on a null audio backend. Don't rely on a real sound card in tests.
-- **Keep tool output small.** `cargo xtask check` prints only failures and a summary. For other cargo commands use `-q` and filter, e.g. `cargo test -q -p slowdown-dsp 2>&1 | tail -20` or `| grep -E 'test result|FAILED|panicked|error'`. Never paste full build logs into your context.
+- **Keep tool output small.** `cargo xtask check` prints only failures and a summary. For other cargo commands use `-q` and filter, e.g. `cargo test -q -p lento-dsp 2>&1 | tail -20` or `| grep -E 'test result|FAILED|panicked|error'`. Never paste full build logs into your context.
 - GUI snapshot tests (`egui_kittest`) can render in software: `VK_DRIVER_FILES=$LAVAPIPE_ICD cargo test`.
 - `spikes/` holds throwaway prototypes, outside the workspace. **Gotcha:** `cargo new` or `cargo add` inside `spikes/` silently adds the project to the root `Cargo.toml` `members`, despite `exclude`. Revert that edit every time.
 

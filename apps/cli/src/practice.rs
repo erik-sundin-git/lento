@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Loop, tempo-grid and practice flags resolved against the session
-//! (SPEC-CLI-004 AC1, SPEC-LOOP-030). The grid math lives in `slowdown_types`.
+//! (SPEC-CLI-004 AC1, SPEC-LOOP-030). The grid math lives in `lento_types`.
 
-use slowdown_session::Session;
-use slowdown_types::{Clamped, LoopRegion, SnapUnit, TempoGrid, Time, TimeRef};
+use lento_session::Session;
+use lento_types::{Clamped, LoopRegion, SnapUnit, TempoGrid, Time, TimeRef};
 
 use crate::args::{Processing, SnapArg};
 use crate::exit::CliError;
-pub use slowdown_control::practice::{Ctx, Grid, marker_before, unit_name};
+pub use lento_control::practice::{Ctx, Grid, marker_before, unit_name};
 
 /// `parse_span` with a usage error for the flag.
 pub fn parse_span(v: &str, flag: &str, grid: Option<&Grid>) -> Result<f64, CliError> {
-    slowdown_control::practice::parse_span(v, flag, grid).map_err(CliError::Usage)
+    lento_control::practice::parse_span(v, flag, grid).map_err(CliError::Usage)
 }
 
 #[derive(Debug, Clone)]

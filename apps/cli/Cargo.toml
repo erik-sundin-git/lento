@@ -1,6 +1,6 @@
 [package]
-name = "slowdown-cli"
-description = "Command-line interface for slowdown"
+name = "lento-cli"
+description = "Command-line interface for lento"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,7 +8,7 @@ rust-version.workspace = true
 publish = false
 
 [[bin]]
-name = "slowdown"
+name = "lento"
 path = "src/main.rs"
 
 [dependencies]
@@ -18,19 +18,19 @@ crossterm = "0.28"
 ratatui = "0.29"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-slowdown-config = { path = "../../crates/config" }
-slowdown-control = { path = "../../crates/control" }
-slowdown-engine = { path = "../../crates/engine" }
-slowdown-render = { path = "../../crates/render" }
-slowdown-session = { path = "../../crates/session" }
-slowdown-types = { path = "../../crates/types" }
+lento-config = { path = "../../crates/config" }
+lento-control = { path = "../../crates/control" }
+lento-engine = { path = "../../crates/engine" }
+lento-render = { path = "../../crates/render" }
+lento-session = { path = "../../crates/session" }
+lento-types = { path = "../../crates/types" }
 thiserror = "2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "ansi"] }
 
 [dev-dependencies]
 insta = { version = "1", features = ["json"] }
-slowdown-testkit = { path = "../../crates/testkit" }
+lento-testkit = { path = "../../crates/testkit" }
 tempfile = "3"
 
 [lints]
@@ -38,4 +38,4 @@ workspace = true
 
 [features]
 # MP3 export through LAME (LGPL), off by default (ADR 0007, SPEC-EXP-011 AC3). On in the Nix package.
-mp3 = ["slowdown-render/mp3"]
+mp3 = ["lento-render/mp3"]

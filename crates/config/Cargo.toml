@@ -1,5 +1,5 @@
 [package]
-name = "slowdown-config"
+name = "lento-config"
 description = "Application configuration and XDG paths"
 version.workspace = true
 edition.workspace = true
@@ -9,7 +9,7 @@ publish = false
 
 [dependencies]
 directories = "6"
-slowdown-types = { path = "../types" }
+lento-types = { path = "../types" }
 thiserror = "2"
 toml = "1"
 toml_edit = "0.25"

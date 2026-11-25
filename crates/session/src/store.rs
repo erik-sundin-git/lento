@@ -55,15 +55,28 @@ pub struct Opened {
     pub status: Status,
 }
 
-/// `SLOWDOWN_SESSION_DIR`, else `$XDG_DATA_HOME/slowdown/sessions`, else `~/.local/share/...`.
+/// `LENTO_SESSION_DIR`, else `$XDG_DATA_HOME/lento/sessions`, else `~/.local/share/...`.
 pub fn session_dir_from_env(env: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
     let get = |k: &str| env(k).filter(|v| !v.is_empty()).map(PathBuf::from);
     // XDG: a relative XDG_DATA_HOME must be ignored.
     let xdg = || get("XDG_DATA_HOME").filter(|p| p.is_absolute());
-    get("SLOWDOWN_SESSION_DIR").or_else(|| {
+    get("LENTO_SESSION_DIR").or_else(|| {
         let data = xdg().or_else(|| get("HOME").map(|h| h.join(".local/share")))?;
-        Some(data.join("slowdown").join("sessions"))
+        let app = data.join("lento");
+        adopt_legacy_dir(&app);
+        Some(app.join("sessions"))
     })
+}
+
+/// Moves `<parent>/slowdown` to `dir` (`<parent>/lento`) once, when only the old one
+/// exists: data from before the rename to Lento (M4-R). Errors leave both untouched.
+pub fn adopt_legacy_dir(dir: &std::path::Path) {
+    let Some(old) = dir.parent().map(|p| p.join("slowdown")) else {
+        return;
+    };
+    if !dir.exists() && old.is_dir() {
+        let _ = std::fs::rename(&old, dir);
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -270,7 +283,7 @@ pub(crate) fn rfc3339(secs: u64) -> String {
 /// `(session, from_newer_major)`; `None` when the bytes are not a session.
 fn parse(bytes: &[u8]) -> Option<(Session, bool)> {
     let mut v: serde_json::Value = serde_json::from_slice(bytes).ok()?;
-    if v.get("format")?.as_str()? != FORMAT {
+    if !matches!(v.get("format")?.as_str()?, FORMAT | crate::LEGACY_FORMAT) {
         return None;
     }
     let ver = u32::try_from(v.get("version")?.as_u64()?).ok()?;

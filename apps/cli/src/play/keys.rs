@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The crossterm -> `control::Key` adapter. The key maps themselves live in `slowdown-control`.
+//! The crossterm -> `control::Key` adapter. The key maps themselves live in `lento-control`.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use slowdown_control::key::{self, Code, Key, Mods};
-use slowdown_control::{Action, View};
-use slowdown_engine::Command;
+use lento_control::key::{self, Code, Key, Mods};
+use lento_control::{Action, View};
+use lento_engine::Command;
 
 /// Converts a terminal key event; keys without a name become `Code::Other`.
 pub fn to_key(k: KeyEvent) -> Key {

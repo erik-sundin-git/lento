@@ -16,7 +16,7 @@ jobs:
       - name: cargo xtask check (inside the flake dev shell)
         env:
           # In CI, a missing ffmpeg/fdkaac must fail decode tests instead of skipping them.
-          SLOWDOWN_REQUIRE_FIXTURES: "1"
+          LENTO_REQUIRE_FIXTURES: "1"
         # GUI snapshots render on lavapipe (software Vulkan, ADR 0004).
         run: nix develop -c bash -c 'VK_DRIVER_FILES=$LAVAPIPE_ICD cargo xtask check'
   # The golden test already runs inside `cargo xtask check` (cargo test --workspace); the

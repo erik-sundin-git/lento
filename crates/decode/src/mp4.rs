@@ -206,7 +206,7 @@ mod tests {
             b.extend(b"moov");
             b.extend(size.to_be_bytes());
             assert_eq!(boxes(&b).count(), 0);
-            let path = std::env::temp_dir().join(format!("slowdown-mp4-{size}-{}", line!()));
+            let path = std::env::temp_dir().join(format!("lento-mp4-{size}-{}", line!()));
             std::fs::write(&path, &b).expect("test file");
             assert!(read(&path, 1).is_none());
             let _ = std::fs::remove_file(&path);
@@ -217,7 +217,7 @@ mod tests {
         b.extend([0, 0, 0, 1]);
         b.extend(b"free");
         b.extend((u64::MAX - 4).to_be_bytes());
-        let path = std::env::temp_dir().join(format!("slowdown-mp4-{}", line!()));
+        let path = std::env::temp_dir().join(format!("lento-mp4-{}", line!()));
         std::fs::write(&path, &b).expect("test file");
         assert!(read(&path, 1).is_none());
         let _ = std::fs::remove_file(&path);

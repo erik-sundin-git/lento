@@ -6,9 +6,9 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use slowdown_audio_out::{AudioOutput, Clock, ManualClock, NullOutput};
-use slowdown_decode::Pcm;
-use slowdown_types::{LoopRegion, Quality, Speed};
+use lento_audio_out::{AudioOutput, Clock, ManualClock, NullOutput};
+use lento_decode::Pcm;
+use lento_types::{LoopRegion, Quality, Speed};
 
 use super::rt_tests::{LATENCY_MS, LOOKAHEAD_MS, MS, PERIOD_NS, key, looped, params, song};
 use super::worker;
@@ -34,7 +34,7 @@ impl Rig {
         r
     }
 
-    fn session(&self) -> &Session<slowdown_audio_out::NullStream<ManualClock>> {
+    fn session(&self) -> &Session<lento_audio_out::NullStream<ManualClock>> {
         self.pb.session.as_ref().unwrap()
     }
 
@@ -538,7 +538,7 @@ fn a_seek_during_a_run_goes_on_from_the_passes_heard() {
 fn a_loop_start_counts_in_then_plays_the_pre_roll() {
     let Some(pcm) = song() else { return };
     let mut r = Rig::new(pcm, &params(100.0));
-    let grid = slowdown_types::TempoGrid::new(120.0, Time::ZERO, 4).value;
+    let grid = lento_types::TempoGrid::new(120.0, Time::ZERO, 4).value;
     r.pb.set_loop(&crate::LoopSettings {
         pre_roll: 0.3,
         count_in: 2,
@@ -568,7 +568,7 @@ fn a_loop_start_counts_in_then_plays_the_pre_roll() {
 fn a_pause_in_the_count_in_counts_in_again() {
     let Some(pcm) = song() else { return };
     let mut r = Rig::new(pcm, &params(100.0));
-    let grid = slowdown_types::TempoGrid::new(120.0, Time::ZERO, 4).value;
+    let grid = lento_types::TempoGrid::new(120.0, Time::ZERO, 4).value;
     r.pb.set_loop(&crate::LoopSettings {
         pre_roll: 0.3,
         count_in: 2,

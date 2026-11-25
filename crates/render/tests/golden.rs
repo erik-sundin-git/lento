@@ -3,7 +3,7 @@
 //! modes and compared with compact stored summaries in `tests/golden/references.txt`,
 //! never bit for bit.
 //!
-//! Regenerate with `cargo xtask golden-update` (sets `SLOWDOWN_GOLDEN_UPDATE=1`). A PR that
+//! Regenerate with `cargo xtask golden-update` (sets `LENTO_GOLDEN_UPDATE=1`). A PR that
 //! changes `references.txt` needs the `golden-update` label (CI enforces it) and should
 //! explain why in its description (e.g. a Rubber Band upgrade).
 //!
@@ -19,9 +19,9 @@ use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 
 use common::{SR, clip, pcm_of};
+use lento_render::{Settings, render};
+use lento_types::{Quality, Speed};
 use rustfft::{FftPlanner, num_complex::Complex};
-use slowdown_render::{Settings, render};
-use slowdown_types::{Quality, Speed};
 
 /// Tolerances, all in one place. Rubber Band is deterministic on one machine, but builds,
 /// versions and CPU float behaviour differ, so these allow harmless drift and still catch
@@ -219,7 +219,7 @@ fn render_all() -> Vec<(String, Summary)> {
 #[test]
 fn renders_match_references() {
     let got = render_all();
-    if std::env::var_os("SLOWDOWN_GOLDEN_UPDATE").is_some() {
+    if std::env::var_os("LENTO_GOLDEN_UPDATE").is_some() {
         std::fs::write(refs_path(), format_refs(&got)).unwrap();
         eprintln!("golden: wrote {}", refs_path().display());
         return;

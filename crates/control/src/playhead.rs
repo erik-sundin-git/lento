@@ -6,7 +6,7 @@
 //! type only extrapolates it at the speed, adds the manual output offset and keeps the
 //! result monotonic. No I/O, no clock of its own: every call passes an `Instant`.
 
-use slowdown_engine::PlayState;
+use lento_engine::PlayState;
 use std::time::{Duration, Instant};
 
 /// Largest manual offset in either direction, in ms (`SPEC-PLAY-012` AC2).

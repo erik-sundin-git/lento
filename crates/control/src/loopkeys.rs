@@ -3,9 +3,9 @@
 //! previous loop, nudge, halve and double, loop N beats, grid edits, marker edits
 //! (SPEC-LOOP-003/020/030/031, SPEC-MARK-001). Pure methods on `View`, like `train.rs`.
 
-use slowdown_engine::Command;
-use slowdown_session::Recalled;
-use slowdown_types::{SnapUnit, Speed, Time};
+use lento_engine::Command;
+use lento_session::Recalled;
+use lento_types::{SnapUnit, Speed, Time};
 
 use crate::actions::View;
 
@@ -131,7 +131,7 @@ impl View {
         self.msg = format!("loop moved {n:+} {what}");
         let mut cmds = vec![self.set_region(m.a().secs(), m.b().secs())];
         if self.pos < m.a().secs() || self.pos >= m.b().secs() {
-            cmds.push(if self.state == slowdown_engine::PlayState::Playing {
+            cmds.push(if self.state == lento_engine::PlayState::Playing {
                 Command::PlayFromA
             } else {
                 Command::Seek { pos: m.a() }
@@ -221,7 +221,7 @@ impl View {
             self.aux.pending_params += 1;
             c.push(Command::SetSpeed(self.speed.ratio()));
         }
-        c.push(if self.state == slowdown_engine::PlayState::Playing {
+        c.push(if self.state == lento_engine::PlayState::Playing {
             Command::PlayFromA
         } else {
             Command::Seek {

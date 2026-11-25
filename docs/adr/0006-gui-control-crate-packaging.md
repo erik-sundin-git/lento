@@ -4,7 +4,7 @@
 - Date: 2026-11-14
 
 ## Context
-M3 builds the desktop app (`slowdown-gui`) and ships release 0.1 (PLAN.md M3). ADR 0004 chose
+M3 builds the desktop app (`lento-gui`) and ships release 0.1 (PLAN.md M3). ADR 0004 chose
 egui/eframe with a wgpu waveform, but the crates were never added. M3 also needs:
 - a native file dialog through the XDG portal (SPEC-GUI-012);
 - one set of action rules for the GUI and the terminal player (SPEC-INPUT-001, SPEC-LOOP-001 AC2);
@@ -25,9 +25,9 @@ egui/eframe with a wgpu waveform, but the crates were never added. M3 also needs
 - **Tooling in `flake.nix`:** `flatpak`, `flatpak-builder`, `appstream` (`appstreamcli`), `desktop-file-utils`, and Python with `aiohttp` + `tomlkit` for `flatpak-cargo-generator.py`. The generator itself is pinned in `packaging/flatpak/` (M3-13). The Flathub remote, `org.freedesktop.Platform`/`Sdk` 24.08 and the `rust-stable` extension are installed per user on the building machine. Rubber Band is built as a Flatpak module from its release tarball with a pinned hash.
 - **CI:** the linux job runs kittest on lavapipe (`VK_DRIVER_FILES=$LAVAPIPE_ICD`). A Flatpak job runs on changes to `packaging/` or `Cargo.lock`.
 - **Release 0.1:**
-  - `dist/` holds the CLI tarball, a GPL source tarball (`cargo vendor`) and `slowdown-0.1.0.flatpak`. Nothing is uploaded, because there is no remote yet.
+  - `dist/` holds the CLI tarball, a GPL source tarball (`cargo vendor`) and `lento-0.1.0.flatpak`. Nothing is uploaded, because there is no remote yet.
   - The CLI binary is a Nix build with its interpreter set back to the system `ld-linux`. Its glibc floor is nixpkgs glibc, so only recent distros are supported. Broader portability waits for M7 (was M6; milestones renumbered 2026-11-16).
-  - The Flatpak app id is the placeholder `io.github.slowdown.Slowdown` until the M7 rename.
+  - The Flatpak app id is `io.github.lento.Lento` (renamed from the `slowdown` placeholder in M4-R; final check at M7).
   - The `v0.1.0` tag waits for the owner's exit test.
 
 ## Consequences

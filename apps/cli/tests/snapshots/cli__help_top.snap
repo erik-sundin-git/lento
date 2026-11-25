@@ -4,7 +4,7 @@ expression: out(&o)
 ---
 Practice audio: slow down, transpose and loop music
 
-Usage: slowdown [OPTIONS] <COMMAND>
+Usage: lento [OPTIONS] <COMMAND>
 
 Commands:
   info     Show duration, format, tags and session status of files

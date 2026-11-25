@@ -3,8 +3,8 @@
 //! and near-miss inputs whose accept/reject and clamp-warning outcome is known.
 #![allow(clippy::unwrap_used)] // Tests panic on purpose when a value fails to parse.
 
+use lento_types::{Pitch, Speed, Time, TimeContext, TimeRef};
 use proptest::prelude::*;
-use slowdown_types::{Pitch, Speed, Time, TimeContext, TimeRef};
 
 struct Song;
 impl TimeContext for Song {

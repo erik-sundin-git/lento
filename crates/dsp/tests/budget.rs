@@ -8,12 +8,12 @@
 mod chain_util;
 
 use chain_util::{VecSource, cfg};
-use slowdown_dsp::chain::{Chain, Source};
-use slowdown_dsp::stretch::{
+use lento_dsp::chain::{Chain, Source};
+use lento_dsp::stretch::{
     Latency, RubberBand, RubberBandEngine, StretchConfig, StretchError, Stretcher, warm_up,
 };
-use slowdown_testkit::signal::stereo_pattern;
-use slowdown_types::{Pitch, Speed};
+use lento_testkit::signal::stereo_pattern;
+use lento_types::{Pitch, Speed};
 use std::cell::Cell;
 
 thread_local! {

@@ -4,8 +4,8 @@
 
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable as _;
-use slowdown_engine::{Engine, EngineConfig};
-use slowdown_gui::App;
+use lento_engine::{Engine, EngineConfig};
+use lento_gui::App;
 
 struct State {
     app: App,

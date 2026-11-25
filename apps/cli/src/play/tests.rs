@@ -7,12 +7,12 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use lento_config::{Layer, Overrides, Paths, load_with};
+use lento_engine::Peaks;
+use lento_engine::{Engine, Params, PlayState};
+use lento_session::{Autosave, Session, Store};
+use lento_types::{LoopRegion, Pitch, Speed, TempoGrid, Time};
 use ratatui::{Terminal, backend::TestBackend};
-use slowdown_config::{Layer, Overrides, Paths, load_with};
-use slowdown_engine::Peaks;
-use slowdown_engine::{Engine, Params, PlayState};
-use slowdown_session::{Autosave, Session, Store};
-use slowdown_types::{LoopRegion, Pitch, Speed, TempoGrid, Time};
 
 use super::keys::from_key;
 use super::screen::{LineScreen, PeakSource, Screen, TuiScreen, render, status_line};
@@ -20,7 +20,7 @@ use super::{Init, Keys, autosave_tick, run_loop, start};
 use crate::args::Global;
 use crate::exit::CliError;
 use crate::sess::{self, SessionCtx};
-use slowdown_control::{Action, PromptKind, View, plan};
+use lento_control::{Action, PromptKind, View, plan};
 
 struct Script(VecDeque<KeyEvent>);
 
@@ -115,7 +115,7 @@ fn play_with(keys: &str, no_session: bool, prep: impl FnOnce(&Path, &Path)) -> R
         session_dir: sessions.clone(),
     };
     prep(&sessions, &song);
-    let env = |k: &str| (k == "SLOWDOWN_SESSION_DIR").then(|| sessions.display().to_string());
+    let env = |k: &str| (k == "LENTO_SESSION_DIR").then(|| sessions.display().to_string());
     let cfg = load_with(
         &Overrides {
             config: None,
@@ -172,7 +172,7 @@ fn play_with(keys: &str, no_session: bool, prep: impl FnOnce(&Path, &Path)) -> R
     }
 }
 
-fn wait_for(engine: &Engine, f: impl Fn(&slowdown_engine::PlayerSnapshot) -> bool) -> bool {
+fn wait_for(engine: &Engine, f: impl Fn(&lento_engine::PlayerSnapshot) -> bool) -> bool {
     let end = Instant::now() + Duration::from_secs(3);
     while Instant::now() < end {
         if f(&engine.snapshot()) {
@@ -201,10 +201,7 @@ fn a_and_b_set_the_loop() {
     assert_eq!((r.a().secs(), r.b().secs()), (3.0, 8.0));
     assert!(v.looping);
     let off = plan(&mut v, Action::ToggleLoop);
-    assert_eq!(
-        off.commands,
-        vec![slowdown_engine::Command::SetLooping(false)]
-    );
+    assert_eq!(off.commands, vec![lento_engine::Command::SetLooping(false)]);
     plan(&mut v, Action::ClearLoop);
     assert!(v.region.is_none());
     plan(&mut v, Action::SetA);
@@ -273,7 +270,7 @@ fn spec_loop_030_ac5_speed_and_pitch_never_change_the_grid() {
 fn quit_saves_the_session_and_no_session_does_not() {
     let r = play("-=-m[]q", false);
     let ctx = r.sctx.unwrap();
-    let key = slowdown_session::fast_id(&r.song).unwrap();
+    let key = lento_session::fast_id(&r.song).unwrap();
     let store = Store::new(r.dir.path().join("sessions"));
     let s = store.open(&key).unwrap().session;
     assert!((s.playback.speed - 0.95).abs() < 1e-9);
@@ -290,10 +287,10 @@ fn read_only_session_is_a_message_not_a_failure() {
     let r = play_with("sq", false, |sessions, song| {
         let store = Store::new(sessions.to_path_buf());
         let path = store
-            .path_for(&slowdown_session::fast_id(song).unwrap())
+            .path_for(&lento_session::fast_id(song).unwrap())
             .unwrap();
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(&path, r#"{"format":"slowdown-session","version":99}"#).unwrap();
+        std::fs::write(&path, r#"{"format":"lento-session","version":99}"#).unwrap();
     });
     assert!(r.warning.unwrap().contains("not saved"));
 }
@@ -436,7 +433,7 @@ fn keys_drive_the_full_screen_on_the_null_backend() {
 
 #[test]
 fn a_late_echo_does_not_undo_keys_in_flight() {
-    use slowdown_engine::Event;
+    use lento_engine::Event;
     let mut v = view();
     plan(&mut v, Action::SpeedStep(-5.0));
     plan(&mut v, Action::SpeedStep(-5.0));
@@ -486,7 +483,7 @@ fn prompt_line_shows_in_the_status_line_and_the_frame() {
 fn grid_view(bpm: f64) -> View {
     let mut v = view();
     v.pos = 12.3;
-    let g = slowdown_types::TempoGrid::new(bpm, Time::from_secs(0.0), 4).value;
+    let g = lento_types::TempoGrid::new(bpm, Time::from_secs(0.0), 4).value;
     v.set_grid(g);
     v
 }
@@ -541,7 +538,7 @@ fn tap_tempo_converts_by_speed_and_downbeat_follows_the_playhead() {
     v.speed = Speed::from_percent(50.0).value;
     plan(&mut v, Action::Tap); // paused: ignored (SPEC-LOOP-030 AC2, "during playback")
     assert!(v.aux.taps.is_empty() && v.msg.contains("while playing"));
-    v.state = slowdown_engine::PlayState::Playing;
+    v.state = lento_engine::PlayState::Playing;
     for i in 0..4 {
         v.aux.clock = f64::from(i) * 0.5;
         plan(&mut v, Action::Tap);
@@ -559,7 +556,7 @@ fn tap_tempo_converts_by_speed_and_downbeat_follows_the_playhead() {
 #[test]
 fn typed_bpm_is_saved_with_the_session_and_shown() {
     let r = play("P90\nnq", false);
-    let key = slowdown_session::fast_id(&r.song).unwrap();
+    let key = lento_session::fast_id(&r.song).unwrap();
     let s = Store::new(r.dir.path().join("sessions"))
         .open(&key)
         .unwrap()
@@ -650,7 +647,7 @@ fn help_lists_one_key_per_row_and_scrolls_when_small() {
         v.aux.help_scroll = scroll;
         seen.extend(screen_rows(&v, &Peaks::default(), 80, 24));
     }
-    for (_, group) in slowdown_control::HELP {
+    for (_, group) in lento_control::HELP {
         for (key, action) in group.iter().filter(|r| !r.0.is_empty()) {
             let row = seen
                 .iter()
@@ -685,20 +682,20 @@ fn seed(sessions: &Path, song: &Path, f: impl FnOnce(&mut Session)) {
     let mut s = Session::default();
     f(&mut s);
     store
-        .save_for(song, &slowdown_session::fast_id(song).unwrap(), &s)
+        .save_for(song, &lento_session::fast_id(song).unwrap(), &s)
         .unwrap();
 }
 
 fn stored(r: &Run) -> Session {
     let store = Store::new(r.dir.path().join("sessions"));
     store
-        .open(&slowdown_session::fast_id(&r.song).unwrap())
+        .open(&lento_session::fast_id(&r.song).unwrap())
         .unwrap()
         .session
 }
 
-fn temp_loop(a: f64, b: f64) -> slowdown_session::Loop {
-    slowdown_session::Loop {
+fn temp_loop(a: f64, b: f64) -> lento_session::Loop {
+    lento_session::Loop {
         id: "temp".into(),
         a,
         b,
@@ -787,7 +784,7 @@ fn spec_sess_021_unchanged_state_never_writes() {
     let ctx = r.sctx.take();
     let store = Store::new(r.dir.path().join("sessions"));
     let path = store
-        .path_for(&slowdown_session::fast_id(&r.song).unwrap())
+        .path_for(&lento_session::fast_id(&r.song).unwrap())
         .unwrap();
     std::fs::remove_file(&path).unwrap();
     let mut auto = Autosave::new();
@@ -838,7 +835,7 @@ fn start_overrides_the_end_of_song_rule() {
     let dir = tempfile::tempdir().unwrap();
     let song = wav(dir.path(), 30);
     let (engine, mut events) = start(Params::default()).unwrap();
-    engine.send(slowdown_engine::Command::Load { path: song.clone() });
+    engine.send(lento_engine::Command::Load { path: song.clone() });
     super::wait_loaded(&mut events).unwrap();
     let mut v = view();
     v.duration = 30.0;
@@ -860,10 +857,10 @@ fn a_failed_autosave_is_a_message_and_retries_later() {
     let mut r = play_with("q", false, |sessions, song| {
         let store = Store::new(sessions.to_path_buf());
         let path = store
-            .path_for(&slowdown_session::fast_id(song).unwrap())
+            .path_for(&lento_session::fast_id(song).unwrap())
             .unwrap();
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(&path, r#"{"format":"slowdown-session","version":99}"#).unwrap();
+        std::fs::write(&path, r#"{"format":"lento-session","version":99}"#).unwrap();
     });
     let ctx = r.sctx.take();
     let mut auto = Autosave::new();
@@ -879,7 +876,7 @@ fn a_failed_autosave_is_a_message_and_retries_later() {
 /// A missing output device is exit 6 with the engine's message (`SPEC-CLI-003`).
 #[test]
 fn device_errors_exit_6() {
-    use slowdown_engine::EngineError;
+    use lento_engine::EngineError;
     let e = super::device_error(EngineError::Output(
         "no audio output device available".into(),
     ));
@@ -906,7 +903,7 @@ fn copy_tree(from: &Path, to: &Path) {
 }
 
 /// Types `text` and Enter into the prompt a key opened.
-fn typed(v: &mut View, key: char, text: &str) -> Vec<slowdown_engine::Command> {
+fn typed(v: &mut View, key: char, text: &str) -> Vec<lento_engine::Command> {
     use super::keys::prompt_key;
     plan(
         v,
@@ -937,7 +934,7 @@ fn looped_view() -> View {
 
 #[test]
 fn practice_prompt_sends_pre_roll_gap_and_count_in() {
-    use slowdown_engine::{Command, GapLen};
+    use lento_engine::{Command, GapLen};
     let mut v = grid_view(120.0); // beat 0.5 s
     let c = typed(&mut v, 'c', "pre 2 gap 2b count 4 every on");
     assert_eq!(
@@ -993,7 +990,7 @@ fn count_in_key_toggles_and_remembers() {
 /// SPEC-LOOP-012 AC2: without a grid the beat is the loop length over "beats per loop".
 #[test]
 fn beats_per_loop_gives_the_engine_a_beat_without_a_grid() {
-    use slowdown_engine::{Command, GapLen};
+    use lento_engine::{Command, GapLen};
     let mut v = looped_view(); // 2 s..6 s
     assert!(v.beat_secs().is_none() && v.sync_grid().is_none());
     let c = typed(&mut v, 'c', "beats 8");
@@ -1026,10 +1023,10 @@ fn beats_per_loop_gives_the_engine_a_beat_without_a_grid() {
         (s.practice.gap_s, s.practice.gap_in_beats()),
         (0.5, Some(2.0))
     );
-    let back = slowdown_control::train::Pr::from_session(&s);
+    let back = lento_control::train::Pr::from_session(&s);
     assert_eq!(
         (back.beats_per_loop, back.gap),
-        (Some(8), slowdown_control::train::Gap::Beats(2.0))
+        (Some(8), lento_control::train::Gap::Beats(2.0))
     );
     // A real grid is used when "beats per loop" is off.
     typed(&mut v, 'c', "beats off");
@@ -1038,7 +1035,7 @@ fn beats_per_loop_gives_the_engine_a_beat_without_a_grid() {
 
 #[test]
 fn trainer_keys_start_stop_and_need_a_loop() {
-    use slowdown_engine::{Command, TrainerSettings};
+    use lento_engine::{Command, TrainerSettings};
     let mut v = view();
     let p = plan(&mut v, Action::ToggleTrainer);
     assert!(p.commands.is_empty() && v.msg.contains("needs a loop"));
@@ -1070,11 +1067,11 @@ fn trainer_settings_prompt_and_bad_input() {
 
 #[test]
 fn practice_flags_override_the_session_and_bad_spans_are_usage() {
-    use slowdown_control::train::{Flags, check_span};
+    use lento_control::train::{Flags, check_span};
     let mut v = looped_view();
     v.session.practice.gap_s = 3.0;
     v.session.practice.count_in_beats = 2;
-    v.aux.pr = slowdown_control::train::Pr::from_session(&v.session);
+    v.aux.pr = lento_control::train::Pr::from_session(&v.session);
     let f = Flags {
         gap: Some("1".into()),
         beats_per_loop: Some(4),
@@ -1088,7 +1085,7 @@ fn practice_flags_override_the_session_and_bad_spans_are_usage() {
         (v.aux.pr.trainer.target.percent(), v.aux.pr.trainer.every),
         (80.0, 3)
     );
-    assert_eq!(v.aux.pr.gap, slowdown_control::train::Gap::Secs(1.0));
+    assert_eq!(v.aux.pr.gap, lento_control::train::Gap::Secs(1.0));
     assert_eq!((v.aux.pr.count_in, v.aux.pr.beats_per_loop), (5, Some(4)));
     assert!(check_span("1.5", "--gap").is_ok() && check_span("2bar", "--gap").is_ok());
     assert!(check_span("soon", "--gap").is_err() && check_span("-1", "--pre-roll").is_err());
@@ -1144,7 +1141,7 @@ fn m2_11_end_to_end_scenario_is_restored_on_reopen() {
     // ... and the player has them again, ready to use (the trainer waits for `T`).
     let pr = &r2.view.aux.pr;
     assert_eq!((pr.pre_roll, pr.count_in, pr.every_pass), (1.5, 4, true));
-    assert_eq!(pr.gap, slowdown_control::train::Gap::Secs(2.0));
+    assert_eq!(pr.gap, lento_control::train::Gap::Secs(2.0));
     assert_eq!(
         (pr.trainer.start.percent(), pr.trainer.target.percent()),
         (60.0, 80.0)
@@ -1210,7 +1207,7 @@ fn count_key_says_what_it_did_and_the_prompt_opens_filled_in() {
 /// `a` plays from A (count-in and pre-roll apply); terminals rarely deliver Shift+Enter.
 #[test]
 fn a_plays_from_a() {
-    use slowdown_engine::Command;
+    use lento_engine::Command;
     let mut v = view();
     assert_eq!(key('a'), Action::PlayFromLoopStart);
     v.set_region(10.0, 15.0);
@@ -1240,7 +1237,7 @@ fn ctrl_l() -> Action {
 
 #[test]
 fn save_loop_recall_slots_and_step_through_loops() {
-    use slowdown_engine::Command;
+    use lento_engine::Command;
     let mut v = view();
     plan(&mut v, ctrl_l());
     assert!(v.msg.contains("no loop"), "{}", v.msg);
@@ -1330,7 +1327,7 @@ fn loop_at_name_recalls_on_open() {
         .save_loop(5.0, 9.0, 60.0, Some("lick"), Some(0.8), false);
     let c = v.recall_named("lick");
     assert_eq!(region(&v), (5.0, 9.0));
-    assert!(v.looping && c.contains(&slowdown_engine::Command::SetSpeed(0.8)));
+    assert!(v.looping && c.contains(&lento_engine::Command::SetSpeed(0.8)));
     assert!(v.recall_named("nope").is_empty() && v.msg.contains("no saved loop"));
 }
 
@@ -1341,7 +1338,7 @@ fn tab_selects_and_arrows_nudge_with_the_spec_steps() {
     // Without a selection the arrows seek.
     assert!(matches!(
         plan(&mut v, Action::Seek(2.0)).commands[0],
-        slowdown_engine::Command::Seek { .. }
+        lento_engine::Command::Seek { .. }
     ));
     plan(&mut v, Action::CycleSel);
     assert!(v.msg.contains('A'));
@@ -1359,7 +1356,7 @@ fn tab_selects_and_arrows_nudge_with_the_spec_steps() {
     plan(&mut v, Action::Seek(10.0));
     assert!((region(&v).1 - region(&v).0 - len).abs() < 1e-9);
     plan(&mut v, Action::CycleSel); // no grid: back to none
-    assert_eq!(v.aux.sel, slowdown_control::Sel::None);
+    assert_eq!(v.aux.sel, lento_control::Sel::None);
     // Limits (AC3): A stops at 0.
     v.set_region(0.02, 5.0);
     plan(&mut v, Action::CycleSel);
@@ -1379,7 +1376,7 @@ fn with_a_grid_a_nudge_moves_one_snap_unit_and_the_downbeat_uses_ms_steps() {
     plan(&mut v, Action::CycleSel);
     plan(&mut v, Action::CycleSel);
     plan(&mut v, Action::CycleSel); // downbeat
-    assert_eq!(v.aux.sel, slowdown_control::Sel::Downbeat);
+    assert_eq!(v.aux.sel, lento_control::Sel::Downbeat);
     plan(&mut v, Action::Seek(10.0));
     assert!((v.aux.grid.unwrap().downbeat.secs() - 0.1).abs() < 1e-9);
     assert!(
@@ -1418,7 +1415,7 @@ fn halve_double_loop_and_loop_n_beats() {
 
 #[test]
 fn bpm_halve_double_and_clear_grid() {
-    use slowdown_engine::Command;
+    use lento_engine::Command;
     let mut v = grid_view(100.0);
     plan(&mut v, key(')'));
     assert_eq!(v.aux.grid.unwrap().bpm(), 200.0);
@@ -1463,15 +1460,15 @@ fn markers_are_renamed_moved_and_deleted_at_the_playhead() {
 
 // ---- M2-17: a loop set at the playhead loops ----
 
-fn jump(v: &mut View, k: char) -> Option<slowdown_engine::Command> {
+fn jump(v: &mut View, k: char) -> Option<lento_engine::Command> {
     let c = plan(v, key(k)).commands;
-    assert!(matches!(c[0], slowdown_engine::Command::SetLoop(Some(_))));
+    assert!(matches!(c[0], lento_engine::Command::SetLoop(Some(_))));
     c.get(1).cloned()
 }
 
 #[test]
 fn closing_the_loop_at_the_playhead_goes_to_a() {
-    use slowdown_engine::Command;
+    use lento_engine::Command;
     let mut v = view();
     v.state = PlayState::Playing;
     v.pos = 5.0;
@@ -1493,7 +1490,7 @@ fn closing_the_loop_at_the_playhead_goes_to_a() {
 
 #[test]
 fn a_after_b_swaps_and_goes_to_a_and_before_b_needs_no_jump() {
-    use slowdown_engine::Command;
+    use lento_engine::Command;
     let mut v = view();
     v.state = PlayState::Playing;
     v.pos = 10.0;
@@ -1522,7 +1519,7 @@ fn a_typed_b_never_jumps() {
 
 #[test]
 fn snapped_b_at_or_before_the_playhead_goes_to_a() {
-    use slowdown_engine::Command;
+    use lento_engine::Command;
     let mut v = grid_view(120.0); // beat 0.5 s
     v.state = PlayState::Playing;
     v.pos = 4.1;
@@ -1535,10 +1532,10 @@ fn snapped_b_at_or_before_the_playhead_goes_to_a() {
 /// and goes to its A (also when snapping puts B a little past the playhead).
 #[test]
 fn set_a_after_the_loop_starts_a_new_loop() {
-    use slowdown_engine::Command;
+    use lento_engine::Command;
     let mut v = view();
     v.duration = 201.0;
-    let g = slowdown_types::TempoGrid::new(98.1, Time::from_secs(0.0), 4).value;
+    let g = lento_types::TempoGrid::new(98.1, Time::from_secs(0.0), 4).value;
     v.set_grid(g);
     v.set_region(37.9, 41.6);
     v.pos = 147.3;
@@ -1654,7 +1651,7 @@ fn snapped_points_with_an_unknown_duration_keep_their_times() {
     assert_eq!(region(&v), (4.0, 8.0));
 }
 
-/// `SLOWDOWN_TRACE`: one line per key with the action, the commands and the view around it.
+/// `LENTO_TRACE`: one line per key with the action, the commands and the view around it.
 #[test]
 fn the_trace_records_keys_actions_and_the_view() {
     let dir = tempfile::tempdir().unwrap();
@@ -1704,7 +1701,7 @@ fn the_trace_records_keys_actions_and_the_view() {
 /// it agrees, or for at most half a second.
 #[test]
 fn stale_engine_reports_do_not_undo_a_key() {
-    use slowdown_engine::Command;
+    use lento_engine::Command;
     let mut v = view();
     v.aux.clock = 10.0;
     v.note_sent(&Command::Seek {
@@ -1735,7 +1732,7 @@ fn stale_engine_reports_do_not_undo_a_key() {
 /// `o`: move the whole loop by beats (default), bars or seconds; the length stays.
 #[test]
 fn o_moves_the_loop_by_beats_bars_or_seconds() {
-    use slowdown_engine::Command;
+    use lento_engine::Command;
     let mut v = grid_view(120.0); // beat 0.5 s, bar 2 s
     assert!(typed(&mut v, 'o', "8").is_empty() && v.msg.contains("no loop"));
     v.set_region(10.0, 14.0);
@@ -1778,7 +1775,7 @@ fn peak_source_follows_the_engine_song() {
     let (engine, mut events) = start(Params::default()).unwrap();
     let mut peaks = PeakSource::new(&engine);
     assert!(peaks.poll().is_empty());
-    engine.send(slowdown_engine::Command::Load { path: song });
+    engine.send(lento_engine::Command::Load { path: song });
     super::wait_loaded(&mut events).unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
     // Every bin spans more than one 80-frame sawtooth period once it covers the song.

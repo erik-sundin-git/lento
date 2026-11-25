@@ -1,5 +1,5 @@
-# slowdown-types
-Plain shared data types and the parsers every front end uses (CLI, GUI, IPC). No I/O. Package `slowdown-types`.
+# lento-types
+Plain shared data types and the parsers every front end uses (CLI, GUI, IPC). No I/O. Package `lento-types`.
 
 ## Public API (all re-exported at the crate root)
 ```rust
@@ -48,7 +48,7 @@ tap_tempo(taps: &[f64], speed: Speed) -> Option<f64>   // >=4 taps in last serie
 
 pub enum Quality { Best /*default*/, Fast }   Quality::ALL: [Quality; 2]; name(self) -> &'static str ("best"/"fast")
 Quality::engine(self) -> StretchEngineKind     // Best->R3Finer, Fast->R3Short (only place the mapping lives, ADR 0001)
-pub enum StretchEngineKind { R3Finer, R3Short, R2Mixed }   // mirrors slowdown_dsp RubberBandEngine 1:1
+pub enum StretchEngineKind { R3Finer, R3Short, R2Mixed }   // mirrors lento_dsp RubberBandEngine 1:1
 ```
 
 ## Invariants

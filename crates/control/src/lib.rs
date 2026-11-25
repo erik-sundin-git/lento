@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Toolkit-free control layer shared by `slowdown-gui` and the terminal player (ADR 0006).
+//! Toolkit-free control layer shared by `lento-gui` and the terminal player (ADR 0006).
 //!
 //! Actions, the view state, the planner (`plan`: action -> engine commands), the loop-key
 //! rules, the key help, the practice helpers and the waveform source. No UI toolkit here.
@@ -21,12 +21,12 @@ pub mod wave;
 pub use actions::{Action, Aux, HELP, HelpRow, Plan, Prompt, PromptKind, View, plan, snap_text};
 pub use gui_keys::{Binding, Bound, UiAction, gui_bindings, gui_help, gui_map, gui_ui};
 pub use key::{Code, Key, Mods, prompt_key, tui_map};
+/// The value types the frontends show and type (`Speed`, `Pitch`, `Quality`).
+pub use lento_types::{Pitch, Quality, Speed};
 pub use loopkeys::Sel;
 pub use playhead::PlayheadEstimator;
 pub use practice::{Ctx, Grid};
 pub use session::{Init, Opened, SessionCtx, Target, new_view, open_song, param_commands};
-/// The value types the frontends show and type (`Speed`, `Pitch`, `Quality`).
-pub use slowdown_types::{Pitch, Quality, Speed};
 pub use viewport::Viewport;
 pub use wave::{WaveColumns, WaveSource};
 

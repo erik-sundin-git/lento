@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Pure operations on the session model (SPEC-LOOP-020, SPEC-MARK-001/002, SPEC-SESS-010 tempo grid).
-//! No I/O. Conversions to and from `slowdown-types` live here; `extra` fields are never dropped.
+//! No I/O. Conversions to and from `lento-types` live here; `extra` fields are never dropped.
 
 use crate::model::{Eq, Loop, Marker, Session, TempoGrid};
-use slowdown_types::{Clamped, LoopRegion, ParseError, Time, validate_name};
+use lento_types::{Clamped, LoopRegion, ParseError, Time, validate_name};
 
 /// Seconds after a marker within which "previous" goes to the marker before it (SPEC-MARK-002 AC1).
 const PREV_WINDOW_S: f64 = 0.5;
@@ -241,7 +241,7 @@ impl Session {
         let t = clamp_t(t, duration);
         let label = label.map(str::to_owned).unwrap_or_else(|| {
             let n = next_n("Marker ", self.markers.iter().map(|m| m.label.as_str()));
-            slowdown_types::Marker::new(Time::from_secs(t), n).label
+            lento_types::Marker::new(Time::from_secs(t), n).label
         });
         let id = format!(
             "m{}",
@@ -337,8 +337,8 @@ impl Session {
     }
 
     /// Marker as a `types::Marker`. A bad stored colour silently becomes `None`.
-    pub fn marker_to_types(m: &Marker) -> slowdown_types::Marker {
-        slowdown_types::Marker {
+    pub fn marker_to_types(m: &Marker) -> lento_types::Marker {
+        lento_types::Marker {
             time: Time::from_secs(m.t),
             label: m.label.clone(),
             color: m.color.as_deref().and_then(parse_color),
@@ -349,17 +349,17 @@ impl Session {
 
     /// The stored grid as `types::TempoGrid`, plus the snap setting (SPEC-SESS-010). Bad stored
     /// values are clamped by `TempoGrid::new`.
-    pub fn tempo_grid(&self) -> Option<(Clamped<slowdown_types::TempoGrid>, bool)> {
+    pub fn tempo_grid(&self) -> Option<(Clamped<lento_types::TempoGrid>, bool)> {
         let t = self.tempo.as_ref()?;
         let bars = t.beats_per_bar.min(255) as u8;
         Some((
-            slowdown_types::TempoGrid::new(t.bpm, Time::from_secs(t.downbeat_s), bars),
+            lento_types::TempoGrid::new(t.bpm, Time::from_secs(t.downbeat_s), bars),
             t.snap,
         ))
     }
 
     /// Store a grid; unknown fields of an existing grid are kept.
-    pub fn set_tempo_grid(&mut self, g: &slowdown_types::TempoGrid, snap: bool) {
+    pub fn set_tempo_grid(&mut self, g: &lento_types::TempoGrid, snap: bool) {
         let old = self.tempo.take();
         let snap_unit = old.as_ref().and_then(|t| t.snap_unit.clone());
         let extra = old.map(|t| t.extra).unwrap_or_default();
@@ -504,7 +504,7 @@ mod tests {
     #[test]
     fn beat_timed_loop_keeps_exact_ab_when_grid_changes() {
         let mut s = Session::default();
-        let g = slowdown_types::TempoGrid::new(120.0, Time::ZERO, 4).value;
+        let g = lento_types::TempoGrid::new(120.0, Time::ZERO, 4).value;
         s.set_tempo_grid(&g, true);
         let id = s.save_loop(2.0, 6.0, D, None, None, true);
         s.set_tempo_grid(&g.doubled().value, true);

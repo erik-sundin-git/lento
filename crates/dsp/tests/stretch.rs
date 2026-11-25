@@ -5,7 +5,7 @@ mod chain_util;
 mod common;
 
 use common::{cents, peak_freq, run_offline, run_realtime, sine};
-use slowdown_dsp::stretch::{ProcessMode, RubberBand, RubberBandEngine, StretchConfig, Stretcher};
+use lento_dsp::stretch::{ProcessMode, RubberBand, RubberBandEngine, StretchConfig, Stretcher};
 
 const SR: u32 = 48_000;
 const ENGINES: [RubberBandEngine; 3] = [
@@ -185,7 +185,7 @@ fn process_after_final_chunk_is_refused_until_reset() {
 
 /// M2-05b3: re-measures each R3 engine's onset bias (median audible-onset error of 50
 /// impulses at varied phases) and checks the table within 1 ms. Slow; run after a Rubber
-/// Band update: `cargo test --release -p slowdown-dsp --test stretch -- --ignored --nocapture`.
+/// Band update: `cargo test --release -p lento-dsp --test stretch -- --ignored --nocapture`.
 #[test]
 #[ignore]
 fn onset_bias_table_matches_the_engines() {
@@ -202,7 +202,7 @@ fn onset_bias_table_matches_the_engines() {
             s.set_speed(speed);
             s.set_pitch_cents(cents);
             let out = run_realtime(&mut s, &[x.clone(), x.clone()], speed);
-            let on = slowdown_testkit::audible_onsets(&out[0], SR);
+            let on = lento_testkit::audible_onsets(&out[0], SR);
             let mut err: Vec<f64> = pos
                 .iter()
                 .map(|&p| p as f64 / f64::from(SR) / speed)
@@ -225,13 +225,13 @@ fn onset_bias_table_matches_the_engines() {
 /// the offline (studied) engine, at `speed` and `cents`: the best cross-correlation
 /// within ±1 ms over 40 ms around the transient.
 fn chain_vs_offline(engine: RubberBandEngine, speed: f64, cents: i32, at: f64) -> f64 {
-    use slowdown_testkit::{audible_onsets, signal};
+    use lento_testkit::{audible_onsets, signal};
     let mut x = vec![0.0f32; 72_000];
     x[(at * f64::from(SR)) as usize] = 0.8;
     let src = chain_util::VecSource::new(signal::interleave(&[&x, &x]));
-    let mut c = slowdown_dsp::Chain::new(src, chain_util::warmed(engine));
-    c.set_speed(slowdown_types::Speed::from_ratio(speed).value);
-    c.set_pitch(slowdown_types::Pitch::from_cents(cents).value);
+    let mut c = lento_dsp::Chain::new(src, chain_util::warmed(engine));
+    c.set_speed(lento_types::Speed::from_ratio(speed).value);
+    c.set_pitch(lento_types::Pitch::from_cents(cents).value);
     let n = (1.4 / speed * f64::from(SR)) as usize;
     let out = chain_util::render(&mut c, chain_util::BLOCK, n, |_, _| {});
     let live = &signal::channel(&out, 2, 0)[c.latency_frames()..];

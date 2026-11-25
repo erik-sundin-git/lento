@@ -4,7 +4,7 @@ expression: out(&o)
 ---
 Render a file with speed, pitch and loop settings applied
 
-Usage: slowdown render [OPTIONS] <INPUT>
+Usage: lento render [OPTIONS] <INPUT>
 
 Arguments:
   <INPUT>  Input file, or - for stdin

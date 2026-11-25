@@ -2,8 +2,8 @@
 //! Speed and quality parsing: every spec example, plus parse ∘ format = id.
 #![allow(clippy::unwrap_used)] // Tests panic on purpose when a value fails to parse.
 
+use lento_types::{Quality, Speed};
 use proptest::prelude::*;
-use slowdown_types::{Quality, Speed};
 
 /// SPEC-PLAY-020 AC4, SPEC-CLI-004: typed speed entry.
 #[test]

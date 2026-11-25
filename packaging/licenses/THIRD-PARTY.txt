@@ -1,7 +1,7 @@
-Third-party components shipped with slowdown (working name)
+Third-party components shipped with lento (working name)
 ============================================================
 
-slowdown is licensed GPL-3.0-or-later (see LICENSE).
+lento is licensed GPL-3.0-or-later (see LICENSE).
 
 Rubber Band Library
 -------------------
@@ -18,7 +18,7 @@ github.com/libsndfile/libsamplerate. The binaries need a glibc at least as new a
 the system's libasound, libpipewire and libstdc++.
 
 Symphonia (audio decoding) is MPL-2.0. Its source is in vendor/ of the
-source tarball (slowdown-<version>-src.tar.gz), together with the source of
+source tarball (lento-<version>-src.tar.gz), together with the source of
 every other Rust dependency; each crate carries its own licence file there.
 
 Fonts
