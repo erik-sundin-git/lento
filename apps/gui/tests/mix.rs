@@ -191,18 +191,30 @@ fn drawer_harness(w: f32, hgt: f32, choice: ThemeChoice) -> Harness<'static, App
     h
 }
 
+fn snapshot(name: &str, c: ThemeChoice) {
+    let mut h = drawer_harness(1280.0, 720.0, c);
+    let _ = h.get_by_label("Presets");
+    let _ = h.get_by_label("Limiter");
+    h.snapshot(name);
+}
+
 #[test]
-fn panel_is_in_the_drawer_and_snapshots() {
-    for (name, c) in [
-        ("mix_dark", ThemeChoice::Dark),
-        ("mix_light", ThemeChoice::Light),
-        ("mix_high_contrast", ThemeChoice::HighContrast),
-    ] {
-        let mut h = drawer_harness(1280.0, 720.0, c);
-        let _ = h.get_by_label("Presets");
-        let _ = h.get_by_label("Limiter");
-        h.snapshot(name);
-    }
+fn snapshot_dark() {
+    snapshot("mix_dark", ThemeChoice::Dark);
+}
+
+#[test]
+fn snapshot_light() {
+    snapshot("mix_light", ThemeChoice::Light);
+}
+
+#[test]
+fn snapshot_high_contrast() {
+    snapshot("mix_high_contrast", ThemeChoice::HighContrast);
+}
+
+#[test]
+fn panel_is_in_the_bottom_sheet_at_800() {
     let h = drawer_harness(800.0, 480.0, ThemeChoice::Dark);
     let _ = h.get_by_label("Presets");
 }
