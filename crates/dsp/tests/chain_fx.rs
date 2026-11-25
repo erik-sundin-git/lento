@@ -5,7 +5,7 @@
 
 mod chain_util;
 
-use chain_util::{BLOCK, Fifo, SR, VecSource, cfg, render, run_to, warmed};
+use chain_util::{BLOCK, Fifo, SR, VecSource, cfg, render, run_to, tone, warmed};
 use lento_dsp::chain::{Chain, MAX_VOLUME_DB};
 use lento_dsp::eq::{Eq, PRESETS, preset};
 use lento_dsp::limiter::CEILING_DBFS;
@@ -571,6 +571,29 @@ fn left_before_start_plays_left_from_the_first_frame() {
         assert!(
             db > -5.0,
             "{e:?}: left ear at start {db:.1} dB re L (latency {start})"
+        );
+    }
+}
+
+/// M4-08 review: a new chain (a seek, an export) starts at its volume and EQ settings,
+/// not gliding from 0 dB / flat over 20 ms (`SPEC-DSP-002`, `SPEC-PLAY-050` AC2).
+#[test]
+fn a_new_chain_starts_at_its_volume_and_eq() {
+    let mut c = Chain::new(VecSource::new(tone(1.0)), warmed(RubberBandEngine::R3Finer));
+    c.set_volume_db(-40.0);
+    c.set_eq_band(4, -12.0); // 500 Hz peak, the 440 Hz tone drops
+    c.set_eq_preamp(-6.0);
+    let out = render(&mut c, BLOCK, SR as usize, |_, _| {});
+    // Level over 10 ms windows: the first 30 ms of sound (after the limiter's look-ahead)
+    // match the steady level within the filters' onset (a glide from 0 dB: +40 dB).
+    let w = 2 * (SR as usize / 100);
+    let start = out.iter().position(|v| *v != 0.0).unwrap_or(0) & !1;
+    let first = out[start..start + 3 * w].chunks(w).map(rms_dbfs);
+    let steady = rms_dbfs(&out[SR as usize..]);
+    for (i, db) in first.enumerate() {
+        assert!(
+            db <= steady + 3.0,
+            "window {i}: {db:.1} dB > {steady:.1} dB"
         );
     }
 }

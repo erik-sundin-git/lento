@@ -38,6 +38,12 @@ impl Ramp {
     }
 
     /// The value the next [`Ramp::next`] returns.
+    /// Jump to the target: no glide. `rt-critical`.
+    pub(crate) fn snap(&mut self) {
+        self.from = self.to;
+        self.pos = self.len;
+    }
+
     pub(crate) fn value(&self) -> f32 {
         if self.pos >= self.len {
             return self.to;

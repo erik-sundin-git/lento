@@ -24,6 +24,7 @@
 mod api;
 mod audio;
 mod control;
+mod effects;
 mod playback;
 mod probe;
 mod reaper;
@@ -44,6 +45,10 @@ pub use api::{
     TrainerSettings,
 };
 pub use audio::AudioPlayback;
+pub use effects::{
+    CLIP_INDICATOR_DB, ChannelMode, EQ_BAND_HZ, EQ_BANDS, EQ_PRESETS, EqPreset, EqSettings,
+    MAX_VOLUME_DB, eq_preset,
+};
 pub use lento_analysis::{PeakPyramid, Peaks};
 pub use lento_decode::{DecodeError, DecodeJob, ErrorKind as DecodeErrorKind, Pcm, SongInfo};
 pub use lento_dsp::GapLen;
@@ -184,10 +189,17 @@ impl Engine {
 const SNAPSHOT_ATTEMPTS: u32 = 16;
 
 /// Clamps starting settings the same way the parameter commands do. Speed and pitch
-/// types are always in range; only the volume needs it.
+/// types are always in range.
 fn clamp_params(p: Params) -> Params {
+    let eq = EqSettings {
+        bands: p.eq.bands.map(|b| effects::band_db(b).0),
+        preamp_db: effects::preamp_db(p.eq.preamp_db).0,
+        ..p.eq
+    };
     Params {
         volume_db: api::clamp_volume(p.volume_db).0,
+        balance: effects::balance(p.balance).0,
+        eq,
         ..p
     }
 }

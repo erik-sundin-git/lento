@@ -78,7 +78,7 @@ where
             events.push(e);
         }
         let s = pb.session.as_ref().unwrap();
-        if !s.seek_pending && !s.swap_pending && pb.in_flight == 0 {
+        if !s.seek_pending && !s.swap_pending && pb.in_flight.is_empty() {
             break;
         }
         assert!(Instant::now() < deadline, "never settled");
