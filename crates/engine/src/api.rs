@@ -9,6 +9,8 @@ use lento_decode::{DecodeError, SongInfo};
 use lento_dsp::GapLen;
 use lento_types::{LoopRegion, Pitch, Quality, RangeWarning, Speed, TempoGrid, Time};
 
+use crate::effects::{ChannelMode, EqSettings, MAX_VOLUME_DB};
+
 /// Where the player is. `Empty → Loading → Ready ⇄ Playing ⇄ Paused`, and `Error`
 /// when a song failed to load and none is playing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -48,19 +50,30 @@ impl PlayState {
 }
 
 /// The processing settings. Kept in every state, so a front end can set them before it
-/// loads a song.
+/// loads a song. Build it with `..Params::default()`: fields may be added.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Params {
     /// Playback speed (`SPEC-PLAY-020`).
     pub speed: Speed,
     /// Pitch shift (`SPEC-PLAY-030`).
     pub pitch: Pitch,
-    /// Volume in dB, `-inf` (mute) to `0.0` (`SPEC-PLAY-050`).
+    /// Volume in dB, `-inf` (mute) to [`MAX_VOLUME_DB`] (+12) (`SPEC-PLAY-050`).
     pub volume_db: f32,
     /// Stretch quality (`SPEC-PLAY-040`).
     pub quality: Quality,
-    /// Play unprocessed, keeping the settings above (`SPEC-PLAY-041`).
+    /// Play unprocessed, keeping the settings above (`SPEC-PLAY-041`). Also bypasses
+    /// the EQ, not the channel matrix.
     pub bypass: bool,
+    /// The graphic EQ (`SPEC-DSP-010`).
+    pub eq: EqSettings,
+    /// The channel mode (`SPEC-PLAY-052`).
+    pub channel_mode: ChannelMode,
+    /// Balance, −100 (left only) ..= +100 (right only) (`SPEC-PLAY-051`).
+    pub balance: f32,
+    /// Mono processing: (L+R)/2 to both ears (`SPEC-PLAY-042`).
+    pub mono: bool,
+    /// The output limiter; off, the output is hard-clamped to ±1 (`SPEC-DSP-030` AC5).
+    pub limiter: bool,
 }
 
 impl Default for Params {
@@ -71,6 +84,11 @@ impl Default for Params {
             volume_db: 0.0,
             quality: Quality::default(),
             bypass: false,
+            eq: EqSettings::default(),
+            channel_mode: ChannelMode::Stereo,
+            balance: 0.0,
+            mono: false,
+            limiter: true,
         }
     }
 }
@@ -204,9 +222,13 @@ pub struct TrainerProgress {
     pub progress: f32,
 }
 
-/// Clamps a volume to `-inf..=0` dB; NaN gives 0 dB. Warns when the value changed.
+/// Clamps a volume to `-inf..=MAX_VOLUME_DB`; NaN gives 0 dB. Warns when the value changed.
 pub(crate) fn clamp_volume(db: f32) -> (f32, Option<RangeWarning>) {
-    let used = if db.is_nan() { 0.0 } else { db.min(0.0) };
+    let used = if db.is_nan() {
+        0.0
+    } else {
+        db.min(MAX_VOLUME_DB)
+    };
     let warning = (db.is_nan() || used != db).then(|| RangeWarning {
         what: "volume",
         requested: format!("{db} dB"),
@@ -255,12 +277,39 @@ pub enum Command {
         /// Cents.
         cents: i32,
     },
-    /// Volume in dB, clamped to `-inf..=0`.
+    /// Volume in dB, clamped to `-inf..=+12` (above 0 dB the limiter holds the peaks).
     SetVolume(f32),
     /// Stretch quality.
     SetQuality(Quality),
     /// Process bypass on or off.
     SetBypass(bool),
+    /// One EQ band (0 = 31.5 Hz … 9 = 16 kHz) in dB, clamped to ±12 and rounded to
+    /// 0.5 dB; a band past the last is rejected. Ramped over 20 ms (`SPEC-DSP-002`).
+    SetEq {
+        /// Band index, below [`crate::EQ_BANDS`].
+        band: usize,
+        /// Gain in dB.
+        db: f32,
+    },
+    /// All EQ bands and the preamp at once (a preset, a session or a loop's settings).
+    SetEqBands {
+        /// Band gains in dB, as [`Command::SetEq`].
+        bands: [f32; crate::EQ_BANDS],
+        /// Preamp in dB, as [`Command::SetEqPreamp`].
+        preamp_db: f32,
+    },
+    /// The EQ preamp in dB, clamped to −12..=+6 and rounded to 0.5 dB.
+    SetEqPreamp(f32),
+    /// EQ bypass on or off, keeping the values (`SPEC-DSP-011`).
+    SetEqBypass(bool),
+    /// The channel mode (`SPEC-PLAY-052`).
+    SetChannelMode(ChannelMode),
+    /// Balance, clamped to ±100 (`SPEC-PLAY-051`).
+    SetBalance(f32),
+    /// Mono processing on or off (`SPEC-PLAY-042`).
+    SetMonoProcessing(bool),
+    /// The output limiter on or off (`SPEC-DSP-030` AC5).
+    SetLimiter(bool),
     /// Set A and B (looping turns on), or clear them with `None` (`SPEC-LOOP-001`). While
     /// a loop plays, a changed region applies from the next pass; a B now behind the
     /// playhead wraps at once (`SPEC-LOOP-003` AC4).
@@ -321,6 +370,14 @@ impl Command {
             Command::SetVolume(_) => "set-volume",
             Command::SetQuality(_) => "set-quality",
             Command::SetBypass(_) => "set-bypass",
+            Command::SetEq { .. } => "set-eq",
+            Command::SetEqBands { .. } => "set-eq-bands",
+            Command::SetEqPreamp(_) => "set-eq-preamp",
+            Command::SetEqBypass(_) => "set-eq-bypass",
+            Command::SetChannelMode(_) => "set-channel-mode",
+            Command::SetBalance(_) => "set-balance",
+            Command::SetMonoProcessing(_) => "set-mono-processing",
+            Command::SetLimiter(_) => "set-limiter",
             Command::SetLoop(_) => "set-loop",
             Command::SetLooping(_) => "set-looping",
             Command::SetLoopCrossfade(_) => "set-loop-crossfade",

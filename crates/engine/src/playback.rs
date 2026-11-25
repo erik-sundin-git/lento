@@ -89,6 +89,12 @@ pub trait Playback: Send + 'static {
     fn cancel_trainer(&mut self) {
         self.set_trainer(None);
     }
+
+    /// The limiter's highest gain reduction in dB (≥ 0) since the last call
+    /// (`SPEC-DSP-030` AC4). The default is 0.
+    fn take_gain_reduction_db(&mut self) -> f32 {
+        0.0
+    }
 }
 
 /// A [`Playback`] with no audio: it only remembers the playhead. Used until M1-09b and for
