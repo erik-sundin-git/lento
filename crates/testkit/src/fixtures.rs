@@ -329,11 +329,17 @@ pub fn generate(dir: &Path, name: &str) -> Result<PathBuf, FixtureError> {
     build(dir, lookup(name))
 }
 
+/// A cached fixture is used only when non-empty: a crash (or a lost power) can leave a
+/// 0-byte file behind, which would otherwise be reused for good.
+fn usable(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|m| m.len() > 0)
+}
+
 fn build(dir: &Path, r: &Recipe) -> Result<PathBuf, FixtureError> {
     static LOCK: Mutex<()> = Mutex::new(());
     let file = file_name(r);
     let path = dir.join(&file);
-    if path.exists() {
+    if usable(&path) {
         return Ok(path);
     }
     let input = if r.input.is_empty() {
@@ -342,7 +348,7 @@ fn build(dir: &Path, r: &Recipe) -> Result<PathBuf, FixtureError> {
         Some(generate(dir, r.input)?)
     };
     let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    if path.exists() {
+    if usable(&path) {
         return Ok(path);
     }
     std::fs::create_dir_all(dir).map_err(|e| fail(dir, e))?;
