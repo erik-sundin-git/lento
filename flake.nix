@@ -27,7 +27,7 @@
                 in !(builtins.elem rel [ "spikes" "docs" "dist" "target" ".git" ".claude" ]);
             };
             cargoLock.lockFile = ./Cargo.lock;
-            cargoBuildFlags = [ "-p" "slowdown-cli" "-p" "slowdown-gui" ];
+            cargoBuildFlags = [ "-p" "slowdown-cli" "-p" "slowdown-gui" "--features" "slowdown-cli/mp3" ]; # MP3 export on in the package (ADR 0007)
             doCheck = false; # `cargo xtask check` is the test gate
             nativeBuildInputs = [ pkgs.pkg-config pkgs.cmake pkgs.rustPlatform.bindgenHook pkgs.makeWrapper ];
             dontUseCmakeConfigure = true; # cmake is only for a -sys crate build script

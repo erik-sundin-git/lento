@@ -41,7 +41,8 @@ Methods on `Session`; durations are passed in as seconds. Types are mapped to `s
 ```rust
 save_loop(a, b, duration, name: Option<&str>, speed: Option<f64>, beat_timed) -> id   // A/B via LoopRegion::new; default name = marker at/before A else "Loop N"
 assign_slot(id, Option<u8>) -> bool; recall_loop(id, dur) / recall_slot(1..=9, dur) -> Option<Recalled>  // sets active_loop
-Recalled { region: Clamped<LoopRegion>, speed: Option<f64>, beat_timed, pre_roll_s }
+Recalled { region: Clamped<LoopRegion>, speed: Option<f64>, beat_timed, pre_roll_s, pitch_semitones: Option<i32>, cents: Option<i32>, eq: Option<Eq> }  // pitch/cents/eq Some only with loop_owns_settings on (LOOP-020 AC4)
+capture_loop_settings(id) -> bool  // store current pitch, cents, EQ in the loop; save_loop calls it when loop_owns_settings is on
 step_loop(forward, from_a, dur) -> Option<(id, Recalled)>  // next/prev named loop in time order (A, then B), wraps; relative to the active loop, else to from_a (LOOP-020 AC6); sets active_loop
 clear_active_loop(); rename_loop(id, name) -> Result<bool, ParseError>; delete_loop(id) -> bool
 add_marker(t, dur, label: Option<&str>) -> id; rename_marker; move_marker(id, t, dur); delete_marker; set_marker_color(id, Option<"#rrggbb">)
@@ -65,3 +66,10 @@ Autosave::new(); .changed(now_s); .dirty(); .due(now_s); .saved()   // QUIET_S =
 ```
 - `restore` takes the temporary loop, else the active named loop; out-of-range loop, grid, speed, pitch or position are clamped with one warning each (SPEC-SESS-020 AC4). Each frontend maps `Restore` to its own engine commands; the CLI does it in `apps/cli/src/play/mod.rs` (`restore`, `autosave_tick`).
 - Explicit CLI speed/pitch flags win over the stored session (config precedence); `Store::save` is synchronous file I/O, so a GUI should call it from a worker thread. `Autosave::failed(now)` schedules a retry after `MAX_WAIT_S`. An unknown duration (`<= 0` or NaN) clamps nothing in `restore`; a stored position within 0.5 s of the end restores as 0.
+
+## v1 fields, reset, loop packs, playlists (M4-07, additive, no version bump)
+- `Playback { balance (-100..100), channel_mode: ChannelMode, rewind_on_stop_s }`; `ChannelMode { Stereo, Left, Right, Mono, Swap, Invert }` is session's own serde enum (lowercase names; map to `dsp` in `engine`). `Eq { bypass, preamp_db, bands }` already existed.
+- `Loop` gains `pitch_semitones, cents, eq: Option<Eq>` (used when `Session.loop_owns_settings`), `trainer: Option<Trainer>`, `trainer_reached`, `personal_best`. `Session` gains `loop_owns_settings` and `playlist: Playlist`. All have serde defaults; old files load unchanged.
+- `Session::reset_song()` resets speed, pitch, cents, volume, balance, channel mode, EQ; keeps loops, markers, rewind. Deleting the whole session is not implemented here.
+- `Session::export_loops_json() -> String`, `import_loops_json(&str) -> Result<(loops, markers), serde_json::Error>` (`LOOPS_FORMAT = "slowdown-loops"`). Import appends with fresh ids, no slots, loops off; loops with non-finite or empty A/B and non-finite markers are dropped (not counted); wrong format = error, session untouched.
+- `Playlist { name, tracks: Vec<Track{path, key, title, missing}>, auto_advance (default true), loop_playlist }`: `add, remove, reorder(from, to), next_after(i), refresh_missing()`; `from_m3u(bytes, base)`, `to_m3u(base, utf8)`, `load_m3u(file)`, `save_m3u(file)` (`.m3u8` = UTF-8, else Latin-1 with `?`). Reads handle BOM, CR/CRLF, comments, `#EXTINF` titles, Latin-1 fallback; URLs skipped; missing files kept with `missing = true` (not serialised). Writes relative paths when they share more than the root with the playlist dir.

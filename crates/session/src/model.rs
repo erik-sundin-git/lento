@@ -27,14 +27,17 @@ sect!(/// Last known media facts.
     [Default] Media { last_path: Option<String>, title: Option<String>, duration_s: Option<f64>, sample_rate: Option<u32> });
 sect!(/// Playback settings.
     [] Playback { speed: f64, pitch_semitones: i32, cents: i32, volume: f64,
-               stretch_quality: Option<String>, bypass: bool });
+               stretch_quality: Option<String>, bypass: bool,
+               balance: f64, channel_mode: ChannelMode, rewind_on_stop_s: f64 });
 sect!(/// Equalizer band.
     [Default] EqBand { r#type: String, freq: f64, gain_db: f64, q: f64 });
 sect!(/// Equalizer state.
     [Default] Eq { bypass: bool, preamp_db: f64, bands: Vec<EqBand> });
 sect!(/// A loop region (A/B in seconds); also used for the temporary loop.
     [Default] Loop { id: String, name: String, slot: Option<u8>, a: f64, b: f64, pre_roll_s: f64,
-           speed_override: Option<f64>, enabled: bool, beat_timed: bool });
+           speed_override: Option<f64>, enabled: bool, beat_timed: bool,
+           pitch_semitones: Option<i32>, cents: Option<i32>, eq: Option<Eq>,
+           trainer: Option<Trainer>, trainer_reached: Option<f64>, personal_best: Option<f64> });
 sect!(/// A marker.
     [Default] Marker { id: String, t: f64, label: String, color: Option<String> });
 sect!(/// Tempo grid and snap setting.
@@ -67,6 +70,20 @@ impl Practice {
 sect!(/// Speed trainer settings.
     [Default] Trainer { enabled: bool, start_speed: f64, end_speed: f64, step: f64, repeats: u32 });
 
+/// Channel mode (SPEC-PLAY-052), stored as a lowercase name. Mirrors the engine's mode so that
+/// `session` does not depend on `dsp`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ChannelMode {
+    #[default]
+    Stereo,
+    Left,
+    Right,
+    Mono,
+    Swap,
+    Invert,
+}
+
 impl Default for Playback {
     fn default() -> Self {
         Playback {
@@ -76,6 +93,9 @@ impl Default for Playback {
             volume: 1.0,
             stretch_quality: None,
             bypass: false,
+            balance: 0.0,
+            channel_mode: ChannelMode::Stereo,
+            rewind_on_stop_s: 0.0,
             extra: Extra::new(),
         }
     }
@@ -114,6 +134,10 @@ pub struct Session {
     pub position_s: f64,
     pub start_point_s: f64,
     pub notes: String,
+    /// "Loop owns settings" (SPEC-LOOP-020 AC4): recalling a loop restores its pitch and EQ.
+    pub loop_owns_settings: bool,
+    /// Playlist (SPEC-SESS-025): paths, order, per-track key, auto-advance and loop settings.
+    pub playlist: crate::Playlist,
     /// RFC 3339 time of the last update.
     pub updated: Option<String>,
     #[serde(flatten)]
@@ -139,6 +163,8 @@ impl Default for Session {
             position_s: 0.0,
             start_point_s: 0.0,
             notes: String::new(),
+            loop_owns_settings: false,
+            playlist: crate::Playlist::default(),
             updated: None,
             extra: Extra::new(),
         }
