@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use lento_decode::Pcm;
 use lento_dsp::stretch::build_live;
 use lento_dsp::{Chain, GapLen, LoopReader, Seam, Source, SourceRead};
-use lento_types::LoopRegion;
+use lento_types::{LoopRegion, Speed};
 
 use crate::driver::{CHUNK, RangeSource, fade, wait_length};
 use crate::{Progress, RenderError, Rendered, Settings};
@@ -33,7 +33,70 @@ pub struct LoopExport {
     pub count_in: u8,
     /// The count-in plays before every pass.
     pub count_in_every_pass: bool,
+    /// Export as trainer (SPEC-EXP-021 AC4): `passes` is ignored, the count and the speed of
+    /// each pass come from the trainer, which replaces `Settings::speed`.
+    pub trainer: Option<TrainerExport>,
 }
+
+/// The speed trainer's ramp for an export (SPEC-TRAIN-001): `start` to `target` in `step`
+/// percentage points every `every` passes, then `at_target` passes at the target.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TrainerExport {
+    pub start: Speed,
+    pub target: Speed,
+    /// Percentage points, 0.1-50 (clamped).
+    pub step: f64,
+    /// Passes per step, 1-99 (clamped).
+    pub every: u32,
+    /// Passes rendered at the target speed, at least 1 (default 2).
+    pub at_target: u32,
+}
+
+impl TrainerExport {
+    pub const DEFAULT_AT_TARGET: u32 = 2;
+
+    pub fn new(start: Speed, target: Speed, step: f64, every: u32) -> Self {
+        Self {
+            start,
+            target,
+            step,
+            every,
+            at_target: Self::DEFAULT_AT_TARGET,
+        }
+    }
+
+    fn step_tenths(&self) -> i64 {
+        (self.step * 10.0).round().clamp(1.0, 500.0) as i64
+    }
+
+    fn every(&self) -> u32 {
+        self.every.clamp(1, 99)
+    }
+
+    /// Speed of pass `k` (0-based): one step per `every` completed passes towards the
+    /// target, never past it (the same rule as the live trainer, SPEC-TRAIN-001 AC3/AC8).
+    pub fn speed_for_pass(&self, k: u32) -> Speed {
+        let (s, t) = (
+            i64::from(self.start.tenths()),
+            i64::from(self.target.tenths()),
+        );
+        let steps = i64::from(k / self.every());
+        let v = s + (steps * self.step_tenths()).min((t - s).abs()) * (t - s).signum();
+        Speed::from_tenths(v as i32).value
+    }
+
+    /// Passes in the export: the ramp, then `at_target` passes at the target. Not capped:
+    /// a count over [`MAX_PASSES`] is refused by `render`.
+    pub fn passes(&self) -> u32 {
+        let d = (i64::from(self.target.tenths()) - i64::from(self.start.tenths())).abs();
+        let steps = (d + self.step_tenths() - 1) / self.step_tenths();
+        let n = steps as u64 * u64::from(self.every()) + u64::from(self.at_target.max(1));
+        u32::try_from(n).unwrap_or(u32::MAX)
+    }
+}
+
+/// Most passes of a loop export (SPEC-EXP-021 AC1).
+pub const MAX_PASSES: u32 = 999;
 
 impl LoopExport {
     pub fn new(region: LoopRegion, passes: u32) -> Self {
@@ -47,6 +110,7 @@ impl LoopExport {
             gap: None,
             count_in: 0,
             count_in_every_pass: false,
+            trainer: None,
         }
     }
 }
@@ -121,9 +185,15 @@ pub(crate) fn render(
     let song_len = wait_length(pcm, cancel)?;
     let to_frame = |t: lento_types::Time| pcm.frame_at(t.secs()).min(song_len);
     let (a, b) = (to_frame(l.region.a()), to_frame(l.region.b()));
-    if b <= a || l.passes == 0 {
+    let passes = l.trainer.map_or(l.passes, |t| t.passes());
+    if b <= a || passes == 0 {
         return Err(RenderError::EmptyRange);
     }
+    if passes > MAX_PASSES {
+        return Err(RenderError::Engine("a loop export has 1 to 999 passes"));
+    }
+    // Speed of pass `k` (the trainer's, or the fixed one).
+    let speed_of = |k: u32| l.trainer.map_or(s.speed, |t| t.speed_for_pass(k));
     let inner = RangeSource {
         pcm: pcm.clone(),
         pos: 0,
@@ -143,14 +213,14 @@ pub(crate) fn render(
         reader,
         wraps,
         channels,
-        passes: u64::from(l.passes),
+        passes: u64::from(passes),
         b,
         last: false,
         read: 0,
         total: None,
     };
     let mut chain = Chain::new(src, st);
-    chain.set_speed(s.speed);
+    chain.set_speed(speed_of(0));
     chain.set_pitch(s.pitch);
     chain.set_bypass(s.bypass);
     chain.set_limiter(s.limiter);
@@ -164,8 +234,14 @@ pub(crate) fn render(
     }
     chain.source_mut().enter_last();
 
-    let speed = s.effective_speed().ratio();
-    let estimate = estimate_frames(l, a, b, speed, rate);
+    let ratio = |k: u32| {
+        if s.bypass { 1.0 } else { speed_of(k).ratio() }
+    };
+    // The fastest speed bounds the frames read per call; the mean of 1/speed gives the length.
+    let speed = (0..passes).map(ratio).fold(0.0, f64::max);
+    let mean_inv = (0..passes).map(|k| 1.0 / ratio(k)).sum::<f64>() / f64::from(passes);
+    let estimate = estimate_frames(l, passes, a, b, 1.0 / mean_inv, rate);
+    let mut applied = 0u32;
     let delay = chain.latency_frames();
     // Frames near the end are produced in small steps so the cut lands on the last frame.
     let near = (2.0 * CHUNK as f64 * speed.max(1.0)) as u64 + 16_384;
@@ -183,6 +259,12 @@ pub(crate) fn render(
         samples.resize((got + step) * channels, 0.0);
         let r = chain.process(&mut samples[got * channels..(got + step) * channels]);
         got += r.frames;
+        // Each wrap starts the next pass at its own speed (the stretcher is not reset).
+        let wraps = chain.source_mut().wraps.load(Ordering::Acquire) as u32;
+        while l.trainer.is_some() && applied < wraps.min(passes - 1) {
+            applied += 1;
+            chain.set_speed(speed_of(applied));
+        }
         let played = got.saturating_sub(delay) as u64;
         progress(Progress {
             done: played.min(estimate),
@@ -222,8 +304,8 @@ pub(crate) fn render(
 }
 
 /// Rough output length in frames, for progress only.
-fn estimate_frames(l: &LoopExport, a: u64, b: u64, speed: f64, rate: u32) -> u64 {
-    let n = f64::from(l.passes);
+fn estimate_frames(l: &LoopExport, passes: u32, a: u64, b: u64, speed: f64, rate: u32) -> u64 {
+    let n = f64::from(passes);
     let pre = (l.pre_roll * f64::from(rate)).min(a as f64);
     let pre_passes = if l.pre_roll_every_pass { n } else { 1.0 };
     let src = n * (b - a) as f64 + pre * pre_passes;

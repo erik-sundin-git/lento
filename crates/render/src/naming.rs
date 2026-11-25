@@ -58,7 +58,7 @@ pub fn expand_name(template: &str, f: &NameFields) -> Result<String, RenderError
             "n" => f.n.to_string(),
             other => return Err(RenderError::Template(format!("unknown field {{{other}}}"))),
         };
-        out.push_str(&v.replace(['/', '\\'], "_"));
+        out.push_str(&sanitize(&v));
         rest = &rest[i + end + 1..];
     }
     out.push_str(rest);
@@ -68,6 +68,20 @@ pub fn expand_name(template: &str, f: &NameFields) -> Result<String, RenderError
         )));
     }
     Ok(out)
+}
+
+/// Characters that are not safe in a file name on some platform (`/ \\ : * ? " < > |`) and
+/// control characters become `_`.
+fn sanitize(v: &str) -> String {
+    v.chars()
+        .map(|c| {
+            if c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect()
 }
 
 fn pitch_text(p: Pitch) -> String {

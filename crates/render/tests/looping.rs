@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use lento_dsp::GapLen;
 use lento_dsp::stretch::{Stretcher, build_live};
-use lento_render::{LoopExport, Rendered, Settings, render};
+use lento_render::{LoopExport, MAX_PASSES, Rendered, Settings, TrainerExport, render};
 use lento_testkit::{audible_onsets, seam::bpm_click_track, signal::interleave};
 use lento_types::{LoopRegion, Speed, Time};
 
@@ -183,4 +183,136 @@ fn the_count_in_keeps_time_at_other_speeds() {
             secs(&r)
         );
     }
+}
+
+fn trainer(start: f64, target: f64, step: f64, every: u32) -> TrainerExport {
+    TrainerExport::new(
+        Speed::from_percent(start).value,
+        Speed::from_percent(target).value,
+        step,
+        every,
+    )
+}
+
+#[test]
+fn spec_exp_021_ac1_ac3_up_to_999_passes_and_the_length_formula() {
+    // 5 passes of 1 s, pre-roll 0.25 s once and 0.2 s gaps at 65 % (count-in: see below).
+    let mut l = LoopExport::new(region(), 5);
+    l.pre_roll = 0.25;
+    l.gap = Some(GapLen::Seconds(0.2));
+    let r = run(0.65, l);
+    near(
+        secs(&r),
+        (0.25 + 5.0) / 0.65 + 4.0 * 0.2,
+        "pre-roll + 5 passes + 4 gaps",
+    );
+    // The cap: 999 is the most (a short loop keeps this quick), 1000 is refused.
+    let tiny = LoopRegion::new(
+        Time::from_secs(0.5),
+        Time::from_secs(0.6),
+        Time::from_secs(2.0),
+    )
+    .value;
+    near(
+        secs(&run(1.0, LoopExport::new(tiny, 999))),
+        99.9,
+        "999 passes",
+    );
+    let c = bpm_click_track(SR, 2.0, 240.0, 0, 0.8);
+    let pcm = pcm_of(&interleave(&[&c, &c]), "loop-export-cap");
+    let s = Settings {
+        loop_export: Some(LoopExport::new(tiny, 1000)),
+        ..Settings::default()
+    };
+    assert!(render(&pcm, &s, &AtomicBool::new(false), &mut |_| {}).is_err());
+}
+
+#[test]
+fn train_001_ac8_the_worked_example_has_the_right_passes_and_speeds() {
+    let t = trainer(60.0, 70.0, 5.0, 2);
+    let pct = |k| t.speed_for_pass(k).percent();
+    let got: Vec<f64> = (0..8).map(pct).collect();
+    assert_eq!(got, [60.0, 60.0, 65.0, 65.0, 70.0, 70.0, 70.0, 70.0]);
+    assert_eq!(t.passes(), 6, "ramp passes plus 2 at the target");
+    let down = trainer(100.0, 90.0, 5.0, 1);
+    assert_eq!((down.speed_for_pass(1).percent(), down.passes()), (95.0, 4));
+    let mut one = trainer(80.0, 80.0, 5.0, 2);
+    one.at_target = 3;
+    assert_eq!(one.passes(), 3);
+}
+
+#[test]
+fn spec_exp_021_ac4_trainer_export_renders_each_pass_at_its_speed() {
+    let t = trainer(60.0, 70.0, 5.0, 2);
+    let mut l = LoopExport::new(region(), 1);
+    l.trainer = Some(t);
+    let r = run(1.0, l); // Settings::speed is replaced by the trainer's.
+    let want: f64 = (0..6).map(|k| 1.0 / t.speed_for_pass(k).ratio()).sum();
+    // The step lands within one stretcher latency of the wrap (about 30 ms at most).
+    assert!(
+        (secs(&r) - want).abs() < 0.04,
+        "length {} vs {want}",
+        secs(&r)
+    );
+    let on = onsets(&r);
+    assert_eq!(on.len(), 24, "four clicks a pass");
+    // Click spacing inside each pass is 0.25 s at that pass's speed.
+    for k in 0..6usize {
+        let spacing = 0.25 / t.speed_for_pass(k as u32).ratio();
+        for i in 0..3 {
+            let d = on[4 * k + i + 1] - on[4 * k + i];
+            assert!((d - spacing).abs() < 0.008, "pass {k}: {d} vs {spacing}");
+        }
+    }
+}
+
+#[test]
+fn spec_loop_002_the_exported_wraps_have_no_click() {
+    // A 1 kHz sine whose A and B fall at non-zero phases (A at 0.50013 s, B at 1.50047 s).
+    let tone = lento_testkit::signal::sine(SR, 2.0, 1000.0, 0.5);
+    let pcm = pcm_of(&interleave(&[&tone, &tone]), "loop-export-seam");
+    let (a, b) = (0.500_13, 1.500_47);
+    let reg = LoopRegion::new(Time::from_secs(a), Time::from_secs(b), Time::from_secs(2.0)).value;
+    for pct in [100.0, 150.0] {
+        let s = Settings {
+            speed: Speed::from_percent(pct).value,
+            loop_export: Some(LoopExport::new(reg, 12)),
+            ..Settings::default()
+        };
+        let r = render(&pcm, &s, &AtomicBool::new(false), &mut |_| {}).unwrap();
+        let left: Vec<f32> = r.samples.iter().step_by(2).copied().collect();
+        let period = ((b - a) / (pct / 100.0) * f64::from(SR)).round() as usize;
+        lento_testkit::seam::assert_no_seam_clicks(&left, SR, period, period, 11);
+    }
+}
+
+#[test]
+fn a_trainer_ramp_over_999_passes_is_refused() {
+    // 50 points in 0.1 steps every 99 passes is far over the cap: passes() says so.
+    let t = trainer(50.0, 100.0, 0.1, 99);
+    assert!(t.passes() > MAX_PASSES);
+    let c = bpm_click_track(SR, 2.0, 240.0, 0, 0.8);
+    let pcm = pcm_of(&interleave(&[&c, &c]), "loop-export-trainer-cap");
+    let mut l = LoopExport::new(region(), 1);
+    l.trainer = Some(t);
+    let s = Settings {
+        loop_export: Some(l),
+        ..Settings::default()
+    };
+    assert!(render(&pcm, &s, &AtomicBool::new(false), &mut |_| {}).is_err());
+}
+
+#[test]
+fn pre_roll_plays_under_the_count_in_so_the_count_in_adds_count_times_beat_minus_pre_roll() {
+    let mut l = LoopExport::new(region(), 2);
+    l.pre_roll = 0.25;
+    near(secs(&run(1.0, l)), 0.25 + 2.0, "pre-roll only");
+    l.beat_secs = Some(0.25);
+    l.count_in = 2;
+    // 2 beats x 0.25 s - 0.25 s of pre-roll = +0.25 s.
+    near(
+        secs(&run(1.0, l)),
+        0.25 + 2.0 + 0.25,
+        "pre-roll and count-in",
+    );
 }
