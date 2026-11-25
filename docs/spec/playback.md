@@ -7,7 +7,7 @@ Loading, transport, speed, pitch, quality modes, volume, balance and channel mod
 ### SPEC-PLAY-001 [MVP] Open a local audio file
 The program opens a local file given as a CLI argument, through a file dialog, or by drag-and-drop onto the GUI window.
 - AC1: WAV (PCM 16/24-bit, 32-bit float), FLAC (up to 24-bit/192 kHz), MP3 (CBR and VBR), Ogg Vorbis and M4A/AAC-LC open and play.
-- AC2: [v1] Opus, AIFF, ALAC, and the audio track of MP4/MKV/WebM/MOV video files open (video files through the optional FFmpeg build feature).
+- AC2: [v1] Opus, AIFF, ALAC, and the audio track of MP4/MKV/WebM/MOV video files open (the audio track of video files through Symphonia, ADR 0002/0007; HE-AAC and WMA give a clear "needs FFmpeg" error until an FFmpeg feature exists).
 - AC3: playback can start less than 1 s after the open request for a 5-minute 44.1 kHz stereo MP3 (decoding continues in the background).
 - AC4: an unsupported, missing or corrupt file gives one clear error naming the file and the reason. The previously loaded song keeps playing.
 - AC5: files shorter than 250 ms are rejected with an error.
