@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The terminal keys for EQ, mix and the other M4-12 actions (M4-22; SPEC-CLI-012 AC2,
+//! SPEC-INPUT-001 AC1). `tui_map` asks `tui_mix` for plain keys. A terminal cannot deliver the
+//! GUI's `Alt+Up/Down/Left/Right` and `Alt+digit` rows in a way that is free here (Alt+digit
+//! is "go to marker n"), so the effects get plain letters, and `! @ # $ % ^` pick the six
+//! built-in EQ presets. `HELP` lists them in the "EQ and mix" group.
+
+use crate::actions::Action;
+use crate::actions::View;
+use crate::mix::{MODES, MixAction as M, mode_name};
+
+/// The plain-key mix bindings, as rows for the tests and the help.
+pub fn tui_mix(c: char) -> Option<M> {
+    Some(match c {
+        'b' => M::ToggleBypass,
+        'e' => M::ToggleEq,
+        'k' => M::CycleChannelMode,
+        'f' => M::VolumeStep(-1.0),
+        'F' => M::VolumeStep(1.0),
+        'j' => M::BalanceStep(-10.0),
+        'J' => M::BalanceStep(10.0),
+        'u' => M::SpeedPreset(50.0),
+        'i' => M::SpeedPreset(75.0),
+        'y' => M::PitchToggle,
+        'Z' => M::ResetSong,
+        '!' => M::Preset(0),
+        '@' => M::Preset(1),
+        '#' => M::Preset(2),
+        '$' => M::Preset(3),
+        '%' => M::Preset(4),
+        '^' => M::Preset(5),
+        _ => return None,
+    })
+}
+
+/// `tui_mix` as an `Action`.
+pub fn tui_mix_action(c: char) -> Option<Action> {
+    tui_mix(c).map(Action::Mix)
+}
+
+/// The one-line EQ and mix status, or `None` while everything is neutral
+/// (flat EQ, stereo, centred, 0 dB, no bypass).
+pub fn mix_status(v: &View) -> Option<String> {
+    let e = v.eq();
+    let flat = e.bands.iter().all(|b| *b == 0.0) && e.preamp_db == 0.0;
+    let (mode, bal, vol) = (v.channel_mode(), v.balance(), v.volume_db());
+    let bypass = v.session.playback.bypass;
+    if flat && !e.bypass && !bypass && mode == MODES[0] && bal == 0.0 && vol == 0.0 {
+        return None;
+    }
+    Some(status_text(v))
+}
+
+/// The same line, always (the full screen shows it every time).
+pub fn status_text(v: &View) -> String {
+    let e = v.eq();
+    let flat = e.bands.iter().all(|b| *b == 0.0) && e.preamp_db == 0.0;
+    let eq = match (e.bypass, flat) {
+        (true, _) => "eq off",
+        (false, true) => "eq flat",
+        (false, false) => "eq on",
+    };
+    let mut s = format!("{eq}  {}", mode_name(v.channel_mode()));
+    let bal = v.balance();
+    if bal != 0.0 {
+        s.push_str(&format!("  bal {bal:+.0}"));
+    }
+    let vol = v.volume_db();
+    if vol.is_finite() {
+        s.push_str(&format!("  vol {vol:+.1} dB"));
+    } else {
+        s.push_str("  vol muted");
+    }
+    if v.session.playback.bypass {
+        s.push_str("  BYPASS");
+    }
+    s
+}
