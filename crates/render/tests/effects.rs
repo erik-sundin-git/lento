@@ -367,3 +367,40 @@ fn spec_exp_002_effects_exports_are_byte_identical() {
         assert!(bytes[0] == bytes[1], "{name} differs");
     }
 }
+
+#[test]
+fn spec_dsp_040_loudness_reaches_target_and_normalize_wins() {
+    let d = dir("loud");
+    let l = signal::sine(SR, 5.0, 1000.0, 0.02);
+    let pcm = pcm_of(&d, &signal::interleave(&[&l, &l]));
+    let with = |loudness_lufs, normalize_dbfs| Settings {
+        effects: Effects {
+            loudness_lufs,
+            normalize_dbfs,
+            ..Effects::default()
+        },
+        ..Settings::default()
+    };
+    let r = go(&pcm, &with(Some(-16.0), None));
+    let l = lento_dsp::loudness::integrated_lufs(&r.samples, 2, SR).unwrap();
+    assert!((l + 16.0).abs() < 0.3, "{l}");
+    // Off by default; with a peak normalise the gain is not applied twice.
+    assert!(peak(&go(&pcm, &Settings::default()).samples) < 0.05);
+    let both = go(&pcm, &with(Some(-16.0), Some(-3.0)));
+    let norm = go(&pcm, &with(None, Some(-3.0)));
+    assert_eq!(both.samples, norm.samples);
+}
+
+#[test]
+fn spec_dsp_040_silence_gets_no_gain() {
+    let d = dir("loud-silent");
+    let pcm = pcm_of(&d, &vec![0.0; 2 * SR as usize * 2]);
+    let s = Settings {
+        effects: Effects {
+            loudness_lufs: Some(-16.0),
+            ..Effects::default()
+        },
+        ..Settings::default()
+    };
+    assert_eq!(peak(&go(&pcm, &s).samples), 0.0);
+}
