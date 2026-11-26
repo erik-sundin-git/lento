@@ -139,12 +139,20 @@ fn lower_priority() {
     {
         // Straight from the C library std already links (as `apps/cli/src/signal.rs`).
         unsafe extern "C" {
+            fn getpriority(which: i32, who: u32) -> i32;
             fn setpriority(which: i32, who: u32, prio: i32) -> i32;
         }
         const PRIO_PROCESS: i32 = 0;
         // SAFETY: plain values, no pointers. On Linux `who = 0` with PRIO_PROCESS is the
         // calling thread only (setpriority(2), NOTES).
-        let _ = unsafe { setpriority(PRIO_PROCESS, 0, EXPORT_NICE) };
+        let now = unsafe { getpriority(PRIO_PROCESS, 0) };
+        // The nice value is absolute: never move a thread that already runs lower (e.g. the
+        // GUI started under `nice -n 10`) back up, which a privileged process could do. An
+        // error reads as -1, which is below EXPORT_NICE, so it still lowers.
+        if now < EXPORT_NICE {
+            // SAFETY: as above.
+            let _ = unsafe { setpriority(PRIO_PROCESS, 0, EXPORT_NICE) };
+        }
     }
 }
 
