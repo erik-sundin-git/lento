@@ -6,7 +6,7 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable as _;
 use lento_engine::{Engine, EngineConfig};
 use lento_gui::App;
-use lento_gui::theme::{MIN_CONTROL, ThemeChoice};
+use lento_gui::theme::ThemeChoice;
 
 /// A null-audio engine in a 1280x720 window.
 fn harness(choice: ThemeChoice) -> Harness<'static, App> {
@@ -35,16 +35,11 @@ fn regions_are_present_and_status_shows() {
 }
 
 #[test]
-fn primary_controls_are_at_least_44px() {
+fn the_header_has_no_open_recent_or_settings_buttons() {
     let h = harness(ThemeChoice::Dark);
-    let open = h.get_by_label("Open");
-    let r = open.rect();
-    assert!(
-        r.width() >= MIN_CONTROL && r.height() >= MIN_CONTROL,
-        "Open is {}x{}",
-        r.width(),
-        r.height()
-    );
+    for t in ["Open", "Recent", "Settings"] {
+        assert!(h.query_by_label(t).is_none(), "header still has {t}");
+    }
 }
 
 #[test]

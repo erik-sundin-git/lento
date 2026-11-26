@@ -388,18 +388,11 @@ impl App {
                 &tokens,
             );
         }
-        if let Some(to) = crate::menu::show(ui, &self.files.view) {
+        if let Some(to) = crate::menu::show(ui, &self.files) {
             self.run(to);
         }
         egui::Panel::top("header").show(ui, |ui| {
             ui.horizontal(|ui| {
-                if theme::primary_button(ui, "Open").clicked() {
-                    self.files.open_dialog();
-                }
-                self.files.recent_menu(ui);
-                if ui.button("Settings").clicked() {
-                    self.settings.open = true;
-                }
                 ui.heading(self.title.as_deref().unwrap_or("No song"));
                 ui.separator();
                 self.slots.show(ui, &mut self.files.view, &self.engine);
