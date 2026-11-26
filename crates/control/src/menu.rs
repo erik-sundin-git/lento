@@ -30,6 +30,7 @@ pub fn menus() -> Vec<Menu> {
             entries: vec![
                 i("Open...", Ui(UiAction::Open)),
                 i("Save session", Ui(UiAction::Save)),
+                i("Export...", Ui(UiAction::Export)),
                 Sep,
                 i("Settings...", Ui(UiAction::Settings)),
             ],

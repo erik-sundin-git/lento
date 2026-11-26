@@ -1,0 +1,461 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The Export tab of the drawer (M4-18; SPEC-GUI-014, SPEC-EXP-031, SPEC-EXP-040): format,
+//! quality, range, fades, normalisation, name template and folder. The export runs on its
+//! own thread (`control::ExportRun`); this file only draws, shows progress and asks before
+//! replacing a file. The logic is `control::export`.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, channel};
+use std::time::Duration;
+
+use lento_control::{ExportFmt, ExportOpts, ExportScope, View};
+use lento_render::background::{
+    BatchJob, BatchResult, Request as ExportRequest, Running as ExportRun, Update, batch,
+};
+
+use crate::export_settings::{OptsExt, title_preview};
+use crate::theme::{MIN_CONTROL, Tokens};
+
+/// A batch export of the playlist on its own thread (SPEC-EXP-030).
+#[derive(Debug)]
+struct BatchRun {
+    cancel: Arc<AtomicBool>,
+    rx: Receiver<Option<BatchResult>>,
+    done: usize,
+    total: usize,
+    failed: usize,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Drop for BatchRun {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+/// What the tab remembers between frames.
+#[derive(Debug, Default)]
+pub struct ExportPanel {
+    pub opts: ExportOpts,
+    run: Option<ExportRun>,
+    batch: Option<BatchRun>,
+    /// 0..=1 while an export runs.
+    progress: f64,
+    /// The song is still being decoded (the bar is for the decode, not the render).
+    decoding: bool,
+    /// The last result, or why nothing started.
+    pub status: String,
+    /// A request waiting for the user's yes to replace an existing file (EXP-031 AC2).
+    confirm: Option<ExportRequest>,
+    /// The folder as typed; empty means next to the song.
+    folder: String,
+}
+
+fn button(text: &str) -> egui::Button<'_> {
+    egui::Button::new(text).min_size(egui::Vec2::splat(MIN_CONTROL))
+}
+
+fn choice(ui: &mut egui::Ui, on: bool, label: &str, t: &Tokens) -> bool {
+    let mut b =
+        egui::Button::new(egui::RichText::new(label).color(if on { t.on_accent } else { t.text }))
+            .min_size(egui::Vec2::splat(MIN_CONTROL));
+    if on {
+        b = b.fill(t.accent);
+    }
+    let r = ui.add(b);
+    r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, label));
+    r.clicked()
+}
+
+impl ExportPanel {
+    pub fn running(&self) -> bool {
+        self.run.is_some() || self.batch.is_some()
+    }
+
+    /// "Batch export playlist...": the tracks with the view's speed, pitch and EQ, whole
+    /// songs, into the folder (or the first track's). The default name gets the track number
+    /// so names never collide. Each file's own session is not applied (DEFERRED, see M4.md).
+    pub fn start_batch(&mut self, view: &View, tracks: Vec<PathBuf>) {
+        if self.running() || tracks.is_empty() {
+            return;
+        }
+        let o = ExportOpts {
+            scope: ExportScope::Song,
+            ..self.opts.clone()
+        };
+        let settings = match o.settings(view) {
+            Ok(s) => s,
+            Err(e) => return self.status = e,
+        };
+        let dir = o.dir.clone().unwrap_or_else(|| {
+            tracks[0]
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_default()
+        });
+        let template = if o.template.contains("{n}") {
+            o.template.clone()
+        } else {
+            format!("{{n}}-{}", o.template)
+        };
+        let (format, total) = (o.format(), tracks.len());
+        let (tx, rx) = channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let c = cancel.clone();
+        let thread = std::thread::Builder::new()
+            .name("batch-export".into())
+            .spawn(move || {
+                let job = BatchJob {
+                    inputs: &tracks,
+                    dir: &dir,
+                    format,
+                    template: &template,
+                    settings,
+                    jobs: 2,
+                    overwrite: false,
+                };
+                let on_done = |_: usize, r: &BatchResult| {
+                    let _ = tx.send(Some(r.clone()));
+                };
+                batch(&job, &c, &on_done);
+                let _ = tx.send(None);
+            })
+            .ok();
+        self.status.clear();
+        self.batch = Some(BatchRun {
+            cancel,
+            rx,
+            done: 0,
+            total,
+            failed: 0,
+            thread,
+        });
+    }
+
+    fn poll_batch(&mut self) {
+        let Some(b) = self.batch.as_mut() else { return };
+        let mut end = false;
+        while let Ok(m) = b.rx.try_recv() {
+            match m {
+                Some(r) => {
+                    b.done += 1;
+                    b.failed += usize::from(matches!(r, BatchResult::Failed(_)));
+                }
+                None => end = true,
+            }
+        }
+        // A thread that ended without its last message (it panicked) ends the batch too.
+        end |= b.thread.as_ref().is_none_or(|t| t.is_finished()) && b.rx.try_recv().is_err();
+        if end {
+            let cancelled = b.cancel.load(Ordering::Relaxed);
+            self.status = match (cancelled, b.failed) {
+                (true, _) => format!("Batch cancelled after {} of {}", b.done, b.total),
+                (_, 0) => format!("Batch exported {} files", b.done),
+                (_, f) => format!("Batch: {} done, {f} failed", b.done - f),
+            };
+            self.batch = None;
+        }
+    }
+
+    /// Takes in what the export thread reported; call once per frame.
+    pub fn poll(&mut self) {
+        self.poll_batch();
+        let Some(run) = self.run.as_mut() else { return };
+        for u in run.poll() {
+            match u {
+                Update::Decoding(f) => {
+                    self.decoding = true;
+                    self.progress = f.unwrap_or(0.0);
+                }
+                Update::Progress(p) => {
+                    self.decoding = false;
+                    self.progress = p;
+                }
+                Update::Done(p) => self.status = format!("Exported {}", p.display()),
+                Update::Cancelled => self.status = "Export cancelled".into(),
+                Update::Failed(e) => self.status = format!("Export failed: {e}"),
+            }
+        }
+        if run.finished() {
+            self.run = None;
+        }
+    }
+
+    /// Builds the request for the song and options; `Err` says what is missing.
+    pub fn request(&self, view: &View, song: Option<&Path>) -> Result<ExportRequest, String> {
+        let song = song.ok_or("open a song first")?.to_path_buf();
+        let settings = self.opts.settings(view)?;
+        let out = self.opts.target(&settings, &song)?;
+        Ok(ExportRequest {
+            song,
+            out,
+            settings,
+            format: self.opts.format(),
+            overwrite: false,
+        })
+    }
+
+    /// The Export button: starts at once, or asks first when the file exists.
+    pub fn start(&mut self, view: &View, song: Option<&Path>) {
+        if self.run.is_some() {
+            return;
+        }
+        match self.request(view, song) {
+            Err(e) => self.status = e,
+            Ok(req) if req.needs_confirm() => self.confirm = Some(req),
+            Ok(req) => self.launch(req),
+        }
+    }
+
+    fn launch(&mut self, req: ExportRequest) {
+        self.status.clear();
+        self.progress = 0.0;
+        self.decoding = false;
+        self.confirm = None;
+        self.run = Some(ExportRun::start(req));
+    }
+
+    pub fn cancel(&mut self) {
+        if let Some(b) = &self.batch {
+            b.cancel.store(true, Ordering::Relaxed);
+        }
+        if let Some(r) = &self.run {
+            r.cancel();
+        }
+    }
+
+    pub fn show(&mut self, ui: &mut egui::Ui, view: &View, song: Option<&Path>, t: &Tokens) {
+        self.poll();
+        if self.running() {
+            ui.ctx().request_repaint_after(Duration::from_millis(100));
+        }
+        self.format_rows(ui, t);
+        ui.separator();
+        self.range_rows(ui, view, t);
+        ui.separator();
+        self.fx_rows(ui);
+        ui.separator();
+        self.name_rows(ui, view, song);
+        ui.separator();
+        self.run_rows(ui, view, song);
+    }
+
+    fn format_rows(&mut self, ui: &mut egui::Ui, t: &Tokens) {
+        ui.horizontal_wrapped(|ui| {
+            for f in ExportFmt::ALL {
+                if f == ExportFmt::Mp3 && !lento_render::MP3_AVAILABLE {
+                    continue;
+                }
+                if choice(ui, self.opts.fmt == f, f.label(), t) {
+                    self.opts.fmt = f;
+                }
+            }
+        });
+        let o = &mut self.opts;
+        ui.horizontal(|ui| match o.fmt {
+            ExportFmt::Ogg => {
+                let l = ui.label("Quality");
+                ui.add(egui::DragValue::new(&mut o.ogg_quality).range(0..=10))
+                    .labelled_by(l.id);
+            }
+            ExportFmt::Opus => {
+                let l = ui.label("Bitrate kbit/s");
+                ui.add(egui::DragValue::new(&mut o.opus_kbps).range(32..=256))
+                    .labelled_by(l.id);
+            }
+            ExportFmt::Mp3 => {
+                let l = ui.label("VBR quality (0 best)");
+                ui.add(egui::DragValue::new(&mut o.mp3_vbr).range(0..=9))
+                    .labelled_by(l.id);
+            }
+            _ => {
+                ui.weak("Lossless: bit depth is in the format");
+            }
+        });
+    }
+
+    fn range_rows(&mut self, ui: &mut egui::Ui, view: &View, t: &Tokens) {
+        let has_loop = view.region.is_some();
+        ui.horizontal_wrapped(|ui| {
+            for (s, label) in [
+                (ExportScope::Song, "Whole song"),
+                (ExportScope::Range, "A-B range"),
+                (ExportScope::Loop, "Loop x N"),
+            ] {
+                let on = self.opts.scope == s;
+                let enabled = has_loop || s == ExportScope::Song;
+                ui.add_enabled_ui(enabled, |ui| {
+                    if choice(ui, on, label, t) {
+                        self.opts.scope = s;
+                    }
+                });
+            }
+        });
+        if self.opts.scope == ExportScope::Loop {
+            ui.horizontal(|ui| {
+                let l = ui.label("Passes");
+                ui.add(egui::DragValue::new(&mut self.opts.passes).range(1..=99))
+                    .labelled_by(l.id);
+                ui.weak("gap, count-in and pre-roll as set for practice");
+            });
+        }
+        if self.opts.scope != ExportScope::Song && !has_loop {
+            self.opts.scope = ExportScope::Song;
+        }
+    }
+
+    fn fx_rows(&mut self, ui: &mut egui::Ui) {
+        let o = &mut self.opts;
+        ui.horizontal(|ui| {
+            let l = ui.label("Fade in s");
+            ui.add(
+                egui::DragValue::new(&mut o.fade_in)
+                    .range(0.0..=30.0)
+                    .speed(0.1),
+            )
+            .labelled_by(l.id);
+            let l = ui.label("Fade out s");
+            ui.add(
+                egui::DragValue::new(&mut o.fade_out)
+                    .range(0.0..=30.0)
+                    .speed(0.1),
+            )
+            .labelled_by(l.id);
+        });
+        ui.horizontal(|ui| {
+            let on = ui.checkbox(&mut o.normalize, "Normalise peak to");
+            let d = egui::DragValue::new(&mut o.normalize_dbfs).range(-24.0..=0.0);
+            ui.add_enabled(o.normalize, d.suffix(" dBFS"))
+                .labelled_by(on.id);
+        });
+    }
+
+    fn name_rows(&mut self, ui: &mut egui::Ui, view: &View, song: Option<&Path>) {
+        ui.horizontal(|ui| {
+            ui.label("Name");
+            ui.text_edit_singleline(&mut self.opts.template)
+                .on_hover_text("{stem} {ext} {speed} {pitch} {marker} {loop} {n}");
+        });
+        ui.horizontal(|ui| {
+            ui.label("Folder");
+            let hint = egui::TextEdit::singleline(&mut self.folder).hint_text("next to the song");
+            ui.add(hint);
+        });
+        self.opts.dir = (!self.folder.trim().is_empty()).then(|| PathBuf::from(self.folder.trim()));
+        // The preview: the file name, and the title the file will carry (EXP-031).
+        match self.request(view, song) {
+            Err(e) => {
+                ui.weak(e);
+            }
+            Ok(req) => {
+                ui.label(format!("File: {}", req.out.display()));
+                let title = view.session.media.title.clone().unwrap_or_else(|| {
+                    req.song
+                        .file_stem()
+                        .map_or_else(String::new, |s| s.to_string_lossy().into())
+                });
+                let (sp, pi) = (
+                    req.settings.effective_speed(),
+                    req.settings.effective_pitch(),
+                );
+                ui.label(format!("Title: {}", title_preview(&title, sp, pi)));
+            }
+        }
+    }
+
+    fn run_rows(&mut self, ui: &mut egui::Ui, view: &View, song: Option<&Path>) {
+        if let Some(req) = self.confirm.clone() {
+            let name = file_name(&req.out);
+            ui.colored_label(
+                ui.visuals().warn_fg_color,
+                format!("{name} exists. Replace it?"),
+            );
+            ui.horizontal(|ui| {
+                if ui.add(button("Replace")).clicked() {
+                    self.launch(ExportRequest {
+                        overwrite: true,
+                        ..req
+                    });
+                }
+                if ui.add(button("Keep it")).clicked() {
+                    self.confirm = None;
+                    self.status = "Kept the existing file".into();
+                }
+            });
+            return;
+        }
+        if self.run.is_some() {
+            let bar = egui::ProgressBar::new(self.progress as f32);
+            ui.add(if self.decoding {
+                bar.text("Decoding...")
+            } else {
+                bar.show_percentage()
+            });
+            if ui.add(button("Cancel export")).clicked() {
+                self.cancel();
+            }
+        } else if ui
+            .add_enabled(song.is_some(), button("Start export"))
+            .on_hover_text("Ctrl+E")
+            .clicked()
+        {
+            self.start(view, song);
+        }
+        if !self.status.is_empty() {
+            ui.label(&self.status);
+        }
+    }
+}
+
+fn file_name(p: &Path) -> String {
+    p.file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    #[test]
+    fn a_batch_names_files_with_the_track_number() {
+        let d = tempfile::tempdir().unwrap();
+        let spec = hound::WavSpec {
+            channels: 1,
+            sample_rate: 8000,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut tracks = Vec::new();
+        for n in ["a", "b"] {
+            let p = d.path().join(format!("{n}.wav"));
+            let mut w = hound::WavWriter::create(&p, spec).unwrap();
+            (0..8000).for_each(|i| w.write_sample((i % 50) as i16 * 100).unwrap());
+            w.finalize().unwrap();
+            tracks.push(p);
+        }
+        let v = lento_control::new_view(
+            lento_session::Session::default(),
+            lento_control::Speed::NORMAL,
+            lento_control::Pitch::default(),
+        );
+        let mut p = ExportPanel::default();
+        p.opts.dir = Some(d.path().join("out"));
+        std::fs::create_dir(d.path().join("out")).unwrap();
+        p.start_batch(&v, tracks);
+        let end = std::time::Instant::now() + Duration::from_secs(60);
+        while p.running() {
+            assert!(std::time::Instant::now() < end);
+            p.poll();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(p.status, "Batch exported 2 files");
+        assert!(d.path().join("out/1-a-100.wav").exists());
+        assert!(d.path().join("out/2-b-100.wav").exists());
+    }
+}

@@ -4,6 +4,8 @@
 mod app;
 mod dialog;
 mod drawer;
+mod export_panel;
+mod export_settings;
 mod files;
 mod keys;
 mod loops_panel;

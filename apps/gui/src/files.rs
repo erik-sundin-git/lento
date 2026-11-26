@@ -80,6 +80,10 @@ pub struct Files {
     /// There is a session to save to.
     has_session: bool,
     song_loaded: bool,
+    /// The open song's path (the Export tab reads it).
+    pub(crate) song: Option<PathBuf>,
+    /// The sidebar asked for "Batch export playlist..." (the app starts it).
+    pub(crate) batch_request: bool,
     /// Where the sidebar was drawn last frame (a drop there adds to the playlist).
     pub(crate) list_rect: Option<egui::Rect>,
 }
@@ -109,6 +113,8 @@ impl Files {
             status: None,
             has_session: false,
             song_loaded: false,
+            song: None,
+            batch_request: false,
             list_rect: None,
         }
     }
@@ -334,6 +340,7 @@ impl Files {
         if self.song_loaded {
             self.queue_save(engine, false);
         }
+        self.song = Some(init.path.clone());
         let warnings = ctx.as_ref().map(|c| c.warnings.join("; "));
         let existed = ctx.as_ref().is_some_and(|c| c.existed);
         let session = ctx.as_ref().map(|c| c.session.clone()).unwrap_or_default();

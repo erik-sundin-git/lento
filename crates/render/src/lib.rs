@@ -5,6 +5,7 @@
 //! `round(len / speed)` interleaved frames. [`export`] adds the file side: format, dither,
 //! tags, temporary file + rename, overwrite rules, progress and cancel.
 
+pub mod background;
 mod driver;
 mod effects;
 mod flac;
@@ -38,6 +39,9 @@ pub use split::{
     split_regions,
 };
 pub use tags::Tags;
+
+/// Whether MP3 export is compiled in (the `mp3` cargo feature).
+pub const MP3_AVAILABLE: bool = cfg!(feature = "mp3");
 
 /// Fade at both ends of a range export (SPEC-EXP-020 AC3).
 pub const RANGE_FADE_MS: f64 = 5.0;

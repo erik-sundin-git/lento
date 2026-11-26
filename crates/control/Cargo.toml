@@ -17,6 +17,7 @@ lento-types = { path = "../types" }
 hound = "3.5.1"
 tempfile = "3"
 lento-audio-out = { path = "../audio-out" }
+lento-render = { path = "../render" }
 lento-testkit = { path = "../testkit" }
 
 [lints]

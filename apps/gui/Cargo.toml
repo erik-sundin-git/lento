@@ -19,9 +19,15 @@ lento-engine = { path = "../../crates/engine" }
 lento-control = { path = "../../crates/control" }
 lento-config = { path = "../../crates/config" }
 lento-session = { path = "../../crates/session" }
+lento-render = { path = "../../crates/render" }
+lento-types = { path = "../../crates/types" }
 eframe = { version = "0.37.0", default-features = false, features = ["wgpu", "wayland", "x11", "default_fonts", "accesskit"] }
 egui = "0.37.0"
 rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal"] }
+
+[features]
+# MP3 export (the Export tab hides MP3 without it).
+mp3 = ["lento-render/mp3"]
 
 [lints]
 workspace = true
@@ -29,5 +35,4 @@ workspace = true
 [dev-dependencies]
 hound = "3.5.1"
 tempfile = "3"
-lento-types = { path = "../../crates/types" }
 egui_kittest = { version = "0.37.0", features = ["wgpu", "snapshot"] }

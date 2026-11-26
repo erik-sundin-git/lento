@@ -144,6 +144,12 @@ v.follow_playhead(t)       // keeps t at 1/3 of the width when follow is active
 - `chime_samples(rate)`: a generated 0.25 s, 880 Hz sine burst with fades. `chime()` is the `Command::PlayCue` that plays it once (at `CHIME_RATE` 48 kHz; the engine converts the rate): both frontends send one per `take_chime()` (the GUI in `loop_edits`, the terminal player in `run_loop`, which also runs `observe` every tick). The setting is checked by `take_chime`, so no cue is sent with it off.
 - The practice row's `T` key and toggle go through the driver, not `Action::ToggleTrainer`'s planner path (the GUI intercepts it).
 
+## Export (M4-18)
+
+`export.rs` holds only the Export tab's plain state (SPEC-GUI-014 Export): `ExportOpts` (`Default` = WAV 16, whole song, template `{stem}-{speed}.{ext}`, next to the song), `ExportFmt` (`ALL`, `label()`), `ExportScope`. `control` has no render or decode dependency (ADR 0006; render is a dev-dependency for `tests/export_playback.rs` only). The runner (`Request`, `Running`, `Update`, `batch`) is `lento_render::background`; turning options and the view into render `Settings`, names and the title preview is `apps/gui/src/export_settings.rs` (`OptsExt::{format, settings, file_name, target}`, `title_preview`).
+- GUI: `apps/gui/src/export_panel.rs` (format buttons, MP3 only with the gui `mp3` feature, quality, scope, fades, normalise, name template, folder typed as text, previews, Start/Cancel with a progress bar ("Decoding..." first), inline "Replace it?" prompt, and the playlist batch run). `Ctrl+E` (`UiAction::Export`, also File > Export...) toggles the tab. The panel gets the song path from `Files::song`, not from the session. The sidebar's "Batch export..." sets `Files::batch_request`; the app starts `ExportPanel::start_batch`.
+- Tests: `apps/gui/src/export_settings.rs`, `tests/export_playback.rs` (0 xruns while a 400 s export runs, null backend paced at real time), `apps/gui/tests/export_panel.rs`.
+
 ## Playlists (M4-20a)
 
 `playlist.rs` (SPEC-SESS-025, PLAY-010 AC4): `Nav` (`view.aux.nav`, so both frontends carry it with the `View`; the GUI copies it across `new_view`) wraps `session::Playlist` with `current`, `sel` (the window's selected row), `request`, `file` (the `.m3u`) and `dirty`.

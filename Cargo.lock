@@ -2437,6 +2437,7 @@ dependencies = [
  "hound",
  "lento-audio-out",
  "lento-engine",
+ "lento-render",
  "lento-session",
  "lento-testkit",
  "lento-types",
@@ -2493,6 +2494,7 @@ dependencies = [
  "lento-config",
  "lento-control",
  "lento-engine",
+ "lento-render",
  "lento-session",
  "lento-types",
  "rfd",
@@ -2518,6 +2520,7 @@ dependencies = [
  "ogg",
  "opusic-c",
  "rustfft",
+ "tempfile",
  "thiserror 2.0.21",
  "vorbis_rs",
 ]

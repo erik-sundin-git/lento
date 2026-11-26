@@ -140,6 +140,14 @@ pub fn show(ui: &mut egui::Ui, files: &mut Files) {
         {
             save(files, None);
         }
+        if ui
+            .add_enabled_ui(has, |ui| b(ui, "Batch export…"))
+            .inner
+            .on_hover_text("Export every track with the current speed, pitch and EQ")
+            .clicked()
+        {
+            files.batch_request = true;
+        }
     });
     let nav = &mut files.view.aux.nav;
     let mut changed = false;

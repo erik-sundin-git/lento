@@ -51,6 +51,7 @@ pub struct App {
     /// The trainer panel and its extras (M4-17).
     trainer_panel: crate::trainer_panel::TrainerPanel,
     driver: lento_control::TrainerDriver,
+    export_panel: crate::export_panel::ExportPanel,
     /// The open marker rename prompt: marker id and text.
     renaming: Option<(String, String)>,
     help: bool,
@@ -126,6 +127,7 @@ impl App {
             undo: Default::default(),
             audition: Default::default(),
             trainer_panel: Default::default(),
+            export_panel: Default::default(),
             driver: Default::default(),
             renaming: None,
             help: false,
@@ -294,6 +296,21 @@ impl App {
         &self.files.view
     }
 
+    /// An export is running in the background (M4-18).
+    pub fn export_running(&self) -> bool {
+        self.export_panel.running()
+    }
+
+    /// The Export tab's options (tests set them directly).
+    pub fn export_opts_mut(&mut self) -> &mut lento_control::ExportOpts {
+        &mut self.export_panel.opts
+    }
+
+    /// The Export tab's last result line.
+    pub fn export_status(&self) -> &str {
+        &self.export_panel.status
+    }
+
     /// The last loop settings the engine echoed (crossfade, pre-roll, count-in).
     pub fn loop_echo(&self) -> Option<LoopSettings> {
         self.loop_echo
@@ -445,6 +462,8 @@ impl App {
             undo: &mut self.undo,
             trainer: &mut self.trainer_panel,
             driver: &mut self.driver,
+            export: &mut self.export_panel,
+            song: self.files.song.as_deref(),
         };
         crate::drawer::show(ui, &mut self.shell, screen.width(), &mut panels);
         egui::CentralPanel::default().show(ui, |ui| {
@@ -469,6 +488,11 @@ impl App {
     pub fn show(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         self.pump();
+        self.export_panel.poll();
+        if self.export_panel.running() {
+            // Done or Failed must show even when the drawer is closed.
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        }
         let theme = self.theme.resolve(ctx.system_theme());
         if self.applied != Some(theme) {
             theme.apply(&ctx);
@@ -479,6 +503,14 @@ impl App {
         }
         self.files.handle_input(&ctx);
         self.files.tick(&self.engine);
+        if std::mem::take(&mut self.files.batch_request) {
+            let tracks = (self.files.view.aux.nav.list.tracks.iter())
+                .filter(|t| !t.missing)
+                .map(|t| t.path.clone().into())
+                .collect();
+            self.export_panel.start_batch(&self.files.view, tracks);
+            self.shell.show_tab(lento_control::Tab::Export);
+        }
         if let Some(s) = self.files.take_status() {
             self.status = s;
         }
@@ -636,6 +668,7 @@ impl App {
             UiAction::LeaveStage => {
                 self.stage.leave();
             }
+            UiAction::Export => self.shell.show_tab(lento_control::Tab::Export),
             UiAction::TrainerConfirm => self.driver.confirm(&mut self.files.view),
             UiAction::Undo => {
                 let c = self.undo.undo(&mut self.files.view);

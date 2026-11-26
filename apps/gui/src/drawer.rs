@@ -19,6 +19,8 @@ pub struct Panels<'a> {
     pub undo: &'a mut Undo,
     pub trainer: &'a mut TrainerPanel,
     pub driver: &'a mut TrainerDriver,
+    pub export: &'a mut crate::export_panel::ExportPanel,
+    pub song: Option<&'a std::path::Path>,
 }
 
 /// Width of the side drawer in logical px.
@@ -77,8 +79,6 @@ fn body(ui: &mut egui::Ui, tab: Tab, p: &mut Panels) {
         Tab::Loops => p.loops.show(ui, p.view, p.engine, p.undo, p.tokens),
         Tab::Trainer => p.trainer.show(ui, p.view, p.engine, p.driver, p.tokens),
         Tab::Eq => crate::mix_panel::show(ui, p.view, p.engine, p.tokens),
-        Tab::Export => {
-            ui.weak("Nothing here yet.");
-        }
+        Tab::Export => p.export.show(ui, p.view, p.song, p.tokens),
     }
 }
