@@ -190,3 +190,6 @@ let mut chain = Chain::new(my_source, s);          // then move to the DSP threa
 chain.set_speed(Speed::from_percent(70.0).value);
 let r = chain.process(&mut out_interleaved);       // rt-critical, any block size
 ```
+
+### `loudness` (M4-24; SPEC-DSP-040)
+`integrated_lufs(&[f32] interleaved, channels, rate) -> Option<f64>` (BS.1770 K-weighting computed per rate, 400 ms blocks at 75 % overlap, -70 LUFS and -10 LU gates; all channels weigh 1; `None` for silence or under 400 ms), `gain_to_target_db(.., target)`, `TARGET_LUFS` = -16. Offline only: allocates, never call from an audio thread. EBU 1 kHz stereo -23 dBFS reads -23 LUFS within 0.1 LU at 44.1/48/96 kHz.

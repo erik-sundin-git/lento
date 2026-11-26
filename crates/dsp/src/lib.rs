@@ -7,6 +7,7 @@ pub mod chain;
 pub mod eq;
 pub mod gap;
 pub mod limiter;
+pub mod loudness;
 pub mod loop_reader;
 pub mod matrix;
 mod ramp;
