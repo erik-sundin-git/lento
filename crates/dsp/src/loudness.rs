@@ -99,6 +99,7 @@ pub fn gain_to_target_db(samples: &[f32], channels: usize, rate: u32, target: f6
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)] // Tests panic on purpose.
 mod tests {
     use super::*;
 
