@@ -250,6 +250,53 @@ fn keys_markers_and_pedals() {
 }
 
 #[test]
+fn spec_cli_012_effect_keys_and_status_line() {
+    let mut v = view();
+    let none = KeyModifiers::NONE;
+    for c in ['k', 'F', 'j', '#'] {
+        let a = from_key(KeyEvent::new(KeyCode::Char(c), none)).unwrap();
+        assert!(!plan(&mut v, a).commands.is_empty(), "{c}");
+    }
+    let line = status_line(&v);
+    assert!(line.contains("eq on  left  bal -10  vol +1.0 dB"), "{line}");
+    // The full screen always has the mix line.
+    let rows = screen_rows(&v, &two_level_peaks(), 80, 24).join("\n");
+    assert!(rows.contains("eq on  left"), "{rows}");
+    // Neutral: the plain line stays as it was.
+    assert!(!status_line(&view()).contains("eq"));
+}
+
+#[test]
+fn spec_cli_012_effect_flags_reach_the_view() {
+    let mut v = view();
+    let p = crate::args::Processing {
+        eq: Some("60:+3".into()),
+        channel: Some(crate::args::ChannelArg::Mono),
+        balance: Some(-20),
+        gain: Some(3.0),
+        ..Default::default()
+    };
+    let paths = Paths {
+        config_file: "/nonexistent/lento/config.toml".into(),
+        session_dir: "/nonexistent/lento/sessions".into(),
+    };
+    let cfg = load_with(&Overrides::default(), Some(&paths), |_| None)
+        .unwrap()
+        .config;
+    let e = crate::fx::resolve(&p, &cfg, &mut Vec::new()).unwrap();
+    super::flags_to_view(&mut v, &p, &e);
+    assert_eq!(v.eq().bands[1], 3.0);
+    assert_eq!((v.balance(), v.volume_db()), (-20.0, 3.0));
+    assert!(status_line(&v).contains("eq on  mono  bal -20  vol +3.0 dB"));
+    // A key steps from the flag's value.
+    plan(
+        &mut v,
+        Action::Mix(lento_control::MixAction::VolumeStep(1.0)),
+    );
+    assert_eq!(v.volume_db(), 4.0);
+}
+
+#[test]
 fn speed_and_pitch_steps_clamp() {
     let mut v = view();
     plan(&mut v, Action::SpeedStep(-5.0));
@@ -667,7 +714,7 @@ fn help_lists_one_key_per_row_and_scrolls_when_small() {
     assert!(!small.iter().any(|r| r.contains("Esc/Ctrl+C")));
     v.aux.help_scroll = 1000;
     let end = screen_rows(&v, &Peaks::default(), 80, 8);
-    assert!(end.iter().any(|r| r.contains("move it")));
+    assert!(end.iter().any(|r| r.contains("reset pitch")));
     assert!(!end[0].starts_with("Transport"));
     assert!(v.aux.help_max.get() > 0);
 }
