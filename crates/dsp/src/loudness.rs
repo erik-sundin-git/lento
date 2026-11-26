@@ -79,7 +79,11 @@ pub fn integrated_lufs(samples: &[f32], channels: usize, rate: u32) -> Option<f6
         .map(|w| w.iter().sum::<f64>() / (4 * step) as f64)
         .collect();
     let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len() as f64;
-    let above: Vec<f64> = blocks.iter().copied().filter(|&p| lufs(p) > -70.0).collect();
+    let above: Vec<f64> = blocks
+        .iter()
+        .copied()
+        .filter(|&p| lufs(p) > -70.0)
+        .collect();
     if above.is_empty() {
         return None;
     }
@@ -103,7 +107,8 @@ mod tests {
         let n = (secs * f64::from(rate)) as usize;
         (0..n)
             .flat_map(|i| {
-                let v = (a * (std::f64::consts::TAU * hz * i as f64 / f64::from(rate)).sin()) as f32;
+                let v =
+                    (a * (std::f64::consts::TAU * hz * i as f64 / f64::from(rate)).sin()) as f32;
                 std::iter::repeat_n(v, ch)
             })
             .collect()
@@ -139,7 +144,10 @@ mod tests {
         let z = vec![0.0; 48_000 * 2 * 3];
         assert_eq!(integrated_lufs(&z, 2, 48_000), None);
         assert_eq!(gain_to_target_db(&z, 2, 48_000, -16.0), None);
-        assert_eq!(integrated_lufs(&sine(1000.0, -23.0, 0.2, 48_000, 2), 2, 48_000), None);
+        assert_eq!(
+            integrated_lufs(&sine(1000.0, -23.0, 0.2, 48_000, 2), 2, 48_000),
+            None
+        );
     }
 
     #[test]
