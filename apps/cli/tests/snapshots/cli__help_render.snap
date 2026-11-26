@@ -67,4 +67,5 @@ Options:
       --fade-in <T>                 Fade-in length in seconds, 0-30 (export only)
       --fade-out <T>                Fade-out length in seconds, 0-30 (export only)
       --normalize[=<DB>]            Peak-normalise to DB dBFS (default -1) after the limiter (export only)
+      --loudness[=<DB>]             Bring the output to DB LUFS integrated loudness (default -16; export only; ignored with --normalize)
   -h, --help                        Print help
