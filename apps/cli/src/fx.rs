@@ -164,12 +164,21 @@ pub fn resolve(p: &Processing, cfg: &Config, warn: &mut Vec<String>) -> Result<E
         }
         e.normalize_dbfs = Some(db);
     }
+    if let Some(db) = p.loudness {
+        if !(-40.0..=-5.0).contains(&db) {
+            return Err(usage(format!("--loudness {db}: use -40 to -5 LUFS")));
+        }
+        e.loudness_lufs = Some(db);
+        if e.normalize_dbfs.is_some() {
+            warn.push("--loudness is ignored with --normalize".into());
+        }
+    }
     Ok(e)
 }
 
 /// Whether any flag asks for a fade or normalisation (export only).
 pub fn export_only(p: &Processing) -> bool {
-    p.fade_in.is_some() || p.fade_out.is_some() || p.normalize.is_some()
+    p.fade_in.is_some() || p.fade_out.is_some() || p.normalize.is_some() || p.loudness.is_some()
 }
 
 /// Engine commands for the live effects (`play`); fades and normalisation are export-only.
@@ -295,6 +304,9 @@ mod tests {
         assert!(eff(&flags(|p| p.fade_in = Some("31".into()))).is_err());
         assert!(eff(&flags(|p| p.fade_out = Some("-1".into()))).is_err());
         assert!(eff(&flags(|p| p.normalize = Some(3.0))).is_err());
+        assert!(eff(&flags(|p| p.loudness = Some(0.0))).is_err());
+        let e = eff(&flags(|p| p.loudness = Some(-16.0))).unwrap();
+        assert_eq!(e.loudness_lufs, Some(-16.0));
     }
 
     #[test]

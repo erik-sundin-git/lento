@@ -263,6 +263,9 @@ pub struct Processing {
     /// Peak-normalise to DB dBFS (default -1) after the limiter (export only)
     #[arg(long, value_name = "DB", num_args = 0..=1, require_equals = true, default_missing_value = "-1", allow_hyphen_values = true)]
     pub normalize: Option<f32>,
+    /// Bring the output to DB LUFS integrated loudness (default -16; export only; ignored with --normalize)
+    #[arg(long, value_name = "DB", num_args = 0..=1, require_equals = true, default_missing_value = "-16", allow_hyphen_values = true)]
+    pub loudness: Option<f32>,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]

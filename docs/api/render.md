@@ -12,7 +12,7 @@ pub struct LoopExport { region: LoopRegion, passes: u32 /*>=1*/, crossfade_ms: f
                         pre_roll_every_pass: bool, gap: Option<GapLen>, count_in: u8, count_in_every_pass: bool, trainer: Option<TrainerExport> }
                         // Copy; LoopExport::new(region, passes) = no extras, 10 ms crossfade. Same fields as the engine's LoopSettings
 pub struct Effects { eq_bands: [f32;10], eq_preamp_db, eq_bypass, channel_mode: ChannelMode /*dsp re-export*/, balance /*+-100*/, mono: bool,
-                     gain_db: Option<f32>, fade_in_secs, fade_out_secs /*0..=30*/, normalize_dbfs: Option<f32> }
+                     gain_db: Option<f32>, fade_in_secs, fade_out_secs /*0..=30*/, normalize_dbfs: Option<f32>, loudness_lufs: Option<f32> /*M4-24: integrated-LUFS gain via dsp::loudness, skipped with normalize_dbfs and for silence, measured after the fades, capped at peak -1 dBFS*/ }
                      // Copy, Default = neutral. Consts: EQ_BANDS, MAX_FADE_SECS, DEFAULT_NORMALIZE_DBFS (-1)
 pub struct Rendered { samples: Vec<f32> /*interleaved*/, sample_rate: u32, channels: u16 }  Rendered::frames()
 pub struct Progress { done: u64, total: u64 } /*output frames*/  Progress::fraction()

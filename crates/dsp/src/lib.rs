@@ -8,6 +8,7 @@ pub mod eq;
 pub mod gap;
 pub mod limiter;
 pub mod loop_reader;
+pub mod loudness;
 pub mod matrix;
 mod ramp;
 pub mod stretch;

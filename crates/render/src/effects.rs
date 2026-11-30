@@ -37,6 +37,10 @@ pub struct Effects {
     pub fade_out_secs: f64,
     /// Peak-normalise to this level in dBFS after the limiter and fades (EXP-022 AC2).
     pub normalize_dbfs: Option<f32>,
+    /// Bring the output to this integrated loudness in LUFS (SPEC-DSP-040; about -16). Skipped
+    /// when `normalize_dbfs` is set (the gain is never applied twice) and for silence; the gain
+    /// is capped so the peak stays at or under 0 dBFS.
+    pub loudness_lufs: Option<f32>,
 }
 
 impl Default for Effects {
@@ -52,6 +56,7 @@ impl Default for Effects {
             fade_in_secs: 0.0,
             fade_out_secs: 0.0,
             normalize_dbfs: None,
+            loudness_lufs: None,
         }
     }
 }
@@ -88,7 +93,8 @@ impl Effects {
         Ok(())
     }
 
-    /// Fades, then normalisation, on the finished interleaved output (after the limiter).
+    /// Fades, then loudness or peak normalisation, on the finished interleaved output (after
+    /// the limiter). Loudness is measured after the fades, so a faded song still meets the target.
     pub(crate) fn finish(&self, samples: &mut [f32], channels: usize, rate: u32) {
         let frames = samples.len() / channels.max(1);
         let len = |secs: f64| {
@@ -111,6 +117,20 @@ impl Effects {
             samples[f * channels..(f + 1) * channels]
                 .iter_mut()
                 .for_each(|v| *v *= g);
+        }
+        // The loudness gain never lifts a peak above -1 dBFS (lossy encoders overshoot at 0),
+        // so a very dynamic song can end below the target.
+        if let (Some(target), None) = (self.loudness_lufs, self.normalize_dbfs)
+            && let Some(db) =
+                lento_dsp::loudness::gain_to_target_db(samples, channels, rate, f64::from(target))
+        {
+            let peak = samples.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+            let ceiling = 10f32.powf(DEFAULT_NORMALIZE_DBFS / 20.0);
+            let mut g = 10f32.powf(db as f32 / 20.0);
+            if peak * g > ceiling {
+                g = ceiling / peak;
+            }
+            samples.iter_mut().for_each(|v| *v *= g);
         }
         if let Some(target) = self.normalize_dbfs {
             let peak = samples.iter().fold(0.0f32, |m, v| m.max(v.abs()));
