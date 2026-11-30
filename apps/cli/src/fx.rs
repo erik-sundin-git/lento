@@ -169,6 +169,9 @@ pub fn resolve(p: &Processing, cfg: &Config, warn: &mut Vec<String>) -> Result<E
             return Err(usage(format!("--loudness {db}: use -40 to -5 LUFS")));
         }
         e.loudness_lufs = Some(db);
+        if e.normalize_dbfs.is_some() {
+            warn.push("--loudness is ignored with --normalize".into());
+        }
     }
     Ok(e)
 }

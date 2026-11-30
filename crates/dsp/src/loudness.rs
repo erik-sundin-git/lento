@@ -55,7 +55,8 @@ fn lufs(power: f64) -> f64 {
 }
 
 /// Integrated loudness in LUFS of interleaved `samples`, or `None` for silence, material
-/// shorter than one 400 ms block, or everything below the gates. All channels weigh 1.
+/// shorter than one 400 ms block, or everything below the gates. All channels weigh 1 (mono and
+/// stereo; 5.1 weights and the LFE are not handled). A partial last 100 ms sub-block is dropped.
 pub fn integrated_lufs(samples: &[f32], channels: usize, rate: u32) -> Option<f64> {
     let ch = channels.max(1);
     let frames = samples.len() / ch;
@@ -159,5 +160,46 @@ mod tests {
         let out: Vec<f32> = s.iter().map(|v| v * k).collect();
         let l = integrated_lufs(&out, 1, 48_000).unwrap();
         assert!((l - TARGET_LUFS).abs() < 0.05, "{l}");
+    }
+
+    #[test]
+    fn tech_3341_case_4_both_gates() {
+        // EBU Tech 3341 test 4: -72/-36/-23/-36/-72 dBFS for 10/10/60/10/10 s reads -23 LUFS.
+        let mut v = Vec::new();
+        for (db, secs) in [
+            (-72.0, 10.0),
+            (-36.0, 10.0),
+            (-23.0, 60.0),
+            (-36.0, 10.0),
+            (-72.0, 10.0),
+        ] {
+            v.extend(sine(1000.0, db, secs, 48_000, 2));
+        }
+        let l = integrated_lufs(&v, 2, 48_000).unwrap();
+        assert!((l + 23.0).abs() < 0.1, "{l}");
+    }
+
+    #[test]
+    fn k_weighting_is_derived_for_each_rate() {
+        // Away from 1 kHz the response must not depend on the rate (coefficients are computed
+        // per rate, not copied from the 48 kHz tables).
+        for hz in [100.0, 10_000.0] {
+            let at = |rate| integrated_lufs(&sine(hz, -20.0, 5.0, rate, 2), 2, rate).unwrap();
+            let r48 = at(48_000);
+            for rate in [44_100, 96_000] {
+                assert!(
+                    (at(rate) - r48).abs() < 0.1,
+                    "{hz} Hz at {rate}: {} vs {r48}",
+                    at(rate)
+                );
+            }
+        }
+        // K-weighting is about +4.0 dB at 10 kHz and +0.7 dB at 1 kHz (where it cancels the
+        // -0.691 offset), so 10 kHz reads about 3.3 dB above the same level at 1 kHz; the RLB
+        // high-pass is about -1.1 dB at 100 Hz, so 100 Hz reads about 1.8 dB below.
+        let hi = integrated_lufs(&sine(10_000.0, -20.0, 5.0, 48_000, 2), 2, 48_000).unwrap();
+        let lo = integrated_lufs(&sine(100.0, -20.0, 5.0, 48_000, 2), 2, 48_000).unwrap();
+        assert!((hi + 20.0 - 3.3).abs() < 0.3, "{hi}");
+        assert!((lo + 20.0 + 1.8).abs() < 0.3, "{lo}");
     }
 }
