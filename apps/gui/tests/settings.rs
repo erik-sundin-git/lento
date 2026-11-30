@@ -59,13 +59,15 @@ fn file_has(path: &Path, ok: impl Fn(&str) -> bool) -> String {
 }
 
 #[test]
-fn the_header_button_opens_the_window() {
+fn the_file_menu_opens_the_window() {
     let (mut h, _) = harness("open", ThemeChoice::Dark);
     assert!(h.state().settings_open());
     h.get_by_label("Close window").click();
     h.run();
     assert!(!h.state().settings_open());
-    h.get_by_label("Settings").click();
+    h.get_by_label("File").click();
+    h.run();
+    h.get_by_label_contains("Settings...").click();
     h.run();
     assert!(h.state().settings_open());
 }

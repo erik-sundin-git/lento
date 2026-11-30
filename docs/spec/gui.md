@@ -6,14 +6,14 @@ The desktop app is built around the loop and the trainer, not the file. Hands ar
 
 ### SPEC-GUI-001 [MVP] Main window regions
 From top to bottom:
-1. **Header bar:** song title, open button, recall buttons for loop slots 1–9, settings.
+1. **Header bar:** song title, recall buttons for loop slots 1–9. [v1] Open, recent files and settings are in the menu bar.
 2. **Overview strip:** the whole song as a small waveform, with markers, named loops, the active loop and a box showing the detail view's extent. Always visible.
 3. **Detail waveform:** zoomable and scrollable, with playhead, loop shading with A and B flags, pre-roll zone, and marker flags with labels.
 4. **Transport deck:** go to start, back, play/pause, forward, go to end, loop toggle, count-in toggle, and a large time readout (`m:ss.fff / duration`).
 5. **Practice controls:** speed (circular dial with ± buttons and 50/75/100% quick buttons), pitch semitones, pitch cents, and a trainer card (start → target, step, progress).
 6. **Status line:** audio device, sample rate, output latency, CPU use, quality mode.
 
-[v1] A collapsible **library sidebar** on the left (recent files, folders, playlists) and a tabbed **drawer** on the right (Loops & Markers, EQ & Mix, Trainer, Export). In MVP, recent files are in the open menu and named loops are in the header.
+[v1] A collapsible **library sidebar** on the left (recent files, folders, playlists) and a tabbed **drawer** on the right (Loops & Markers, EQ & Mix, Trainer, Export). In MVP, recent files are in the open menu and named loops are in the header; from M4-14b they are under File > Open Recent.
 
 [v1] A **menu bar** above the header bar: File, Edit, View, Playback, Help. Each entry runs a `control` action and shows its keyboard shortcut. There is no icon toolbar.
 
