@@ -793,11 +793,11 @@ pub const HELP: &[(&str, &[HelpRow])] = &[
             ("e", "EQ bypass on/off"),
             ("! @ # $ % ^", "EQ preset 1-6"),
             ("k", "channel mode: next"),
-            ("f/F", "volume -1/+1 dB"),
+            ("z/Z", "volume -1/+1 dB"),
             ("j/J", "balance -10/+10"),
             ("u/i", "speed 50%/75% toggle"),
             ("y", "pitch off/back on"),
-            ("Z", "reset song settings"),
+            ("Y", "reset song settings"),
         ],
     ),
     (

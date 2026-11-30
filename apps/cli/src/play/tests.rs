@@ -253,7 +253,7 @@ fn keys_markers_and_pedals() {
 fn spec_cli_012_effect_keys_and_status_line() {
     let mut v = view();
     let none = KeyModifiers::NONE;
-    for c in ['k', 'F', 'j', '#'] {
+    for c in ['k', 'Z', 'j', '#'] {
         let a = from_key(KeyEvent::new(KeyCode::Char(c), none)).unwrap();
         assert!(!plan(&mut v, a).commands.is_empty(), "{c}");
     }

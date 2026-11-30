@@ -15,14 +15,14 @@ pub fn tui_mix(c: char) -> Option<M> {
         'b' => M::ToggleBypass,
         'e' => M::ToggleEq,
         'k' => M::CycleChannelMode,
-        'f' => M::VolumeStep(-1.0),
-        'F' => M::VolumeStep(1.0),
+        'z' => M::VolumeStep(-1.0),
+        'Z' => M::VolumeStep(1.0),
         'j' => M::BalanceStep(-10.0),
         'J' => M::BalanceStep(10.0),
         'u' => M::SpeedPreset(50.0),
         'i' => M::SpeedPreset(75.0),
         'y' => M::PitchToggle,
-        'Z' => M::ResetSong,
+        'Y' => M::ResetSong,
         '!' => M::Preset(0),
         '@' => M::Preset(1),
         '#' => M::Preset(2),
@@ -75,4 +75,24 @@ pub fn status_text(v: &View) -> String {
         s.push_str("  BYPASS");
     }
     s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::tui_mix;
+    use crate::actions::HELP;
+
+    /// `HELP` is written by hand: every mix key must appear in one of its key columns.
+    #[test]
+    fn every_mix_key_is_in_help() {
+        let keys: String = HELP
+            .iter()
+            .flat_map(|(_, rows)| rows.iter().map(|r| r.0))
+            .collect();
+        let bound: Vec<char> = (' '..='~').filter(|c| tui_mix(*c).is_some()).collect();
+        assert!(bound.len() >= 17);
+        for c in bound {
+            assert!(keys.contains(c), "mix key {c:?} is not in HELP");
+        }
+    }
 }

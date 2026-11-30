@@ -411,8 +411,10 @@ fn play_track(
             cents: params.pitch.cents(),
         });
         engine.send(Command::SetQuality(params.quality));
-        view.mix_commands().into_iter().for_each(|c| engine.send(c));
     }
+    // The song's saved EQ, channel mode, balance and volume (with the flags on top, see
+    // `flags_to_view`) reach the engine on every track, the first one too.
+    view.mix_commands().into_iter().for_each(|c| engine.send(c));
     let start = a
         .start
         .as_deref()
