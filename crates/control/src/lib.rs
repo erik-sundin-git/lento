@@ -24,6 +24,7 @@ pub mod slots;
 pub mod stage;
 pub mod train;
 pub mod trainer_ui;
+pub mod tui_mix;
 pub mod undo;
 pub mod viewport;
 pub mod wave;

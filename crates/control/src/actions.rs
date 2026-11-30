@@ -788,7 +788,17 @@ pub const HELP: &[(&str, &[HelpRow])] = &[
     ),
     (
         "EQ and mix",
-        &[("b", "process bypass on/off"), ("e", "EQ bypass on/off")],
+        &[
+            ("b", "process bypass on/off"),
+            ("e", "EQ bypass on/off"),
+            ("! @ # $ % ^", "EQ preset 1-6"),
+            ("k", "channel mode: next"),
+            ("z/Z", "volume -1/+1 dB"),
+            ("j/J", "balance -10/+10"),
+            ("u/i", "speed 50%/75% toggle"),
+            ("y", "pitch off/back on"),
+            ("Y", "reset song settings"),
+        ],
     ),
     (
         "Tempo grid",
