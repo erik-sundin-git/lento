@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable as _;
+use egui_kittest::kittest::{NodeT as _, Queryable as _};
 use lento_engine::{Engine, EngineConfig};
 use lento_gui::App;
 use lento_session::{Session, Store};
@@ -208,4 +208,34 @@ fn ctrl_s_saves_and_the_song_is_listed_as_recent() {
     });
     assert!(h.state().files().recent()[0].path.ends_with("a.wav"));
     let _ = h.get_by_label("Session saved");
+}
+
+#[test]
+fn file_open_recent_lists_the_recent_songs_and_opens_one() {
+    let d = tempfile::tempdir().unwrap();
+    let a = wav(d.path(), "a.wav", 3);
+    let b = wav(d.path(), "b.wav", 3);
+    let mut h = harness(&d.path().join("s"));
+    h.get_by_label("File").click();
+    h.run();
+    // Nothing recent yet: the entry is there but disabled.
+    assert!(
+        h.get_by_label_contains("Open Recent")
+            .accesskit_node()
+            .is_disabled()
+    );
+    h.key_press(egui::Key::Escape);
+    h.run();
+    drop_file(&mut h, &a);
+    until(&mut h, "song a", |a| a.title() == Some("a.wav"));
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::S);
+    until(&mut h, "recent a", |a| !a.files().recent().is_empty());
+    drop_file(&mut h, &b);
+    until(&mut h, "song b", |a| a.title() == Some("b.wav"));
+    h.get_by_label("File").click();
+    h.run_steps(3);
+    h.get_by_label_contains("Open Recent").click();
+    h.run_steps(3);
+    h.get_by_label("a.wav").click();
+    until(&mut h, "song a again", |a| a.title() == Some("a.wav"));
 }

@@ -3,13 +3,16 @@
 //! `control::menu`; a click returns the `Bound` to run, as a key press would.
 
 use lento_control::menu::{Entry, enabled, menus, shortcut};
-use lento_control::{Bound, View};
+use lento_control::{Bound, UiAction};
+
+use crate::files::Files;
 
 /// Height of the menu bar's titles; the menus themselves are an extra, not a primary control.
 const BAR_HEIGHT: f32 = 32.0;
 
 /// Draws the bar. Returns the entry clicked this frame.
-pub fn show(ui: &mut egui::Ui, view: &View) -> Option<Bound> {
+pub fn show(ui: &mut egui::Ui, files: &Files) -> Option<Bound> {
+    let view = files.view();
     let mut chosen = None;
     egui::Panel::top("menubar").show(ui, |ui| {
         ui.spacing_mut().interact_size.y = BAR_HEIGHT;
@@ -29,6 +32,9 @@ pub fn show(ui: &mut egui::Ui, view: &View) -> Option<Bound> {
                                 if ui.add_enabled(enabled(view, to), b).clicked() {
                                     chosen = Some(to);
                                     ui.close();
+                                }
+                                if to == Bound::Ui(UiAction::Open) {
+                                    files.recent_menu(ui);
                                 }
                             }
                         }

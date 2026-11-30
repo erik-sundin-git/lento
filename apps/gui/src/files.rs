@@ -434,12 +434,15 @@ impl Files {
         }
     }
 
-    /// The recent-files menu; returns nothing, a click opens the file.
+    /// The File > Open Recent submenu; a click opens the file. Disabled while the list is empty.
     pub fn recent_menu(&self, ui: &mut egui::Ui) {
-        ui.menu_button("Recent", |ui| {
-            if self.recent.is_empty() {
-                ui.weak("No recent songs");
-            }
+        ui.add_enabled_ui(!self.recent.is_empty(), |ui| {
+            ui.menu_button("Open Recent", |ui| self.recent_items(ui));
+        });
+    }
+
+    fn recent_items(&self, ui: &mut egui::Ui) {
+        {
             for r in &self.recent {
                 let name = r.title.clone().unwrap_or_else(|| {
                     Path::new(&r.path)
@@ -452,7 +455,7 @@ impl Files {
                     ui.close();
                 }
             }
-        });
+        }
     }
 
     /// Saves the open song's session and stops the writer (the window is closing).
