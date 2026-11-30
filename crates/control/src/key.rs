@@ -147,8 +147,9 @@ pub fn tui_map(k: Key) -> Option<Action> {
         Code::Char('}') => Action::Prompt(PromptKind::B),
         Code::Char('g') => Action::Prompt(PromptKind::Goto),
         // C is the GUI map's count-in toggle; c opens the practice settings.
-        Code::Char('b') => Action::Mix(crate::mix::MixAction::ToggleBypass),
-        Code::Char('e') => Action::Mix(crate::mix::MixAction::ToggleEq),
+        Code::Char(c) if crate::tui_mix::tui_mix(c).is_some() => {
+            return crate::tui_mix::tui_mix_action(c);
+        }
         Code::Char('T') => Action::ToggleTrainer,
         Code::Char('C') => Action::ToggleCount,
         Code::Char('t') => Action::Prompt(PromptKind::Trainer),

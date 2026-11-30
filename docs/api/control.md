@@ -116,7 +116,7 @@ v.follow_playhead(t)       // keeps t at 1/3 of the width when follow is active
 
 - Values live in `View::session` (`eq`, `playback.{volume,balance,channel_mode,bypass}`; saved per song). Limiter, mono processing and the user preset slots are in `view.aux.mix` (`MixState`; limiter on by default). User presets (`UserPreset{name, bands, preamp_db}`) are kept in the config as `[eq.presets.N]` (`docs/api/config.md`): the frontend loads them into `mix.presets` at startup and, after each `StorePreset`, saves what `mix.take_stored() -> Vec<(slot, UserPreset)>` returns (each slot once).
 - Readers: `view.eq() -> EqSettings`, `channel_mode()`, `balance()`, `volume_db()` (`-inf` muted), `mix_commands()` (everything above as engine commands; `param_commands` appends it on open). Bands, preamp and balance snap to 0.5 dB / whole points; volume is -60 dB (below: mute) to +12 dB.
-- Keys (GUI): `B` process bypass, `E` EQ bypass, `K` channel mode next, `Alt+Up/Down` volume +-1 dB, `Alt+Left/Right` balance +-10, `U`/`I` speed 50 %/75 % toggle, `Y` pitch toggle, `Alt+1-9,0` recall user preset 1-10, `Ctrl+Alt+1-9,0` store, `Ctrl+Shift+R` reset song. Terminal: `b`, `e` only.
+- Keys (GUI): `B` process bypass, `E` EQ bypass, `K` channel mode next, `Alt+Up/Down` volume +-1 dB, `Alt+Left/Right` balance +-10, `U`/`I` speed 50 %/75 % toggle, `Y` pitch toggle, `Alt+1-9,0` recall user preset 1-10, `Ctrl+Alt+1-9,0` store, `Ctrl+Shift+R` reset song. Terminal keys: see "Terminal effect keys" below.
 - Not wired: applying `Recalled.eq` of a loop (loop-owns-settings) on recall.
 
 ## Loops & Markers drawer (M4-16a)
@@ -166,3 +166,7 @@ v.follow_playhead(t)       // keeps t at 1/3 of the width when follow is active
 ## Stage mode (`stage.rs`, M4-19)
 
 `Stage { on }` (`toggle`, `leave() -> bool`, the GUI draws the stage layout in place of the normal regions, so leaving restores the layout; the saved `Shell` is never changed). The status message is shown on one line under the readouts. Sizes: `MIN_TARGET` 88 px, `NUMERAL` 64 px, `LABEL` 32 px (SPEC-GUI-003). Text helpers: `speed_text`, `pitch_text`, `loop_name(&Session)` (active saved loop). Keys: `F11` = `UiAction::ToggleStage` (`Code::F(11)`), `Esc` = `UiAction::LeaveStage`. The GUI only binds `Esc` while stage mode is on and no overlay (help, settings, prompt, rename) is open, so `Esc` there keeps its old meaning. `Ctrl+B` / `Ctrl+D` do nothing in stage mode. No engine state.
+
+## Terminal effect keys (`tui_mix.rs`, M4-22)
+
+`tui_map` asks `tui_mix::tui_mix(char) -> Option<MixAction>` for plain keys: `b` process bypass, `e` EQ bypass, `k` channel mode, `z`/`Z` volume -/+1 dB (`f` is "follow" in the GUI), `j`/`J` balance -/+10, `u`/`i` speed 50 %/75 % toggle, `y` pitch toggle, `Y` reset song, `! @ # $ % ^` the six built-in EQ presets. `Alt+digit` stays "go to marker n" in the terminal, so the user preset slots (`RecallPreset`/`StorePreset`) have no terminal key. `tui_mix::mix_status(&View) -> Option<String>` is the one-line status (`eq on  left  bal -10  vol +1.0 dB  BYPASS`), `None` while all is neutral; `status_text` is the same line always. A test checks that every GUI action but the user slots has a terminal key.

@@ -104,8 +104,14 @@ fn tui_bindings_are_unchanged() {
         (ch('X'), Some(DeleteLoop)),
         (ch('T'), Some(ToggleTrainer)),
         (ch('t'), Some(Prompt(P::Trainer))),
+        // Terminal volume and reset song (M4-22; `f` is "follow" in the GUI).
+        (
+            ch('z'),
+            Some(Action::Mix(crate::mix::MixAction::VolumeStep(-1.0))),
+        ),
+        (ch('Y'), Some(Action::Mix(crate::mix::MixAction::ResetSong))),
         // Unbound.
-        (ch('z'), None),
+        (ch('Q'), None),
         (
             ch('b'),
             Some(Action::Mix(crate::mix::MixAction::ToggleBypass)),

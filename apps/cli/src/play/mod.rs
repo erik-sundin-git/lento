@@ -401,6 +401,7 @@ fn play_track(
             ..lento_control::Aux::default()
         },
     };
+    flags_to_view(&mut view, &a.processing, &effects);
     if !first {
         // The engine still has the last track's settings: this track's own come from its
         // session (and the flags), so a track change resets what the last one had.
@@ -410,8 +411,10 @@ fn play_track(
             cents: params.pitch.cents(),
         });
         engine.send(Command::SetQuality(params.quality));
-        view.mix_commands().into_iter().for_each(|c| engine.send(c));
     }
+    // The song's saved EQ, channel mode, balance and volume (with the flags on top, see
+    // `flags_to_view`) reach the engine on every track, the first one too.
+    view.mix_commands().into_iter().for_each(|c| engine.send(c));
     let start = a
         .start
         .as_deref()
@@ -516,6 +519,29 @@ fn play_track(
     };
     *nav = std::mem::take(&mut view.aux.nav);
     res
+}
+
+/// Puts `--eq*`, `--preamp`, `--channel`, `--balance` and `--gain` into the view's session, so
+/// the keys step from them, the status line shows them and the session saves them. The
+/// engine commands for the flags are sent separately (`fx::commands`).
+fn flags_to_view(view: &mut View, p: &crate::args::Processing, e: &lento_render::Effects) {
+    use lento_control::mix::MixAction as M;
+    if p.eq.is_some() || p.eq_preset.is_some() || p.preamp.is_some() {
+        for (band, db) in (0u8..).zip(e.eq_bands) {
+            view.mix_plan(M::EqBand { band, db });
+        }
+        view.mix_plan(M::Preamp(e.eq_preamp_db));
+    }
+    if p.channel.is_some() {
+        view.mix_plan(M::SetChannelMode(e.channel_mode));
+    }
+    if p.balance.is_some() {
+        view.mix_plan(M::Balance(e.balance));
+    }
+    if let Some(db) = e.gain_db {
+        view.mix_plan(M::Volume(db));
+    }
+    view.msg.clear();
 }
 
 fn reject_unsupported(a: &PlayArgs) -> Result<(), CliError> {

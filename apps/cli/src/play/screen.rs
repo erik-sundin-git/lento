@@ -90,6 +90,10 @@ pub fn status_line(v: &View) -> String {
         s.push_str("  ");
         s.push_str(&v.trainer_text());
     }
+    if let Some(fx) = lento_control::tui_mix::mix_status(v) {
+        s.push_str("  ");
+        s.push_str(&fx);
+    }
     let m = if v.aux.help {
         "keys: see the full screen (without --no-tui) for ?".to_owned()
     } else {
@@ -306,6 +310,10 @@ pub fn render(f: &mut Frame, title: &str, v: &View, peaks: &[(f32, f32)]) {
         Line::from(vec![
             Span::styled(title.to_owned(), bold),
             Span::raw(format!("  [{}]", state_name(v.state))),
+            Span::styled(
+                format!("  {}", lento_control::tui_mix::status_text(v)),
+                Style::new().fg(Color::Green),
+            ),
         ]),
         head,
     );
