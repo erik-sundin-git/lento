@@ -2493,6 +2493,7 @@ dependencies = [
  "hound",
  "lento-config",
  "lento-control",
+ "lento-decode",
  "lento-engine",
  "lento-render",
  "lento-session",
