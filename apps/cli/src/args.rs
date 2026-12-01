@@ -171,6 +171,17 @@ pub enum SessionCmd {
         #[arg(value_name = "PACK")]
         pack: PathBuf,
     },
+    /// Reset speed, pitch, volume, balance, channel mode and EQ (loops and markers stay); --all deletes the whole session
+    Reset {
+        #[arg(value_name = "FILE")]
+        file: PathBuf,
+        /// Delete the whole session after confirmation
+        #[arg(long)]
+        all: bool,
+        /// Do not ask for confirmation
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
     /// Edit the session as JSON in $VISUAL or $EDITOR; invalid JSON is refused
     Edit {
         #[arg(value_name = "FILE")]

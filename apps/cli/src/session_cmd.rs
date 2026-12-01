@@ -20,6 +20,7 @@ pub fn run(g: &Global, cfg: &lento_config::Config, c: &SessionCmd) -> Result<Exi
         SessionCmd::Set { file, pairs } => set(g, cfg, file, pairs),
         SessionCmd::Export { file } => export(g, cfg, file),
         SessionCmd::Import { file, pack } => import(g, cfg, file, pack),
+        SessionCmd::Reset { file, all, yes } => reset(g, cfg, file, *all, *yes),
         SessionCmd::Edit { file } => edit(g, cfg, file),
     }
 }
@@ -194,6 +195,52 @@ fn import(
 
 /// `session edit FILE`: the session as JSON in `$VISUAL` / `$EDITOR`. What comes back must be
 /// a session of this format; anything else is refused and nothing is saved.
+/// `session reset FILE [--all] [-y]` (SPEC-SESS-024, SPEC-CLI-013). `--all` asks `y/N` on stderr
+/// unless `-y`; without a terminal and without `-y` it refuses (exit 2), never deleting blindly.
+fn reset(
+    g: &Global,
+    cfg: &lento_config::Config,
+    file: &Path,
+    all: bool,
+    yes: bool,
+) -> Result<Exit, CliError> {
+    let c = open(g, cfg, file)?;
+    if !c.existed {
+        if g.quiet == 0 {
+            eprintln!("lento: no session stored");
+        }
+        return Ok(Exit::Success);
+    }
+    if all {
+        if !yes && !confirm(&format!("Delete the whole session of {}?", file.display()))? {
+            return Ok(Exit::Success);
+        }
+        c.delete().map_err(CliError::Other)?;
+        return Ok(Exit::Success);
+    }
+    let mut s = c.session.clone();
+    s.reset_song();
+    sess::save(&c, &s)?;
+    Ok(Exit::Success)
+}
+
+fn confirm(question: &str) -> Result<bool, CliError> {
+    use std::io::{BufRead, IsTerminal, Write};
+    if !std::io::stdin().is_terminal() {
+        return Err(CliError::Usage(
+            "refusing to delete the session without a terminal to confirm; pass -y".into(),
+        ));
+    }
+    eprint!("{question} [y/N] ");
+    let _ = std::io::stderr().flush();
+    let mut line = String::new();
+    std::io::stdin()
+        .lock()
+        .read_line(&mut line)
+        .map_err(|e| CliError::Other(e.to_string()))?;
+    Ok(matches!(line.trim(), "y" | "Y" | "yes"))
+}
+
 fn edit(g: &Global, cfg: &lento_config::Config, file: &Path) -> Result<Exit, CliError> {
     let editor = ["VISUAL", "EDITOR"]
         .iter()
