@@ -150,6 +150,10 @@ v.follow_playhead(t)       // keeps t at 1/3 of the width when follow is active
 - GUI: `apps/gui/src/export_panel.rs` (format buttons, MP3 only with the gui `mp3` feature, quality, scope, fades, normalise, name template, folder typed as text, previews, Start/Cancel with a progress bar ("Decoding..." first), inline "Replace it?" prompt, and the playlist batch run). `Ctrl+E` (`UiAction::Export`, also File > Export...) toggles the tab. The panel gets the song path from `Files::song`, not from the session. The sidebar's "Batch export..." sets `Files::batch_request`; the app starts `ExportPanel::start_batch`.
 - Tests: `apps/gui/src/export_settings.rs`, `tests/export_playback.rs` (0 xruns while a 400 s export runs, null backend paced at real time), `apps/gui/tests/export_panel.rs`.
 
+## Export per-track sessions (M4-26, `export_track.rs`)
+
+`track_session(&Store, &Path) -> Session` (read-only; default when none, unreadable or only a relink candidate; file I/O, off the UI thread) and `track_view(Session) -> View` (speed and pitch of the session, so the GUI's `OptsExt::settings` reads a track like the window's view). `ExportOpts` gained `apply_volume: bool` (SPEC-EXP-004) and `rate: Option<u32>` (`EXPORT_RATES` = 44.1, 48, 88.2, 96 kHz). GUI: `export_settings::track_settings` builds one `Settings` per playlist track (the open song keeps the window's values); `ExportPanel::start_batch(view, tracks, store, open)`; the Export tab has "Apply volume to export", the rate choice and a Browse button (`dialog::pick_folder`, helper thread).
+
 ## Playlists (M4-20a)
 
 `playlist.rs` (SPEC-SESS-025, PLAY-010 AC4): `Nav` (`view.aux.nav`, so both frontends carry it with the `View`; the GUI copies it across `new_view`) wraps `session::Playlist` with `current`, `sel` (the window's selected row), `request`, `file` (the `.m3u`) and `dirty`.

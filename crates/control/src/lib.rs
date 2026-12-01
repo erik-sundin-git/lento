@@ -8,6 +8,7 @@
 pub mod actions;
 pub mod drawer;
 pub mod export;
+pub mod export_track;
 pub mod gui_keys;
 pub mod key;
 pub mod loop_edit;
@@ -31,7 +32,10 @@ pub mod wave;
 
 pub use actions::{Action, Aux, HELP, HelpRow, Plan, Prompt, PromptKind, View, plan, snap_text};
 pub use drawer::{LoopRow, MarkerRow};
-pub use export::{Fmt as ExportFmt, Opts as ExportOpts, Scope as ExportScope};
+pub use export::{
+    Fmt as ExportFmt, Opts as ExportOpts, RATES as EXPORT_RATES, Scope as ExportScope,
+};
+pub use export_track::{track_session, track_view};
 pub use gui_keys::{Binding, Bound, UiAction, gui_bindings, gui_help, gui_map, gui_ui};
 pub use key::{Code, Key, Mods, prompt_key, tui_map};
 /// The value types the frontends show and type (`Speed`, `Pitch`, `Quality`).

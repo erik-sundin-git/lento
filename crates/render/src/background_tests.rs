@@ -166,6 +166,7 @@ fn a_failing_file_does_not_stop_the_batch() {
         format: Format::Wav16,
         template: DEFAULT_TEMPLATE,
         settings: Settings::default(),
+        per_input: &[],
         jobs: 2,
         overwrite: false,
     };
@@ -230,4 +231,50 @@ fn export_threads_run_at_a_lower_priority() {
     // Already at or below EXPORT_NICE (a niced test run): unchanged, never raised.
     assert_eq!(export, before.max(EXPORT_NICE));
     assert_eq!(helper, export, "threads the export starts inherit it");
+}
+
+fn frames_of(p: &Path) -> (u32, u32) {
+    let r = hound::WavReader::open(p).unwrap();
+    (r.spec().sample_rate, r.duration())
+}
+
+#[test]
+fn spec_exp_030_ac4_each_input_has_its_own_settings() {
+    let d = tempfile::tempdir().unwrap();
+    let inputs = [wav(d.path(), "a.wav", 1), wav(d.path(), "b.wav", 1)];
+    let out = d.path().join("out");
+    std::fs::create_dir(&out).unwrap();
+    let per = [Settings::default(), slow()];
+    let job = BatchJob {
+        inputs: &inputs,
+        dir: &out,
+        format: Format::Wav16,
+        template: DEFAULT_TEMPLATE,
+        settings: Settings::default(),
+        per_input: &per,
+        jobs: 2,
+        overwrite: false,
+    };
+    let res = batch(&job, &AtomicBool::new(false), &|_, _| {});
+    assert!(
+        res.iter().all(|r| matches!(r, BatchResult::Done(_))),
+        "{res:?}"
+    );
+    let (_, a) = frames_of(&out.join("a-100.wav"));
+    let (_, b) = frames_of(&out.join("b-50.wav"));
+    assert!(a.abs_diff(8000) < 400 && b.abs_diff(16000) < 800, "{a} {b}");
+}
+
+#[test]
+fn spec_exp_003_ac4_the_output_rate_can_be_chosen() {
+    let d = tempfile::tempdir().unwrap();
+    let out = d.path().join("o.wav");
+    let mut req = request(wav(d.path(), "a.wav", 1), out.clone());
+    req.settings.out_rate = Some(48_000);
+    let mut r = Running::start(req);
+    let ups = finish(&mut r);
+    assert!(matches!(ups.last(), Some(Update::Done(_))), "{ups:?}");
+    let (rate, n) = frames_of(&out);
+    assert_eq!(rate, 48_000);
+    assert!(n.abs_diff(48_000) < 2400, "{n}");
 }

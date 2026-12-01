@@ -22,6 +22,24 @@ pub fn pick_save() -> Picked {
     pick(true)
 }
 
+/// The same dialog to choose a folder (the export destination, M4-26).
+pub fn pick_folder() -> Picked {
+    let env: Vec<_> = std::env::vars().collect();
+    if !cfg!(target_os = "linux") || portal_usable(&env, Path::new("/")) {
+        return Ok(rfd::FileDialog::new().pick_folder());
+    }
+    let zen = ["--file-selection", "--directory", "--title=Folder"];
+    let kde = ["--getexistingdirectory", ".", "--title", "Folder"];
+    for (prog, args) in [("zenity", &zen[..]), ("kdialog", &kde[..])] {
+        match run(prog, args) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("{prog}: {e}")),
+            Ok(r) => return r,
+        }
+    }
+    Err(NO_DIALOG.into())
+}
+
 fn pick(save: bool) -> Picked {
     let env: Vec<_> = std::env::vars().collect();
     // Only Linux needs the portal check; elsewhere rfd uses the native dialog.

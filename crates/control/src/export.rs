@@ -44,6 +44,9 @@ impl Fmt {
     }
 }
 
+/// The output rates the tab offers (SPEC-EXP-003 AC4).
+pub const RATES: [u32; 4] = [44_100, 48_000, 88_200, 96_000];
+
 /// What to export (SPEC-GUI-014: song / range / loop x N).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scope {
@@ -70,6 +73,10 @@ pub struct Opts {
     pub normalize: bool,
     pub normalize_dbfs: f32,
     pub template: String,
+    /// Apply the playback volume to the file (SPEC-EXP-004); off by default.
+    pub apply_volume: bool,
+    /// Output sample rate in Hz; `None`: the song's own (SPEC-EXP-003 AC4).
+    pub rate: Option<u32>,
     /// Destination folder; `None`: next to the song.
     pub dir: Option<PathBuf>,
 }
@@ -88,6 +95,8 @@ impl Default for Opts {
             normalize: false,
             normalize_dbfs: -1.0,
             template: "{stem}-{speed}.{ext}".into(),
+            apply_volume: false,
+            rate: None,
             dir: None,
         }
     }

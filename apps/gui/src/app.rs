@@ -501,7 +501,9 @@ impl App {
                 .filter(|t| !t.missing)
                 .map(|t| t.path.clone().into())
                 .collect();
-            self.export_panel.start_batch(&self.files.view, tracks);
+            let (st, open) = (self.files.store.clone(), self.files.song.as_deref());
+            self.export_panel
+                .start_batch(&self.files.view, tracks, st, open);
             self.shell.show_tab(lento_control::Tab::Export);
         }
         if let Some(s) = self.files.take_status() {

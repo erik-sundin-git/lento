@@ -15,7 +15,9 @@ use lento_render::background::{
     BatchJob, BatchResult, Request as ExportRequest, Running as ExportRun, Update, batch,
 };
 
-use crate::export_settings::{OptsExt, title_preview};
+use lento_session::Store;
+
+use crate::export_settings::{OptsExt, title_preview, track_settings};
 use crate::theme::{MIN_CONTROL, Tokens};
 
 /// A batch export of the playlist on its own thread (SPEC-EXP-030).
@@ -54,6 +56,8 @@ pub struct ExportPanel {
     confirm: Option<ExportRequest>,
     /// The folder as typed; empty means next to the song.
     folder: String,
+    /// The Browse dialog is open on a helper thread (it blocks until it closes).
+    browse: Option<Receiver<crate::dialog::Picked>>,
 }
 
 fn button(text: &str) -> egui::Button<'_> {
@@ -79,8 +83,15 @@ impl ExportPanel {
 
     /// "Batch export playlist...": the tracks with the view's speed, pitch and EQ, whole
     /// songs, into the folder (or the first track's). The default name gets the track number
-    /// so names never collide. Each file's own session is not applied (DEFERRED, see M4.md).
-    pub fn start_batch(&mut self, view: &View, tracks: Vec<PathBuf>) {
+    /// so names never collide. Each track's own session (from `store`) supplies speed, pitch,
+    /// EQ, channel mode and volume; the open song `open` uses the window's values (EXP-030 AC4).
+    pub fn start_batch(
+        &mut self,
+        view: &View,
+        tracks: Vec<PathBuf>,
+        store: Option<Store>,
+        open: Option<&Path>,
+    ) {
         if self.running() || tracks.is_empty() {
             return;
         }
@@ -92,6 +103,7 @@ impl ExportPanel {
             Ok(s) => s,
             Err(e) => return self.status = e,
         };
+        let open_live = open.map(Path::to_path_buf);
         let dir = o.dir.clone().unwrap_or_else(|| {
             tracks[0]
                 .parent()
@@ -110,12 +122,16 @@ impl ExportPanel {
         let thread = std::thread::Builder::new()
             .name("batch-export".into())
             .spawn(move || {
+                // Session reads are file I/O: they happen here, not on the UI thread.
+                let per =
+                    track_settings(&o, &settings, &tracks, store.as_ref(), open_live.as_deref());
                 let job = BatchJob {
                     inputs: &tracks,
                     dir: &dir,
                     format,
                     template: &template,
                     settings,
+                    per_input: &per,
                     jobs: 2,
                     overwrite: false,
                 };
@@ -165,6 +181,16 @@ impl ExportPanel {
     /// Takes in what the export thread reported; call once per frame.
     pub fn poll(&mut self) {
         self.poll_batch();
+        if let Some(rx) = &self.browse
+            && let Ok(r) = rx.try_recv()
+        {
+            self.browse = None;
+            match r {
+                Ok(Some(p)) => self.folder = p.display().to_string(),
+                Ok(None) => {}
+                Err(e) => self.status = e,
+            }
+        }
         let Some(run) = self.run.as_mut() else { return };
         for u in run.poll() {
             match u {
@@ -333,6 +359,20 @@ impl ExportPanel {
             ui.add_enabled(o.normalize, d.suffix(" dBFS"))
                 .labelled_by(on.id);
         });
+        ui.checkbox(&mut o.apply_volume, "Apply volume to export")
+            .on_hover_text("Off: the file is exported at full level (SPEC-EXP-004)");
+        ui.horizontal(|ui| {
+            ui.label("Sample rate");
+            if ui.selectable_label(o.rate.is_none(), "Song's").clicked() {
+                o.rate = None;
+            }
+            for r in lento_control::EXPORT_RATES {
+                let label = format!("{} kHz", f64::from(r) / 1000.0);
+                if ui.selectable_label(o.rate == Some(r), label).clicked() {
+                    o.rate = Some(r);
+                }
+            }
+        });
     }
 
     fn name_rows(&mut self, ui: &mut egui::Ui, view: &View, song: Option<&Path>) {
@@ -345,6 +385,16 @@ impl ExportPanel {
             ui.label("Folder");
             let hint = egui::TextEdit::singleline(&mut self.folder).hint_text("next to the song");
             ui.add(hint);
+            let busy = self.browse.is_some();
+            if ui.add_enabled(!busy, button("Browse...")).clicked() {
+                let (tx, rx) = channel();
+                let ctx = ui.ctx().clone();
+                std::thread::spawn(move || {
+                    let _ = tx.send(crate::dialog::pick_folder());
+                    ctx.request_repaint();
+                });
+                self.browse = Some(rx);
+            }
         });
         self.opts.dir = (!self.folder.trim().is_empty()).then(|| PathBuf::from(self.folder.trim()));
         // The preview: the file name, and the title the file will carry (EXP-031).
@@ -447,7 +497,7 @@ mod tests {
         let mut p = ExportPanel::default();
         p.opts.dir = Some(d.path().join("out"));
         std::fs::create_dir(d.path().join("out")).unwrap();
-        p.start_batch(&v, tracks);
+        p.start_batch(&v, tracks, None, None);
         let end = std::time::Instant::now() + Duration::from_secs(60);
         while p.running() {
             assert!(std::time::Instant::now() < end);
@@ -457,5 +507,59 @@ mod tests {
         assert_eq!(p.status, "Batch exported 2 files");
         assert!(d.path().join("out/1-a-100.wav").exists());
         assert!(d.path().join("out/2-b-100.wav").exists());
+    }
+
+    #[test]
+    fn a_batch_uses_each_tracks_own_session_and_the_panel_rate() {
+        let d = tempfile::tempdir().unwrap();
+        let spec = hound::WavSpec {
+            channels: 1,
+            sample_rate: 8000,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut tracks = Vec::new();
+        for (n, f) in [("a", 50), ("b", 60)] {
+            let p = d.path().join(format!("{n}.wav"));
+            let mut w = hound::WavWriter::create(&p, spec).unwrap();
+            (0..8000).for_each(|i| w.write_sample((i % f) as i16 * 100).unwrap());
+            w.finalize().unwrap();
+            tracks.push(p);
+        }
+        let store = Store::new(d.path().join("s"));
+        let Ok(lento_session::Lookup::Fresh { key }) = store.lookup(&tracks[1]) else {
+            panic!("fresh")
+        };
+        let mut sess = lento_session::Session::default();
+        sess.playback.speed = 0.5;
+        store.save_for(&tracks[1], &key, &sess).unwrap();
+        let v = lento_control::new_view(
+            lento_session::Session::default(),
+            lento_control::Speed::NORMAL,
+            lento_control::Pitch::default(),
+        );
+        let mut p = ExportPanel::default();
+        std::fs::create_dir(d.path().join("out")).unwrap();
+        p.opts.dir = Some(d.path().join("out"));
+        p.opts.rate = Some(16_000);
+        p.start_batch(&v, tracks, Some(store), None);
+        let end = std::time::Instant::now() + Duration::from_secs(60);
+        while p.running() {
+            assert!(std::time::Instant::now() < end);
+            p.poll();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(p.status, "Batch exported 2 files");
+        let len = |n: &str| {
+            let r = hound::WavReader::open(d.path().join("out").join(n)).unwrap();
+            (r.spec().sample_rate, r.duration())
+        };
+        let (ra, a) = len("1-a-100.wav");
+        let (rb, b) = len("2-b-50.wav");
+        assert_eq!((ra, rb), (16_000, 16_000));
+        assert!(
+            a.abs_diff(16_000) < 800 && b.abs_diff(32_000) < 1600,
+            "{a} {b}"
+        );
     }
 }
