@@ -26,11 +26,11 @@
 - Export (`render`) runs the same `dsp::Chain` as live playback.
 
 ## Context packs (read these, not the source)
-`docs/api/<crate>.md` is a one-page summary per merged crate: public API, invariants, gotchas. Read the pack for each crate you *use*; open source files only for crates you *change*. When your PR changes a crate's public API, update its pack in the same PR.
+`docs/api/<crate>.md` is a one-page summary per merged crate: public API, invariants, gotchas. Read the pack's `## Summary` for each crate you *use* (the rest of a pack only for the area you touch); open source files only for crates you *change*. When your PR changes a crate's public API, update its pack in the same PR.
 
 ## Commands
 Commands:
-- `cargo xtask check` runs everything CI runs (fmt, clippy, tests, `cargo deny`, the vendor-name grep). Run it before opening a PR.
+- `cargo xtask check` runs everything CI runs (fmt, clippy, tests, `cargo deny`, the vendor-name grep). Agents run `cargo fmt`, clippy and the tests of the crates they change; the orchestrator runs the full check once per merged batch (owner, 2026-12-01).
 - `nix develop` gives the toolchain and native libraries (NixOS: add any new tool or library to `flake.nix`, never install globally). Run one-off commands with `nix develop -c <cmd>`.
 - `cargo test -p lento-<crate>` tests one crate (packages are `lento-<dir>`). `cargo run -p lento-cli -- render in.wav -o out.wav --speed 70%` renders a file (from M1).
 - Tests run headless on a null audio backend. Don't rely on a real sound card in tests.
@@ -69,11 +69,12 @@ Commands:
 - **Model per task.**
   - **Opus:** real-time code (`rt-critical`), `unsafe`/FFI, engine threading, DSP algorithms, and reviews of those.
   - **Sonnet:** CLI/config wiring, fixtures, render/IO plumbing, docs, single-pass reviews, small review fixes.
-  - **Haiku:** mechanical edits (renames, tables, adding a test case to an existing pattern).
+  - **Haiku:** mechanical edits (renames, tables, adding a test case to an existing pattern, test-only issues that follow an existing test file).
 - **Review tiers.**
   - Issues labelled `rt-critical` or touching `unsafe`: an independent reviewer with a fresh context, up to 2 rounds.
   - Everything else: one review pass; the orchestrator fixes small findings directly instead of starting another agent round.
   - Docs-only and test-only changes: the orchestrator checks the diff, no reviewer.
   - Reviewer prompts are scoped to the diff plus the named spec IDs, with a capped reply length.
-- **Parallelism:** at most 8 coding agents at once (owner, 2026-11-25). The vps still takes one run at a time; other checks fall back to the host. Prefer one agent doing related issues back to back while its context is fresh. Don't resume an agent after a long break; start a fresh one with the context packs.
+- **Token budget (owner, 2026-12-01).** The orchestrator greps first and names the exact files, functions and test files in each prompt, so agents don't explore. Milestone files keep a handoff of about 40 lines; closed issues go to `M<n>-archive.md`.
+- **Parallelism:** 2 coding agents at once by default; up to 8 only when the owner asks for speed (owner, 2026-12-01). The vps still takes one run at a time; other checks fall back to the host. Prefer one agent doing related issues back to back while its context is fresh. Don't resume an agent after a long break; start a fresh one with the context packs.
 - **State lives in files, not chat:** progress, decisions and follow-ups go in `docs/milestones/M<n>.md` (handoff section at the top), so a new orchestrator session can start from there.
