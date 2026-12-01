@@ -252,7 +252,7 @@ mod tests {
         );
         assert!((got[0].speed.percent() - 75.0).abs() < 1e-9, "open: window");
         assert!((got[1].speed.percent() - 50.0).abs() < 1e-9);
-        assert_eq!(got[1].pitch.cents(), -200);
+        assert_eq!(got[1].pitch.semitones(), -2);
         assert_eq!(got[1].effects.channel_mode, lento_engine::ChannelMode::Left);
         assert!((got[2].speed.percent() - 100.0).abs() < 1e-9, "no session");
         let none = track_settings(&o, &o.settings(&v).unwrap(), &tracks, None, None);
