@@ -177,6 +177,27 @@ fn spec_exp_001_ac1_effects_match_live_playback() {
     }
 }
 
+/// SPEC-PLAY-030 AC6: formant preservation reaches the export's stretcher (off by default).
+#[test]
+fn formant_preservation_changes_a_pitch_shifted_export_only_when_on() {
+    let d = dir("formant");
+    let pcm = pcm_of(&d, &pattern(2.0));
+    let with = |formant| {
+        let s = Settings {
+            pitch: Pitch::from_cents(500).value,
+            effects: Effects {
+                formant,
+                ..Effects::default()
+            },
+            ..Settings::default()
+        };
+        go(&pcm, &s).samples
+    };
+    let (off, off2, on) = (with(false), with(false), with(true));
+    assert_eq!(off, off2, "off is deterministic");
+    assert_ne!(off, on, "on changes the stretcher's output");
+}
+
 #[test]
 fn spec_exp_003_ac1_balance_channel_mode_and_eq_apply() {
     let d = dir("apply");

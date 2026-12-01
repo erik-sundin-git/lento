@@ -59,6 +59,8 @@ pub enum MixAction {
     /// Mono processing (one-channel stretch, SPEC-PLAY-052 AC3).
     ToggleMono,
     ToggleLimiter,
+    /// Formant preservation (`SPEC-PLAY-030` AC6), stored per song.
+    ToggleFormant,
     /// Volume in dB (`-inf` is mute).
     Volume(f32),
     VolumeStep(f32),
@@ -92,6 +94,8 @@ pub struct MixState {
     stored: Vec<u8>,
     /// The last non-zero pitch in cents (for the toggle).
     pub last_pitch: i32,
+    /// Rewind on stop from the config, seconds; a song's own non-zero value wins.
+    pub rewind_default: f64,
 }
 
 impl MixState {
@@ -116,6 +120,7 @@ impl Default for MixState {
             presets: Default::default(),
             stored: Vec::new(),
             last_pitch: 0,
+            rewind_default: 0.0,
         }
     }
 }
@@ -248,7 +253,19 @@ impl View {
             Command::SetBypass(self.session.playback.bypass),
             Command::SetMonoProcessing(self.aux.mix.mono),
             Command::SetLimiter(self.aux.mix.limiter),
+            Command::SetFormant(self.session.playback.formant),
+            self.rewind_command(),
         ]
+    }
+
+    /// Rewind on stop: the song's own value when set, else the config's (`SPEC-PLAY-010` AC3).
+    pub fn rewind_command(&self) -> Command {
+        let own = self.session.playback.rewind_on_stop_s;
+        Command::SetRewindOnStop(if own > 0.0 {
+            own
+        } else {
+            self.aux.mix.rewind_default
+        })
     }
 
     fn put_eq(&mut self, e: &EqSettings) {
@@ -410,6 +427,13 @@ impl View {
                 let on = self.aux.mix.mono;
                 self.msg = format!("mono processing {}", if on { "on" } else { "off" });
                 vec![Command::SetMonoProcessing(on)]
+            }
+            M::ToggleFormant => {
+                let on = !self.session.playback.formant;
+                self.session.playback.formant = on;
+                self.aux.dirty = true;
+                self.msg = format!("formant preservation {}", if on { "on" } else { "off" });
+                vec![Command::SetFormant(on)]
             }
             M::ToggleLimiter => {
                 self.aux.mix.limiter = !self.aux.mix.limiter;

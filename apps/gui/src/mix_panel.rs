@@ -76,6 +76,9 @@ fn top_row(ui: &mut egui::Ui, view: &View, t: &Tokens, acts: &mut Vec<MixAction>
         if toggle(ui, view.session.playback.bypass, "Bypass all", t) {
             acts.push(MixAction::ToggleBypass);
         }
+        if toggle(ui, view.session.playback.formant, "Formant preservation", t) {
+            acts.push(MixAction::ToggleFormant);
+        }
         let menu = ui.add(egui::Button::new("Presets").min_size(egui::Vec2::splat(MIN_CONTROL)));
         egui::Popup::menu(&menu).show(|ui| {
             for (i, p) in EQ_PRESETS.iter().enumerate() {

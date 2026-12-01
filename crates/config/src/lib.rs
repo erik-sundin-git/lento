@@ -138,6 +138,14 @@ pub struct Practice {
     pub count_in: Option<u8>,
 }
 
+/// The `[playback]` section: defaults for every song.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Playback {
+    /// `rewind_on_stop`: seconds to go back when playback stops, 0..=60 (0: off;
+    /// `SPEC-PLAY-010` AC3). A song's own value in its session wins.
+    pub rewind_on_stop: Option<f64>,
+}
+
 /// The loaded configuration, with each settings layer kept apart.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
@@ -153,6 +161,8 @@ pub struct Config {
     pub gui: Gui,
     /// The `[practice]` section.
     pub practice: Practice,
+    /// The `[playback]` section.
+    pub playback: Playback,
     /// `[keys]`: action name to key, used from v1.
     pub keys: BTreeMap<String, String>,
     /// `[eq.presets.NAME]` tables, used from v1.
@@ -334,6 +344,7 @@ pub fn load_with(
         render: Render::default(),
         gui: Gui::default(),
         practice: Practice::default(),
+        playback: Playback::default(),
         keys: BTreeMap::new(),
         eq_presets: BTreeMap::new(),
         session_dir: session_dir.ok_or(ConfigError::NoHome)?,

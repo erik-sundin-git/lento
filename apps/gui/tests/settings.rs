@@ -152,6 +152,30 @@ fn pre_roll_and_count_in_reach_the_engine() {
     echo_has(&mut h, |l| l.pre_roll > 0.0 && l.count_in > 0);
 }
 
+/// SPEC-PLAY-010 AC3: the setting reaches the engine and the config file; a song's own value
+/// wins.
+#[test]
+fn rewind_on_stop_reaches_the_engine_and_the_file() {
+    let (mut h, path) = harness("rewind", ThemeChoice::Dark);
+    assert_eq!(h.state().engine_params().rewind_on_stop, 0.0);
+    slider_key(&mut h, "Rewind on stop (s)", egui::Key::ArrowRight, 3);
+    let t0 = Instant::now();
+    while h.state().engine_params().rewind_on_stop <= 0.0 {
+        assert!(t0.elapsed() < Duration::from_secs(20), "not applied");
+        h.step();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    file_has(&path, |t| {
+        t.contains("[playback]") && t.contains("rewind_on_stop")
+    });
+    let v = h.state_mut().view_mut();
+    v.session.playback.rewind_on_stop_s = 7.0;
+    assert!(matches!(
+        v.rewind_command(),
+        lento_engine::Command::SetRewindOnStop(s) if s == 7.0
+    ));
+}
+
 #[test]
 fn the_nudge_step_sets_the_arrow_nudge() {
     use lento_control::{Action, Sel, plan};

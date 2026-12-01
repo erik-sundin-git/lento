@@ -215,6 +215,7 @@ fn spec_sess_010_ac2_every_field_round_trips() {
             volume: 0.5,
             stretch_quality: Some("fast".into()),
             bypass: true,
+            formant: true,
             ..Default::default()
         },
         ..Default::default()
@@ -295,6 +296,7 @@ fn m3_file_migrates_additively() {
     assert_eq!(s.version, 1);
     assert_eq!(s.playback.speed, 0.8);
     assert_eq!(s.playback.balance, 0.0);
+    assert!(!s.playback.formant, "an old file has no formant field: off");
     assert_eq!(s.playback.channel_mode, ChannelMode::Stereo);
     assert_eq!(s.loops[0].personal_best, None);
     assert!(!s.loop_owns_settings);

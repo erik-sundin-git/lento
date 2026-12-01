@@ -271,6 +271,10 @@ impl Files {
         if let Some(p) = self.view.aux.nav.take_request() {
             self.open(p);
         }
+        // A gap equal to the loop follows the loop and the speed (SPEC-LOOP-011 AC1).
+        if let Some(c) = self.view.sync_gap() {
+            engine.send(c);
+        }
         if !self.song_loaded {
             return;
         }

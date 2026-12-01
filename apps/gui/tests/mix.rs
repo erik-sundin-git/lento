@@ -138,6 +138,20 @@ fn channel_modes_balance_volume_limiter_and_mono() {
     until(&mut h, "preamp", |p| p.eq.preamp_db == -0.5);
 }
 
+/// SPEC-PLAY-030 AC6: the formant switch reaches the engine and the session.
+#[test]
+fn the_formant_checkbox_reaches_the_engine_and_the_session() {
+    let mut h = harness(0.0);
+    assert!(!params(&h).formant);
+    h.get_by_label("Formant preservation").click();
+    h.run();
+    until(&mut h, "formant", |p| p.formant);
+    assert!(h.state().view.session.playback.formant);
+    h.get_by_label("Formant preservation").click();
+    h.run();
+    until(&mut h, "formant off", |p| !p.formant);
+}
+
 #[test]
 fn a_band_slider_moves_with_the_keyboard_and_resets_on_double_click() {
     let mut h = harness(0.0);

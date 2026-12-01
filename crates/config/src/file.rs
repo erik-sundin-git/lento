@@ -47,6 +47,7 @@ fn apply(config: &mut Config, root: &Table, warnings: &mut Vec<Warning>) {
                 "drawer_tab",
             ],
             "practice" => &["crossfade_ms", "nudge_ms", "pre_roll", "count_in"],
+            "playback" => &["rewind_on_stop"],
             "keys" | "eq" => &[],
             _ => {
                 warnings.push(Warning::UnknownKey(name.clone()));
@@ -152,6 +153,10 @@ fn set(
             } else {
                 config.practice.count_in = Some(v.min(8) as u8);
             }
+        }
+        "rewind_on_stop" => {
+            let v: f64 = text.parse().map_err(|_| "expected seconds".to_string())?;
+            config.playback.rewind_on_stop = Some(clamped(v, 0.0, 60.0, dotted, warnings));
         }
         "bits" => config.render.bits = Some(text),
         _ => config.render.dither = Some(text),
