@@ -180,14 +180,16 @@ fn s14_a_loop_times_four_exports_to_flac_and_ogg_with_the_right_length() {
     let sessions = d.path().join("s");
     let song = wav(d.path(), "a.wav", 10);
     // A stored temporary loop 2-4 s at 100 %: four passes are 8 s.
-    let mut s = Session::default();
-    s.temp_loop = Some(Loop {
-        id: "temp".into(),
-        a: 2.0,
-        b: 4.0,
-        enabled: true,
+    let s = Session {
+        temp_loop: Some(Loop {
+            id: "temp".into(),
+            a: 2.0,
+            b: 4.0,
+            enabled: true,
+            ..Default::default()
+        }),
         ..Default::default()
-    });
+    };
     let key = lento_session::fast_id(&song).unwrap();
     Store::new(sessions.clone())
         .save_for(&song, &key, &s)
