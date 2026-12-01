@@ -119,6 +119,27 @@ fn snappy_timings() {
         p99(&mut frame_ms.clone()),
         frame_ms.iter().cloned().fold(0.0, f64::max)
     );
+
+    // M4-23: the same with the drawer open on the EQ tab (M4 criterion: p99 < 4 ms).
+    h.state_mut().set_shell(lento_control::Shell {
+        sidebar: false,
+        drawer: true,
+        tab: lento_control::Tab::Eq,
+    });
+    h.step();
+    let mut drawer_ms = Vec::new();
+    for _ in 0..600 {
+        let t = Instant::now();
+        h.step();
+        drawer_ms.push(ms(t));
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let mean = drawer_ms.iter().sum::<f64>() / drawer_ms.len() as f64;
+    println!(
+        "TIMING frame_ms_1920_drawer_open mean {mean:.2} p99 {:.2} max {:.2}",
+        p99(&mut drawer_ms.clone()),
+        drawer_ms.iter().cloned().fold(0.0, f64::max)
+    );
 }
 
 fn ms(t: Instant) -> f64 {

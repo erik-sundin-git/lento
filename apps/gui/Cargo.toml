@@ -34,5 +34,7 @@ workspace = true
 
 [dev-dependencies]
 hound = "3.5.1"
+# Decodes exported files in the scenario tests (a test-only edge; the app itself never decodes).
+lento-decode = { path = "../../crates/decode" }
 tempfile = "3"
 egui_kittest = { version = "0.37.0", features = ["wgpu", "snapshot"] }
