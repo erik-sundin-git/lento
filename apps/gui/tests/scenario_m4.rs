@@ -113,7 +113,14 @@ fn s9_to_s13_markers_loops_trainer_eq_and_channel_mode_come_back_on_reopen() {
     for t in [4.0, 12.0, 20.0] {
         marker_at(&mut h, t);
     }
-    let times: Vec<f64> = h.state().view().session.markers.iter().map(|m| m.t).collect();
+    let times: Vec<f64> = h
+        .state()
+        .view()
+        .session
+        .markers
+        .iter()
+        .map(|m| m.t)
+        .collect();
     assert_eq!(times, [4.0, 12.0, 20.0]);
     let mut nodes: Vec<_> = h.get_all_by_label("Loop to next").collect();
     nodes.sort_by(|a, b| a.rect().min.y.total_cmp(&b.rect().min.y));
@@ -143,7 +150,9 @@ fn s9_to_s13_markers_loops_trainer_eq_and_channel_mode_come_back_on_reopen() {
             && (a.view().speed.percent() - 60.0).abs() < 0.05
     });
     click(&mut h, "Stop trainer");
-    until(&mut h, "the trainer stopped", |a| !a.view().aux.pr.running());
+    until(&mut h, "the trainer stopped", |a| {
+        !a.view().aux.pr.running()
+    });
 
     // S12: the "Bass boost" preset reaches the view's EQ. S13: channel mode `left`.
     tab(&mut h, Tab::Eq);
@@ -208,7 +217,10 @@ fn s14_a_loop_times_four_exports_to_flac_and_ogg_with_the_right_length() {
         let want = 4 * 2 * i64::from(RATE);
         let got = pcm.length().unwrap() as i64;
         // SPEC-EXP-021 AC3: +-1 ms (8 frames); Vorbis adds no more than its block padding.
-        assert!((got - want).abs() <= 8, "{label}: {got} frames, want {want}");
+        assert!(
+            (got - want).abs() <= 8,
+            "{label}: {got} frames, want {want}"
+        );
     }
 }
 
