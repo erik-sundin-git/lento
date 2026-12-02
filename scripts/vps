@@ -40,8 +40,11 @@ echo running > \$R/status; echo \$TAG > \$HOME/runs/current
 export CARGO_TARGET_DIR=\$HOME/target-shared CARGO_INCREMENTAL=0 SCCACHE_CACHE_SIZE=10G TMPDIR=\$R/tmp
 mkdir -p \$TMPDIR ~/devshell; cd \$R/src && cp flake.nix flake.lock ~/devshell/
 inshell() { nix develop ~/devshell -c bash -c 'export VK_DRIVER_FILES=\$LAVAPIPE_ICD; exec "\$@"' _ "\$@"; }
+# The sccache server outlives a job and keeps the TMPDIR it started with: restart it per job.
+inshell sccache --stop-server >/dev/null 2>&1
 $body
 rc=\$?
+inshell sccache --stop-server >/dev/null 2>&1
 rm -rf \$R/tmp; echo \$rc > \$R/exit; echo done > \$R/status; rm -f \$HOME/runs/current
 JOB
   rsh "echo queued > ~/runs/$tag/status
