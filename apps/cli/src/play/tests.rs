@@ -1948,3 +1948,31 @@ fn a_song_without_a_playlist_ends_without_a_request() {
     assert_eq!(v.aux.nav.request, None);
     assert_eq!(err.as_deref(), Some("script ended"));
 }
+
+#[test]
+fn restore_echoes_do_not_undo_a_speed_key_pressed_meanwhile() {
+    let dir = tempfile::tempdir().unwrap();
+    let song = wav(dir.path(), 30);
+    let (engine, mut events) = start(Params::default()).unwrap();
+    engine.send(lento_engine::Command::Load { path: song.clone() });
+    super::wait_loaded(&mut events).unwrap();
+    let mut v = view();
+    v.duration = 30.0;
+    let init = Init {
+        offset_ms: 0,
+        path: song,
+        start: None,
+        paused: true,
+        flags: Default::default(),
+        loop_name: None,
+    };
+    super::restore(&engine, &mut v, &init);
+    // A key pressed before restore's echoes arrive: the view keeps it.
+    plan(&mut v, Action::SpeedStep(-5.0));
+    engine.send(lento_engine::Command::SetSpeed(v.speed.ratio()));
+    let end = Instant::now() + Duration::from_secs(5);
+    while v.aux.pending_params > 0 && Instant::now() < end {
+        super::drain(&mut events, &mut v, Duration::from_millis(20)).unwrap();
+    }
+    assert_eq!((v.aux.pending_params, v.speed.percent()), (0, 95.0));
+}
