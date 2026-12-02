@@ -27,7 +27,7 @@ pub struct Panels<'a> {
 pub const WIDTH: f32 = 340.0;
 /// The bottom sheet's height in logical px. It is a layout region below the practice controls
 /// and the transport, which stay visible (SPEC-GUI-001 AC2).
-pub const SHEET_HEIGHT: f32 = 125.0;
+pub const SHEET_HEIGHT: f32 = 116.0;
 
 /// Whether the drawer is open as a bottom sheet in a window of `width`.
 pub fn sheet_open(shell: &Shell, width: f32) -> bool {

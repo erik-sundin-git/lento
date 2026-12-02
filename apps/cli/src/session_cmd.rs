@@ -193,8 +193,6 @@ fn import(
     Ok(Exit::Success)
 }
 
-/// `session edit FILE`: the session as JSON in `$VISUAL` / `$EDITOR`. What comes back must be
-/// a session of this format; anything else is refused and nothing is saved.
 /// `session reset FILE [--all] [-y]` (SPEC-SESS-024, SPEC-CLI-013). `--all` asks `y/N` on stderr
 /// unless `-y`; without a terminal and without `-y` it refuses (exit 2), never deleting blindly.
 fn reset(
@@ -241,6 +239,8 @@ fn confirm(question: &str) -> Result<bool, CliError> {
     Ok(matches!(line.trim(), "y" | "Y" | "yes"))
 }
 
+/// `session edit FILE`: the session as JSON in `$VISUAL` / `$EDITOR`. What comes back must be
+/// a session of this format; anything else is refused and nothing is saved.
 fn edit(g: &Global, cfg: &lento_config::Config, file: &Path) -> Result<Exit, CliError> {
     let editor = ["VISUAL", "EDITOR"]
         .iter()
