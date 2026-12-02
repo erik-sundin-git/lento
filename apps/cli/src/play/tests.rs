@@ -1972,7 +1972,11 @@ fn restore_echoes_do_not_undo_a_speed_key_pressed_meanwhile() {
     engine.send(lento_engine::Command::SetSpeed(v.speed.ratio()));
     let end = Instant::now() + Duration::from_secs(5);
     while v.aux.pending_params > 0 && Instant::now() < end {
-        super::drain(&mut events, &mut v, Duration::from_millis(20)).unwrap();
+        if let Some(ev) = events(Duration::from_millis(20)) {
+            super::apply(ev, &mut v);
+            // Never the stale 100 % of an echo that predates the key.
+            assert_eq!(v.speed.percent(), 95.0);
+        }
     }
-    assert_eq!((v.aux.pending_params, v.speed.percent()), (0, 95.0));
+    assert_eq!(v.aux.pending_params, 0);
 }
