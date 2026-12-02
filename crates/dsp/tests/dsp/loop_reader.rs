@@ -2,7 +2,7 @@
 //! M2-05a: the loop reader (SPEC-LOOP-001 AC5, SPEC-LOOP-002, SPEC-LOOP-003 AC4,
 //! SPEC-LOOP-031 AC4) through a real chain and stretcher; M2-05a2: pre-roll (SPEC-LOOP-010).
 
-mod chain_util;
+use crate::chain_util;
 
 use chain_util::{BLOCK, Fifo, SR, VecSource, render, warmed};
 use lento_dsp::stretch::RubberBandEngine;

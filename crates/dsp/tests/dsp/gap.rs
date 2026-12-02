@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! M2-05b: the gap and count-in stage (SPEC-LOOP-011, SPEC-LOOP-012, SPEC-LOOP-032).
 
-mod chain_util;
+use crate::chain_util;
 
 use chain_util::{BLOCK, Fifo, SR, VecSource, render, run_to, warmed};
 use lento_dsp::stretch::{RubberBandEngine, Stretcher};

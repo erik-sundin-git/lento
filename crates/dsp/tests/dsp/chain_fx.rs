@@ -3,7 +3,7 @@
 //! one-channel engine path, the EQ after it, volume to +12 dB and the limiter meter
 //! (SPEC-DSP-001, DSP-002, DSP-030, PLAY-021, PLAY-050, PLAY-052, EXP-001).
 
-mod chain_util;
+use crate::chain_util;
 
 use chain_util::{BLOCK, Fifo, SR, VecSource, cfg, render, run_to, tone, warmed};
 use lento_dsp::chain::{Chain, MAX_VOLUME_DB};

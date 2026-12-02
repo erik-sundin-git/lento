@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Acceptance tests for `dsp::stretch` (M1-03): pitch, pitch shift and duration.
 
-mod chain_util;
-mod common;
+use crate::chain_util;
+use crate::common;
 
 use common::{cents, peak_freq, run_offline, run_realtime, sine};
 use lento_dsp::stretch::{ProcessMode, RubberBand, RubberBandEngine, StretchConfig, Stretcher};
@@ -185,7 +185,7 @@ fn process_after_final_chunk_is_refused_until_reset() {
 
 /// M2-05b3: re-measures each R3 engine's onset bias (median audible-onset error of 50
 /// impulses at varied phases) and checks the table within 1 ms. Slow; run after a Rubber
-/// Band update: `cargo test --release -p lento-dsp --test stretch -- --ignored --nocapture`.
+/// Band update: `cargo test --release -p lento-dsp --test dsp -- stretch:: --ignored --nocapture`.
 #[test]
 #[ignore]
 fn onset_bias_table_matches_the_engines() {

@@ -5,7 +5,7 @@
 //! in `process` or delivers in `retrieve` counts one. Priming an incoming engine must not
 //! push any `process` call above about twice the steady-state work per call.
 
-mod chain_util;
+use crate::chain_util;
 
 use chain_util::{VecSource, cfg};
 use lento_dsp::chain::{Chain, Source};
