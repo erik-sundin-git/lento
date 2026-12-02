@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Detached runs on the vps. Owner rule: one vps run at a time (flock ~/vps.lock, jobs queue).
+# Usage: see scripts/README.md. Test overrides: VPS_SSH (ssh command), VPS_HOST.
+set -u
+SSH=${VPS_SSH:-ssh -o ControlPath=none}
+HOST=${VPS_HOST:-vps}
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck disable=SC2086
+rsh() { $SSH "$HOST" "$@"; }
+die() { echo "vps: $*" >&2; exit 1; }
+
+# Remote preflight: free disk on ~ in GB, cleanup ladder, refuse below 6 GB.
+# shellcheck disable=SC2016
+PREFLIGHT='
+free() { df -BG --output=avail ~ | tail -1 | tr -dc 0-9; }
+if [ "$(free)" -lt 10 ]; then
+  echo "vps: low disk ($(free) GB), cleaning"
+  rm -rf ~/check-* ~/devshell-* ~/target-shared/debug/incremental
+  for d in $(ls -1t ~/runs 2>/dev/null | grep -vx "$TAG" | tail -n +4); do
+    case $(cat ~/runs/$d/status 2>/dev/null) in queued|running) ;; *) rm -rf ~/runs/$d ;; esac
+  done
+  if [ "$(free)" -lt 10 ]; then nix-collect-garbage --delete-older-than 3d >/dev/null 2>&1; fi
+  if [ "$(free)" -lt 6 ]; then echo "vps: only $(free) GB free after cleanup, refusing" >&2; exit 3; fi
+fi'
+
+# start <kind> <worktree> <tag> <job body: shell run inside job.sh>
+start() {
+  local kind=$1 wt=$2 tag=$3 body=$4
+  [ -d "$wt" ] || die "no such worktree: $wt"
+  [[ $tag =~ ^[A-Za-z0-9._-]+$ ]] || die "bad tag: $tag"
+  rsh "TAG=$tag; $PREFLIGHT; mkdir -p ~/runs/$tag/src && rm -f ~/runs/$tag/{status,exit,changed,log,before,after}" || die "preflight failed"
+  # shellcheck disable=SC2086
+  rsync -e "$SSH" -a --delete --exclude-from="$HERE/vps.exclude" "$wt"/ "$HOST:runs/$tag/src/" || die "rsync failed"
+  rsh "cat > ~/runs/$tag/job.sh" <<JOB || die "upload failed"
+#!/usr/bin/env bash
+TAG=$tag
+R=\$HOME/runs/\$TAG
+echo running > \$R/status; echo \$TAG > \$HOME/runs/current
+export CARGO_TARGET_DIR=\$HOME/target-shared CARGO_INCREMENTAL=0 SCCACHE_CACHE_SIZE=10G TMPDIR=\$R/tmp
+mkdir -p \$TMPDIR ~/devshell; cd \$R/src && cp flake.nix flake.lock ~/devshell/
+inshell() { nix develop ~/devshell -c bash -c 'export VK_DRIVER_FILES=\$LAVAPIPE_ICD; exec "\$@"' _ "\$@"; }
+$body
+rc=\$?
+rm -rf \$R/tmp; echo \$rc > \$R/exit; echo done > \$R/status; rm -f \$HOME/runs/current
+JOB
+  rsh "echo queued > ~/runs/$tag/status
+    flock -n ~/vps.lock true || echo \"queued behind: \$(cat ~/runs/current 2>/dev/null || echo unknown)\"
+    nohup setsid flock -w 7200 ~/vps.lock bash ~/runs/$tag/job.sh > ~/runs/$tag/log 2>&1 < /dev/null &
+    sleep 0.2" || die "start failed"
+  echo "started $kind $tag (scripts/vps wait $tag)"
+}
+
+cmd=${1:-}; shift || true
+case $cmd in
+check) [ $# -eq 2 ] || die "usage: check <worktree> <tag>"
+  start check "$1" "$2" 'inshell cargo xtask check' ;;
+snap) [ $# -ge 2 ] || die "usage: snap <worktree> <tag> [filter]"
+  wt=$1; tag=$2; filter=${3:+$(printf %q "$3")}
+  snaps='apps/gui/tests/snapshots'
+  lst="(cd $snaps 2>/dev/null && find . -name \"*.png\" ! -name \"*.old.png\" ! -name \"*.new.png\" ! -name \"*.diff.png\" | sort | xargs -r md5sum)"
+  start snap "$wt" "$tag" "$lst > \$R/before
+inshell env UPDATE_SNAPSHOTS=1 cargo test -q --no-fail-fast -p lento-gui ${filter:-}
+rc0=\$?
+find $snaps \\( -name \"*.old.png\" -o -name \"*.new.png\" -o -name \"*.diff.png\" \\) -delete
+$lst > \$R/after
+comm -13 \$R/before \$R/after | awk \"{print \\\$2}\" > \$R/changed
+(exit \$rc0)" ;;
+run) [ $# -ge 4 ] && [ "$3" = -- ] || die "usage: run <worktree> <tag> -- <cmd...>"
+  wt=$1; tag=$2; shift 3; start run "$wt" "$tag" "inshell $(printf '%q ' "$@")" ;;
+status)
+  rsh "now=\$(date +%s); for d in ~/runs/${1:-*}; do [ -f \$d/status ] || continue
+    e=\$(cat \$d/exit 2>/dev/null || echo -); m=\$(stat -c %Y \$d/status)
+    printf '%-24s %-8s exit=%-3s age=%ss\n' \$(basename \$d) \$(cat \$d/status) \$e \$((now-m)); done" ;;
+wait) [ $# -eq 1 ] || die "usage: wait <tag>"
+  until [ "$(rsh "[ -f ~/runs/$1/exit ] && echo y" 2>/dev/null)" = y ]; do sleep "${VPS_POLL:-20}"; done
+  rsh "tail -n 300 ~/runs/$1/log | grep -E 'ok|FAIL|error|test result|Summary|panicked|exit' | tail -n 15; echo exit \$(cat ~/runs/$1/exit)" ;;
+fetch) [ $# -eq 2 ] || die "usage: fetch <tag> <worktree>"
+  mkdir -p "$2/apps/gui/tests/snapshots"
+  rsync -e "$SSH" -a "$HOST:runs/$1/src/apps/gui/tests/snapshots/" "$2/apps/gui/tests/snapshots/" || die "rsync failed"
+  rsh "cat ~/runs/$1/changed 2>/dev/null" ;;
+log) [ $# -ge 1 ] || die "usage: log <tag> [n]"
+  rsh "tail -n ${2:-40} ~/runs/$1/log" ;;
+*) die "usage: vps check|snap|run|status|wait|fetch|log (see scripts/README.md)" ;;
+esac
