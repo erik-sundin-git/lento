@@ -14,7 +14,8 @@ check() {
   local wt=$1 br=$2 why=
   [ -n "$wt" ] || return 0
   if [ "$wt" = "$main_wt" ] || [ "$wt" = "$here" ]; then return 0; fi
-  if [ -z "$br" ]; then why="detached/no branch"
+  # A detached HEAD may hold commits on no branch: never remove it automatically.
+  if [ -z "$br" ]; then echo "skip $wt (detached HEAD)"; return 0
   elif ! git show-ref -q --verify "refs/heads/$br"; then why="branch gone"
   elif [ "$br" != main ] && grep -qxF "$br" <<<"$merged"; then why="merged"
   else return 0; fi
@@ -36,6 +37,12 @@ while read -r k v; do
   "") check "$wt" "$br"; wt=; br= ;;
   esac
 done < <(git worktree list --porcelain; echo)
+
+echo "== merged branches without a worktree (agent leftovers)"
+for b in $(git branch --merged main --format='%(refname:short)' | grep -E '^(worktree-agent-|agent/)'); do
+  git worktree list --porcelain | grep -qxF "branch refs/heads/$b" && continue
+  echo "branch $b"; act git branch -d "$b"
+done
 
 echo "== /tmp"
 find /tmp -maxdepth 1 -name 'check-*' -mtime +1 -print | while read -r d; do
