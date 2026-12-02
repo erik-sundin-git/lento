@@ -113,3 +113,15 @@ fn a_missing_directory_is_created_and_no_temp_file_is_left() {
         .collect();
     assert_eq!(names, ["config.toml"]);
 }
+
+#[test]
+fn rewind_on_stop_is_read_written_and_clamped() {
+    let p = path("rewind");
+    let e = Edit::new("playback", "rewind_on_stop", EditValue::Float(2.5));
+    write_edits(&p, &[e]).unwrap();
+    assert_eq!(reload(&p).config.playback.rewind_on_stop, Some(2.5));
+    fs::write(&p, "[playback]\nrewind_on_stop = 99\n").unwrap();
+    let l = reload(&p);
+    assert_eq!(l.config.playback.rewind_on_stop, Some(60.0));
+    assert!(!l.warnings.is_empty());
+}

@@ -170,3 +170,8 @@ v.follow_playhead(t)       // keeps t at 1/3 of the width when follow is active
 ## Terminal effect keys (`tui_mix.rs`, M4-22)
 
 `tui_map` asks `tui_mix::tui_mix(char) -> Option<MixAction>` for plain keys: `b` process bypass, `e` EQ bypass, `k` channel mode, `z`/`Z` volume -/+1 dB (`f` is "follow" in the GUI), `j`/`J` balance -/+10, `u`/`i` speed 50 %/75 % toggle, `y` pitch toggle, `Y` reset song, `! @ # $ % ^` the six built-in EQ presets. `Alt+digit` stays "go to marker n" in the terminal, so the user preset slots (`RecallPreset`/`StorePreset`) have no terminal key. `tui_mix::mix_status(&View) -> Option<String>` is the one-line status (`eq on  left  bal -10  vol +1.0 dB  BYPASS`), `None` while all is neutral; `status_text` is the same line always. A test checks that every GUI action but the user slots has a terminal key.
+
+## Playback extras (M4-25)
+- `MixAction::ToggleFormant` (stored in `session.playback.formant`; `mix_commands` sends `SetFormant`). `MixState::rewind_default` (config `[playback] rewind_on_stop`) and `View::rewind_command()`: the song's own non-zero `rewind_on_stop_s` wins; `restore` always sends it.
+- `Pr` gains `gap_loop` (gap = loop length in output seconds, stored as `practice.gap_unit = "loop"`), `start_delay`, `loop_count`; `practice_commands` sends `SetStartDelay`/`SetLoopCount` always. `set_practice` keys: `gap loop`, `delay`, `passes`. `View::sync_gap()` resends `SetGap` when the loop or speed changed (call once per frame, like `sync_grid`).
+- `Flags` gains `rewind_on_stop`, `start_delay`, `loop_count`, `formant`.

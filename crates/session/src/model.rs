@@ -28,7 +28,8 @@ sect!(/// Last known media facts.
 sect!(/// Playback settings.
     [] Playback { speed: f64, pitch_semitones: i32, cents: i32, volume: f64,
                stretch_quality: Option<String>, bypass: bool,
-               balance: f64, channel_mode: ChannelMode, rewind_on_stop_s: f64 });
+               balance: f64, channel_mode: ChannelMode, rewind_on_stop_s: f64,
+               formant: bool });
 sect!(/// Equalizer band.
     [Default] EqBand { r#type: String, freq: f64, gain_db: f64, q: f64 });
 sect!(/// Equalizer state.
@@ -96,6 +97,7 @@ impl Default for Playback {
             balance: 0.0,
             channel_mode: ChannelMode::Stereo,
             rewind_on_stop_s: 0.0,
+            formant: false,
             extra: Extra::new(),
         }
     }

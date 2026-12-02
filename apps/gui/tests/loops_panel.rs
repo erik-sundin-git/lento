@@ -102,6 +102,60 @@ fn helpers_and_undo_through_the_buttons() {
     assert_eq!(region(&h), Some((10.0, 18.0)));
 }
 
+fn until(h: &mut Harness<'static, App>, what: &str, ok: impl Fn(&App) -> bool) {
+    let t0 = std::time::Instant::now();
+    while !ok(h.state()) {
+        assert!(t0.elapsed().as_secs() < 20, "timed out: {what}");
+        h.step();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+/// Types `text` into the drag value with this label (click = edit mode, Enter commits).
+fn type_value(h: &mut Harness<'static, App>, label: &str, text: &str) {
+    let n = h.get_by_role_and_label(egui::accesskit::Role::SpinButton, label);
+    n.click();
+    h.run();
+    h.key_press_modifiers(Modifiers::COMMAND, egui::Key::A);
+    h.event(egui::Event::Text(text.into()));
+    h.key_press(egui::Key::Enter);
+    h.run();
+}
+
+/// SPEC-LOOP-011 AC1: "= loop length" is resolved from the loop and follows it.
+#[test]
+fn the_gap_can_equal_the_loop_length_and_follows_the_loop() {
+    use lento_engine::GapLen;
+    let mut h = harness(1280.0, 1300.0, ThemeChoice::Dark);
+    h.get_by_label("= loop length").click();
+    h.run();
+    assert!(h.state().view().aux.pr.gap_loop);
+    let gap = |a: &App| match a.loop_echo().and_then(|l| l.gap) {
+        Some(GapLen::Seconds(s)) => Some(s),
+        _ => None,
+    };
+    until(&mut h, "gap 4 s", |a| {
+        gap(a).is_some_and(|s| (s - 4.0).abs() < 1e-6)
+    });
+    h.get_by_label("Double").click();
+    h.run();
+    until(&mut h, "gap 8 s", |a| {
+        gap(a).is_some_and(|s| (s - 8.0).abs() < 1e-6)
+    });
+}
+
+/// SPEC-LOOP-013 AC1/AC2: the delay and the loop count are set in the drawer.
+#[test]
+fn start_delay_and_loop_count_are_set_in_the_drawer() {
+    let mut h = harness(1280.0, 1300.0, ThemeChoice::Dark);
+    type_value(&mut h, "Start delay (s)", "3");
+    until(&mut h, "delay", |a| a.engine_params().start_delay == 3.0);
+    type_value(&mut h, "Loop count (0: endless)", "4");
+    assert_eq!(h.state().view().aux.pr.loop_count, Some(4));
+    type_value(&mut h, "Loop count (0: endless)", "0");
+    assert_eq!(h.state().view().aux.pr.loop_count, None);
+}
+
 #[test]
 fn ctrl_z_and_ctrl_shift_z_undo_and_redo() {
     let mut h = harness(1280.0, 1300.0, ThemeChoice::Dark);

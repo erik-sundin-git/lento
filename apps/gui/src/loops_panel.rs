@@ -67,6 +67,7 @@ impl LoopsPanel {
         t: &Tokens,
     ) {
         tools(ui, view, engine, undo);
+        crate::extras::row(ui, view, engine);
         ui.separator();
         self.pack_row(ui, view);
         ui.separator();

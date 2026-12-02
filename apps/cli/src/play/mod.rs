@@ -414,6 +414,7 @@ fn play_track(
     }
     // The song's saved EQ, channel mode, balance and volume (with the flags on top, see
     // `flags_to_view`) reach the engine on every track, the first one too.
+    view.aux.mix.rewind_default = cfg.playback.rewind_on_stop.unwrap_or(0.0);
     view.mix_commands().into_iter().for_each(|c| engine.send(c));
     let start = a
         .start
@@ -466,6 +467,10 @@ fn play_track(
                 trainer_target: a.trainer_target,
                 trainer_step: a.trainer_step,
                 trainer_every: a.trainer_every,
+                rewind_on_stop: a.rewind_on_stop,
+                start_delay: a.start_delay,
+                loop_count: p.loop_count,
+                formant: p.formant,
             }
         } else {
             Default::default()

@@ -6,6 +6,7 @@ mod dialog;
 mod drawer;
 mod export_panel;
 mod export_settings;
+mod extras;
 mod files;
 mod keys;
 mod loops_panel;

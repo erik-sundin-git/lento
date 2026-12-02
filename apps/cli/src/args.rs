@@ -139,6 +139,12 @@ pub struct PlayArgs {
     /// Trainer: passes per step (1-99)
     #[arg(long, value_name = "N")]
     pub trainer_every: Option<u32>,
+    /// Seconds to go back when playback stops (0-60; saved with the song)
+    #[arg(long, value_name = "SECONDS")]
+    pub rewind_on_stop: Option<f64>,
+    /// Silence before playback starts, in seconds (0-30)
+    #[arg(long, value_name = "SECONDS")]
+    pub start_delay: Option<f64>,
     #[command(flatten)]
     pub processing: Processing,
 }
@@ -244,6 +250,9 @@ pub struct Processing {
     /// Bypass all processing
     #[arg(long)]
     pub bypass: bool,
+    /// Keep the voice's character while the pitch shifts (formant preservation)
+    #[arg(long)]
+    pub formant: bool,
     /// Stop after N passes of the loop (play) or render N passes (same as --repeat)
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..=999))]
     pub loop_count: Option<u32>,

@@ -152,6 +152,7 @@ pub fn resolve(p: &Processing, cfg: &Config, warn: &mut Vec<String>) -> Result<E
         e.balance = b as f32;
     }
     e.gain_db = p.gain;
+    e.formant = p.formant;
     if let Some(v) = &p.fade_in {
         e.fade_in_secs = parse_fade(v, "--fade-in")?;
     }

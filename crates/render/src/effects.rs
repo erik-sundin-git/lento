@@ -3,7 +3,7 @@
 //! mono processing drive the same `Chain` setters as the engine; gain, fades and peak
 //! normalisation are applied to the rendered samples.
 
-use lento_dsp::stretch::{RubberBand, build_live};
+use lento_dsp::stretch::{RubberBand, Stretcher, build_live};
 use lento_dsp::{Chain, Source};
 use lento_types::Quality;
 
@@ -41,6 +41,8 @@ pub struct Effects {
     /// when `normalize_dbfs` is set (the gain is never applied twice) and for silence; the gain
     /// is capped so the peak stays at or under 0 dBFS.
     pub loudness_lufs: Option<f32>,
+    /// Formant preservation in the stretcher (`SPEC-PLAY-030` AC6; off by default).
+    pub formant: bool,
 }
 
 impl Default for Effects {
@@ -57,6 +59,7 @@ impl Default for Effects {
             fade_out_secs: 0.0,
             normalize_dbfs: None,
             loudness_lufs: None,
+            formant: false,
         }
     }
 }
@@ -89,6 +92,9 @@ impl Effects {
             if chain.swap_stretcher(st).is_err() {
                 return Err(RenderError::Engine("cannot swap the stretcher"));
             }
+        }
+        if self.formant {
+            chain.stretcher_mut().set_formant_preserved(true);
         }
         Ok(())
     }

@@ -193,6 +193,9 @@ pub fn restore(engine: &Engine, view: &mut View, init: &Init) {
     view.practice_commands()
         .into_iter()
         .for_each(|c| engine.send(c));
+    // The engine keeps the last song's values: these two belong to this song.
+    engine.send(view.rewind_command());
+    engine.send(Command::SetFormant(view.session.playback.formant));
     if let Some(name) = &init.loop_name {
         view.recall_named(name)
             .into_iter()

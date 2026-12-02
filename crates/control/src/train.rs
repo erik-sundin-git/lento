@@ -33,6 +33,14 @@ pub struct Pr {
     pub last_pre: f64,
     /// The grid last sent to the engine (the real one, or the one made from `beats_per_loop`).
     pub sent_grid: Option<TempoGrid>,
+    /// The gap equals the loop's length in output time (`SPEC-LOOP-011` AC1); `gap` is unused.
+    pub gap_loop: bool,
+    /// The gap (seconds) last sent for `gap_loop`, to resend only on a change.
+    pub sent_gap: Option<f64>,
+    /// Silence before playback starts, seconds (`SPEC-LOOP-013` AC1).
+    pub start_delay: f64,
+    /// Stop after N passes of the loop (`SPEC-LOOP-013` AC2); `None` loops forever.
+    pub loop_count: Option<u32>,
 }
 
 impl Default for Pr {
@@ -48,6 +56,10 @@ impl Default for Pr {
             last_count: 4,
             last_pre: 0.0,
             sent_grid: None,
+            gap_loop: false,
+            sent_gap: None,
+            start_delay: 0.0,
+            loop_count: None,
         }
     }
 }
@@ -65,9 +77,16 @@ pub struct Flags {
     pub trainer_target: Option<f64>,
     pub trainer_step: Option<f64>,
     pub trainer_every: Option<u32>,
+    /// Seconds to go back when playback stops (stored in the session, so it sticks).
+    pub rewind_on_stop: Option<f64>,
+    pub start_delay: Option<f64>,
+    pub loop_count: Option<u32>,
+    pub formant: bool,
 }
 
 const BEATS_KEY: &str = "beats_per_loop";
+/// `Practice::gap_unit` of a gap that equals the loop length.
+const GAP_LOOP: &str = "loop";
 
 impl Pr {
     pub fn running(&self) -> bool {
@@ -90,6 +109,7 @@ impl Pr {
         Self {
             pre_roll: p.pre_roll_s,
             gap: p.gap_in_beats().map_or(Gap::Secs(p.gap_s), Gap::Beats),
+            gap_loop: p.gap_unit.as_deref() == Some(GAP_LOOP),
             count_in: p.count_in_beats.min(8) as u8,
             every_pass: p.every_pass,
             beats_per_loop: p
@@ -115,6 +135,9 @@ impl Pr {
                 let secs = s.practice.gap_s;
                 s.practice.set_gap(secs, Some(n));
             }
+        }
+        if self.gap_loop {
+            s.practice.gap_unit = Some(GAP_LOOP.into());
         }
         match self.beats_per_loop {
             Some(n) => _ = s.practice.extra.insert(BEATS_KEY.into(), n.into()),
@@ -174,6 +197,29 @@ impl View {
         }
     }
 
+    /// The loop's length in output seconds (at the speed shown), the gap of `gap_loop`.
+    pub fn loop_gap(&self) -> Option<f64> {
+        let len = self.region?.len_secs() / self.speed.ratio().max(0.01);
+        (len > 0.0).then_some(len)
+    }
+
+    /// A `SetGap` when the gap that equals the loop length is out of date: the loop or the
+    /// speed changed (`SPEC-LOOP-011` AC1). Call once per frame or after each action.
+    pub fn sync_gap(&mut self) -> Option<Command> {
+        if !self.aux.pr.gap_loop {
+            return None;
+        }
+        let want = self.loop_gap();
+        let same = match (want, self.aux.pr.sent_gap) {
+            (Some(a), Some(b)) => (a - b).abs() < 1e-3,
+            (a, b) => a == b,
+        };
+        (!same).then(|| {
+            self.aux.pr.sent_gap = want;
+            Command::SetGap(want.map(GapLen::Seconds))
+        })
+    }
+
     /// A `SetTempoGrid` when what the engine has is out of date.
     pub fn sync_grid(&mut self) -> Option<Command> {
         let g = self.engine_grid();
@@ -192,6 +238,7 @@ impl View {
                 every_pass: p.every_pass,
             },
             Command::SetGap(match p.gap {
+                _ if p.gap_loop => self.loop_gap().map(GapLen::Seconds),
                 Gap::Secs(s) if s > 0.0 => Some(GapLen::Seconds(s)),
                 Gap::Beats(n) if n > 0.0 => Some(GapLen::Beats(n)),
                 _ => None,
@@ -200,6 +247,8 @@ impl View {
                 beats: p.count_in,
                 every_pass: p.every_pass,
             },
+            Command::SetStartDelay(p.start_delay),
+            Command::SetLoopCount(p.loop_count),
         ]
     }
 
@@ -218,7 +267,11 @@ impl View {
         };
         match key {
             "pre" => self.aux.pr.pre_roll = span("pre")?.min(10.0),
+            "gap" if matches!(val.trim(), "loop" | "=loop" | "loop-length") => {
+                self.aux.pr.gap_loop = true;
+            }
             "gap" => {
+                self.aux.pr.gap_loop = false;
                 let s = span("gap")?;
                 self.aux.pr.gap = match grid {
                     Some(g) if is_beats(val) => Gap::Beats(s / g.grid.beat_len()),
@@ -238,6 +291,13 @@ impl View {
                 "off" | "0" => self.aux.pr.every_pass = false,
                 _ => return Err("every: on or off".into()),
             },
+            "delay" => self.aux.pr.start_delay = span("delay")?.min(30.0),
+            "passes" => {
+                self.aux.pr.loop_count = match val.trim() {
+                    "off" | "0" => None,
+                    _ => Some(num()?.clamp(1, 999)),
+                };
+            }
             _ => return Err(format!("unknown {key:?}: pre gap count beats every")),
         }
         self.aux.dirty = true;
@@ -290,6 +350,7 @@ impl View {
     pub fn practice_prompt_text(&self) -> String {
         let p = &self.aux.pr;
         let gap = match p.gap {
+            _ if p.gap_loop => "loop".to_owned(),
             Gap::Secs(s) => format!("{s}"),
             Gap::Beats(n) => format!("{n}b"),
         };
@@ -369,6 +430,7 @@ impl View {
     pub fn practice_text(&self) -> String {
         let p = &self.aux.pr;
         let gap = match p.gap {
+            _ if p.gap_loop => "= loop".to_owned(),
             Gap::Secs(s) => format!("{s:.1}s"),
             Gap::Beats(n) => format!("{n:.1}b"),
         };
@@ -395,6 +457,18 @@ impl View {
         }
         if let Some(n) = f.count_in {
             self.set_practice("count", &n.to_string())?;
+        }
+        if let Some(v) = f.start_delay {
+            self.set_practice("delay", &v.to_string())?;
+        }
+        if let Some(n) = f.loop_count {
+            self.set_practice("passes", &n.to_string())?;
+        }
+        if let Some(v) = f.rewind_on_stop {
+            self.session.playback.rewind_on_stop_s = v.clamp(0.0, 60.0);
+        }
+        if f.formant {
+            self.session.playback.formant = true;
         }
         let t = &mut self.aux.pr.trainer;
         if let Some(v) = f.trainer_start {

@@ -24,6 +24,8 @@ pub enum Change {
     NudgeMs(u32),
     PreRoll(f64),
     CountIn(u8),
+    /// Seconds to go back when playback stops (`[playback] rewind_on_stop`).
+    RewindOnStop(f64),
     Device(Option<String>),
     /// Panel state of the window shell (M4-14): saved, applied by `App` itself.
     Sidebar(bool),
@@ -53,6 +55,7 @@ impl Change {
             Change::NudgeMs(ms) => ("practice", "nudge_ms", EditValue::Int(i64::from(*ms))),
             Change::PreRoll(s) => ("practice", "pre_roll", EditValue::Float(*s)),
             Change::CountIn(n) => ("practice", "count_in", EditValue::Int(i64::from(*n))),
+            Change::RewindOnStop(s) => ("playback", "rewind_on_stop", EditValue::Float(*s)),
             Change::Sidebar(on) => ("gui", "sidebar", open_closed(*on)),
             Change::Drawer(on) => ("gui", "drawer", open_closed(*on)),
             Change::DrawerTab(t) => ("gui", "drawer_tab", EditValue::Str(t.name().into())),
@@ -82,6 +85,7 @@ pub struct Settings {
     pub nudge_ms: u32,
     pub pre_roll: f64,
     pub count_in: u8,
+    pub rewind: f64,
     pub device: String,
     writer: Option<mpsc::Sender<Vec<Edit>>>,
     /// Save failures from the writer thread, for the status line.
@@ -100,6 +104,7 @@ impl Default for Settings {
             nudge_ms: 10,
             pre_roll: 0.0,
             count_in: 0,
+            rewind: 0.0,
             device: String::new(),
             writer: None,
             errors: None,
@@ -144,6 +149,7 @@ impl Settings {
         self.nudge_ms = c.practice.nudge_ms.unwrap_or(self.nudge_ms);
         self.pre_roll = c.practice.pre_roll.unwrap_or(self.pre_roll);
         self.count_in = c.practice.count_in.unwrap_or(self.count_in);
+        self.rewind = c.playback.rewind_on_stop.unwrap_or(self.rewind);
         self.device = c.file.device.clone().unwrap_or_default();
     }
 
@@ -219,6 +225,11 @@ impl Settings {
         if done(&ui.add(egui::Slider::new(&mut v, 0..=8).text("Count-in (beats)"))) {
             self.count_in = v;
             out.push(Change::CountIn(v));
+        }
+        let mut v = self.rewind;
+        if done(&ui.add(egui::Slider::new(&mut v, 0.0..=10.0).text("Rewind on stop (s)"))) {
+            self.rewind = v;
+            out.push(Change::RewindOnStop(v));
         }
         ui.separator();
         ui.heading("Output");

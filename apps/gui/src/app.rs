@@ -220,6 +220,7 @@ impl App {
             Change::PreRoll(s.pre_roll),
             Change::CountIn(s.count_in),
             Change::NudgeMs(s.nudge_ms),
+            Change::RewindOnStop(s.rewind),
         ];
         for ch in all.into_iter().chain(c.file.quality.map(Change::Quality)) {
             self.apply_change(&ch);
@@ -266,6 +267,9 @@ impl App {
                 });
             }
             Change::NudgeMs(ms) => self.files.view.aux.nudge_step = f64::from(*ms) / 1000.0,
+            Change::RewindOnStop(s) => {
+                crate::extras::rewind(&mut self.files.view, &self.engine, *s)
+            }
             Change::Device(_)
             | Change::Sidebar(_)
             | Change::Drawer(_)
@@ -314,6 +318,11 @@ impl App {
     /// The last loop settings the engine echoed (crossfade, pre-roll, count-in).
     pub fn loop_echo(&self) -> Option<LoopSettings> {
         self.loop_echo
+    }
+
+    /// The engine's parameters (rewind, delay, formant) for tests.
+    pub fn engine_params(&self) -> lento_engine::Params {
+        self.engine.snapshot().params
     }
 
     /// The stretch quality the engine runs with.

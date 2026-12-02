@@ -10,6 +10,7 @@ pub struct Setting<T> { pub value: T, pub source: Source }
 pub struct Settings { pub speed: Setting<Speed>, pub pitch: Setting<Pitch>, pub quality: Setting<Quality>, pub device: Setting<Option<String>> }
 pub struct Gui { pub playhead_offset_ms: Option<i32>, pub theme: Option<String>, pub ui_scale: Option<f64>, pub sidebar: Option<String>, pub drawer: Option<String>, pub drawer_tab: Option<String> }   // `[gui]` (sidebar/drawer: "open"|"closed", drawer_tab: "loops"|"eq"|"trainer"|"export", M4-14); clamped to -500..=500 (warning); Config::playhead_offset_ms() -> i32 (0 if unset)
 pub struct Practice { pub crossfade_ms: Option<f64>, pub nudge_ms: Option<u32>, pub pre_roll: Option<f64>, pub count_in: Option<u8> }   // `[practice]`; clamped 5..=20, 1..=1000, 0..=10, 0..=8 (warning); Config.practice
+pub struct Playback { pub rewind_on_stop: Option<f64> }   // `[playback]` (M4-25): seconds 0..=60, clamped with a warning; Config.playback
 pub struct Edit { section, key, value: EditValue::{Str,Int,Float,Remove} }  // Edit::new
 pub fn write_edits(path, &[Edit]) -> Result<(), ConfigError>   // toml_edit: keeps comments/unknown keys, creates the file, tmp+rename; blocking (call off the UI thread)
 pub struct Render { pub bits: Option<String>, pub dither: Option<String> }   // unchecked strings: "16"|"24"|"32f", "tpdf"|"none"
