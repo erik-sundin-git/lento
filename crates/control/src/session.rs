@@ -161,6 +161,39 @@ pub fn apply(ev: Event, view: &mut View) {
     }
 }
 
+/// Whether the engine answers `c` with one [`Event::ParamsChanged`].
+fn echoes_params(c: &Command) -> bool {
+    matches!(
+        c,
+        Command::SetSpeed(_)
+            | Command::SetPitch { .. }
+            | Command::SetVolume(_)
+            | Command::SetQuality(_)
+            | Command::SetBypass(_)
+            | Command::SetEq { .. }
+            | Command::SetEqBands { .. }
+            | Command::SetEqPreamp(_)
+            | Command::SetEqBypass(_)
+            | Command::SetChannelMode(_)
+            | Command::SetBalance(_)
+            | Command::SetMonoProcessing(_)
+            | Command::SetLimiter(_)
+            | Command::SetFormant(_)
+            | Command::SetRewindOnStop(_)
+            | Command::SetStartDelay(_)
+    )
+}
+
+/// Sends `c`, counting its params echo in `pending_params` like a key press does. An uncounted
+/// echo (restore's formant, rewind and start delay) would otherwise use up the count of a
+/// speed key pressed meanwhile, and the stale params it carries would undo that key.
+fn send_counted(engine: &Engine, view: &mut View, c: Command) {
+    if echoes_params(&c) {
+        view.aux.pending_params += 1;
+    }
+    engine.send(c);
+}
+
 /// Restores the loop, the grid and the playhead from the session (SPEC-SESS-020), through
 /// `Session::restore` so the GUI restores the same state. `--start` wins over the stored
 /// position.
@@ -190,12 +223,17 @@ pub fn restore(engine: &Engine, view: &mut View, init: &Init) {
     if let Some(c) = view.sync_grid() {
         engine.send(c);
     }
-    view.practice_commands()
-        .into_iter()
-        .for_each(|c| engine.send(c));
+    for c in view.practice_commands() {
+        send_counted(engine, view, c);
+    }
     // The engine keeps the last song's values: these two belong to this song.
-    engine.send(view.rewind_command());
-    engine.send(Command::SetFormant(view.session.playback.formant));
+    let c = view.rewind_command();
+    send_counted(engine, view, c);
+    send_counted(
+        engine,
+        view,
+        Command::SetFormant(view.session.playback.formant),
+    );
     if let Some(name) = &init.loop_name {
         view.recall_named(name)
             .into_iter()
