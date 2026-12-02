@@ -3,6 +3,7 @@
 //!
 //! Tasks:
 //! - `check`: everything CI runs (fmt, clippy, tests, licence and naming checks).
+//!   `check --changed [--base <rev>] [--dry-run]` runs only what the diff touches.
 //! - `names`: only the forbidden-name check.
 //! - `golden-update`: regenerate `crates/render/tests/golden/references.txt` (PR needs the
 //!   `golden-update` label).
@@ -10,13 +11,23 @@
 //! - `dist`: release tarball and Corresponding Source tarball into `dist/` (needs patchelf).
 //! - `fixtures`: encode the format fixture set into `target/fixtures/` (needs ffmpeg).
 
+mod changed;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
+use std::time::Instant;
 
 fn main() -> ExitCode {
     let task = std::env::args().nth(1).unwrap_or_default();
     let result = match task.as_str() {
-        "check" => check(),
+        "check" => {
+            let rest: Vec<String> = std::env::args().skip(2).collect();
+            if rest.is_empty() {
+                check()
+            } else {
+                check_changed(&rest)
+            }
+        }
         "names" => names(),
         "fixtures" => fixtures(),
         "golden-update" => golden_update(),
@@ -51,6 +62,7 @@ fn run(args: &[&str]) -> Result<(), String> {
 
 fn run_env(args: &[&str], env: &[(&str, std::ffi::OsString)]) -> Result<(), String> {
     let label = args.join(" ");
+    let start = Instant::now();
     let mut cmd = Command::new(args[0]);
     cmd.args(&args[1..]).current_dir(root());
     cmd.envs(env.iter().map(|(k, v)| (k, v)));
@@ -69,10 +81,10 @@ fn run_env(args: &[&str], env: &[(&str, std::ffi::OsString)]) -> Result<(), Stri
         .output()
         .map_err(|e| format!("failed to start {}: {e}", args[0]))?;
     if out.status.success() {
-        eprintln!("ok   {label}");
+        eprintln!("ok   {label} ({:.1}s)", start.elapsed().as_secs_f64());
         return Ok(());
     }
-    eprintln!("FAIL {label}");
+    eprintln!("FAIL {label} ({:.1}s)", start.elapsed().as_secs_f64());
     let text = format!(
         "{}{}",
         String::from_utf8_lossy(&out.stdout),
@@ -202,6 +214,125 @@ fn check() -> Result<(), String> {
     names()?;
     eprintln!("xtask check: all green");
     Ok(())
+}
+
+/// Env for steps that render GUI snapshots: software Vulkan when the shell has lavapipe.
+fn lavapipe_env() -> Vec<(&'static str, std::ffi::OsString)> {
+    let mut env = Vec::new();
+    if let Some(icd) = std::env::var_os("LAVAPIPE_ICD") {
+        env.push(("VK_DRIVER_FILES", icd));
+    }
+    env
+}
+
+fn capture(args: &[&str]) -> Result<String, String> {
+    let out = Command::new(args[0])
+        .args(&args[1..])
+        .current_dir(root())
+        .output()
+        .map_err(|e| format!("failed to start {}: {e}", args[0]))?;
+    if !out.status.success() {
+        return Err(format!(
+            "`{}` failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// `check --changed [--base <rev>] [--dry-run]`: fmt, clippy, tests for the packages the
+/// diff touches plus their reverse dependents; docs-only diffs run fmt and names; a root
+/// file change falls back to the full check.
+fn check_changed(args: &[String]) -> Result<(), String> {
+    let (mut base, mut dry, mut changed_flag) = (None, false, false);
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--changed" => changed_flag = true,
+            "--dry-run" => dry = true,
+            "--base" => base = Some(it.next().ok_or("--base needs a revision")?.clone()),
+            other => return Err(format!("unknown check argument `{other}`")),
+        }
+    }
+    if !changed_flag {
+        return Err("usage: cargo xtask check [--changed [--base <rev>] [--dry-run]]".into());
+    }
+    let base = match base {
+        Some(b) => b,
+        None => capture(&["git", "merge-base", "HEAD", "main"])?
+            .trim()
+            .to_string(),
+    };
+    let mut files: Vec<String> = capture(&["git", "diff", "--name-only", &base])?
+        .lines()
+        .map(String::from)
+        .collect();
+    files.extend(changed::porcelain_paths(&capture(&[
+        "git",
+        "status",
+        "--porcelain",
+        "--untracked-files=all",
+    ])?));
+    files.sort();
+    files.dedup();
+    let meta = capture(&["cargo", "metadata", "--format-version", "1", "--no-deps"])?;
+    let meta = changed::parse_json(&meta)?;
+    let pkgs = changed::packages_from_metadata(&meta, &root().to_string_lossy());
+    let plan = changed::plan(&files, &pkgs);
+    eprintln!("{}", changed::describe(&plan));
+    match plan {
+        changed::Plan::Full => {
+            if dry {
+                return Ok(());
+            }
+            check()
+        }
+        changed::Plan::Light => {
+            if dry {
+                return Ok(());
+            }
+            run(&["cargo", "fmt", "--all", "--check"])?;
+            names()?;
+            eprintln!("xtask check --changed: all green");
+            Ok(())
+        }
+        changed::Plan::Packages { direct, dependents } => {
+            let mut sel: Vec<&str> = Vec::new();
+            for p in direct.iter().chain(&dependents) {
+                sel.push("-p");
+                sel.push(p);
+            }
+            let nextest = Command::new("cargo")
+                .args(["nextest", "--version"])
+                .output()
+                .is_ok_and(|o| o.status.success());
+            let mut clippy = vec!["cargo", "clippy"];
+            clippy.extend(&sel);
+            clippy.extend(["--all-targets", "--", "-D", "warnings"]);
+            let mut test = if nextest {
+                vec!["cargo", "nextest", "run"]
+            } else {
+                vec!["cargo", "test"]
+            };
+            test.extend(&sel);
+            if nextest {
+                test.push("--no-fail-fast");
+            }
+            if dry {
+                for step in [&clippy, &test] {
+                    eprintln!("plan {}", step.join(" "));
+                }
+                return Ok(());
+            }
+            run(&["cargo", "fmt", "--all", "--check"])?;
+            run(&clippy)?;
+            run_env(&test, &lavapipe_env())?;
+            names()?;
+            eprintln!("xtask check --changed: all green");
+            Ok(())
+        }
+    }
 }
 
 /// Rewrite the golden render references from the current build.
