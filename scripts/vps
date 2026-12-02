@@ -38,13 +38,19 @@ TAG=$tag
 R=\$HOME/runs/\$TAG
 echo running > \$R/status; echo \$TAG > \$HOME/runs/current
 export CARGO_TARGET_DIR=\$HOME/target-shared CARGO_INCREMENTAL=0 SCCACHE_CACHE_SIZE=10G TMPDIR=\$R/tmp
-mkdir -p \$TMPDIR ~/devshell; cd \$R/src && cp flake.nix flake.lock ~/devshell/
+# One fixed source path for the shared target: cargo keys fingerprints on file paths, so per-run
+# source dirs made it reuse binaries built from an older run's tree. Copy after taking the lock;
+# --checksum without -t gives changed files a fresh mtime, so cargo rebuilds exactly those.
+W=\$HOME/work; mkdir -p \$TMPDIR ~/devshell \$W
+rsync -rl --checksum --delete \$R/src/ \$W/ && cd \$W && cp flake.nix flake.lock ~/devshell/ || { echo 2 > \$R/exit; echo done > \$R/status; exit 1; }
 inshell() { nix develop ~/devshell -c bash -c 'export VK_DRIVER_FILES=\$LAVAPIPE_ICD; exec "\$@"' _ "\$@"; }
 # The sccache server outlives a job and keeps the TMPDIR it started with: restart it per job.
 inshell sccache --stop-server >/dev/null 2>&1
 $body
 rc=\$?
 inshell sccache --stop-server >/dev/null 2>&1
+# Snapshots recorded in the work dir go back to the run dir for `scripts/vps fetch`.
+rsync -a \$W/apps/gui/tests/snapshots/ \$R/src/apps/gui/tests/snapshots/ 2>/dev/null
 rm -rf \$R/tmp; echo \$rc > \$R/exit; echo done > \$R/status; rm -f \$HOME/runs/current
 JOB
   rsh "echo queued > ~/runs/$tag/status
