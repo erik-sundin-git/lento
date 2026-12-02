@@ -999,6 +999,8 @@ fn practice_prompt_sends_pre_roll_gap_and_count_in() {
                 beats: 4,
                 every_pass: true
             },
+            Command::SetStartDelay(0.0),
+            Command::SetLoopCount(None),
         ]
     );
     let c = typed(&mut v, 'c', "gap 1.5 count 99 pre 99");
@@ -1250,7 +1252,7 @@ fn count_key_says_what_it_did_and_the_prompt_opens_filled_in() {
     );
     // Enter keeps the values.
     let c = super::keys::prompt_key(&mut v, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    assert_eq!(c.len(), 3);
+    assert_eq!(c.len(), 5); // pre-roll, gap, count-in, start delay, loop count
     assert_eq!((v.aux.pr.pre_roll, v.aux.pr.count_in), (1.5, 4));
 }
 
