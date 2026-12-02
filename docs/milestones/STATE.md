@@ -9,11 +9,11 @@ _Updated 2026-12-02 (session 12)._ Milestone **M4** (exit test, then tag `v0.2.0
 
 | Item | Branch / worktree | Status | Next step |
 |---|---|---|---|
-| M4-25, 26, 27 | merged to main | snapshot re-record + full check of the batch on the vps | commit changed PNGs; read `exit N` |
-| test-speed | merged to main | mold, nextest, sccache, dev profile, CI disk fix | confirm CI green on GitHub after push |
-| vps tools | `agent/vps-tools` | agent (Sonnet) writing `scripts/vps`, `scripts/housekeep.sh` | review, merge, replace /tmp helpers |
-| pack summaries | `agent/pack-summaries` | agent (Sonnet), docs only | check diff, merge |
-| workflow plan | main | `docs/workflow/plan.md` | do phases 1–2 in order |
+| M4-25, 26, 27 | merged to main | snapshot re-record + full check of the batch on the vps (old /tmp helper, tag `main`) | commit changed PNGs; read `exit N` |
+| test-speed, vps tools, pack summaries, workflow docs | merged to main | done | push main after the batch check |
+| check --changed + merge script | `agent/check-changed` | agent (Sonnet) | review, merge |
+| one test binary per crate | `agent/test-binaries` | agent (Sonnet) | review, re-record snapshots if paths moved, merge |
+| host snapshot determinism | — | not started | after the batch: render on host, compare with vps PNGs |
 
 **After the batch check is green:** push `main`; 20× idle + load flake runs (`dsp`, `engine`,
 `render`, `control`); drawer frame-time probe (`apps/gui/tests/timings.rs`, `#[ignore]`); owner's
