@@ -19,6 +19,15 @@ dbg_macro = "deny"
 todo = "warn"
 unwrap_used = "warn"
 
+# Faster tests (owner, 2026-12-02): dependencies (egui, wgpu, symphonia, encoders) are
+# optimised, our own crates build fast; line tables only keep backtraces and shrink linking.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+
 [profile.release]
 lto = "thin"
 debug = "line-tables-only"

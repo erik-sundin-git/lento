@@ -80,6 +80,8 @@
               mesa
               # Release 0.1 packaging: dist tarball (patchelf) and .desktop validation.
               desktop-file-utils patchelf
+              # Faster dev/test builds: the mold linker and the nextest runner (owner, 2026-12-02).
+              mold cargo-nextest
             ] ++ runtimeLibs;
 
             shellHook = ''
@@ -89,6 +91,8 @@
             LIBCLANG_PATH = "${pkgs.llvmPackages.libclang.lib}/lib";
             LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath runtimeLibs;
             RUST_BACKTRACE = "1";
+            # Link with mold in the dev shell only; `nix build` keeps the default linker.
+            CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS = "-C link-arg=-fuse-ld=mold";
           };
         });
     };

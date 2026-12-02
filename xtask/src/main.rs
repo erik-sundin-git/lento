@@ -102,6 +102,11 @@ fn failure_lines(text: &str) -> Vec<&str> {
             || t.starts_with("thread '")
             || t.contains("panicked")
             || t.contains("FAILED")
+            // nextest: `FAIL [ 1.2s] crate::bin test`, timeouts, crashes, the summary.
+            || t.starts_with("FAIL ")
+            || t.starts_with("TIMEOUT")
+            || t.starts_with("SIG")
+            || t.starts_with("Summary")
             || t.starts_with("failures:")
             || t.starts_with("---- ")
             || t.starts_with("assertion")
@@ -135,7 +140,21 @@ fn check() -> Result<(), String> {
     if let Some(icd) = std::env::var_os("LAVAPIPE_ICD") {
         env.push(("VK_DRIVER_FILES", icd));
     }
-    run_env(&["cargo", "test", "--workspace"], &env)?;
+    // nextest (dev shell) runs every test in its own process, in parallel across binaries;
+    // it skips doctests, so those run separately. Plain `cargo test` without nextest.
+    if Command::new("cargo-nextest")
+        .arg("--version")
+        .output()
+        .is_ok()
+    {
+        run_env(
+            &["cargo", "nextest", "run", "--workspace", "--no-fail-fast"],
+            &env,
+        )?;
+        run(&["cargo", "test", "--workspace", "--doc"])?;
+    } else {
+        run_env(&["cargo", "test", "--workspace"], &env)?;
+    }
     // The optional MP3 encoder (ADR 0007): build and test it too, so the feature cannot rot.
     run(&[
         "cargo",
@@ -149,7 +168,18 @@ fn check() -> Result<(), String> {
         "-D",
         "warnings",
     ])?;
-    run(&["cargo", "test", "-p", "lento-render", "--features", "mp3"])?;
+    // Only the code the feature changes: the library's unit tests and the MP3 test file.
+    run(&[
+        "cargo",
+        "test",
+        "-p",
+        "lento-render",
+        "--features",
+        "mp3",
+        "--lib",
+        "--test",
+        "mp3",
+    ])?;
     // cargo-deny --offline needs every target's crates in the local cache.
     run(&["cargo", "fetch", "--quiet"])?;
     run(&[

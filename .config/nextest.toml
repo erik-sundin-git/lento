@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# cargo-nextest: one process per test, run in parallel across all test binaries (owner, 2026-12-02).
+[profile.default]
+# No retries: a flaky test must show up, not hide.
+retries = 0
+slow-timeout = { period = "30s", terminate-after = 10 }
+status-level = "fail"
+final-status-level = "slow"
+failure-output = "final"
