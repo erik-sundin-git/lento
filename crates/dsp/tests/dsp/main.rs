@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! One integration-test binary per crate (fewer link steps); see CLAUDE.md.
-#[path = "../common/mod.rs"]
-mod common;
+mod budget;
+mod chain;
+mod chain_fx;
 #[path = "../chain_util/mod.rs"]
 mod chain_util;
-mod budget;
-mod chain_fx;
-mod chain;
+#[path = "../common/mod.rs"]
+mod common;
 mod eq;
 mod gap;
 mod limiter;

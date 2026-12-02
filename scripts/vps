@@ -49,7 +49,7 @@ inshell sccache --stop-server >/dev/null 2>&1
 $body
 rc=\$?
 inshell sccache --stop-server >/dev/null 2>&1
-# Snapshots recorded in the work dir go back to the run dir for `scripts/vps fetch`.
+# Snapshots recorded in the work dir go back to the run dir for scripts/vps fetch.
 rsync -a \$W/apps/gui/tests/snapshots/ \$R/src/apps/gui/tests/snapshots/ 2>/dev/null
 rm -rf \$R/tmp; echo \$rc > \$R/exit; echo done > \$R/status; rm -f \$HOME/runs/current
 JOB
