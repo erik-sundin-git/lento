@@ -12,7 +12,7 @@ failure-output = "final"
 # reported as FLAKY, not hidden. Add a test here only with the owner's OK; fix or remove when possible.
 [[profile.default.overrides]]
 # vps KVM guest stalls a vCPU for 0.2-0.45 s (owner decision 2026-11-26: rerun, don't fix).
-filter = 'package(lento-control) & test(=playback_has_no_xruns_during_an_export)'
+filter = 'package(lento-control) & test(=export_playback::playback_has_no_xruns_during_an_export)'
 retries = 1
 
 [[profile.default.overrides]]
