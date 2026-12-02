@@ -1,6 +1,20 @@
 # lento-config
 Loads the TOML config file, `LENTO_*` env and CLI flag overrides as separate layers and resolves them. Package `lento-config`. Uses `lento-types`.
 
+## Summary
+Loads the TOML config file, `LENTO_*` env and CLI flags as separate layers and resolves them into settings.
+- `load(&Overrides) -> Loaded { config, warnings }`; `load_with(&Overrides, Option<&Paths>, env_fn)` is the testable form (inject `Paths` and a fake env).
+- `Config::resolve(session: Option<&Layer>) -> Settings`; each `Setting<T>` carries its `Source` (`Default`, `File`, `Session`, `Env`, `Flag`).
+- `Layer` holds `speed`, `pitch`, `quality`, `device`; sections `Gui`, `Practice`, `Render` and `eq_presets` come from the file only.
+- `Edit` + `write_edits(path, &[Edit])` change the file in place (keeps comments and unknown keys); it blocks, so call it off the UI thread.
+- `Config::eq_preset(key)` reads a user EQ preset; `Edit::preset` writes one.
+- Precedence: flag > env > session > file > built-in default.
+- Bad or unknown keys never fail loading: they become `Warning`s and the lower layer applies. Show them.
+- Env keys read: `LENTO_DEVICE`, `LENTO_SESSION_DIR`, `LENTO_LOG`, `LENTO_CONFIG`; only `device` is a settings layer from env.
+- A missing default config file is fine; a missing file named with `--config` / `LENTO_CONFIG` is an error. Device `None` = system default.
+- `Render` values are unchecked strings; the render front end validates them. Numeric `[gui]` and `[practice]` values are clamped with a warning.
+- Depends on: `lento-types`. Used by: CLI, GUI.
+
 ## Public API (crate root)
 ```rust
 pub struct Paths { pub config_file: PathBuf, pub session_dir: PathBuf }   // Paths::system() -> Option<Paths> (XDG)

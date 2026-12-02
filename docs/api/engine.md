@@ -3,6 +3,21 @@
 The player engine. Front ends send `Command`s and read `Event`s; a control thread owns the
 state machine. Live audio is `AudioPlayback` (M1-09b) behind the `Playback` seam.
 
+## Summary
+The player engine: front ends send `Command`s and read `Event`s; a control thread owns the state machine. Live audio is `AudioPlayback` behind the `Playback` seam.
+- `Engine::live(cfg, device)` (cpal), `Engine::new(cfg)` (no sound), `Engine::with_playback(cfg, impl Playback)` (tests: `AudioPlayback::new(NullOutput::new(clock))`); each returns `(Engine, Receiver<Event>)`.
+- `engine.send(Command)` never blocks. `engine.snapshot()` / `try_snapshot()` read a lock-free `PlayerSnapshot` (not for RT threads). `engine.song_pcm()` takes a short lock.
+- `Command` covers load/play/seek, speed/pitch/volume, EQ, channel mode, loops, pre-roll, gap, count-in, trainer, cue; `Event` echoes state, params, loops, position, warnings and errors.
+- `Params` and `EngineConfig`: build with `..Params::default()` (fields get added).
+- `probe(path)` reads a file's properties; `start_decode(path)` is for offline front ends.
+- Re-exports so front ends need no other crate: `Pcm`, `SongInfo`, `DecodeJob`, `Peaks`, `PeakPyramid`, `GapLen`, `ChannelMode`, the EQ presets, and crossbeam's `Receiver`.
+- Times are seconds of the original song; speed is a ratio in `SetSpeed`, a `Speed` in `Params`.
+- Out-of-range commands are clamped with `Warning(Clamped)`; commands invalid in the current state are ignored with `Warning(Rejected)`.
+- `Load` keeps the old song playing until the new one has its first chunk; a failed load with a song loaded is a warning, not an error. A newer `Load` supersedes an older one.
+- Without a tempo grid, gaps in beats and the count-in are off.
+- The snapshot is published before each event is sent. `Playback` is called only on the control thread; the audio and DSP threads are internal.
+- Depends on: dsp, decode, audio-out, analysis, types. Used by: CLI, GUI, control.
+
 ## Public API
 
 ```rust

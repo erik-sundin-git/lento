@@ -1,6 +1,19 @@
 # lento-types
 Plain shared data types and the parsers every front end uses (CLI, GUI, IPC). No I/O. Package `lento-types`.
 
+## Summary
+Plain shared data types and the parsers every front end uses (CLI, GUI, IPC). No I/O.
+- `Speed` (percent of original, 20..=200, 0.1% steps; `ratio()`), `Pitch` (total cents, +-1250; `from_parts`), `Quality { Best, Fast }` (`engine()` maps to a stretch engine).
+- `Time` (seconds of the original song), `SamplePos` (frame index), `TimeRef::parse` + `resolve(&TimeContext)` for "1:23.4", "end-2", "@verse +2", "@3".
+- `LoopRegion::new(p, q, duration)` (A < B, 50 ms minimum), `Marker`, `TempoGrid` (bpm 20..=300, snap, nudge), `SnapUnit`, `tap_tempo`.
+- `Speed::parse`, `Pitch::parse`, `validate_name`; errors are `ParseError`, `ResolveError`.
+- Out-of-range input is clamped, not an error: constructors and parsers return `Clamped<T> { value, warning }`. Show the warning (SPEC-CLI-003 AC2). `Err` only for unparseable text.
+- Parsers use integer math, so equal decimals give equal results; no exponent, inf or nan.
+- Times are always seconds of the original song, never of stretched output; `SamplePos` counts frames, not interleaved samples.
+- Marker and loop names must be non-empty, not all digits, and must not end in an offset like `-2`.
+- `StretchEngineKind::R2Mixed` exists but is not user-selectable.
+- Depends on: nothing from the workspace (not on dsp). Used by: every other crate.
+
 ## Public API (all re-exported at the crate root)
 ```rust
 pub struct Clamped<T> { pub value: T, pub warning: Option<RangeWarning> }   // Clamped::ok(value)

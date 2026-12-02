@@ -1,6 +1,22 @@
 # lento-render
 Export: runs `dsp::Chain` faster than real time over a decoded `Pcm` and writes WAV, FLAC, Ogg Vorbis, Opus or (feature `mp3`) MP3. Package `lento-render` (hound, flacenc, vorbis_rs, opusic-c + ogg). Uses `lento-dsp`, `-decode`, `-types`. SPEC-EXP-001/002/003/010/012/020/031/040.
 
+## Summary
+Offline export: runs the same `dsp::Chain` as live playback faster than real time over a decoded `Pcm` and writes WAV, FLAC, Ogg Vorbis, Opus or (cargo feature `mp3`) MP3.
+- `export(&ExportJob, &cancel, &mut progress) -> Exported`: render and write the file.
+- `render(&Pcm, &Settings, &cancel, &mut progress) -> Rendered`: samples in memory.
+- `Settings` (speed, pitch, quality, range, `LoopExport`, `Effects`), `Format::from_path`, `Dither`, `Tags::from_song`, `expand_name` (templates).
+- `render::background` (`Running::start`, `poll`): export on a thread with progress updates for the GUI.
+- Also: loop export with pre-roll, gaps, count-in and trainer passes; split by markers (`split_regions`).
+- Real-time stretch by default, so export matches playback (`dsp::stretch::build_live`); `offline_stretch: true` is opt-in and differs in phase.
+- Output length is `round(len / speed)` frames (loop and gap exports are longer); start latency is not in the output.
+- Times are seconds of the original song; `Progress` counts output frames.
+- Deterministic: same input and settings give byte-identical files (fixed-seed TPDF dither).
+- `export` writes a `.part` file and renames it; an error or cancel removes it. An existing output needs `overwrite`; output equal to the input is always refused.
+- The whole render is held in memory as f32 (5 min stereo about 165 MB). Opus is always 48 kHz; the file's channel count is kept.
+- `cancel` is polled every 100 ms or 4096 frames; a still-running decode is waited on with `Pcm::wait_ready`.
+- Depends on: dsp, decode, types (plus hound, flacenc, vorbis_rs, opusic-c). Used by: CLI, GUI.
+
 ## Public API (crate root)
 ```rust
 pub fn render(pcm: &Pcm, s: &Settings, cancel: &AtomicBool, progress: &mut dyn FnMut(Progress)) -> Result<Rendered, RenderError>
