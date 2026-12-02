@@ -1,6 +1,21 @@
 # lento-audio-out
 Audio output behind the `AudioOutput`/`OutputStream` traits (ADR 0003): cpal backend and a deterministic headless null backend, sharing latency/xrun/device-loss monitoring. Package `lento-audio-out`.
 
+## Summary
+Audio output behind the `AudioOutput` / `OutputStream` traits (ADR 0003): a cpal backend and a headless null backend.
+- `AudioOutput::open(OutputRequest, RenderFn) -> Stream`; `select_device(Option<&str>)` pins a device by id or description.
+- `OutputStream`: `play()`, `pause()`, `config()`, `now_ns()`, `latency_ns()`, `poll_event() -> Option<Event>`.
+- `RenderFn = Box<dyn FnMut(&mut [f32], &Timing) + Send>` fills interleaved f32; it runs on the audio thread.
+- `CpalOutput::default()` / `with_hosts(vec![HostKind..])` is the real backend; `NullOutput::new(clock)` with `ManualClock` / `SystemClock` is for tests.
+- `Event`: `Xrun`, `DeviceChanged`, `DeviceLost`, `Backend`. `OutputError`: `NoDevice`, `UnsupportedConfig`, `Backend`, `UnknownDevice`, `AmbiguousDevice`.
+- Real-time: `RenderFn` is `rt-critical` (fill `out` completely; no alloc, locks, syscalls, logging or panics).
+- Streams start paused: call `play()`. Dropping a stream stops its callbacks.
+- Call `poll_event` regularly from a non-real-time thread; it also runs the 500 ms device-lost watchdog. On `DeviceLost` rebuild on the default device; on `DeviceChanged` re-read latency.
+- Use the rate from `OutputStream::config()` (`sample_rate: None` = device rate); resampling is the caller's job. `buffer_frames` is only a hint.
+- A named device that has vanished fails `open` with `UnknownDevice` (no fallback to the default).
+- Tests: with `ManualClock`, time moves only via `advance_and_settle`; plain `advance` does not wait.
+- Depends on: cpal (PipeWire, PulseAudio, ALSA). Used by: `lento-engine` (`AudioPlayback`); frontends do not use it directly.
+
 ## Public API (crate root)
 ```rust
 pub const DEFAULT_BUFFER_FRAMES: u32 = 1024;  pub const DEVICE_LOST_AFTER: Duration = 500 ms;

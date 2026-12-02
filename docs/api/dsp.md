@@ -1,6 +1,21 @@
 # lento-dsp
 Real-time DSP: `stretch` (engine-agnostic time-stretch + pitch shift over Rubber Band), `chain` (the processing chain, SPEC-DSP-001), `eq` (SPEC-DSP-010..012), `matrix` (channel modes, balance, SPEC-PLAY-051/052) and `limiter` (SPEC-DSP-030/031). No I/O, starts no threads. Package `lento-dsp` (links librubberband via bindgen/pkg-config; feature `static`). Depends on `lento-types` (`Speed`, `Pitch`, `Quality`).
 
+## Summary
+Real-time DSP with no I/O and no threads: time-stretch and pitch shift behind the `Stretcher` trait (Rubber Band), the `Chain`, EQ, channel matrix, limiter, loop reader, gap and count-in, loudness.
+- `Chain<Src, S>::new(source, stretcher)`; `process(&mut out) -> Rendered` (interleaved, any block size); setters `set_speed`, `set_pitch`, `set_volume_db`, EQ, channel mode, balance, bypass, limiter, gap, count-in.
+- Chain order: source, channel matrix, stretcher, EQ, gap/count-in, volume, limiter. One `Chain` serves live playback and render.
+- `Stretcher` trait; `RubberBand::new(cfg, RubberBandEngine::for_quality(q))`; `warm_up(&mut s)`; `stretch::build_live(rate, channels, quality)` is THE live and export stretcher.
+- `LoopReader<R: SeekSource>` crossfades loop wraps before the stretcher (never reset the stretcher on a wrap); `Source` / `SeekSource` are the input traits.
+- `Eq`, `Limiter`, `Matrix`, `ChannelMode`, `GapLen`, `loudness::integrated_lufs`.
+- Real-time: the `rt-critical` methods never allocate, lock or panic. `RubberBand::new`, `warm_up`, `configure`, `reset` and `Chain::new` allocate: do them off the RT thread, then swap in with `swap_stretcher` / `take_retired`.
+- `set_speed` / `set_pitch_cents` are rt-safe only if `live_changes_rt_safe()` (not `R2Mixed`); otherwise build, warm and swap a spare (`stretch_change_pending()`).
+- `process` takes at most `max_block` frames per call. `Stretcher` audio is non-interleaved, `Chain` audio is interleaved.
+- A wrapper `Source` must forward `take_seam`, or gaps and count-ins are lost.
+- Speed is a ratio (0.2..=2.0), pitch is in cents (+-1250); `channels` 1..=8. Real-time stretchers emit extra frames after the end: a render must cut the output.
+- Neutral settings (100%, 0 c) and bypass play a dry lane (Rubber Band R3 is not transparent at 100%).
+- Depends on: `lento-types`, Rubber Band. Used by: engine, render. Frontends never depend on it.
+
 ## Public API (`lento_dsp::stretch`)
 ```rust
 pub const SPEED_RANGE: (f64, f64) = (0.2, 2.0);  pub const MAX_PITCH_CENTS: f64 = 1250.0;  pub const MAX_CHANNELS: usize = 8;

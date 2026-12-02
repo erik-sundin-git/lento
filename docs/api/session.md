@@ -1,6 +1,22 @@
 # lento-session
 Per-song session model and store: JSON, atomic writes, corruption recovery, schema versioning. Package `lento-session`. Depends on serde/serde_json/blake3. Also song identity: `fast_id`, path index, relink, recent files.
 
+## Summary
+Per-song session model and store: JSON, atomic writes, corruption recovery, schema versioning, plus song identity (`fast_id`, path index, relink, recent files).
+- `Store::new(dir)` / `from_env()`; `open(key) -> Opened { session, status }`, `save(key, &Session)`, `peek(key)` (read-only).
+- `Store::lookup(song) -> Lookup::{Found, RelinkCandidate, Fresh}`, `save_for(song, key, &Session)`, `relink`, `recent()` / `touch_recent`.
+- `Session`: playback, EQ, loops, markers, tempo grid, practice, trainer, playlist; `Session::restore(duration) -> Restore` clamps stored values.
+- Pure model operations on `Session`: `save_loop`, `recall_loop`, `recall_slot`, `step_loop`, `add_marker`, `next_marker`, `set_tempo_grid`, `reset_song`, `export_loops_json` / `import_loops_json`.
+- `Autosave` (`changed`, `due`, `saved`): the caller passes the clock.
+- Times are seconds of the original song. Every struct has a flattened `extra`, so unknown fields round-trip.
+- `save` is synchronous file I/O (atomic temp file and rename): call it from a worker thread in a GUI.
+- A file that does not parse is renamed `.corrupt-<time>` and `Status::Recovered` is returned (show a warning).
+- A `version` newer than `CURRENT_VERSION` opens `Status::ReadOnly`; `save` then returns `SessionError::ReadOnly`.
+- Keys are ASCII alphanumeric, `-` or `_`, at least 2 chars (use a hex digest, not `b3f:...`).
+- Store dir: `LENTO_SESSION_DIR`, else `$XDG_DATA_HOME/lento/sessions`. `index.json` and `recent.json` are last-writer-wins.
+- Explicit CLI speed/pitch flags win over a stored session (config precedence).
+- Depends on: serde, serde_json, blake3, `lento-types`. Used by: control, CLI, GUI.
+
 ## API
 ```rust
 pub const FORMAT: &str = "lento-session"; pub const CURRENT_VERSION: u32 = 1;

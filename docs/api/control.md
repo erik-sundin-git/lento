@@ -3,6 +3,21 @@
 Toolkit-free control layer shared by the GUI and the terminal player (ADR 0006, SPEC-INPUT-001).
 No egui, crossterm or ratatui here: each frontend converts its keys into `control::Key`.
 
+## Summary
+Toolkit-free control layer shared by the GUI and the terminal player (ADR 0006): actions, view state, key maps and pure frontend logic. No egui, crossterm or ratatui here.
+- `Action`, `View`, `plan(&mut View, Action) -> Plan { commands, save, quit }`: pure; the frontend sends the `commands` to the engine and calls `note_sent` for each.
+- `Key { code, mods }`, `tui_map`, `gui_map`, `prompt_key`: each frontend converts its own key events to `Key`.
+- `session` module: `SessionCtx`, `open_song`, `restore`, `sync`, `save` wire a song's session to a `View`.
+- `WaveSource` + `columns(view, width, out)`: waveform columns from the pyramid or raw PCM; runs one `wave-fill` thread per song.
+- `Viewport`: pure zoom/pan/follow maths for the detail waveform (song seconds, x in points).
+- `PlayheadEstimator`: drawn playhead between engine snapshots (needs a monotonic `Instant`).
+- Also: mouse loop methods, saved loops by id, EQ and mix readers, loop drawer rows, undo, trainer panel logic (`Opts`, `start`, `confirm`).
+- `View` tracks loop, speed and pitch optimistically (`hold_pos`/`hold_loop` stop stale engine echoes), so always call `note_sent`.
+- Times are seconds of the original song. Errors are plain `String` messages.
+- Nothing here runs on an audio thread; the only thread it starts is the `wave-fill` thread.
+- Session saves and `open_song` do file I/O: call them off the UI thread.
+- Depends on: `engine`, `session`, `types` (plus `serde_json`). Used by: CLI (terminal player), GUI.
+
 ## Public API
 
 Moved from `apps/cli/src/play/` in M3-03a (no behaviour change):

@@ -1,6 +1,21 @@
 # lento-decode
 Decodes an audio file into interleaved f32 `Pcm` in RAM, gapless (encoder delay/padding removed), optionally on a background thread while the decoded prefix is already readable. Package `lento-decode` (Symphonia). ADR 0002.
 
+## Summary
+Decodes an audio file to interleaved f32 `Pcm` in RAM, gapless (encoder delay and padding removed), optionally on a background thread while the decoded prefix is already readable (ADR 0002).
+- `open(path) -> Source`; `Source::decode(progress)` (blocking) or `Source::spawn(progress) -> DecodeJob` (`pcm()`, `cancel()`, `join()`).
+- `Pcm`: cheap-clone shared handle; `read(start, out)` is lock-free and `rt-critical`; `frame_at(secs)`, `duration_secs()`, `frames_ready()`, `is_complete()`.
+- `Cursor::new(pcm)`: `seek(secs)`, `read(out) -> ReadStatus::{Frames(n), NotReady, End}` (`rt-critical`).
+- `SongInfo` (container, codec, rate, channels, tags, `duration_secs()`); `DecodeError { path, kind: ErrorKind }`.
+- Frame 0 is the first real sample, so a seek is plain indexing (`round(secs * rate)`).
+- `NotReady`: `out` was filled with silence and the position did not move. Do not busy-poll: retry on the next callback.
+- Offline readers use `wait_ready` (blocking, NOT rt-safe); real-time readers never call it.
+- Dropping a `DecodeJob` cancels and joins the decode.
+- `Pcm::channels()` is 1 or 2: more than 2 channels are downmixed to stereo at decode time (`SongInfo::channels` keeps the file's count). No resampling here.
+- Refused: HE-AAC and WMA (need FFmpeg), songs under 0.25 s (`TooShort`). Loop crossfades are not done here.
+- Tests: `lento_testkit::fixture(name)` returns `Option`; skip when `None`.
+- Depends on: Symphonia. Used by: engine, render, control (via engine).
+
 ## Public API (crate root)
 ```rust
 pub const MIN_DURATION_SECS: f64 = 0.25;   pub const CHUNK_FRAMES: usize = 1 << 16;

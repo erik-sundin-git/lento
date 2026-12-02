@@ -3,6 +3,18 @@
 Offline analysis over sample slices. No dependencies, no I/O, no threads; usable by any front end.
 `PeakPyramid` is lock-free: one thread fills it while others read it.
 
+## Summary
+Waveform min/max peaks over sample slices; no I/O, no threads, no dependencies.
+- `Peaks::compute(interleaved, channels, bins)`: (min, max) per bin; `.bins()`, `.len()`, `.resample(width)` to the draw width.
+- `PeakPyramid::new(channels, total_frames_hint)`: progressive multi-level peaks for a growing song; `.fill(start_frame, interleaved)` (one writer), `.columns(start, end, width, out)` (any thread, no alloc, no locks), `.valid_frames()`.
+- Compute once at fine resolution (about 2,000 bins), then `resample`; merging keeps lone peaks.
+- A pyramid bucket is two `i16` in one `AtomicU32` (never torn); rounding is outwards, error <= 1/32767.
+- `fill` rejects a chunk that starts past `valid_frames` (returns 0) and drops frames past the capacity hint: a short return means the hint was low, so rebuild.
+- Columns at or past `valid_frames` are `(0.0, 0.0)`; below 64 frames per pixel read raw PCM instead.
+- Non-finite samples count as 0 (pyramid: NaN 0, +-inf clips). Tempo and key analysis are not here.
+- Positions are song frames, not seconds; empty input gives an empty `Peaks`.
+- Depends on: nothing. Used by: `lento-engine` (re-exports `Peaks`, `PeakPyramid`) and `lento-control` (`WaveSource`); front ends never depend on it directly.
+
 ## Public API
 
 ```rust
