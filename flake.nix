@@ -82,6 +82,8 @@
               desktop-file-utils patchelf
               # Faster dev/test builds: the mold linker and the nextest runner (owner, 2026-12-02).
               mold cargo-nextest
+              # Compiler cache shared by every worktree: dependencies compile once (owner, 2026-12-02).
+              sccache
             ] ++ runtimeLibs;
 
             shellHook = ''
@@ -93,6 +95,7 @@
             RUST_BACKTRACE = "1";
             # Link with mold in the dev shell only; `nix build` keeps the default linker.
             CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS = "-C link-arg=-fuse-ld=mold";
+            RUSTC_WRAPPER = "sccache";
           };
         });
     };
