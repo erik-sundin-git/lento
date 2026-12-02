@@ -47,7 +47,7 @@ fn harness(sessions: &Path, tab: Tab) -> Harness<'static, App> {
         tab,
     });
     let mut h = Harness::builder()
-        .with_size(egui::vec2(1280.0, 1300.0))
+        .with_size(egui::vec2(1280.0, 1600.0))
         .wgpu()
         .build_ui_state(|ui, app: &mut App| app.show(ui), app);
     h.run_steps(3);

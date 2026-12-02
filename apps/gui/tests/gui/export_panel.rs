@@ -50,7 +50,7 @@ fn scene(secs: u32) -> (tempfile::TempDir, PathBuf, Harness<'static, App>) {
         tab: Tab::Export,
     });
     let mut h = Harness::builder()
-        .with_size(egui::vec2(1280.0, 1000.0))
+        .with_size(egui::vec2(1280.0, 1400.0))
         .wgpu()
         .build_ui_state(|ui, app: &mut App| app.show(ui), app);
     h.state().open_file(song.clone());

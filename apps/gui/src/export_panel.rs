@@ -361,7 +361,7 @@ impl ExportPanel {
         });
         ui.checkbox(&mut o.apply_volume, "Apply volume to export")
             .on_hover_text("Off: the file is exported at full level (SPEC-EXP-004)");
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label("Sample rate");
             if ui.selectable_label(o.rate.is_none(), "Song's").clicked() {
                 o.rate = None;
@@ -383,9 +383,14 @@ impl ExportPanel {
         });
         ui.horizontal(|ui| {
             ui.label("Folder");
-            let hint = egui::TextEdit::singleline(&mut self.folder).hint_text("next to the song");
-            ui.add(hint);
             let busy = self.browse.is_some();
+            // Leave room for the Browse button: a row wider than the drawer widens the panel
+            // and the waveform paints over the drawer's left edge.
+            let room = (ui.available_width() - 100.0 - ui.spacing().item_spacing.x).max(60.0);
+            let hint = egui::TextEdit::singleline(&mut self.folder)
+                .hint_text("next to the song")
+                .desired_width(room);
+            ui.add(hint);
             if ui.add_enabled(!busy, button("Browse...")).clicked() {
                 let (tx, rx) = channel();
                 let ctx = ui.ctx().clone();
