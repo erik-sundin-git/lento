@@ -9,11 +9,13 @@ _Updated 2026-12-02 (session 12)._ Milestone **M4** (exit test, then tag `v0.2.0
 
 | Item | Branch / worktree | Status | Next step |
 |---|---|---|---|
-| M4-25, 26, 27 | merged to main | vps snapshot re-record of the batch, then `scripts/vps check . batch1` (detached) | commit changed PNGs; `scripts/vps wait batch1` |
-| test-speed, vps tools, packs, workflow docs, check --changed | merged to main | done | push main after batch1 is green; confirm CI |
-| speed measurement | — | first numbers unreliable (cold 1691 s vs 303 s; nextest 327 s) | fair A/B via `scripts/vps run` (pre-test-speed `99708c5` vs main); then tune dep opt-level (likely 1 or audio crates only) |
-| one test binary per crate | — | agent lost in a restart, no commits | restart after batch1; keep `engine/tests/shutdown.rs`, `render budget`, `analysis pyramid` separate |
-| host snapshot determinism | — | not started | after batch1 |
+| **PAUSED 2026-12-03 (session usage limit)** | | | resume from this table |
+| main | pushed? see `git status` | full check `batch5`: 982/984 pass | fix the 2 below, rerun `scripts/vps check . batchN`, push, confirm CI green |
+| CLI race | `agent/race-fixes` (worktree under .claude/worktrees, may hold WIP) | agent stopped | `play::tests::quit_saves_the_session_and_no_session_does_not` fails 2/5 alone on the vps (real race, suspect M4-25 `restore()` extra commands); fix root cause |
+| GUI export wait | same branch | agent stopped | `export_panel::exports_each_format_and_shows_the_suffixed_title` fails only under load: make `done()` wait on a condition (60 s) |
+| speed A/B | vps runs `ab-old`, `ab-new` (may still run detached) | `scripts/vps log ab-old`/`ab-new`, lines `AB …` | compare; then tune dep opt-level; afterwards delete vps `/home/erik/tgt-ab-old`, `/home/erik/tgt-ab-new` and host worktree `.claude/worktrees/ab-old` |
+| flaky list | — | owner question open | playlists `auto_advance_loads_the_next_track_with_its_own_session` (failed once) |
+| host snapshot determinism, CLI test binaries (insta prefix) | — | not started | later |
 
 **After the batch check is green:** push `main`; 20× idle + load flake runs (`dsp`, `engine`,
 `render`, `control`); drawer frame-time probe (`apps/gui/tests/timings.rs`, `#[ignore]`); owner's
