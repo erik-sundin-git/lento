@@ -176,6 +176,31 @@ fn sheet_leaves_practice_controls_and_transport_clickable() {
     click_seeks(&mut h, 0.5, "sheet open");
 }
 
+/// SPEC-GUI-001 AC2 at 800x480: the sheet's tab strip is fully inside the window (M4-14, G12).
+#[test]
+fn sheet_tabs_are_not_clipped_at_800x480() {
+    let mut h = harness(800.0, 480.0, ThemeChoice::Dark, open(Tab::Loops));
+    let screen = egui::Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(800.0, 480.0));
+    let loops = h.get_by_label("Loops & Markers").rect();
+    for l in ["Loops & Markers", "Trainer", "EQ & Mix", "Export"] {
+        let r = h.get_by_label(l).rect();
+        assert!(screen.contains_rect(r), "{l}: {r:?} outside the window");
+        assert!(r.height() >= 20.0, "{l}: {r:?} too short");
+    }
+    let sheet_top = loops.top();
+    let play = h.get_by_label("Play").rect();
+    assert!(
+        play.top() >= sheet_top,
+        "transport {play:?} above the sheet"
+    );
+    let wave = h.state_mut().wave_mut().detail_rect;
+    assert!(
+        wave.bottom() <= sheet_top + 1.0,
+        "waveform {wave:?} overlaps the tabs {loops:?} play {play:?} sheet {:?}",
+        h.get_by_label("Trainer").rect()
+    );
+}
+
 #[test]
 fn sidebar_lists_the_library_sections() {
     let mut h = harness(

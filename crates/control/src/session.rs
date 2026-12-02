@@ -63,6 +63,21 @@ impl SessionCtx {
             .map_err(|e| format!("cannot write the session: {e}"))
     }
 
+    /// Deletes the stored session (`session reset --all`). Returns whether one existed.
+    pub fn delete(&self) -> Result<bool, String> {
+        let err = |e: &dyn std::fmt::Display| format!("cannot delete the session: {e}");
+        match &self.target {
+            Target::Song { store, key, .. } | Target::Key { store, key } => {
+                store.delete(key).map_err(|e| err(&e))
+            }
+            Target::File(path) => match std::fs::remove_file(path) {
+                Ok(()) => Ok(true),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+                Err(e) => Err(err(&e)),
+            },
+        }
+    }
+
     fn write(&self, s: &Session) -> Result<(), String> {
         match &self.target {
             Target::Song { store, song, key } => {

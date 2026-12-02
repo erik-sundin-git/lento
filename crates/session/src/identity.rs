@@ -114,6 +114,23 @@ impl Store {
         self.store_json("index.json", &index)
     }
 
+    /// Delete the session stored under `key` and its path-index entries (SPEC-SESS-024's second
+    /// action). Returns whether a file existed; a missing session is not an error.
+    pub fn delete(&self, key: &str) -> Result<bool, SessionError> {
+        let existed = match fs::remove_file(self.path_for(key)?) {
+            Ok(()) => true,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+            Err(e) => return Err(e.into()),
+        };
+        let mut index: Index = self.load_json("index.json")?;
+        let before = index.len();
+        index.retain(|_, k| k != key);
+        if index.len() != before {
+            self.store_json("index.json", &index)?;
+        }
+        Ok(existed)
+    }
+
     /// Move the session `old_key` to `new_key` for `song`, rewriting its identity fields and the
     /// path index. Never overwrites: fails with `AlreadyExists` if `new_key` has a session.
     pub fn relink(&self, song: &Path, old_key: &str, new_key: &str) -> Result<(), SessionError> {

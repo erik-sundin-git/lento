@@ -146,6 +146,23 @@ fn ctrl_n_and_ctrl_p_step_through_the_list() {
     });
 }
 
+/// M4-20 backlog (G13): a focused text field keeps Ctrl+N and Ctrl+P.
+#[test]
+fn ctrl_n_and_ctrl_p_are_left_to_a_focused_text_field() {
+    let (_d, mut h, _) = scene();
+    h.state_mut().open_settings();
+    h.run_steps(3);
+    h.get_by_label("Device").click();
+    h.run_steps(3);
+    h.key_press_modifiers(Modifiers::CTRL, egui::Key::N);
+    h.run_steps(5);
+    assert_eq!(
+        h.state().files().view().aux.nav.current,
+        Some(0),
+        "Ctrl+N must not step while the field has focus"
+    );
+}
+
 #[test]
 fn a_missing_track_is_greyed_skipped_and_removable() {
     let (d, mut h, _) = scene();

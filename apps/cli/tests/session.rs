@@ -632,3 +632,36 @@ fn render_applies_the_sessions_every_pass() {
     let o = f.run(&[&args[..], &["--count-in", "9", "--bpm", "120"]].concat());
     assert!(err(&o).contains("clamped to 8"), "{}", err(&o));
 }
+
+/// SPEC-SESS-024 / SPEC-CLI-013: `reset` keeps loops and markers; `reset --all` deletes.
+#[test]
+fn spec_cli_013_session_reset_keeps_loops_and_reset_all_deletes() {
+    let f = Fixture::new(4);
+    let song = f.song.to_str().unwrap();
+    let o = f.run(&["session", "set", song, "speed=70%", "pitch=-2"]);
+    assert_eq!(code(&o), 0, "{}", err(&o));
+    let Lookup::Found { key } = f.store().lookup(&f.song).unwrap() else {
+        panic!("no session stored");
+    };
+    let mut s = f.session();
+    s.save_loop(1.0, 2.0, 100.0, Some("solo"), None, false);
+    s.add_marker(3.0, 100.0, None);
+    f.store().save(&key, &s).unwrap();
+
+    let o = f.run(&["session", "reset", song]);
+    assert_eq!(code(&o), 0, "{}", err(&o));
+    let s = f.session();
+    assert_eq!((s.playback.speed, s.playback.pitch_semitones), (1.0, 0));
+    assert_eq!((s.loops.len(), s.markers.len()), (1, 1));
+
+    // Without a terminal and without -y, --all refuses and deletes nothing (exit 2).
+    let o = f.run(&["session", "reset", song, "--all"]);
+    assert_eq!(code(&o), 2, "{}", err(&o));
+    assert!(f.store().path_for(&key).unwrap().exists());
+
+    let o = f.run(&["session", "reset", song, "--all", "-y"]);
+    assert_eq!(code(&o), 0, "{}", err(&o));
+    assert!(!f.store().path_for(&key).unwrap().exists());
+    // Resetting a song without a session is a no-op success.
+    assert_eq!(code(&f.run(&["session", "reset", song, "--all", "-y"])), 0);
+}

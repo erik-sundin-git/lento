@@ -169,3 +169,44 @@ fn narrow_window_readout_fits_and_the_waveform_is_tall_enough_with_the_sheet() {
     let wave = h.state_mut().wave_mut().detail_rect;
     assert!(wave.height() >= 90.0, "detail waveform {}", wave.height());
 }
+
+/// M4-19 backlog (G13): the sidebar and drawer keys do nothing on stage.
+#[test]
+fn ctrl_b_and_ctrl_d_are_inert_in_stage_mode() {
+    let mut h = scene(ThemeChoice::Dark);
+    let before = h.state().shell();
+    press(&mut h, egui::Key::F11);
+    for k in [egui::Key::B, egui::Key::D] {
+        h.key_press_modifiers(Modifiers::CTRL, k);
+        h.step();
+        h.step();
+    }
+    assert!(h.state().stage_on());
+    assert_eq!(h.state().shell(), before);
+    press(&mut h, egui::Key::Escape);
+    assert!(!h.state().stage_on());
+    assert_eq!(h.state().shell(), before, "nothing was queued for later");
+}
+
+/// M4-19 backlog (G13): Esc belongs to the settings window while it is open.
+#[test]
+fn esc_is_ignored_with_settings_open() {
+    let mut h = scene(ThemeChoice::Dark);
+    press(&mut h, egui::Key::F11);
+    h.state_mut().open_settings();
+    h.run();
+    press(&mut h, egui::Key::Escape);
+    assert!(h.state().stage_on(), "Esc must not leave stage mode");
+}
+
+/// M4-19 backlog (G13): the active loop's name is part of the stage readout.
+#[test]
+fn the_loop_name_is_shown_in_stage_mode() {
+    let mut h = scene(ThemeChoice::Dark);
+    let s = &mut h.state_mut().view_mut().session;
+    let id = s.save_loop(2.0, 8.0, DUR, Some("Verse solo"), None, false);
+    s.active_loop = Some(id);
+    press(&mut h, egui::Key::F11);
+    h.run();
+    let _ = h.get_by_label("Verse solo");
+}
