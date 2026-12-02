@@ -2,7 +2,7 @@
 //! M1-04b: per-format trim regressions against the WAV reference (SPEC-PLAY-001/002,
 //! CLAUDE.md rule 4): lag 0, exact length, sample-accurate 5 s seek.
 
-mod common;
+use crate::common;
 
 use common::{assert_matches_reference, decode, left};
 use lento_decode::{ErrorKind, open};

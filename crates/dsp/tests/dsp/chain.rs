@@ -3,7 +3,7 @@
 //! live-change rules, the swap API, underruns and allocation-free `process`. Playhead
 //! alignment across switches is in `tests/switch.rs`.
 
-mod chain_util;
+use crate::chain_util;
 
 use chain_util::{BLOCK, Fifo, SR, VecSource, cfg, render, run_to, tone, warmed};
 use lento_dsp::chain::{Chain, SwapError};

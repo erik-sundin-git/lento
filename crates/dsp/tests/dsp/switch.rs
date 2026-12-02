@@ -9,7 +9,7 @@
 //! nearest source click is the playhead error. The spread of those errors over the run
 //! is the jump; each source click must appear exactly once, in order.
 
-mod chain_util;
+use crate::chain_util;
 
 use chain_util::{SR, VecSource, tone, warmed};
 use lento_dsp::chain::{Chain, Source};

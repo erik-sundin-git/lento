@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::Duration;
 
-mod common;
+use crate::common;
 
 use common::{decode, lag, left};
 use lento_decode::{CHUNK_FRAMES, Cursor, ErrorKind, StopReason, open};

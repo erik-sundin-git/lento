@@ -5,7 +5,7 @@
 // Holding the engine in `Loading` needs a FIFO.
 #![cfg(unix)]
 
-mod common;
+use crate::common;
 
 use common::{Harness, song};
 use lento_engine::{Command, PlayState};

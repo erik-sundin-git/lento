@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! One integration-test binary per crate (fewer link steps); see CLAUDE.md.
+mod export_panel;
+mod files;
+mod keys;
+mod loops_panel;
+mod markers;
+mod menu;
+mod mix;
+mod mouse;
+mod panels;
+mod playlists;
+mod scenario_m4;
+mod scenario;
+mod settings;
+mod shell;
+mod slots;
+mod stage;
+mod trainer_panel;
+mod trainer;
+mod transport;
+mod values;
+mod waveform;

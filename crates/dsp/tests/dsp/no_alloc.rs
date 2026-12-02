@@ -5,7 +5,7 @@
 //! family, so the C++ `new` inside librubberband is seen as well as Rust allocations.
 //! Counting is per thread, so the test harness does not interfere.
 
-mod common;
+use crate::common;
 
 use common::{BLOCK, sine};
 use lento_dsp::stretch::{
