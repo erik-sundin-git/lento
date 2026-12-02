@@ -386,8 +386,7 @@ impl ExportPanel {
             let busy = self.browse.is_some();
             // Leave room for the Browse button: a row wider than the drawer widens the panel
             // and the waveform paints over the drawer's left edge.
-            let room = (ui.available_width() - 100.0 - ui.spacing().item_spacing.x)
-                .max(60.0);
+            let room = (ui.available_width() - 100.0 - ui.spacing().item_spacing.x).max(60.0);
             let hint = egui::TextEdit::singleline(&mut self.folder)
                 .hint_text("next to the song")
                 .desired_width(room);
