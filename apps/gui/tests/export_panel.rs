@@ -92,6 +92,19 @@ fn exports_each_format_and_shows_the_suffixed_title() {
 }
 
 #[test]
+fn volume_rate_and_browse_controls_are_in_the_tab() {
+    // SPEC-EXP-004, SPEC-EXP-003 AC4: apply volume (off by default), a rate choice, Browse.
+    let (d, _song, mut h) = scene(2);
+    let _ = h.get_by_label("Browse...");
+    click(&mut h, "Apply volume to export");
+    click(&mut h, "48 kHz");
+    click(&mut h, "Start export");
+    done(&mut h);
+    let r = hound::WavReader::open(d.path().join("a-100.wav")).unwrap();
+    assert_eq!(r.spec().sample_rate, 48_000);
+}
+
+#[test]
 fn an_existing_file_is_replaced_only_after_a_yes() {
     let (d, _song, mut h) = scene(2);
     let out = d.path().join("a-100.wav");

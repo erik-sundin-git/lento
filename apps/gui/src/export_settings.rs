@@ -15,7 +15,7 @@ use lento_types::LoopRegion;
 pub trait OptsExt {
     fn format(&self) -> Format;
     /// Render settings from these options and the view (speed, pitch, EQ, channel mode and
-    /// balance as set in the window; volume is not exported, SPEC-EXP-004).
+    /// balance as set in the window; volume only with `apply_volume`, SPEC-EXP-004).
     fn settings(&self, v: &View) -> Result<Settings, String>;
     /// The output file name for `song` (the template expanded, SPEC-EXP-031 AC1).
     fn file_name(&self, s: &Settings, song: &Path) -> Result<String, String>;
@@ -43,7 +43,7 @@ impl OptsExt for ExportOpts {
     }
 
     /// Render settings from these options and the view (speed, pitch, EQ, channel mode and
-    /// balance as set in the window; volume is not exported, SPEC-EXP-004).
+    /// balance as set in the window; volume only with `apply_volume`, SPEC-EXP-004).
     fn settings(&self, v: &View) -> Result<Settings, String> {
         let eq = v.eq();
         let mut s = Settings {
@@ -59,11 +59,13 @@ impl OptsExt for ExportOpts {
                 balance: v.balance(),
                 mono: v.aux.mix.mono,
                 formant: v.session.playback.formant,
+                gain_db: self.apply_volume.then(|| v.volume_db().max(-120.0)),
                 fade_in_secs: self.fade_in.clamp(0.0, lento_render::MAX_FADE_SECS),
                 fade_out_secs: self.fade_out.clamp(0.0, lento_render::MAX_FADE_SECS),
                 normalize_dbfs: self.normalize.then_some(self.normalize_dbfs.min(0.0)),
                 ..Effects::default()
             },
+            out_rate: self.rate,
             ..Settings::default()
         };
         match self.scope {
@@ -96,6 +98,36 @@ impl OptsExt for ExportOpts {
             .unwrap_or_default();
         Ok(dir.join(name))
     }
+}
+
+/// One `Settings` per track for the playlist batch (SPEC-EXP-030 AC4): each track's own
+/// session supplies speed, pitch, EQ, channel mode and volume; the panel's options (fades,
+/// normalise, rate, apply volume) apply to all. The open song uses `live`, the window's own
+/// settings (they may hold changes not saved yet). Without a store every track uses the window's values.
+pub fn track_settings(
+    o: &ExportOpts,
+    live: &Settings,
+    tracks: &[PathBuf],
+    store: Option<&lento_session::Store>,
+    open: Option<&Path>,
+) -> Vec<Settings> {
+    let o = ExportOpts {
+        scope: ExportScope::Song,
+        ..o.clone()
+    };
+    tracks
+        .iter()
+        .map(|t| {
+            let s = match store {
+                Some(st) if open != Some(t.as_path()) => {
+                    let own = lento_control::track_view(lento_control::track_session(st, t));
+                    o.settings(&own)
+                }
+                _ => Ok(*live),
+            };
+            s.unwrap_or(*live)
+        })
+        .collect()
 }
 
 fn loop_export(o: &ExportOpts, v: &View, r: LoopRegion) -> LoopExport {
@@ -175,6 +207,57 @@ mod tests {
         );
         o.scope = ExportScope::Range;
         assert!(o.settings(&v).unwrap().range.is_some());
+    }
+
+    #[test]
+    fn volume_and_rate_only_when_asked() {
+        let mut v = view();
+        v.session.playback.volume = 0.5;
+        let mut o = ExportOpts::default();
+        let s = o.settings(&v).unwrap();
+        assert_eq!((s.effects.gain_db, s.out_rate), (None, None));
+        o.apply_volume = true;
+        o.rate = Some(48_000);
+        let s = o.settings(&v).unwrap();
+        assert!((s.effects.gain_db.unwrap() + 6.02).abs() < 0.01);
+        assert_eq!(s.out_rate, Some(48_000));
+    }
+
+    #[test]
+    fn each_track_gets_its_own_session_and_the_open_one_the_window() {
+        let d = tempfile::tempdir().unwrap();
+        let store = lento_session::Store::new(d.path().join("s"));
+        let mk = |n: &str| {
+            let p = d.path().join(n);
+            std::fs::write(&p, n.repeat(100)).unwrap();
+            p
+        };
+        let (a, b, c) = (mk("a.wav"), mk("b.wav"), mk("c.wav"));
+        let mut s = Session::default();
+        s.playback.speed = 0.5;
+        s.playback.pitch_semitones = -2;
+        s.playback.channel_mode = lento_session::ChannelMode::Left;
+        let Ok(lento_session::Lookup::Fresh { key }) = store.lookup(&b) else {
+            panic!("fresh")
+        };
+        store.save_for(&b, &key, &s).unwrap();
+        let v = view();
+        let tracks = [a.clone(), b.clone(), c];
+        let o = ExportOpts::default();
+        let got = track_settings(
+            &o,
+            &o.settings(&v).unwrap(),
+            &tracks,
+            Some(&store),
+            Some(&a),
+        );
+        assert!((got[0].speed.percent() - 75.0).abs() < 1e-9, "open: window");
+        assert!((got[1].speed.percent() - 50.0).abs() < 1e-9);
+        assert_eq!(got[1].pitch.semitones(), -2);
+        assert_eq!(got[1].effects.channel_mode, lento_engine::ChannelMode::Left);
+        assert!((got[2].speed.percent() - 100.0).abs() < 1e-9, "no session");
+        let none = track_settings(&o, &o.settings(&v).unwrap(), &tracks, None, None);
+        assert!(none.iter().all(|s| (s.speed.percent() - 75.0).abs() < 1e-9));
     }
 
     #[test]

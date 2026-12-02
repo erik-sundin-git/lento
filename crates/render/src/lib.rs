@@ -87,6 +87,8 @@ pub struct Settings {
     pub loop_export: Option<LoopExport>,
     /// EQ, channel mode, balance, gain, fades and normalisation (SPEC-EXP-003/004/022).
     pub effects: Effects,
+    /// Output sample rate in Hz; `None` keeps the source rate (SPEC-EXP-003 AC4).
+    pub out_rate: Option<u32>,
 }
 
 impl Settings {
@@ -117,6 +119,7 @@ impl Default for Settings {
             offline_stretch: false,
             loop_export: None,
             effects: Effects::default(),
+            out_rate: None,
         }
     }
 }
@@ -273,7 +276,16 @@ pub fn export(
     progress: &mut dyn FnMut(Progress),
 ) -> Result<Exported, RenderError> {
     check_paths(job)?;
-    let r = render(job.pcm, &job.settings, cancel, progress)?;
+    let mut r = render(job.pcm, &job.settings, cancel, progress)?;
+    if let Some(to) = job
+        .settings
+        .out_rate
+        .filter(|&t| t > 0 && t != r.sample_rate)
+    {
+        let ch = usize::from(r.channels.max(1));
+        r.samples = resample::resample(&r.samples, ch, r.sample_rate, to);
+        r.sample_rate = to;
+    }
     let tags = job.tags.as_ref().map(|t| {
         t.with_suffix(
             job.settings.effective_speed(),

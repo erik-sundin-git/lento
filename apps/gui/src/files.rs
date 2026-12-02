@@ -61,7 +61,7 @@ struct Ask {
 }
 
 pub struct Files {
-    store: Option<Store>,
+    pub(crate) store: Option<Store>,
     wake: egui::Context,
     tx: mpsc::Sender<Msg>,
     rx: mpsc::Receiver<Msg>,

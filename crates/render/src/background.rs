@@ -238,6 +238,9 @@ pub struct BatchJob<'a> {
     /// The name template (SPEC-EXP-031); `{n}` is the 1-based index.
     pub template: &'a str,
     pub settings: Settings,
+    /// One `Settings` per input (e.g. each song's own session, SPEC-EXP-030 AC4); empty
+    /// means `settings` for all. Range and loop are ignored as for `settings`.
+    pub per_input: &'a [Settings],
     /// Files at once (SPEC-EXP-030 AC2).
     pub jobs: usize,
     pub overwrite: bool,
@@ -268,7 +271,10 @@ pub fn batch(
                 while !cancel.load(Ordering::Relaxed) {
                     let i = next.fetch_add(1, Ordering::Relaxed);
                     let Some(song) = job.inputs.get(i) else { break };
-                    let r = one(job, song, s, i + 1, cancel);
+                    let mut si = job.per_input.get(i).copied().unwrap_or(s);
+                    si.range = None;
+                    si.loop_export = None;
+                    let r = one(job, song, si, i + 1, cancel);
                     on_done(i, &r);
                     *results[i].lock().unwrap_or_else(|e| e.into_inner()) = r;
                 }
