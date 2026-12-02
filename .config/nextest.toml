@@ -7,3 +7,20 @@ slow-timeout = { period = "30s", terminate-after = 10 }
 status-level = "fail"
 final-status-level = "slow"
 failure-output = "final"
+
+# Known flakes (owner-approved list, see docs/milestones/STATE.md): retried once. A pass on retry is
+# reported as FLAKY, not hidden. Add a test here only with the owner's OK; fix or remove when possible.
+[[profile.default.overrides]]
+# vps KVM guest stalls a vCPU for 0.2-0.45 s (owner decision 2026-11-26: rerun, don't fix).
+filter = 'package(lento-control) & test(=playback_has_no_xruns_during_an_export)'
+retries = 1
+
+[[profile.default.overrides]]
+# Wall-clock: a progress gap >= 1 s under load (session 11).
+filter = 'package(lento-render) & test(=background::tests::progress_comes_at_least_once_a_second)'
+retries = 1
+
+[[profile.default.overrides]]
+# lavapipe crashed once in drop_in_place (M4-18 note).
+filter = 'package(lento-gui) & test(=snapshot_light)'
+retries = 1

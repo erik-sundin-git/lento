@@ -8,7 +8,7 @@
 - It ships as a GUI (`lento-gui`) and a CLI (`lento`) that share one engine.
 - It is Linux first and portable to macOS and Windows later.
 
-**Status: M1 (core engine + CLI render).** Current work and handoff notes: `docs/milestones/M1.md`. Roadmap: `PLAN.md`. Background research: `docs/research/` (read only when an issue points to it).
+**Status: M4 (feature parity, then `v0.2.0`).** Current state, open branches and next steps: `docs/milestones/STATE.md` (read first); milestone goals and decisions: `docs/milestones/M4.md`. Roadmap: `PLAN.md`. Background research: `docs/research/` (read only when an issue points to it).
 
 ## Stack
 - Rust Cargo workspace. GUI: egui/eframe. CLI: clap + ratatui.
@@ -30,9 +30,10 @@
 
 ## Commands
 Commands:
-- `cargo xtask check` runs everything CI runs (fmt, clippy, tests, `cargo deny`, the vendor-name grep). Agents run `cargo fmt`, clippy and the tests of the crates they change; the orchestrator runs the full check once per merged batch (owner, 2026-12-01).
+- `cargo xtask check` runs everything CI runs (fmt, clippy, nextest + doctests, `cargo deny`, the vendor-name grep). Agents run `cargo xtask check --changed` (changed crates and their dependents); the orchestrator runs the full check once per merged batch (owner, 2026-12-01/02).
+- Heavy runs go to the vps through `scripts/vps` (detached; `scripts/vps status`/`wait`/`fetch`); `scripts/housekeep.sh` removes merged worktrees. See `scripts/README.md`.
 - `nix develop` gives the toolchain and native libraries (NixOS: add any new tool or library to `flake.nix`, never install globally). Run one-off commands with `nix develop -c <cmd>`.
-- `cargo test -p lento-<crate>` tests one crate (packages are `lento-<dir>`). `cargo run -p lento-cli -- render in.wav -o out.wav --speed 70%` renders a file (from M1).
+- `cargo nextest run -p lento-<crate>` (or `cargo test -p`) tests one crate (packages are `lento-<dir>`). `cargo run -p lento-cli -- render in.wav -o out.wav --speed 70%` renders a file (from M1).
 - Tests run headless on a null audio backend. Don't rely on a real sound card in tests.
 - **Keep tool output small.** `cargo xtask check` prints only failures and a summary. For other cargo commands use `-q` and filter, e.g. `cargo test -q -p lento-dsp 2>&1 | tail -20` or `| grep -E 'test result|FAILED|panicked|error'`. Never paste full build logs into your context.
 - GUI snapshot tests (`egui_kittest`) can render in software: `VK_DRIVER_FILES=$LAVAPIPE_ICD cargo test`.
@@ -75,6 +76,8 @@ Commands:
   - Everything else: one review pass; the orchestrator fixes small findings directly instead of starting another agent round.
   - Docs-only and test-only changes: the orchestrator checks the diff, no reviewer.
   - Reviewer prompts are scoped to the diff plus the named spec IDs, with a capped reply length.
-- **Token budget (owner, 2026-12-01).** The orchestrator greps first and names the exact files, functions and test files in each prompt, so agents don't explore. Milestone files keep a handoff of about 40 lines; closed issues go to `M<n>-archive.md`.
+- **Token budget (owner, 2026-12-01).** The orchestrator greps first and names the exact files, functions and test files in each prompt, so agents don't explore. Agent and reviewer prompts follow `docs/workflow/agent-prompt.md` and `review-prompt.md` (the orchestrator fills only the slots). Closed issues go to `M<n>-archive.md`.
 - **Parallelism:** 2 coding agents at once by default; up to 8 only when the owner asks for speed (owner, 2026-12-01). The vps still takes one run at a time; other checks fall back to the host. Prefer one agent doing related issues back to back while its context is fresh. Don't resume an agent after a long break; start a fresh one with the context packs.
-- **State lives in files, not chat:** progress, decisions and follow-ups go in `docs/milestones/M<n>.md` (handoff section at the top), so a new orchestrator session can start from there.
+- **State lives in files, not chat:** `docs/milestones/STATE.md` (≤ 40 lines, one table row per open branch or run, updated on every state change) is the handoff; decisions and follow-ups go in `docs/milestones/M<n>.md`. Agents commit work in progress at least every ~100 lines, so a usage limit or reboot loses nothing.
+- **Snapshots** are re-recorded once per merged batch on the vps, not per branch; agents list the snapshot tests their change breaks.
+- **Tests:** one integration-test binary per crate (`tests/<crate>/main.rs` with modules; new tests go into a module, never a new `tests/*.rs` file). Known flaky tests are listed in `.config/nextest.toml` (retried once, owner-approved list).
