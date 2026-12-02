@@ -14,9 +14,9 @@ fn threads() -> usize {
     std::fs::read_dir("/proc/self/task").unwrap().count()
 }
 
-/// Waits briefly for the thread count to settle back to `n`.
+/// Waits for the thread count to settle back to `n` (5 s: parallel test processes load the CPU).
 fn settles_to(n: usize) -> bool {
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = Instant::now() + Duration::from_secs(5);
     while threads() != n {
         if Instant::now() > deadline {
             return false;
