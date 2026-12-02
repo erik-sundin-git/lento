@@ -58,6 +58,7 @@ impl OptsExt for ExportOpts {
                 channel_mode: v.channel_mode(),
                 balance: v.balance(),
                 mono: v.aux.mix.mono,
+                formant: v.session.playback.formant,
                 fade_in_secs: self.fade_in.clamp(0.0, lento_render::MAX_FADE_SECS),
                 fade_out_secs: self.fade_out.clamp(0.0, lento_render::MAX_FADE_SECS),
                 normalize_dbfs: self.normalize.then_some(self.normalize_dbfs.min(0.0)),
