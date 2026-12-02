@@ -3,16 +3,40 @@ name: ci
 on:
   push:
     branches: [main]
+    # Docs-only commits (handoffs, packs) build nothing.
+    paths-ignore: ['docs/**', '**.md']
   pull_request:
     # labeled/unlabeled re-run the golden-label job when the label is added.
     types: [opened, synchronize, reopened, labeled, unlabeled]
+    paths-ignore: ['docs/**', '**.md']
+
+# A newer push to the same PR cancels the older run; runs on main always finish.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   linux:
     runs-on: ubuntu-24.04
+    env:
+      # sccache (dev shell RUSTC_WRAPPER) keeps compiled crates between runs; incremental
+      # output is not cacheable and only costs disk on a cold runner.
+      CARGO_INCREMENTAL: "0"
+      SCCACHE_DIR: ${{ github.workspace }}/../sccache
+      SCCACHE_CACHE_SIZE: 3G
     steps:
+      # The runner has ~14 GB free; linking the GUI test binaries ran out of disk (2026-12).
+      - name: Free runner disk
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL && df -h /
       - uses: actions/checkout@v4
       - uses: cachix/install-nix-action@v31
+      - uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/../sccache
+          key: sccache-${{ hashFiles('Cargo.lock', 'flake.lock') }}-${{ github.sha }}
+          restore-keys: |
+            sccache-${{ hashFiles('Cargo.lock', 'flake.lock') }}-
+            sccache-
       - name: cargo xtask check (inside the flake dev shell)
         env:
           # In CI, a missing ffmpeg/fdkaac must fail decode tests instead of skipping them.
@@ -22,6 +46,8 @@ jobs:
   # The golden test already runs inside `cargo xtask check` (cargo test --workspace); the
   # jobs below add the release-mode budgets and the label rule.
   bench:
+    # Release-mode budgets: on main only, not on every PR push.
+    if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4

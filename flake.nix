@@ -88,6 +88,9 @@
 
             shellHook = ''
               export LAVAPIPE_ICD=$(echo ${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.*.json)
+              # Agent worktrees and CI start cold: incremental output cannot be cached by sccache,
+              # so turn it off there; the owner's long-lived checkout keeps fast incremental rebuilds.
+              case "$PWD" in */.claude/worktrees/*) export CARGO_INCREMENTAL=0 ;; esac
             '';
 
             LIBCLANG_PATH = "${pkgs.llvmPackages.libclang.lib}/lib";
