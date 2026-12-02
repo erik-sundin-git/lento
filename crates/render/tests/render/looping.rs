@@ -4,7 +4,7 @@
 //! over [0.5, 1.5) s: four clicks a pass, the first 0.125 s after A.
 #![allow(clippy::unwrap_used)] // Tests panic on purpose.
 
-mod common;
+use crate::common;
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
