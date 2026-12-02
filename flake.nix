@@ -80,15 +80,25 @@
               mesa
               # Release 0.1 packaging: dist tarball (patchelf) and .desktop validation.
               desktop-file-utils patchelf
+              # Faster dev/test builds: the mold linker and the nextest runner (owner, 2026-12-02).
+              mold cargo-nextest
+              # Compiler cache shared by every worktree: dependencies compile once (owner, 2026-12-02).
+              sccache
             ] ++ runtimeLibs;
 
             shellHook = ''
               export LAVAPIPE_ICD=$(echo ${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.*.json)
+              # Agent worktrees and CI start cold: incremental output cannot be cached by sccache,
+              # so turn it off there; the owner's long-lived checkout keeps fast incremental rebuilds.
+              case "$PWD" in */.claude/worktrees/*) export CARGO_INCREMENTAL=0 ;; esac
             '';
 
             LIBCLANG_PATH = "${pkgs.llvmPackages.libclang.lib}/lib";
             LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath runtimeLibs;
             RUST_BACKTRACE = "1";
+            # Link with mold in the dev shell only; `nix build` keeps the default linker.
+            CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS = "-C link-arg=-fuse-ld=mold";
+            RUSTC_WRAPPER = "sccache";
           };
         });
     };
