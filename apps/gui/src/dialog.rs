@@ -22,8 +22,10 @@ pub struct Filter {
 pub const AUDIO: Filter = Filter {
     name: "Audio files",
     exts: &[
-        "wav", "flac", "mp3", "ogg", "oga", "opus", "m4a", "mp4", "aac", "alac", "aif", "aiff",
-        "caf", "mka", "webm",
+        // What lento-decode's Symphonia features open (crates/decode/Cargo.toml), video
+        // containers included for their audio track (S17).
+        "wav", "flac", "mp3", "ogg", "oga", "opus", "m4a", "mp4", "mov", "aac", "aif", "aiff",
+        "mka", "mkv", "webm",
     ],
 };
 
