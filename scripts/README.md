@@ -27,3 +27,8 @@ ones, ones modified in the last hour and the current one. Also deletes `/tmp/che
   touches plus their reverse dependents (default base: `git merge-base HEAD main`).
   Root files (Cargo.*, flake.*, .config/, xtask/) fall back to the full check; docs-only diffs
   run fmt and the name grep. `--dry-run` prints the plan and runs nothing.
+
+## Build progress and `scripts/watch`
+- `cargo xtask` writes one progress line per run to `$XDG_RUNTIME_DIR/lento-progress/<name>.txt` (fallback `/tmp/lento-progress-$USER/`); `<name>` is the worktree dir name or `LENTO_PROGRESS_NAME`. Format: `name | step | compiled N crates | tests done/total | failed F | mm:ss`; the last line of a `check` is `done: all green` or `done: FAILED <step>`.
+- On the vps the same file lives in `~/runs/<tag>/lento-progress/`; `scripts/vps status` prints it under each running run.
+- `scripts/watch`: every `WATCH_EVERY` s (default 300) one `notify-send` with all running host runs (files touched in the last 15 min), vps runs (one ssh call) and GitHub CI (`gh`), plus one notification per finished item. Stops after two idle rounds. `scripts/watch --once` prints one round to stdout (no notification). Needs `notify-send` and `gh` on PATH; missing sources are skipped.

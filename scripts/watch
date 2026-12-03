@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Desktop notification every WATCH_EVERY seconds (default 300) summarising running builds:
+# host `cargo xtask` runs (progress files), vps runs (one ssh call) and GitHub CI (gh).
+# Stops when nothing ran for two rounds. `scripts/watch --once`: one round to stdout only.
+# Test overrides: WATCH_DIR (host progress dir), VPS_SSH, VPS_HOST, WATCH_NOTIFY (notify cmd).
+set -u
+EVERY=${WATCH_EVERY:-300}
+SSH=${VPS_SSH:-ssh -o ControlPath=none -o ConnectTimeout=8 -o BatchMode=yes}
+HOST=${VPS_HOST:-vps}
+DIR=${WATCH_DIR:-${XDG_RUNTIME_DIR:+$XDG_RUNTIME_DIR/lento-progress}}
+DIR=${DIR:-/tmp/lento-progress-${USER:-user}}
+NOTIFY=${WATCH_NOTIFY:-notify-send -a lento}
+ONCE=0; [ "${1:-}" = --once ] && ONCE=1
+
+declare -A PREV=() # key -> last running line, from the previous round
+declare -a RUN=() FIN=() # this round: running lines, finished lines
+declare -A SEEN=()
+
+collect_local() {
+  [ -d "$DIR" ] || return 0
+  find "$DIR" -name '*.txt' -mmin +1440 -delete 2>/dev/null
+  local f line key
+  while IFS= read -r f; do
+    line=$(head -n1 "$f" 2>/dev/null) || continue
+    key="host:$(basename "$f" .txt)"; SEEN[$key]=1
+    if [[ $line == *"| done:"* ]]; then
+      [ -n "${PREV[$key]:-}" ] && FIN+=("$line")
+    else
+      RUN+=("$line"); PREV[$key]=$line
+    fi
+  done < <(find "$DIR" -name '*.txt' -mmin -15 2>/dev/null | sort)
+}
+
+collect_vps() {
+  local out l tag st ex rest key
+  # shellcheck disable=SC2086
+  out=$($SSH "$HOST" 'now=$(date +%s); for d in ~/runs/*; do [ -f $d/status ] || continue
+    s=$(cat $d/status); m=$(stat -c %Y $d/status)
+    if [ "$s" = running ] || { [ "$s" = done ] && [ $((now-m)) -lt 1200 ]; }; then
+      echo "$(basename $d)|$s|$(cat $d/exit 2>/dev/null || echo -)|$(cat $d/lento-progress/*.txt 2>/dev/null | head -n1)"
+    fi; done' 2>/dev/null) || return 0
+  while IFS='|' read -r tag st ex rest; do
+    [ -n "$tag" ] || continue
+    key="vps:$tag"; SEEN[$key]=1
+    if [ "$st" = running ]; then
+      l="vps $tag | ${rest:-running}"; RUN+=("$l"); PREV[$key]=$l
+    elif [ -n "${PREV[$key]:-}" ]; then
+      if [ "$ex" = 0 ]; then FIN+=("vps $tag | done: ok"); else FIN+=("vps $tag | done: FAILED (exit $ex)"); fi
+    fi
+  done <<<"$out"
+}
+
+collect_ci() {
+  command -v gh >/dev/null 2>&1 || return 0
+  local runs id name branch status concl key l jl
+  runs=$(gh run list -L 3 --json status,conclusion,name,databaseId,createdAt,updatedAt,headBranch \
+    --jq '.[] | [.databaseId,.status,.conclusion,.headBranch,.name,((((.updatedAt|fromdate)-(.createdAt|fromdate))/60)|floor)] | join("~")' 2>/dev/null) || return 0
+  while IFS="~" read -r id status concl branch name mins; do
+    [ -n "$id" ] || continue
+    key="ci:$id"; SEEN[$key]=1
+    if [ "$status" = completed ]; then
+      [ -n "${PREV[$key]:-}" ] && FIN+=("CI $branch $name | done: $concl (${mins}m)")
+    else
+      jl=$(gh run view "$id" --json jobs --jq '.jobs[] | select(.status=="in_progress") |
+        "\(.name): \(([.steps[]|select(.status=="in_progress")|.name][0]) // "-") \(((now-(.startedAt|fromdate))/60)|floor)m"' 2>/dev/null | paste -sd';' -)
+      l="CI $branch $name | ${jl:-$status}"; RUN+=("$l"); PREV[$key]=$l
+    fi
+  done <<<"$runs"
+}
+
+round() {
+  RUN=(); FIN=(); SEEN=()
+  collect_local; collect_vps; collect_ci
+  # Items that were running and vanished without a done line: report as finished.
+  local k
+  for k in "${!PREV[@]}"; do
+    if [ -z "${SEEN[$k]:-}" ]; then FIN+=("${PREV[$k]%%|*}| finished"); unset 'PREV[$k]'; fi
+  done
+  for k in "${!PREV[@]}"; do
+    # Drop finished items so they notify once.
+    local still=0 l
+    for l in "${RUN[@]}"; do [ "$l" = "${PREV[$k]}" ] && still=1; done
+    [ $still = 1 ] || unset 'PREV[$k]'
+  done
+}
+
+emit() { # emit <lines...>: stdout, and a notification unless --once
+  [ $# -gt 0 ] || return 0
+  printf '%s\n' "$@"
+  [ $ONCE = 1 ] && return 0
+  # shellcheck disable=SC2086
+  $NOTIFY "Lento builds" "$(printf '%s\n' "${@:1:8}")" >/dev/null 2>&1 || true
+}
+
+if [ $ONCE = 1 ]; then
+  round
+  if [ ${#RUN[@]} -eq 0 ] && [ ${#FIN[@]} -eq 0 ]; then echo "nothing running"; else printf '%s\n' "${RUN[@]}" "${FIN[@]}"; fi
+  exit 0
+fi
+
+idle=0
+trap 'exit 0' INT TERM
+while :; do
+  round
+  if [ ${#FIN[@]} -gt 0 ]; then emit "${FIN[@]}"; fi
+  if [ ${#RUN[@]} -gt 0 ]; then emit "${RUN[@]}"; idle=0; else idle=$((idle + 1)); fi
+  [ $idle -ge 2 ] && { echo "watch: nothing running, stopping"; exit 0; }
+  sleep "$EVERY"
+done
