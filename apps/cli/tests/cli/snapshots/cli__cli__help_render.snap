@@ -1,5 +1,5 @@
 ---
-source: apps/cli/tests/cli.rs
+source: apps/cli/tests/cli/cli.rs
 expression: out(&o)
 ---
 Render a file with speed, pitch and loop settings applied
@@ -57,7 +57,8 @@ Options:
       --beats-per-bar <N>           Beats in a bar (1-16)
       --snap <UNIT>                 Snap loops to the tempo grid [possible values: beat, bar, off]
       --bypass                      Bypass all processing
-      --formant                     Keep the voice's character while the pitch shifts (formant preservation)
+      --formant                     Keep the voice's character while the pitch shifts (formant preservation; the default)
+      --no-formant                  Turn formant preservation off
       --loop-count <N>              Stop after N passes of the loop (play) or render N passes (same as --repeat)
       --eq <FREQ:GAIN,...>          EQ gains by frequency, to the nearest of the ten bands, e.g. "60:+3,1k:-2"
       --eq-preset <NAME>            EQ preset: a built-in key (flat, bass-boost, ...) or one from [eq.presets.NAME] of the config
