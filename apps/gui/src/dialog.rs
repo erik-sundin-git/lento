@@ -12,9 +12,97 @@ pub type Picked = Result<Option<PathBuf>, String>;
 const NO_DIALOG: &str = "No file dialog: install xdg-desktop-portal (with libdbus), zenity or \
                          kdialog. Drop a file on the window instead.";
 
+/// A named file-type choice in the dialog; an "All files" choice is always added.
+pub struct Filter {
+    pub name: &'static str,
+    pub exts: &'static [&'static str],
+}
+
+/// Audio files the decoder opens (Symphonia's formats; others may still open via "All files").
+pub const AUDIO: Filter = Filter {
+    name: "Audio files",
+    exts: &[
+        "wav", "flac", "mp3", "ogg", "oga", "opus", "m4a", "mp4", "aac", "alac", "aif", "aiff",
+        "caf", "mka", "webm",
+    ],
+};
+
+/// Playlist files.
+pub const PLAYLIST: Filter = Filter {
+    name: "Playlists",
+    exts: &["m3u", "m3u8"],
+};
+
 /// Shows the dialog and blocks until it closes (call from a helper thread).
 pub fn pick_file() -> Picked {
-    pick(false)
+    pick_one(&AUDIO)
+}
+
+/// One file, with `filter` plus "All files".
+pub fn pick_one(filter: &Filter) -> Picked {
+    pick_many_with(filter, false).map(|v| v.into_iter().next())
+}
+
+/// Several files in the order chosen (empty = cancelled).
+pub fn pick_many(filter: &Filter) -> Result<Vec<PathBuf>, String> {
+    pick_many_with(filter, true)
+}
+
+/// zenity `--file-filter` arguments: the type, then everything.
+fn zenity_filters(f: &Filter) -> Vec<String> {
+    let globs: Vec<String> = f
+        .exts
+        .iter()
+        .map(|e| format!("*.{e} *.{}", e.to_uppercase()))
+        .collect();
+    vec![
+        format!("--file-filter={} | {}", f.name, globs.join(" ")),
+        "--file-filter=All files | *".into(),
+    ]
+}
+
+/// kdialog filter text: `globs|Name` lines, then everything.
+fn kdialog_filter(f: &Filter) -> String {
+    let globs: Vec<String> = f
+        .exts
+        .iter()
+        .map(|e| format!("*.{e} *.{}", e.to_uppercase()))
+        .collect();
+    format!("{}|{}\n*|All files", globs.join(" "), f.name)
+}
+
+fn pick_many_with(filter: &Filter, multi: bool) -> Result<Vec<PathBuf>, String> {
+    let env: Vec<_> = std::env::vars().collect();
+    if !cfg!(target_os = "linux") || portal_usable(&env, Path::new("/")) {
+        let d = rfd::FileDialog::new()
+            .add_filter(filter.name, filter.exts)
+            .add_filter("All files", &["*"]);
+        return Ok(if multi {
+            d.pick_files().unwrap_or_default()
+        } else {
+            d.pick_file().into_iter().collect()
+        });
+    }
+    let mut zen: Vec<String> = vec!["--file-selection".into(), "--title=Open".into()];
+    zen.extend(zenity_filters(filter));
+    let mut kde: Vec<String> = vec!["--getopenfilename".into(), ".".into()];
+    kde.push(kdialog_filter(filter));
+    kde.extend(["--title".into(), "Open".into()]);
+    if multi {
+        // Zenity separates by `|` by default; a newline cannot be in a path we care about.
+        zen.extend(["--multiple".into(), "--separator=\n".into()]);
+        kde[0] = "--getopenfilename".into();
+        kde.extend(["--multiple".into(), "--separate-output".into()]);
+    }
+    for (prog, args) in [("zenity", zen), ("kdialog", kde)] {
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        match run_many(prog, &args) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("{prog}: {e}")),
+            Ok(r) => return r,
+        }
+    }
+    Err(NO_DIALOG.into())
 }
 
 /// The same dialog to choose where to save (a playlist, M4-20).
@@ -41,30 +129,18 @@ pub fn pick_folder() -> Picked {
 }
 
 fn pick(save: bool) -> Picked {
+    debug_assert!(save);
     let env: Vec<_> = std::env::vars().collect();
     // Only Linux needs the portal check; elsewhere rfd uses the native dialog.
     if !cfg!(target_os = "linux") || portal_usable(&env, Path::new("/")) {
-        let d = rfd::FileDialog::new();
-        return Ok(if save {
-            d.add_filter("Playlist", &["m3u8", "m3u"])
-                .set_file_name("playlist.m3u8")
-                .save_file()
-        } else {
-            d.pick_file()
-        });
+        return Ok(rfd::FileDialog::new()
+            .add_filter("Playlist", &["m3u8", "m3u"])
+            .set_file_name("playlist.m3u8")
+            .save_file());
     }
-    let (zen, kde): (&[&str], &[&str]) = if save {
-        (
-            &["--file-selection", "--save", "--confirm-overwrite"],
-            &["--getsavefilename", ".", "--title", "Save"],
-        )
-    } else {
-        (
-            &["--file-selection", "--title=Open"],
-            &["--getopenfilename", ".", "--title", "Open"],
-        )
-    };
-    for (prog, args) in [("zenity", zen), ("kdialog", kde)] {
+    let zen = ["--file-selection", "--save", "--confirm-overwrite"];
+    let kde = ["--getsavefilename", ".", "--title", "Save"];
+    for (prog, args) in [("zenity", &zen[..]), ("kdialog", &kde[..])] {
         match run(prog, args) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(format!("{prog}: {e}")),
@@ -75,13 +151,19 @@ fn pick(save: bool) -> Picked {
 }
 
 fn run(prog: &str, args: &[&str]) -> std::io::Result<Picked> {
+    Ok(run_many(prog, args)?.map(|v| v.into_iter().next()))
+}
+
+/// One path per output line (`Ok(vec![])` = cancelled).
+fn run_many(prog: &str, args: &[&str]) -> std::io::Result<Result<Vec<PathBuf>, String>> {
     let out = Command::new(prog).args(args).output()?;
     Ok(match out.status.code() {
-        Some(0) => {
-            let s = String::from_utf8_lossy(&out.stdout);
-            Ok(Some(PathBuf::from(s.trim_end_matches('\n'))).filter(|p| !p.as_os_str().is_empty()))
-        }
-        Some(1) => Ok(None), // both tools: 1 = cancelled
+        Some(0) => Ok(String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter(|l| !l.is_empty())
+            .map(PathBuf::from)
+            .collect()),
+        Some(1) => Ok(Vec::new()), // both tools: 1 = cancelled
         c => Err(format!("{prog} failed ({c:?})")),
     })
 }
@@ -144,6 +226,24 @@ mod tests {
             d.path()
         ));
         assert!(!portal_usable(&env(&[("LD_LIBRARY_PATH", lib)]), d.path()));
+    }
+
+    #[test]
+    fn filters_list_types_then_everything() {
+        let z = zenity_filters(&PLAYLIST);
+        assert_eq!(z[0], "--file-filter=Playlists | *.m3u *.M3U *.m3u8 *.M3U8");
+        assert_eq!(z[1], "--file-filter=All files | *");
+        assert!(kdialog_filter(&PLAYLIST).ends_with("|Playlists\n*|All files"));
+        assert!(AUDIO.exts.contains(&"flac") && AUDIO.exts.contains(&"mp3"));
+    }
+
+    #[test]
+    fn many_paths_keep_order_and_cancel_is_empty() {
+        assert_eq!(
+            run_many("sh", &["-c", "printf '/b\\n/a\\n'"]).unwrap(),
+            Ok(vec!["/b".into(), "/a".into()])
+        );
+        assert_eq!(run_many("sh", &["-c", "exit 1"]).unwrap(), Ok(vec![]));
     }
 
     #[test]

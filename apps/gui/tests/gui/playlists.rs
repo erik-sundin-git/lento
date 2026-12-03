@@ -228,3 +228,13 @@ fn a_track_that_fails_to_open_is_marked_missing_and_skipped() {
     });
     assert!(h.state().view().aux.nav.list.tracks[1].missing);
 }
+
+#[test]
+fn sidebar_buttons_are_add_song_and_open_playlist() {
+    let d = tempfile::tempdir().unwrap();
+    let h = harness(d.path());
+    h.get_by_label("Add song…");
+    h.get_by_label("Open playlist…");
+    assert!(h.query_by_label("Add…").is_none());
+    assert!(h.query_by_label("Import…").is_none());
+}
