@@ -115,6 +115,7 @@ Design and options: [`docs/research/stems.md`](docs/research/stems.md).
 - Mix presets are saved in the session ("no bass", "drums + bass", "bass only", "no drums" and others), plus a mixer strip in the GUI.
 - CLI: `lento stems split`, `render --stems "bass=0,drums=-6dB"`.
 - Optional: import and export NI `.stem.mp4` files (the format Mixxx and Traktor use).
+- **Design for more stems later (owner, 2026-12-03):** M5 ships four stems, but nothing may hard-code four. Stems are a list of named stems (not a fixed enum or array of 4) in the `StemSeparator` output, the cache key and layout, the mixer, the session presets, the GUI strip and `--stems`. A stem can itself be split again (e.g. vocals → lead + backing, see M8+), so the cache keys a stem by its parent and model. Tests use a fake separator with a number of stems other than four.
 - **Exit:** a bassist can mute the bass on a song, slow it to 70% and play along, and export that mix.
 
 ### M6: Hands-free control and desktop integration
