@@ -34,6 +34,7 @@ Commands:
 - **Time budget (owner, 2026-12-03):** build + tests (CI and the full `cargo xtask check`) take about 10–15 min. A change that pushes them past that is a bug to fix (slow tests, extra builds, cache misses).
 - Progress: every `cargo xtask` run writes a one-line progress file (`$XDG_RUNTIME_DIR/lento-progress/<worktree>.txt`; vps runs: `scripts/vps status`). `lento-watch` (flake package, = `scripts/watch`) is a live terminal view (default), `--notify` sends a desktop notification every 5 min (host, vps, CI), `--once` prints one round (cheap status for Claude). Start it with each batch of runs (owner, 2026-12-03).
 - Heavy runs go to the vps through `scripts/vps` (detached; `scripts/vps status`/`wait`/`fetch`); `scripts/housekeep.sh` removes merged worktrees. See `scripts/README.md`.
+- direnv (`.envrc`: `use flake`, nix-direnv cache) loads the dev shell on `cd` after a one-time `direnv allow`; agent worktrees are not allowed and keep using `nix develop -c`.
 - `nix develop` gives the toolchain and native libraries (NixOS: add any new tool or library to `flake.nix`, never install globally). Run one-off commands with `nix develop -c <cmd>`.
 - `cargo nextest run -p lento-<crate>` (or `cargo test -p`) tests one crate (packages are `lento-<dir>`). `cargo run -p lento-cli -- render in.wav -o out.wav --speed 70%` renders a file (from M1).
 - Tests run headless on a null audio backend. Don't rely on a real sound card in tests.
