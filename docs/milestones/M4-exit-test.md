@@ -12,6 +12,7 @@ issues after the test; nothing here is fixed yet unless its status says so.
 | 3 | Playlist sidebar | File filters in the pickers: audio files for Add song, `.m3u`/`.m3u8` for Open playlist. | open (proposed) |
 | 4 | Playlist sidebar | Add song takes several files at once (multi-select). | open (proposed) |
 | 5 | EQ presets (bug) | Clicking an EQ preset also clicks the timeline and moves the playhead (the click goes through to the waveform). Cause: `apps/gui/src/waveform.rs` `detail_input` (and the overview at ~l.377) read the raw pointer press and only check `rect.contains`, not whether a popup or another layer is on top. Fix: also require the press layer to be the waveform's (`ctx.layer_id_at(origin) == Some(ui.layer_id())`) or use the widget's response. | open |
+| 6 | Pitch (owner decision) | **Formant preservation on by default.** Change the spec (SPEC-PLAY-030 AC6 in `docs/spec/playback.md`: "off by default" → on; owner approved 2026-12-03), the session default (`crates/session/src/model.rs` `formant: false`), and check the live CPU budget (`cargo xtask bench-check`, live CPU ≤ 25 %) with formants on. Existing sessions keep their stored value. | open |
 
 ## Notes
 - Running the GUI: `nix develop -c target/release/lento-gui FILE` or `nix run .#lento-gui -- FILE`
