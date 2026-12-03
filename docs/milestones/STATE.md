@@ -11,7 +11,7 @@ _Updated 2026-12-03 (session 13)._ Milestone **M4** (exit test, then tag `v0.2.0
 
 | # | Item | Where | Next step |
 |---|---|---|---|
-| 1+2 | Race fix: uncounted restore/`param_commands` params echoes undid a speed key (CLI quit-save test) and reset the export test's speed (GUI) | branch `agent/race-fixes` (worktree `agent-ab4826dddf88de2b2`), reviewed | vps run `race1` (10x the 3 tests + full check) green → merge, push, CI |
+| 1+2 | Race fix merged (`8ff9c2b`): counted params echoes; full host check green | main | CI run must be green |
 | 3 | Full check, push, CI | part of `race1` | `gh run list` must be green (first green since 2026-11-30) |
 | 4 | Speed A/B | `ab-old` (99708c5): cold `--no-run` 1150 s, tests 590 s, dsp touch 444 s; `ab-new` (main) queued | record both in `docs/workflow/plan.md`; tune dep opt-level |
 | 5 | Cleanup | vps `/home/erik/tgt-ab-new` after ab-new | delete; `scripts/housekeep.sh --yes` |
