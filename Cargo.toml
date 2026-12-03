@@ -25,7 +25,7 @@ unwrap_used = "warn"
 debug = "line-tables-only"
 
 [profile.dev.package."*"]
-opt-level = 2
+opt-level = 1
 debug = false
 
 [profile.release]
