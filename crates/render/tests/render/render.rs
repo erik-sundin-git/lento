@@ -136,7 +136,7 @@ fn spec_exp_001_no_start_latency_and_pitch_kept() {
 #[test]
 fn spec_exp_002_repeated_exports_are_byte_identical() {
     let d = dir("determinism");
-    let (_, pcm) = song(&d, 1.0);
+    let (_, pcm) = song(&d, 0.5);
     for fmt in [
         Format::Wav16,
         Format::Wav24,

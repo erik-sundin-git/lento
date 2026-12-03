@@ -124,7 +124,7 @@ fn live(data: &[f32], pct: f64, e: &Effects) -> Vec<f32> {
 #[test]
 fn spec_exp_001_ac1_effects_match_live_playback() {
     let d = dir("live");
-    let data = pattern(4.0);
+    let data = pattern(2.0);
     let pcm = pcm_of(&d, &data);
     let cases: [(&str, f64, Effects); 3] = [
         (

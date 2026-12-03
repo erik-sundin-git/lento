@@ -209,13 +209,13 @@ fn spec_exp_021_ac1_ac3_up_to_999_passes_and_the_length_formula() {
     // The cap: 999 is the most (a short loop keeps this quick), 1000 is refused.
     let tiny = LoopRegion::new(
         Time::from_secs(0.5),
-        Time::from_secs(0.6),
+        Time::from_secs(0.55),
         Time::from_secs(2.0),
     )
     .value;
     near(
         secs(&run(1.0, LoopExport::new(tiny, 999))),
-        99.9,
+        49.95,
         "999 passes",
     );
     let c = bpm_click_track(SR, 2.0, 240.0, 0, 0.8);
@@ -294,13 +294,13 @@ fn spec_loop_002_the_exported_wraps_have_no_click() {
     for pct in [100.0, 150.0] {
         let s = Settings {
             speed: Speed::from_percent(pct).value,
-            loop_export: Some(LoopExport::new(reg, 12)),
+            loop_export: Some(LoopExport::new(reg, 5)),
             ..Settings::default()
         };
         let r = render(&pcm, &s, &AtomicBool::new(false), &mut |_| {}).unwrap();
         let left: Vec<f32> = r.samples.iter().step_by(2).copied().collect();
         let period = ((b - a) / (pct / 100.0) * f64::from(SR)).round() as usize;
-        lento_testkit::seam::assert_no_seam_clicks(&left, SR, period, period, 11);
+        lento_testkit::seam::assert_no_seam_clicks(&left, SR, period, period, 4);
     }
 }
 

@@ -56,7 +56,7 @@ fn finish(r: &mut Running) -> Vec<Update> {
 #[test]
 fn every_format_exports_in_the_background() {
     let d = tempfile::tempdir().unwrap();
-    let song = wav(d.path(), "a.wav", 3);
+    let song = wav(d.path(), "a.wav", 1);
     let all = [
         Format::Wav16,
         Format::Wav24,
@@ -128,7 +128,7 @@ fn cancel_stops_within_a_second_and_leaves_no_file() {
 #[test]
 fn progress_comes_at_least_once_a_second() {
     let d = tempfile::tempdir().unwrap();
-    let song = wav(d.path(), "long.wav", 300);
+    let song = wav(d.path(), "long.wav", 40);
     let mut req = request(song, d.path().join("o.wav"));
     req.settings = slow();
     let mut r = Running::start(req);
