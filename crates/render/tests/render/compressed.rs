@@ -110,15 +110,15 @@ fn spec_exp_011_round_trip_length_pitch_and_resample() {
     for (format, ext) in formats() {
         for in_rate in [44_100, 48_000, 96_000] {
             let d = dir(&format!("rt-{ext}-{in_rate}"));
-            let pcm = song(&d, in_rate, 2.0);
+            let pcm = song(&d, in_rate, 1.0);
             let out = d.join(format!("o.{ext}"));
             let e = export_to(&pcm, &out, format, None, &AtomicBool::new(false)).unwrap();
             // Opus is always 48 kHz; Vorbis keeps the source rate.
             let want_rate = if ext == "opus" { 48_000 } else { in_rate };
-            let want = u64::from(want_rate) * 2;
+            let want = u64::from(want_rate);
             let tol = 1; // sample-exact: at most one frame off
             // `frames` counts rendered frames at the source rate.
-            assert_eq!(e.frames, u64::from(in_rate) * 2, "{ext}");
+            assert_eq!(e.frames, u64::from(in_rate), "{ext}");
             let back = open(&out).unwrap().decode(|_| {}).unwrap();
             assert_eq!(back.sample_rate(), want_rate, "{ext} {in_rate}");
             let n = back.length().unwrap();
