@@ -78,7 +78,7 @@ $lst > \$R/after
 comm -13 \$R/before \$R/after | awk \"{print \\\$2}\" > \$R/changed
 (exit \$rc0)" ;;
 run) [ $# -ge 4 ] && [ "$3" = -- ] || die "usage: run <worktree> <tag> -- <cmd...>"
-  wt=$1; tag=$2; shift 3; start run "$wt" "$tag" "( s=\$(date +%s); while :; do e=\$((\$(date +%s)-s)); printf '%s | running %02d:%02d\\n' \$TAG \$((e/60)) \$((e%60)) > \$R/lento-progress/\$TAG.txt; sleep 10; done ) &
+  wt=$1; tag=$2; shift 3; start run "$wt" "$tag" "( s=\$(date +%s); while :; do e=\$((\$(date +%s)-s)); l=\$(grep -v '^\\s*\$' \$R/log 2>/dev/null | tail -n1 | tr -s ' ' | cut -c1-60); printf '%s | running %02d:%02d | %s\\n' \$TAG \$((e/60)) \$((e%60)) \"\$l\" > \$R/lento-progress/\$TAG.txt; sleep 10; done ) &
 tk=\$!
 inshell $(printf '%q ' "$@")
 rc0=\$?
