@@ -21,6 +21,8 @@ pub enum UiAction {
     /// The library sidebar / the drawer (`Ctrl+B` / `Ctrl+D`, M4-14).
     ToggleSidebar,
     ToggleDrawer,
+    /// `Ctrl+T`: the trainer strip under the waveform on / off (M4-30).
+    ToggleTrainerStrip,
     /// Undo / redo of the loop's A and B (`Ctrl+Z` / `Ctrl+Shift+Z`, M4-16b).
     Undo,
     Redo,
@@ -402,6 +404,14 @@ pub fn gui_bindings() -> Vec<Binding> {
     );
     add(
         w,
+        c('t'),
+        CTRL,
+        Ui(UiAction::ToggleTrainerStrip),
+        None,
+        "trainer strip on / off",
+    );
+    add(
+        w,
         c('n'),
         CTRL,
         Act(A::Track(true)),
@@ -566,6 +576,7 @@ mod tests {
         assert_eq!(gui_map(k(c('t'), NONE)), Some(Action::ToggleTrainer));
         assert_eq!(gui_ui(k(c('z'), SHIFT)), Some(UiAction::ZoomSong));
         assert_eq!(gui_ui(k(c(','), CTRL)), Some(UiAction::Settings));
+        assert_eq!(gui_ui(k(c('t'), CTRL)), Some(UiAction::ToggleTrainerStrip));
         assert_eq!(gui_ui(k(c('?'), SHIFT)), Some(UiAction::Help));
         assert_eq!(gui_ui(k(Code::F(11), NONE)), Some(UiAction::ToggleStage));
         assert_eq!(gui_ui(k(Code::Esc, NONE)), Some(UiAction::LeaveStage));

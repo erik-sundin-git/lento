@@ -56,6 +56,7 @@ pub fn menus() -> Vec<Menu> {
             entries: vec![
                 i("Library sidebar", Ui(UiAction::ToggleSidebar)),
                 i("Drawer", Ui(UiAction::ToggleDrawer)),
+                i("Trainer strip", Ui(UiAction::ToggleTrainerStrip)),
                 Sep,
                 i("Zoom in", Ui(UiAction::ZoomIn)),
                 i("Zoom out", Ui(UiAction::ZoomOut)),
@@ -146,6 +147,10 @@ mod tests {
         assert_eq!(
             shortcut(Bound::Ui(UiAction::ToggleDrawer)).as_deref(),
             Some("Ctrl+D")
+        );
+        assert_eq!(
+            shortcut(Bound::Ui(UiAction::ToggleTrainerStrip)).as_deref(),
+            Some("Ctrl+T")
         );
         assert_eq!(
             shortcut(Bound::Act(Action::TogglePlay)).as_deref(),

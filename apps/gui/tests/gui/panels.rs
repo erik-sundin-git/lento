@@ -39,7 +39,23 @@ fn open(tab: Tab) -> Shell {
         sidebar: false,
         drawer: true,
         tab,
+        trainer_strip: true,
     }
+}
+
+/// M4-30: `Ctrl+T` hides and shows the trainer strip under the waveform.
+#[test]
+fn ctrl_t_hides_and_shows_the_trainer_strip() {
+    let mut h = harness(1280.0, 720.0, ThemeChoice::Dark, Shell::default());
+    assert!(h.query_by_label("Trainer").is_some());
+    h.key_press_modifiers(Modifiers::CTRL, egui::Key::T);
+    h.run();
+    assert!(!h.state().shell().trainer_strip);
+    assert!(h.query_by_label("Trainer").is_none());
+    h.key_press_modifiers(Modifiers::CTRL, egui::Key::T);
+    h.run();
+    assert!(h.state().shell().trainer_strip);
+    assert!(h.query_by_label("Trainer").is_some());
 }
 
 #[test]
@@ -246,7 +262,8 @@ fn panel_state_is_restored_from_config_and_saved() {
         Shell {
             sidebar: true,
             drawer: true,
-            tab: Tab::Export
+            tab: Tab::Export,
+            trainer_strip: true,
         }
     );
     let mut h = Harness::builder()

@@ -123,6 +123,8 @@ pub struct Gui {
     pub sidebar: Option<String>,
     pub drawer: Option<String>,
     pub drawer_tab: Option<String>,
+    /// `trainer_strip`: `shown` or `hidden` (M4-30). Unset means shown.
+    pub trainer_strip: Option<String>,
 }
 
 /// The `[practice]` section: defaults for new songs.

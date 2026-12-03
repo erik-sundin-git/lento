@@ -201,6 +201,11 @@ impl App {
         self.shell = Shell {
             sidebar: open(&c.gui.sidebar, self.shell.sidebar),
             drawer: open(&c.gui.drawer, self.shell.drawer),
+            trainer_strip: match c.gui.trainer_strip.as_deref() {
+                Some("shown") => true,
+                Some("hidden") => false,
+                _ => self.shell.trainer_strip,
+            },
             tab: c
                 .gui
                 .drawer_tab
@@ -274,6 +279,7 @@ impl App {
             | Change::Sidebar(_)
             | Change::Drawer(_)
             | Change::DrawerTab(_)
+            | Change::TrainerStrip(_)
             | Change::Preset(..) => {}
         }
     }
@@ -433,7 +439,7 @@ impl App {
             });
         // The trainer strip gives its room to the waveform while the sheet is open (it has
         // its own tab there).
-        if !sheet {
+        if !sheet && self.shell.trainer_strip {
             egui::Panel::bottom("trainer")
                 .exact_size(52.0)
                 .show(ui, |ui| {
@@ -655,6 +661,9 @@ impl App {
         if s.tab != before.tab {
             changes.push(Change::DrawerTab(s.tab));
         }
+        if s.trainer_strip != before.trainer_strip {
+            changes.push(Change::TrainerStrip(s.trainer_strip));
+        }
         self.settings.persist(&changes);
     }
 
@@ -667,7 +676,8 @@ impl App {
             UiAction::Help => self.help = !self.help,
             UiAction::ToggleSidebar if !self.stage.on => self.shell.toggle_sidebar(),
             UiAction::ToggleDrawer if !self.stage.on => self.shell.toggle_drawer(),
-            UiAction::ToggleSidebar | UiAction::ToggleDrawer => {}
+            UiAction::ToggleTrainerStrip if !self.stage.on => self.shell.toggle_trainer_strip(),
+            UiAction::ToggleSidebar | UiAction::ToggleDrawer | UiAction::ToggleTrainerStrip => {}
             UiAction::ToggleStage => self.stage.toggle(),
             UiAction::LeaveStage => {
                 self.stage.leave();

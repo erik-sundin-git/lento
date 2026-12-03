@@ -18,6 +18,7 @@ fn harness(w: f32, h: f32, choice: ThemeChoice) -> Harness<'static, App> {
         sidebar: false,
         drawer: true,
         tab: Tab::Loops,
+        trainer_strip: true,
     });
     let v = app.view_mut();
     v.duration = 60.0;

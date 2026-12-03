@@ -48,6 +48,7 @@ fn scene(secs: u32) -> (tempfile::TempDir, PathBuf, Harness<'static, App>) {
         sidebar: false,
         drawer: true,
         tab: Tab::Export,
+        trainer_strip: true,
     });
     let mut h = Harness::builder()
         .with_size(egui::vec2(1280.0, 1400.0))
@@ -179,6 +180,7 @@ fn snapshot(name: &str, c: lento_gui::theme::ThemeChoice) {
         sidebar: false,
         drawer: true,
         tab: Tab::Export,
+        trainer_strip: true,
     });
     let mut h = Harness::builder()
         .with_size(egui::vec2(1280.0, 720.0))

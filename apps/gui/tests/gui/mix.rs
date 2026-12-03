@@ -196,6 +196,7 @@ fn drawer_harness(w: f32, hgt: f32, choice: ThemeChoice) -> Harness<'static, App
         sidebar: false,
         drawer: true,
         tab: Tab::Eq,
+        trainer_strip: true,
     });
     let mut h = Harness::builder()
         .with_size(egui::vec2(w, hgt))

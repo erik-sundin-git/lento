@@ -45,6 +45,7 @@ fn apply(config: &mut Config, root: &Table, warnings: &mut Vec<Warning>) {
                 "sidebar",
                 "drawer",
                 "drawer_tab",
+                "trainer_strip",
             ],
             "practice" => &["crossfade_ms", "nudge_ms", "pre_roll", "count_in"],
             "playback" => &["rewind_on_stop"],
@@ -132,6 +133,7 @@ fn set(
         "sidebar" => config.gui.sidebar = Some(text),
         "drawer" => config.gui.drawer = Some(text),
         "drawer_tab" => config.gui.drawer_tab = Some(text),
+        "trainer_strip" => config.gui.trainer_strip = Some(text),
         "ui_scale" => {
             let v: f64 = text.parse().map_err(|_| "expected a number".to_string())?;
             config.gui.ui_scale = Some(clamped(v, 0.75, 2.0, dotted, warnings));

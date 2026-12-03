@@ -44,6 +44,7 @@ fn shell() -> Shell {
         sidebar: false,
         drawer: true,
         tab: Tab::Trainer,
+        trainer_strip: true,
     }
 }
 
