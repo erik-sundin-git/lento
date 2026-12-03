@@ -7,15 +7,13 @@ owner decisions and design notes: `M4.md`. Closed work: `M4-archive.md`.
 
 _Updated 2026-12-03 (session 13)._ Milestone **M4** (exit test, then tag `v0.2.0`, pre-approved).
 
-**Session 13 (2026-12-03).** Goal: M4 exit-test fixes, then tag `v0.2.0`. CI warm ≈ 10.5 min. Leader agent with up to 4 Sonnet + 1 Opus agents (owner, 2026-12-03).
+**PAUSED 2026-12-03 (battery 7 %, discharging).** **Session 13 (2026-12-03).** Goal: M4 exit-test fixes, then tag `v0.2.0`. CI warm ≈ 10.5 min. Leader agent with up to 4 Sonnet + 1 Opus agents (owner, 2026-12-03).
 
 | # | Item | Where | Next step |
 |---|---|---|---|
-| 1 | M4-28 playlist buttons (exit #1–4) | Sonnet, `agent/m4-28-playlist-buttons` | review, merge |
-| 2 | M4-29 EQ click goes through to the waveform (exit #5) | Sonnet, `agent/m4-29-click-through` | review, merge |
-| 3 | M4-30 formants on by default + Ctrl+T trainer strip (exit #6, #7) | Sonnet, `agent/m4-30-formant-trainer-strip` | review, merge; read bench number |
-| 4 | Then | — | re-record snapshots (host ok), one full check, CI green, tag + push `v0.2.0` (owner approved) |
-| 5 | M5 backlog | — | trainer chime (engine cue), `playhead_live` retry-list question |
+| 1 | Exit-test fixes M4-28, 29, 30 merged (all 7 items, `M4-exit-test.md`); snapshots re-recorded on the host | main | **check `settings_light.png` changed** (not expected from M4-28..30: look at the diff), then one full check (`scripts/vps check . exit1`), CI green |
+| 2 | Tag | — | `git tag -a v0.2.0 -m "Lento 0.2.0 (M4)"` + push (owner approved), only after 1 is green |
+| 3 | M5 backlog | — | trainer chime (engine cue); `playhead_live` on the retry list? (owner) |
 
 Lessons this session: vps jobs must build from one fixed dir (`~/work`, done in `scripts/vps`); the sccache server is restarted per job; never put backticks in the `scripts/vps` job heredoc; `cargo test` without `--no-fail-fast` stops at the first failing binary (bad timings).
 
