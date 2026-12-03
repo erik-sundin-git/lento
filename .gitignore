@@ -8,3 +8,8 @@ spikes/*/target/
 spikes/symphonia/fixtures/
 .claude/worktrees/
 /dist/
+
+# egui_kittest failure output
+*.new.png
+*.diff.png
+*.old.png
