@@ -103,9 +103,24 @@ emit() { # emit <lines...>: stdout, and a notification unless --once
   $NOTIFY "Lento builds" "$(printf '%s\n' "${@:1:8}")" >/dev/null 2>&1 || true
 }
 
+# Colours for terminal output (not with NO_COLOR or when stdout is not a terminal).
+paint() { # paint <line>: source, state and failures in colour
+  if [ -n "${NO_COLOR:-}" ] || [ ! -t 1 ]; then printf '%s\n' "$1"; return; fi
+  local e=$'\e'
+  printf '%s\n' "$1" | sed -E \
+    -e "/^ *([0-9]{2}:[0-9]{2} )?(CI |vps )/!s/^( *)([0-9]{2}:[0-9]{2} )?([^|]*)/\1\2${e}[1;34m\3${e}[0m/" \
+    -e "s/^( *)([0-9]{2}:[0-9]{2} )?(CI [^|]*)/\1\2${e}[35m\3${e}[0m/" \
+    -e "s/^( *)([0-9]{2}:[0-9]{2} )?(vps [^|]*)/\1\2${e}[36m\3${e}[0m/" \
+    -e "s/(done: all green|done: success|success)/${e}[1;32m\1${e}[0m/" \
+    -e "s/(FAILED[^|]*|done: failure|failure|failed [1-9][0-9]*)/${e}[1;31m\1${e}[0m/" \
+    -e "s/(pending|queued|waiting)/${e}[33m\1${e}[0m/" \
+    -e "s/(tests [0-9]+\/[0-9]+)/${e}[1m\1${e}[0m/" \
+    -e "s/(cancelled|finished)/${e}[2m\1${e}[0m/"
+}
+
 if [ $ONCE = 1 ]; then
   round
-  if [ ${#RUN[@]} -eq 0 ] && [ ${#FIN[@]} -eq 0 ]; then echo "nothing running"; else printf '%s\n' "${RUN[@]}" "${FIN[@]}"; fi
+  if [ ${#RUN[@]} -eq 0 ] && [ ${#FIN[@]} -eq 0 ]; then echo "nothing running"; else for l in "${RUN[@]}" "${FIN[@]}"; do paint "$l"; done; fi
   exit 0
 fi
 
@@ -118,9 +133,19 @@ if [ $LIVE = 1 ]; then
     for l in "${FIN[@]}"; do DONE+=("$(date +%H:%M) $l"); done
     DONE=("${DONE[@]: -6}")
     clear
-    printf 'Lento builds  %s  (every %ss, Ctrl+C quits)\n\n' "$(date +%H:%M:%S)" "$EVERY"
-    if [ ${#RUN[@]} -gt 0 ]; then printf 'running\n'; printf '  %s\n' "${RUN[@]}"; else printf 'nothing running\n'; fi
-    if [ ${#DONE[@]} -gt 0 ]; then printf '\nfinished\n'; printf '  %s\n' "${DONE[@]}"; fi
+    B=$'\e[1m' D=$'\e[2m' G=$'\e[32m' Y=$'\e[33m' R=$'\e[0m'
+    if [ -n "${NO_COLOR:-}" ] || [ ! -t 1 ]; then B= D= G= Y= R=; fi
+    printf '%sLento builds%s  %s  %s(every %ss, Ctrl+C quits)%s\n\n' "$B" "$R" "$(date +%H:%M:%S)" "$D" "$EVERY" "$R"
+    if [ ${#RUN[@]} -gt 0 ]; then
+      printf '%srunning%s\n' "$Y$B" "$R"
+      for l in "${RUN[@]}"; do paint "  $l"; done
+    else
+      printf '%snothing running%s\n' "$G" "$R"
+    fi
+    if [ ${#DONE[@]} -gt 0 ]; then
+      printf '\n%sfinished%s\n' "$B" "$R"
+      for l in "${DONE[@]}"; do paint "  $l"; done
+    fi
     sleep "$EVERY"
   done
 fi
