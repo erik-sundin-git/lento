@@ -3,6 +3,8 @@
 # Desktop notification every WATCH_EVERY seconds (default 300) summarising running builds:
 # host `cargo xtask` runs (progress files), vps runs (one ssh call) and GitHub CI (gh).
 # Stops when nothing ran for two rounds. `scripts/watch --once`: one round to stdout only.
+# `scripts/watch --live [secs]`: a live terminal view, redrawn every secs (default 15), no
+# notifications, runs until Ctrl+C.
 # Test overrides: WATCH_DIR (host progress dir), VPS_SSH, VPS_HOST, WATCH_NOTIFY (notify cmd).
 set -u
 EVERY=${WATCH_EVERY:-300}
@@ -12,6 +14,7 @@ DIR=${WATCH_DIR:-${XDG_RUNTIME_DIR:+$XDG_RUNTIME_DIR/lento-progress}}
 DIR=${DIR:-/tmp/lento-progress-${USER:-user}}
 NOTIFY=${WATCH_NOTIFY:-notify-send -a lento}
 ONCE=0; [ "${1:-}" = --once ] && ONCE=1
+LIVE=0; [ "${1:-}" = --live ] && { LIVE=1; EVERY=${2:-15}; }
 
 declare -A PREV=() # key -> last running line, from the previous round
 declare -a RUN=() FIN=() # this round: running lines, finished lines
@@ -53,18 +56,25 @@ collect_vps() {
 
 collect_ci() {
   command -v gh >/dev/null 2>&1 || return 0
-  local runs id name branch status concl key l jl
-  runs=$(gh run list -L 3 --json status,conclusion,name,databaseId,createdAt,updatedAt,headBranch \
-    --jq '.[] | [.databaseId,.status,.conclusion,.headBranch,.name,((((.updatedAt|fromdate)-(.createdAt|fromdate))/60)|floor)] | join("~")' 2>/dev/null) || return 0
-  while IFS="~" read -r id status concl branch name mins; do
+  local runs id status concl title mins key j l
+  runs=$(gh run list -L 3 --json status,conclusion,displayTitle,databaseId,createdAt,updatedAt \
+    --jq '.[] | [.databaseId,.status,.conclusion,.displayTitle[0:32],((((.updatedAt|fromdate)-(.createdAt|fromdate))/60)|floor)] | join("~")' 2>/dev/null) || return 0
+  while IFS="~" read -r id status concl title mins; do
     [ -n "$id" ] || continue
     key="ci:$id"; SEEN[$key]=1
     if [ "$status" = completed ]; then
-      [ -n "${PREV[$key]:-}" ] && FIN+=("CI $branch $name | done: $concl (${mins}m)")
+      [ -n "${PREV[$key]:-}" ] && FIN+=("CI $title | done: $concl (${mins}m)")
+    elif [ "$status" != in_progress ]; then
+      l="CI $title | $status"; RUN+=("$l"); PREV[$key]=$l
     else
-      jl=$(gh run view "$id" --json jobs --jq '.jobs[] | select(.status=="in_progress") |
-        "\(.name): \(([.steps[]|select(.status=="in_progress")|.name][0]) // "-") \(((now-(.startedAt|fromdate))/60)|floor)m"' 2>/dev/null | paste -sd';' -)
-      l="CI $branch $name | ${jl:-$status}"; RUN+=("$l"); PREV[$key]=$l
+      # One line per job: its current step (shortened) and minutes since the job started.
+      l=""
+      while IFS= read -r j; do
+        [ -n "$j" ] || continue
+        RUN+=("CI $title | $j"); l+="$j;"
+      done < <(gh run view "$id" --json jobs --jq '.jobs[] | select(.status=="in_progress") |
+        "\(.name): \((([.steps[]|select(.status=="in_progress")|.name][0]) // "-") | sub(" \\(.*\\)$"; "") | sub("cargo xtask check --part "; "check ") | .[0:28]) \(((now-(.startedAt|fromdate))/60)|floor)m"' 2>/dev/null)
+      PREV[$key]="CI $title | ${l:-running}"
     fi
   done <<<"$runs"
 }
@@ -97,6 +107,22 @@ if [ $ONCE = 1 ]; then
   round
   if [ ${#RUN[@]} -eq 0 ] && [ ${#FIN[@]} -eq 0 ]; then echo "nothing running"; else printf '%s\n' "${RUN[@]}" "${FIN[@]}"; fi
   exit 0
+fi
+
+if [ $LIVE = 1 ]; then
+  declare -a DONE=() # finished lines with their time, newest last
+  trap 'tput cnorm 2>/dev/null; exit 0' INT TERM
+  tput civis 2>/dev/null
+  while :; do
+    round
+    for l in "${FIN[@]}"; do DONE+=("$(date +%H:%M) $l"); done
+    DONE=("${DONE[@]: -6}")
+    clear
+    printf 'Lento builds  %s  (every %ss, Ctrl+C quits)\n\n' "$(date +%H:%M:%S)" "$EVERY"
+    if [ ${#RUN[@]} -gt 0 ]; then printf 'running\n'; printf '  %s\n' "${RUN[@]}"; else printf 'nothing running\n'; fi
+    if [ ${#DONE[@]} -gt 0 ]; then printf '\nfinished\n'; printf '  %s\n' "${DONE[@]}"; fi
+    sleep "$EVERY"
+  done
 fi
 
 idle=0
