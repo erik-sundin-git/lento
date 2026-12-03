@@ -92,19 +92,30 @@ fn save(files: &Files, file: Option<PathBuf>) {
     });
 }
 
+/// What a chosen list of files becomes: one `Add` per file, in the chosen order.
+fn add_msgs(paths: Vec<PathBuf>) -> Vec<PlMsg> {
+    paths.into_iter().map(PlMsg::Add).collect()
+}
+
 fn pick(files: &Files, import_it: bool) {
-    files.spawn_list(move || match crate::dialog::pick_file() {
-        Ok(Some(p)) if import_it && !is_m3u(&p) => {
-            Some(PlMsg::Status("Not a .m3u or .m3u8 file".into()))
-        }
-        Ok(Some(p)) if import_it => Some(match Playlist::load_m3u(&p) {
-            Ok(l) => PlMsg::Loaded(l, p),
-            Err(e) => PlMsg::Status(format!("Cannot read {}: {e}", p.display())),
-        }),
-        Ok(Some(p)) => Some(PlMsg::Add(p)),
-        Ok(None) => None,
-        Err(e) => Some(PlMsg::Status(e)),
-    });
+    if !import_it {
+        files.spawn_lists(|| match crate::dialog::pick_many(&crate::dialog::AUDIO) {
+            Ok(v) => add_msgs(v),
+            Err(e) => vec![PlMsg::Status(e)],
+        });
+        return;
+    }
+    files.spawn_list(
+        move || match crate::dialog::pick_one(&crate::dialog::PLAYLIST) {
+            Ok(Some(p)) if !is_m3u(&p) => Some(PlMsg::Status("Not a .m3u or .m3u8 file".into())),
+            Ok(Some(p)) => Some(match Playlist::load_m3u(&p) {
+                Ok(l) => PlMsg::Loaded(l, p),
+                Err(e) => PlMsg::Status(format!("Cannot read {}: {e}", p.display())),
+            }),
+            Ok(None) => None,
+            Err(e) => Some(PlMsg::Status(e)),
+        },
+    );
 }
 
 fn name_of(p: &str) -> String {
@@ -122,10 +133,10 @@ pub fn show(ui: &mut egui::Ui, files: &mut Files) {
         let b = |ui: &mut egui::Ui, t: &str| {
             ui.add(egui::Button::new(t).min_size(egui::vec2((w - 8.0) / 2.0, MIN_CONTROL)))
         };
-        if b(ui, "Add…").clicked() {
+        if b(ui, "Add song…").clicked() {
             pick(files, false);
         }
-        if b(ui, "Import…").clicked() {
+        if b(ui, "Open playlist…").clicked() {
             pick(files, true);
         }
         let nav = &files.view.aux.nav;
@@ -158,7 +169,7 @@ pub fn show(ui: &mut egui::Ui, files: &mut Files) {
         .checkbox(&mut nav.list.loop_playlist, "Loop the playlist")
         .changed();
     if !nav.active() {
-        ui.weak("No tracks yet: Add, or drop files here");
+        ui.weak("No tracks yet: Add song, or drop files here");
     }
     let refocus: Option<usize> = ui.ctx().data_mut(|d| d.remove_temp(focus_id.with("re")));
     let row_w = ui.available_width();
@@ -236,4 +247,16 @@ pub fn show(ui: &mut egui::Ui, files: &mut Files) {
 /// The sidebar's rect, for drops (`Files::handle_input`).
 pub fn note_rect(files: &mut Files, rect: egui::Rect) {
     files.list_rect = Some(rect);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn multi_pick_maps_to_one_add_per_file_in_order() {
+        let m = add_msgs(vec!["/b.wav".into(), "/a.wav".into()]);
+        assert!(matches!(&m[..], [PlMsg::Add(x), PlMsg::Add(y)]
+            if x == Path::new("/b.wav") && y == Path::new("/a.wav")));
+    }
 }

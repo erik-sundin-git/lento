@@ -230,10 +230,21 @@ impl Files {
         &self,
         f: impl FnOnce() -> Option<crate::playlists::PlMsg> + Send + 'static,
     ) {
+        self.spawn_lists(move || f().into_iter().collect());
+    }
+
+    /// Like `spawn_list`, with any number of messages, delivered in order.
+    pub(crate) fn spawn_lists(
+        &self,
+        f: impl FnOnce() -> Vec<crate::playlists::PlMsg> + Send + 'static,
+    ) {
         let (tx, wake) = (self.tx.clone(), self.wake.clone());
         std::thread::spawn(move || {
-            if let Some(m) = f() {
-                let _ = tx.send(Msg::Playlist(m));
+            let msgs = f();
+            if !msgs.is_empty() {
+                for m in msgs {
+                    let _ = tx.send(Msg::Playlist(m));
+                }
                 wake.request_repaint();
             }
         });
