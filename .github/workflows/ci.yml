@@ -28,7 +28,7 @@ jobs:
       # sccache (dev shell RUSTC_WRAPPER) keeps compiled crates between runs; incremental
       # output is not cacheable and only costs disk on a cold runner.
       CARGO_INCREMENTAL: "0"
-      SCCACHE_DIR: ${{ github.workspace }}/../sccache
+      SCCACHE_DIR: /home/runner/.cache/sccache
       SCCACHE_CACHE_SIZE: 3G
     steps:
       # The runner has ~14 GB free; linking the GUI test binaries ran out of disk (2026-12).
@@ -36,11 +36,13 @@ jobs:
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL && df -h /
       - uses: actions/checkout@v4
       - uses: cachix/install-nix-action@v31
+      # The path must be absolute without '..': actions/cache/save rejected the old
+      # $GITHUB_WORKSPACE/../sccache ("Invalid pattern"), so no cache was ever saved.
       # Restore and save are separate so a failing run still saves its cache: before
       # 2026-12-03 every run failed, nothing was saved, and every run built cold (45 min).
       - uses: actions/cache/restore@v4
         with:
-          path: ${{ github.workspace }}/../sccache
+          path: /home/runner/.cache/sccache
           key: sccache-${{ matrix.part }}-${{ hashFiles('Cargo.lock', 'flake.lock') }}-${{ github.sha }}
           restore-keys: |
             sccache-${{ matrix.part }}-${{ hashFiles('Cargo.lock', 'flake.lock') }}-
@@ -52,7 +54,7 @@ jobs:
       - uses: actions/cache/save@v4
         if: always()
         with:
-          path: ${{ github.workspace }}/../sccache
+          path: /home/runner/.cache/sccache
           key: sccache-${{ matrix.part }}-${{ hashFiles('Cargo.lock', 'flake.lock') }}-${{ github.sha }}
   bench:
     # Release-mode budgets: on main only, not on every PR push.
