@@ -170,7 +170,7 @@ fn echoes_params(c: &Command) -> bool {
             | Command::SetVolume(_)
             | Command::SetQuality(_)
             | Command::SetBypass(_)
-            | Command::SetEq { .. }
+            | Command::SetEq { band: 0..lento_engine::EQ_BANDS, .. }
             | Command::SetEqBands { .. }
             | Command::SetEqPreamp(_)
             | Command::SetEqBypass(_)
@@ -187,7 +187,7 @@ fn echoes_params(c: &Command) -> bool {
 /// Sends `c`, counting its params echo in `pending_params` like a key press does. An uncounted
 /// echo (restore's formant, rewind and start delay) would otherwise use up the count of a
 /// speed key pressed meanwhile, and the stale params it carries would undo that key.
-fn send_counted(engine: &Engine, view: &mut View, c: Command) {
+pub fn send_counted(engine: &Engine, view: &mut View, c: Command) {
     if echoes_params(&c) {
         view.aux.pending_params += 1;
     }
