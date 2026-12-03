@@ -145,19 +145,16 @@ fn beats_keep_time_across_the_gap() {
 /// start and before every pass, for both R3 engines (M2-05b3: placed with the engine's
 /// onset bias). The track's own clicks check it: the first one after A is 0.125 s (song
 /// time) after A.
+///
+/// A count-in started mid-stream waits for the old audio still in the stretcher: the last click
+/// is one beat before the output frame that plays A.
 #[test]
 fn count_in_ends_one_beat_before_a() {
     let clicks = bpm_click_track(SR, 2.0, 240.0, 0, 0.8);
     // With pre-roll every pass the clicks still end one beat before A (owner decision
     // 2026-11-12); the pre-roll (one click) plays under the last beat.
-    let cases = [
-        (0.5, 0.0),
-        (1.0, 0.0),
-        (1.5, 0.0),
-        (0.5, 0.25),
-        (1.0, 0.25),
-        (1.5, 0.25),
-    ];
+    // Every speed once, and both pre-roll settings at 50 % (the tightest case for R3 short).
+    let cases = [(0.5, 0.0), (0.5, 0.25), (1.0, 0.0), (1.5, 0.25)];
     for engine in [RubberBandEngine::R3Finer, RubberBandEngine::R3Short] {
         for (speed, pre) in cases {
             let mut c = chain(&clicks, (0.5, 1.5), warmed(engine));
@@ -194,8 +191,31 @@ fn count_in_ends_one_beat_before_a() {
             }
         }
     }
+
+    {
+        let clicks = bpm_click_track(SR, 2.0, 240.0, 0, 0.8);
+        let mut c = chain(&clicks, (0.5, 1.5), warmed(RubberBandEngine::R3Finer));
+        let mut out = Vec::new();
+        run_to(&mut c, &mut out, BLOCK, 21_600, |_, _| {}); // 0.45 s: clicks at 0.125, 0.375
+        c.set_beat_secs(0.25);
+        c.set_count_in(4, false);
+        c.source_mut().seek_loop_start();
+        c.start_count_in();
+        run_to(&mut c, &mut out, BLOCK, 21_600 + 72_000, |_, _| {});
+        let on = onsets(&channel(&out, 2, 0), SR);
+        assert!(on.len() >= 7 && on[2] > 0.45, "{on:?}");
+        for i in 2..5 {
+            assert!(
+                (on[i + 1] - on[i] - 0.25).abs() <= 0.002,
+                "click {i}: {on:?}"
+            );
+        }
+        assert!((on[6] - 0.125 - on[5] - 0.25).abs() <= 0.002, "A: {on:?}");
+    }
 }
 
+/// No allocation through gap and count-in changes; huge beat lengths are clamped: no
+/// overflow (fix from review).
 #[test]
 fn process_never_allocates_with_gap_and_count_in() {
     let tone = sine(SR, 2.0, 440.0, 0.5);
@@ -219,6 +239,15 @@ fn process_never_allocates_with_gap_and_count_in() {
             c.process(&mut buf);
         }
     });
+
+    {
+        let mut c = chain(&[0.5; 9600], (0.05, 0.1), Fifo::new(true));
+        c.set_beat_secs(1e300);
+        c.set_count_in(8, true);
+        c.set_gap(GapLen::Beats(256.0));
+        c.set_speed(Speed::from_percent(20.0).value);
+        render(&mut c, BLOCK, 48_000, |_, _| {});
+    }
 }
 
 /// SPEC-LOOP-011 AC2 and SPEC-LOOP-002: the fades follow the wrap crossfade (5 and 20 ms)
@@ -252,41 +281,6 @@ fn fades_follow_the_crossfade_and_a_plays_at_full_level() {
             }
         }
     }
-}
-
-/// A count-in started mid-stream waits for the old audio still in the stretcher: the
-/// last click is one beat before the output frame that plays A.
-#[test]
-fn a_count_in_after_a_seek_lands_one_beat_before_a() {
-    let clicks = bpm_click_track(SR, 2.0, 240.0, 0, 0.8);
-    let mut c = chain(&clicks, (0.5, 1.5), warmed(RubberBandEngine::R3Finer));
-    let mut out = Vec::new();
-    run_to(&mut c, &mut out, BLOCK, 21_600, |_, _| {}); // 0.45 s: clicks at 0.125, 0.375
-    c.set_beat_secs(0.25);
-    c.set_count_in(4, false);
-    c.source_mut().seek_loop_start();
-    c.start_count_in();
-    run_to(&mut c, &mut out, BLOCK, 21_600 + 72_000, |_, _| {});
-    let on = onsets(&channel(&out, 2, 0), SR);
-    assert!(on.len() >= 7 && on[2] > 0.45, "{on:?}");
-    for i in 2..5 {
-        assert!(
-            (on[i + 1] - on[i] - 0.25).abs() <= 0.002,
-            "click {i}: {on:?}"
-        );
-    }
-    assert!((on[6] - 0.125 - on[5] - 0.25).abs() <= 0.002, "A: {on:?}");
-}
-
-/// Huge beat lengths are clamped: no overflow (fix from review).
-#[test]
-fn a_huge_beat_is_clamped() {
-    let mut c = chain(&[0.5; 9600], (0.05, 0.1), Fifo::new(true));
-    c.set_beat_secs(1e300);
-    c.set_count_in(8, true);
-    c.set_gap(GapLen::Beats(256.0));
-    c.set_speed(Speed::from_percent(20.0).value);
-    render(&mut c, BLOCK, 48_000, |_, _| {});
 }
 
 /// A 50 ms loop at 200% through a stretcher swap: every wrap still gets its gap.

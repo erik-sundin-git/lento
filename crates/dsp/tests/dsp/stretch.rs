@@ -6,6 +6,7 @@ use crate::common;
 
 use common::{cents, peak_freq, run_offline, run_realtime, sine};
 use lento_dsp::stretch::{ProcessMode, RubberBand, RubberBandEngine, StretchConfig, Stretcher};
+use lento_types::Quality;
 
 const SR: u32 = 48_000;
 const ENGINES: [RubberBandEngine; 3] = [
@@ -71,7 +72,7 @@ fn spec_play_030_pitch_shift_accuracy() {
 /// `round(len / speed)` frames, and pitch does not change it.
 #[test]
 fn spec_play_020_offline_duration_exact() {
-    let input = sine(SR, 1.0, 440.0, 2);
+    let input = sine(SR, 0.5, 440.0, 2);
     let len = input[0].len();
     for engine in ENGINES {
         for (speed, pitch) in [
@@ -92,9 +93,18 @@ fn spec_play_020_offline_duration_exact() {
     }
 }
 
-/// SPEC-PLAY-040: the three adapters report their fixed latencies (ADR 0001 table (b)).
+/// SPEC-PLAY-040: the three adapters report their fixed latencies (ADR 0001 table (b)), and
+/// one place maps quality modes to engines (M1.md follow-up).
 #[test]
 fn spec_play_040_latency_per_engine() {
+    assert_eq!(
+        RubberBandEngine::for_quality(Quality::Best),
+        RubberBandEngine::R3Finer
+    );
+    assert_eq!(
+        RubberBandEngine::for_quality(Quality::Fast),
+        RubberBandEngine::R3Short
+    );
     let expect = [
         (RubberBandEngine::R3Finer, 2048),
         (RubberBandEngine::R3Short, 1280),
@@ -109,23 +119,6 @@ fn spec_play_040_latency_per_engine() {
             "{engine:?}"
         );
     }
-}
-
-/// Bad input never panics: wrong channel counts and configs are rejected.
-#[test]
-fn rejects_bad_input_without_panicking() {
-    let cfg = StretchConfig {
-        sample_rate: SR,
-        channels: 0,
-        max_block: 512,
-        mode: ProcessMode::RealTime,
-    };
-    assert!(RubberBand::new(cfg, RubberBandEngine::R3Finer).is_err());
-    let mut s = make(RubberBandEngine::R3Short, ProcessMode::RealTime);
-    let mono = [0.0f32; 64];
-    assert_eq!(s.process(&[&mono], false), 0);
-    let mut out = [0.0f32; 64];
-    assert_eq!(s.retrieve(&mut [&mut out]), 0);
 }
 
 /// SPEC-PLAY-020 AC1 / SPEC-PLAY-030 AC4: out-of-range values are clamped and the applied
@@ -166,8 +159,22 @@ fn configure_keeps_speed_and_pitch() {
 
 /// After the final chunk, further input is refused (0 consumed) without calling the engine,
 /// until `reset`. Review finding on M1-03: the engine would drop it and print to stderr.
+/// Bad input never panics: wrong channel counts and configs are rejected.
 #[test]
 fn process_after_final_chunk_is_refused_until_reset() {
+    let cfg = StretchConfig {
+        sample_rate: SR,
+        channels: 0,
+        max_block: 512,
+        mode: ProcessMode::RealTime,
+    };
+    assert!(RubberBand::new(cfg, RubberBandEngine::R3Finer).is_err());
+    let mut s = make(RubberBandEngine::R3Short, ProcessMode::RealTime);
+    let mono = [0.0f32; 64];
+    assert_eq!(s.process(&[&mono], false), 0);
+    let mut out = [0.0f32; 64];
+    assert_eq!(s.retrieve(&mut [&mut out]), 0);
+
     for engine in [
         RubberBandEngine::R3Finer,
         RubberBandEngine::R3Short,

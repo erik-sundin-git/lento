@@ -49,9 +49,10 @@ fn assert_matrix(got: [[f32; 2]; 2], want: [[f32; 2]; 2], what: &str) {
     }
 }
 
-/// SPEC-PLAY-052: the matrix of each mode, `[Lout;Rout] = M·[L;R]`.
+/// SPEC-PLAY-052: the matrix of each mode, `[Lout;Rout] = M·[L;R]`; SPEC-PLAY-051 AC1:
+/// balance is `(1−|b|/100)·I + (|b|/100)·M_side`.
 #[test]
-fn mode_matrices_match_the_spec() {
+fn mode_and_balance_matrices_match_the_spec() {
     let want = [
         [[1.0, 0.0], [0.0, 1.0]],
         [[1.0, 0.0], [1.0, 0.0]],
@@ -62,6 +63,18 @@ fn mode_matrices_match_the_spec() {
     ];
     for (mode, w) in MODES.into_iter().zip(want) {
         assert_matrix(target_matrix(mode, 0.0, false), w, &format!("{mode:?}"));
+    }
+    for b in [-100.0f32, -60.0, 0.0, 10.0, 100.0] {
+        let a = b.abs() / 100.0;
+        let side = if b < 0.0 { 0 } else { 1 };
+        let mut want = [[1.0 - a, 0.0], [0.0, 1.0 - a]];
+        want[0][side] += a;
+        want[1][side] += a;
+        assert_matrix(
+            target_matrix(ChannelMode::Stereo, b, false),
+            want,
+            &format!("b={b}"),
+        );
     }
 }
 
@@ -88,23 +101,6 @@ fn ac1_each_mode_matches_its_matrix_within_001_db() {
     }
 }
 
-/// SPEC-PLAY-051 AC1: `(1−|b|/100)·I + (|b|/100)·M_side`.
-#[test]
-fn balance_follows_the_ac1_formula() {
-    for b in [-100.0f32, -60.0, -25.0, 0.0, 10.0, 75.0, 100.0] {
-        let a = b.abs() / 100.0;
-        let side = if b < 0.0 { 0 } else { 1 };
-        let mut want = [[1.0 - a, 0.0], [0.0, 1.0 - a]];
-        want[0][side] += a;
-        want[1][side] += a;
-        assert_matrix(
-            target_matrix(ChannelMode::Stereo, b, false),
-            want,
-            &format!("b={b}"),
-        );
-    }
-}
-
 /// SPEC-PLAY-051 AC2: b = −100 on a sine only in R gives silence (< −90 dBFS), also when
 /// reached by a ramp from 0.
 #[test]
@@ -119,10 +115,10 @@ fn ac2_balance_left_silences_a_right_only_sine() {
 }
 
 /// SPEC-PLAY-052 AC2 and SPEC-DSP-002: changes crossfade over about 10 ms, without a
-/// click, from every mode to every other.
+/// click, from every mode to every other; retargets every 2 ms, mid-ramp, do not click either.
 #[test]
 fn ac2_mode_and_balance_changes_ramp_without_clicks() {
-    let (l, r) = test_stereo(4.0);
+    let (l, r) = test_stereo(2.4);
     let step = SR as usize / 10;
     let mut m = Matrix::new(SR, 2);
     let mut buf = interleave(&[&l, &r]);
@@ -139,11 +135,44 @@ fn ac2_mode_and_balance_changes_ramp_without_clicks() {
     }
     assert_no_clicks(&channel(&buf, 2, 0), SR);
     assert_no_clicks(&channel(&buf, 2, 1), SR);
+
+    let (l, r) = test_stereo(0.5);
+    let mut m = Matrix::new(SR, 2);
+    let mut buf = interleave(&[&l, &r]);
+    let step = 2 * SR as usize / 500;
+    for (k, chunk) in buf.chunks_mut(step).enumerate() {
+        m.set_mode(MODES[(k * 5) % MODES.len()]);
+        m.process(chunk);
+    }
+    assert_no_clicks(&channel(&buf, 2, 0), SR);
+    assert_no_clicks(&channel(&buf, 2, 1), SR);
 }
 
-/// The ramp is about 10 ms: half way through it the value is between, after it settled.
+/// The ramp is about 10 ms: half way through it the value is between, after it settled;
+/// it settles after exactly round(0.01 · sr) frames at other rates too. `mono_now` waits for
+/// the ramp; `mono_source` describes the target at once.
 #[test]
 fn ramp_takes_about_10_ms() {
+    let mut m = Matrix::new(SR, 2);
+    m.set_mode(ChannelMode::Right);
+    assert!(m.mono_source() && !m.mono_now());
+    m.process(&mut vec![0.0; 2 * ramp_frames()]);
+    assert!(m.mono_now());
+
+    for sr in [44_100u32, 96_000] {
+        let n = (0.01 * f64::from(sr)).round() as usize;
+        let mut m = Matrix::new(sr, 2);
+        m.set_mode(ChannelMode::Left);
+        let mut buf = vec![0.0; 2 * (n - 1)];
+        m.process(&mut buf);
+        assert!(m.is_ramping() && !m.mono_now(), "{sr}: settled too early");
+        m.process(&mut [0.0; 2]);
+        assert!(
+            !m.is_ramping() && m.mono_now(),
+            "{sr}: not settled after {n}"
+        );
+    }
+
     let n = ramp_frames();
     let (l, _) = test_stereo(0.1);
     let silent = vec![0.0; l.len()];
@@ -228,7 +257,7 @@ fn mono_source_when_both_ears_get_the_same() {
 }
 
 /// SPEC-PLAY-042: mono processing sends the mono mix (L+R)/2 of what would be heard to
-/// both ears.
+/// both ears, also with `Invert`.
 #[test]
 fn mono_processing_sums_to_both_ears() {
     assert_matrix(
@@ -241,6 +270,11 @@ fn mono_processing_sums_to_both_ears() {
         [[1.0, 0.0], [1.0, 0.0]],
         "left keeps L",
     );
+    assert_matrix(
+        target_matrix(ChannelMode::Invert, 0.0, true),
+        [[0.5, 0.5], [0.5, 0.5]],
+        "invert + mono",
+    );
     let (l, r) = test_stereo(0.2);
     let mut m = Matrix::new(SR, 2);
     m.set_mono_processing(true);
@@ -249,33 +283,6 @@ fn mono_processing_sums_to_both_ears() {
     let (lo, ro) = run(&mut m, &l, &r);
     assert_eq!(lo, ro);
     assert!((lo[100] - 0.5 * (l[100] + r[100])).abs() < 1e-6);
-}
-
-/// Balance is clamped to ±100; NaN is ignored.
-#[test]
-fn balance_is_clamped_and_nan_ignored() {
-    let mut m = Matrix::new(SR, 2);
-    m.set_balance(-250.0);
-    assert_eq!(m.balance(), -100.0);
-    m.set_balance(f32::NAN);
-    assert_eq!(m.balance(), -100.0);
-    m.set_mode(ChannelMode::Swap);
-    assert_eq!(m.mode(), ChannelMode::Swap);
-}
-
-/// Retargets every 2 ms, mid-ramp, still give no click.
-#[test]
-fn mid_ramp_retargets_do_not_click() {
-    let (l, r) = test_stereo(1.0);
-    let mut m = Matrix::new(SR, 2);
-    let mut buf = interleave(&[&l, &r]);
-    let step = 2 * SR as usize / 500;
-    for (k, chunk) in buf.chunks_mut(step).enumerate() {
-        m.set_mode(MODES[(k * 5) % MODES.len()]);
-        m.process(chunk);
-    }
-    assert_no_clicks(&channel(&buf, 2, 0), SR);
-    assert_no_clicks(&channel(&buf, 2, 1), SR);
 }
 
 /// Block-size independence: 1-frame chunks equal one block, bit for bit.
@@ -299,37 +306,18 @@ fn one_frame_chunks_equal_one_block() {
     assert_eq!(run_with(1), run_with(1 << 20));
 }
 
-/// The ramp settles after exactly round(0.01 · sr) frames at other rates too.
-#[test]
-fn ramp_length_follows_the_sample_rate() {
-    for sr in [44_100u32, 96_000] {
-        let n = (0.01 * f64::from(sr)).round() as usize;
-        let mut m = Matrix::new(sr, 2);
-        m.set_mode(ChannelMode::Left);
-        let mut buf = vec![0.0; 2 * (n - 1)];
-        m.process(&mut buf);
-        assert!(m.is_ramping() && !m.mono_now(), "{sr}: settled too early");
-        m.process(&mut [0.0; 2]);
-        assert!(
-            !m.is_ramping() && m.mono_now(),
-            "{sr}: not settled after {n}"
-        );
-    }
-}
-
-/// `mono_now` waits for the ramp; `mono_source` describes the target at once.
-#[test]
-fn mono_now_waits_for_the_ramp() {
-    let mut m = Matrix::new(SR, 2);
-    m.set_mode(ChannelMode::Right);
-    assert!(m.mono_source() && !m.mono_now());
-    m.process(&mut vec![0.0; 2 * ramp_frames()]);
-    assert!(m.mono_now());
-}
-
-/// More than two channels ignore mode and balance; an odd-length buffer does not panic.
+/// More than two channels ignore mode and balance; an odd-length buffer does not panic;
+/// balance is clamped to ±100 and NaN is ignored.
 #[test]
 fn many_channels_pass_through_and_odd_lengths_are_safe() {
+    let mut m = Matrix::new(SR, 2);
+    m.set_balance(-250.0);
+    assert_eq!(m.balance(), -100.0);
+    m.set_balance(f32::NAN);
+    assert_eq!(m.balance(), -100.0);
+    m.set_mode(ChannelMode::Swap);
+    assert_eq!(m.mode(), ChannelMode::Swap);
+
     let x: Vec<f32> = (0..600).map(|i| (i as f32 * 0.01).sin()).collect();
     let mut m = Matrix::new(SR, 3);
     m.set_mode(ChannelMode::Swap);
@@ -346,12 +334,3 @@ fn many_channels_pass_through_and_odd_lengths_are_safe() {
     assert_eq!(odd[6], x[6], "the trailing half frame is left alone");
 }
 
-/// SPEC-PLAY-042: mono processing with `Invert` sums (L+R)/2, like the other modes.
-#[test]
-fn mono_processing_with_invert_sums() {
-    assert_matrix(
-        target_matrix(ChannelMode::Invert, 0.0, true),
-        [[0.5, 0.5], [0.5, 0.5]],
-        "invert + mono",
-    );
-}

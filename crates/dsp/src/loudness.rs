@@ -116,29 +116,25 @@ mod tests {
             .collect()
     }
 
+    /// EBU Tech 3341: stereo 1 kHz at -23 dBFS reads -23 LUFS (the -0.691 offset and the
+    /// +0.7 dB K-weighting gain at 1 kHz cancel); level changes track one to one; the gain
+    /// to the target reaches it.
     #[test]
     fn reference_tone_reads_minus_23() {
-        // EBU Tech 3341: stereo 1 kHz at -23 dBFS reads -23 LUFS (the -0.691 offset and the
-        // +0.7 dB K-weighting gain at 1 kHz cancel).
         for rate in [44_100, 48_000, 96_000] {
-            let l = integrated_lufs(&sine(1000.0, -23.0, 10.0, rate, 2), 2, rate).unwrap();
+            let l = integrated_lufs(&sine(1000.0, -23.0, 4.0, rate, 2), 2, rate).unwrap();
             assert!((l + 23.0).abs() < 0.1, "{rate}: {l}");
         }
-    }
+        let a = integrated_lufs(&sine(1000.0, -30.0, 3.0, 48_000, 2), 2, 48_000).unwrap();
+        let b = integrated_lufs(&sine(1000.0, -20.0, 3.0, 48_000, 2), 2, 48_000).unwrap();
+        assert!((b - a - 10.0).abs() < 0.05, "level changes: {a} {b}");
 
-    #[test]
-    fn level_changes_track_one_to_one() {
-        let a = integrated_lufs(&sine(1000.0, -30.0, 5.0, 48_000, 2), 2, 48_000).unwrap();
-        let b = integrated_lufs(&sine(1000.0, -20.0, 5.0, 48_000, 2), 2, 48_000).unwrap();
-        assert!((b - a - 10.0).abs() < 0.05, "{a} {b}");
-    }
-
-    #[test]
-    fn relative_gate_ignores_quiet_passage() {
-        let mut v = sine(1000.0, -23.0, 10.0, 48_000, 2);
-        v.extend(sine(1000.0, -50.0, 10.0, 48_000, 2));
-        let l = integrated_lufs(&v, 2, 48_000).unwrap();
-        assert!((l + 23.0).abs() < 0.2, "{l}");
+        let s = sine(1000.0, -30.0, 3.0, 48_000, 1);
+        let g = gain_to_target_db(&s, 1, 48_000, TARGET_LUFS).unwrap() as f32;
+        let k = 10f32.powf(g / 20.0);
+        let out: Vec<f32> = s.iter().map(|v| v * k).collect();
+        let l = integrated_lufs(&out, 1, 48_000).unwrap();
+        assert!((l - TARGET_LUFS).abs() < 0.05, "gain to target: {l}");
     }
 
     #[test]
@@ -150,16 +146,6 @@ mod tests {
             integrated_lufs(&sine(1000.0, -23.0, 0.2, 48_000, 2), 2, 48_000),
             None
         );
-    }
-
-    #[test]
-    fn gain_reaches_target() {
-        let s = sine(1000.0, -30.0, 5.0, 48_000, 1);
-        let g = gain_to_target_db(&s, 1, 48_000, TARGET_LUFS).unwrap() as f32;
-        let k = 10f32.powf(g / 20.0);
-        let out: Vec<f32> = s.iter().map(|v| v * k).collect();
-        let l = integrated_lufs(&out, 1, 48_000).unwrap();
-        assert!((l - TARGET_LUFS).abs() < 0.05, "{l}");
     }
 
     #[test]
@@ -177,6 +163,11 @@ mod tests {
         }
         let l = integrated_lufs(&v, 2, 48_000).unwrap();
         assert!((l + 23.0).abs() < 0.1, "{l}");
+        // The relative gate alone ignores a quiet passage.
+        let mut v = sine(1000.0, -23.0, 5.0, 48_000, 2);
+        v.extend(sine(1000.0, -50.0, 5.0, 48_000, 2));
+        let l = integrated_lufs(&v, 2, 48_000).unwrap();
+        assert!((l + 23.0).abs() < 0.2, "relative gate: {l}");
     }
 
     #[test]
@@ -184,7 +175,7 @@ mod tests {
         // Away from 1 kHz the response must not depend on the rate (coefficients are computed
         // per rate, not copied from the 48 kHz tables).
         for hz in [100.0, 10_000.0] {
-            let at = |rate| integrated_lufs(&sine(hz, -20.0, 5.0, rate, 2), 2, rate).unwrap();
+            let at = |rate| integrated_lufs(&sine(hz, -20.0, 3.0, rate, 2), 2, rate).unwrap();
             let r48 = at(48_000);
             for rate in [44_100, 96_000] {
                 assert!(

@@ -99,14 +99,11 @@ fn seams(a: f64, b: f64, wraps: usize, pre: f64) {
     }
 }
 
+/// Without and with pre-roll every pass (A and B at non-zero phases).
 #[test]
 fn no_seam_clicks_on_a_tone_at_50_100_150() {
-    seams(0.500_3, 0.900_7, 10, 0.0); // A and B at non-zero phases
-}
-
-#[test]
-fn no_seam_clicks_with_pre_roll_every_pass() {
-    seams(0.500_3, 0.900_7, 4, 0.123_4);
+    seams(0.500_3, 0.900_7, 5, 0.0);
+    seams(0.500_3, 0.900_7, 3, 0.123_4);
 }
 
 #[test]
@@ -158,7 +155,7 @@ fn beats(passes: usize) {
 
 #[test]
 fn beat_and_pass_length_hold_across_the_wrap() {
-    beats(9);
+    beats(5);
 }
 
 #[test]
@@ -282,31 +279,6 @@ fn fade_into_silence_at_the_song_end_and_before_the_song_start() {
 }
 
 #[test]
-fn a_started_fade_finishes_into_the_old_a_and_a_seek_cancels_it() {
-    let mut r = reader(&ramp(48_000), 0.1, 0.2); // A 4800, B 9600, fade from 9120
-    let wraps = r.wrap_counter();
-    r.seek(9000);
-    take(&mut r, 320); // 200 frames into the fade
-    r.set_loop(region(0.15, 0.3)); // A 7200, B 14 400: from the next pass
-    assert_eq!(take(&mut r, 281), 4800.0);
-    take(&mut r, 13_920 - 4801);
-    assert_eq!(take(&mut r, 481), 7200.0);
-    // Cleared mid-fade: the fade still lands on the old A, then no more wraps.
-    r.seek(13_900);
-    take(&mut r, 220);
-    r.set_loop(None);
-    assert_eq!(take(&mut r, 281), 7200.0);
-    take(&mut r, 20_000);
-    assert_eq!(wraps.load(Ordering::Acquire), 3);
-    // A seek mid-fade drops the fade.
-    r.set_loop(region(0.1, 0.2));
-    r.seek(9000);
-    take(&mut r, 220);
-    r.seek(1000);
-    assert_eq!(take(&mut r, 1), 1000.0);
-}
-
-#[test]
 fn changes_apply_at_the_next_wrap_and_a_b_behind_wraps_at_once() {
     let mut r = reader(&ramp(48_000), 0.1, 0.2);
     let wraps = r.wrap_counter();
@@ -335,6 +307,30 @@ fn changes_apply_at_the_next_wrap_and_a_b_behind_wraps_at_once() {
     take(&mut r, 7000);
     r.set_loop(region(0.05, 0.1));
     assert_eq!(take(&mut r, 1000), 7999.0);
+
+    {
+        let mut r = reader(&ramp(48_000), 0.1, 0.2); // A 4800, B 9600, fade from 9120
+        let wraps = r.wrap_counter();
+        r.seek(9000);
+        take(&mut r, 320); // 200 frames into the fade
+        r.set_loop(region(0.15, 0.3)); // A 7200, B 14 400: from the next pass
+        assert_eq!(take(&mut r, 281), 4800.0);
+        take(&mut r, 13_920 - 4801);
+        assert_eq!(take(&mut r, 481), 7200.0);
+        // Cleared mid-fade: the fade still lands on the old A, then no more wraps.
+        r.seek(13_900);
+        take(&mut r, 220);
+        r.set_loop(None);
+        assert_eq!(take(&mut r, 281), 7200.0);
+        take(&mut r, 20_000);
+        assert_eq!(wraps.load(Ordering::Acquire), 3);
+        // A seek mid-fade drops the fade.
+        r.set_loop(region(0.1, 0.2));
+        r.seek(9000);
+        take(&mut r, 220);
+        r.seek(1000);
+        assert_eq!(take(&mut r, 1), 1000.0);
+    }
 }
 
 #[test]

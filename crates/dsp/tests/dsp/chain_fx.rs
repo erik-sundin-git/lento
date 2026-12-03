@@ -365,6 +365,10 @@ fn spec_play_052_ac3_mono_modes_stretch_one_channel() {
 /// crossfaded in only once every frame it was fed is fully matrixed: the left ear holds
 /// L's level throughout (it would dip toward the mean of stale stereo frames), and after
 /// the swap both ears carry L.
+///
+/// Round-2 review: a one-channel engine installed before the first `process`, with `left` set
+/// before start, plays L from the first frame (the matrix snaps instead of ramping from stereo,
+/// whose frames would feed the engine the channel mean).
 #[test]
 fn left_mid_stream_one_channel_engine_plays_only_left() {
     let l = sine(SR, 6.0, 440.0, 0.3);
@@ -400,33 +404,28 @@ fn left_mid_stream_one_channel_engine_plays_only_left() {
             "{e:?}: right ear after the swap {db:.1} dB re L"
         );
     }
-}
 
-/// `Chain::reset_effects` (the engine calls it on a hard seek): the EQ's filter memory is
-/// cleared, so a boosted low band's tail does not ring into what follows; no allocation.
-#[test]
-fn reset_effects_clears_the_eq_tail() {
-    let mut x = sine(SR, 0.5, 63.0, 0.5);
-    x.resize(2 * x.len(), 0.0);
-    let run = |reset: bool| {
-        let mut c = Chain::new(VecSource::new(stereo(&x, &x)), Fifo::new(true));
-        c.set_eq_band(1, 12.0);
-        let t = 24_048;
-        render(&mut c, 480, t, |_, _| {});
-        let mut tail = vec![0.0f32; 2 * 9_600];
-        assert_no_alloc(|| {
-            if reset {
-                c.reset_effects();
-            }
-            for b in tail.chunks_mut(2 * 480) {
-                c.process(b);
-            }
-        });
-        let d = c.latency_frames();
-        tail[2 * d..].iter().any(|v| *v != 0.0)
-    };
-    assert!(run(false), "the boosted band rings on without a reset");
-    assert!(!run(true), "reset: silence in, silence out");
+    {
+        let l = sine(SR, 2.0, 440.0, 0.3);
+        let r: Vec<f32> = l.iter().map(|x| -x).collect();
+        for e in [RubberBandEngine::R3Finer, RubberBandEngine::R3Short] {
+            let mut c = Chain::new(VecSource::new(stereo(&l, &r)), warmed(e));
+            c.set_channel_mode(ChannelMode::Left);
+            c.set_speed(speed(70.0));
+            assert!(c.swap_stretcher(engine(e, 1)).is_ok()); // installed before the first process
+            let out = render(&mut c, 480, 48_000, |_, _| {});
+            let left = channel(&out, 2, 0);
+            let start = c.latency_frames();
+            let steady = rms_dbfs(&l[..24_000]);
+            // Frames 240..720, after the engine's own onset: measured about -2 dB with the snap,
+            // -9 dB or lower with a ramp from stereo.
+            let db = rms_dbfs(&left[240..720]) - steady;
+            assert!(
+                db > -5.0,
+                "{e:?}: left ear at start {db:.1} dB re L (latency {start})"
+            );
+        }
+    }
 }
 
 /// Live round trip: stereo → `left` (one-channel engine swapped in) → stereo. The stereo
@@ -549,34 +548,11 @@ fn effect_sweeps_do_not_allocate() {
     }
 }
 
-/// Round-2 review: a one-channel engine installed before the first `process`, with `left`
-/// set before start, plays L from the first frame (the matrix snaps instead of ramping
-/// from stereo, whose frames would feed the engine the channel mean).
-#[test]
-fn left_before_start_plays_left_from_the_first_frame() {
-    let l = sine(SR, 2.0, 440.0, 0.3);
-    let r: Vec<f32> = l.iter().map(|x| -x).collect();
-    for e in [RubberBandEngine::R3Finer, RubberBandEngine::R3Short] {
-        let mut c = Chain::new(VecSource::new(stereo(&l, &r)), warmed(e));
-        c.set_channel_mode(ChannelMode::Left);
-        c.set_speed(speed(70.0));
-        assert!(c.swap_stretcher(engine(e, 1)).is_ok()); // installed before the first process
-        let out = render(&mut c, 480, 48_000, |_, _| {});
-        let left = channel(&out, 2, 0);
-        let start = c.latency_frames();
-        let steady = rms_dbfs(&l[..24_000]);
-        // Frames 240..720, after the engine's own onset: measured about -2 dB with the snap,
-        // -9 dB or lower with a ramp from stereo.
-        let db = rms_dbfs(&left[240..720]) - steady;
-        assert!(
-            db > -5.0,
-            "{e:?}: left ear at start {db:.1} dB re L (latency {start})"
-        );
-    }
-}
-
 /// M4-08 review: a new chain (a seek, an export) starts at its volume and EQ settings,
 /// not gliding from 0 dB / flat over 20 ms (`SPEC-DSP-002`, `SPEC-PLAY-050` AC2).
+///
+/// `Chain::reset_effects` (the engine calls it on a hard seek): the EQ's filter memory is
+/// cleared, so a boosted low band's tail does not ring into what follows; no allocation.
 #[test]
 fn a_new_chain_starts_at_its_volume_and_eq() {
     let mut c = Chain::new(VecSource::new(tone(1.0)), warmed(RubberBandEngine::R3Finer));
@@ -595,5 +571,29 @@ fn a_new_chain_starts_at_its_volume_and_eq() {
             db <= steady + 3.0,
             "window {i}: {db:.1} dB > {steady:.1} dB"
         );
+    }
+
+    {
+        let mut x = sine(SR, 0.5, 63.0, 0.5);
+        x.resize(2 * x.len(), 0.0);
+        let run = |reset: bool| {
+            let mut c = Chain::new(VecSource::new(stereo(&x, &x)), Fifo::new(true));
+            c.set_eq_band(1, 12.0);
+            let t = 24_048;
+            render(&mut c, 480, t, |_, _| {});
+            let mut tail = vec![0.0f32; 2 * 9_600];
+            assert_no_alloc(|| {
+                if reset {
+                    c.reset_effects();
+                }
+                for b in tail.chunks_mut(2 * 480) {
+                    c.process(b);
+                }
+            });
+            let d = c.latency_frames();
+            tail[2 * d..].iter().any(|v| *v != 0.0)
+        };
+        assert!(run(false), "the boosted band rings on without a reset");
+        assert!(!run(true), "reset: silence in, silence out");
     }
 }
