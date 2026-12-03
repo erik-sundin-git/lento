@@ -82,7 +82,7 @@ fn scene(every: u32) -> (tempfile::TempDir, Harness<'static, App>) {
         .wgpu()
         .build_ui_state(|ui, app: &mut App| app.show(ui), app);
     h.state().open_file(song);
-    until(&mut h, "the restore", |a| a.view().duration > 0.0);
+    until(&mut h, "the restore", |a| a.files().ready());
     h.step();
     (d, h)
 }

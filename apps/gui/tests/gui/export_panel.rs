@@ -9,7 +9,7 @@ use egui::Modifiers;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable as _;
 use lento_control::{Shell, Tab};
-use lento_engine::{Engine, EngineConfig};
+use lento_engine::{Engine, EngineConfig, PlayState};
 use lento_gui::App;
 use lento_types::Speed;
 
@@ -54,9 +54,10 @@ fn scene(secs: u32) -> (tempfile::TempDir, PathBuf, Harness<'static, App>) {
         .wgpu()
         .build_ui_state(|ui, app: &mut App| app.show(ui), app);
     h.state().open_file(song.clone());
-    // Restore's params echoes too: a late one would reset the speed a test sets on the view.
-    until(&mut h, "the song", |a| {
-        a.view().duration > 0.0 && a.view().aux.pending_params == 0
+    // Restore's params echoes too (a late one would reset the speed a test sets on the view),
+    // and the auto-play: the snapshots show the pause button, never a race with it.
+    until(&mut h, "the song playing", |a| {
+        a.files().ready() && a.play_state() == PlayState::Playing
     });
     h.step();
     (d, song, h)
@@ -184,7 +185,7 @@ fn snapshot(name: &str, c: lento_gui::theme::ThemeChoice) {
         .wgpu()
         .build_ui_state(|ui, app: &mut App| app.show(ui), app);
     h.state().open_file(song);
-    until(&mut h, "the song", |a| a.view().duration > 0.0);
+    until(&mut h, "the song", |a| a.files().ready());
     click(&mut h, "Opus");
     // The song plays from the start: stop and rewind so the clock reads the same each run.
     h.key_press(egui::Key::Space);

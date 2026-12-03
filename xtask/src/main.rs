@@ -22,10 +22,12 @@ fn main() -> ExitCode {
     let result = match task.as_str() {
         "check" => {
             let rest: Vec<String> = std::env::args().skip(2).collect();
-            if rest.is_empty() {
-                check()
-            } else {
-                check_changed(&rest)
+            match rest.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+                [] => check(),
+                // CI runs the two halves as parallel jobs.
+                ["--part", "lint"] => check_parts(true, false),
+                ["--part", "test"] => check_parts(false, true),
+                _ => check_changed(&rest),
             }
         }
         "names" => names(),
@@ -137,81 +139,90 @@ fn failure_lines(text: &str) -> Vec<&str> {
 }
 
 fn check() -> Result<(), String> {
-    run(&["cargo", "fmt", "--all", "--check"])?;
-    run(&[
-        "cargo",
-        "clippy",
-        "--workspace",
-        "--all-targets",
-        "--",
-        "-D",
-        "warnings",
-    ])?;
-    // GUI snapshots render in software Vulkan when the dev shell provides lavapipe.
-    let mut env = Vec::new();
-    if let Some(icd) = std::env::var_os("LAVAPIPE_ICD") {
-        env.push(("VK_DRIVER_FILES", icd));
+    check_parts(true, true)
+}
+
+/// `lint`: fmt, clippy, deny, desktop file, names. `test`: nextest (or `cargo test`) and doctests.
+fn check_parts(lint: bool, test: bool) -> Result<(), String> {
+    if lint {
+        run(&["cargo", "fmt", "--all", "--check"])?;
+        run(&[
+            "cargo",
+            "clippy",
+            "--workspace",
+            "--all-targets",
+            "--",
+            "-D",
+            "warnings",
+        ])?;
+        // The optional MP3 encoder (ADR 0007), separately: enabling it workspace-wide would
+        // change the default build the CLI and GUI tests check.
+        run(&[
+            "cargo",
+            "clippy",
+            "-p",
+            "lento-render",
+            "--features",
+            "mp3",
+            "--all-targets",
+            "--",
+            "-D",
+            "warnings",
+        ])?;
     }
-    // nextest (dev shell) runs every test in its own process, in parallel across binaries;
-    // it skips doctests, so those run separately. Plain `cargo test` without nextest.
-    if Command::new("cargo-nextest")
-        .arg("--version")
-        .output()
-        .is_ok()
-    {
-        run_env(
-            &["cargo", "nextest", "run", "--workspace", "--no-fail-fast"],
-            &env,
-        )?;
-        run(&["cargo", "test", "--workspace", "--doc"])?;
-    } else {
-        run_env(&["cargo", "test", "--workspace"], &env)?;
+    if test {
+        // GUI snapshots render in software Vulkan when the dev shell provides lavapipe.
+        let env = lavapipe_env();
+        // nextest (dev shell) runs every test in its own process, in parallel across binaries;
+        // it skips doctests, so those run separately. Plain `cargo test` without nextest.
+        if Command::new("cargo-nextest")
+            .arg("--version")
+            .output()
+            .is_ok()
+        {
+            run_env(
+                &["cargo", "nextest", "run", "--workspace", "--no-fail-fast"],
+                &env,
+            )?;
+            run(&["cargo", "test", "--workspace", "--doc"])?;
+        } else {
+            run_env(&["cargo", "test", "--workspace"], &env)?;
+        }
+        // Only the code the MP3 feature changes: the library's unit tests and the MP3 test file.
+        run(&[
+            "cargo",
+            "test",
+            "-p",
+            "lento-render",
+            "--features",
+            "mp3",
+            "--lib",
+            "--test",
+            "mp3",
+        ])?;
     }
-    // The optional MP3 encoder (ADR 0007): build and test it too, so the feature cannot rot.
-    run(&[
-        "cargo",
-        "clippy",
-        "-p",
-        "lento-render",
-        "--features",
-        "mp3",
-        "--all-targets",
-        "--",
-        "-D",
-        "warnings",
-    ])?;
-    // Only the code the feature changes: the library's unit tests and the MP3 test file.
-    run(&[
-        "cargo",
-        "test",
-        "-p",
-        "lento-render",
-        "--features",
-        "mp3",
-        "--lib",
-        "--test",
-        "mp3",
-    ])?;
-    // cargo-deny --offline needs every target's crates in the local cache.
-    run(&["cargo", "fetch", "--quiet"])?;
-    run(&[
-        "cargo",
-        "deny",
-        "--offline",
-        "check",
-        "licenses",
-        "bans",
-        "sources",
-    ])?;
-    // Skipped when desktop-file-utils is not in the shell.
-    if Command::new("desktop-file-validate")
-        .arg("--help")
-        .output()
-        .is_ok()
-    {
-        run(&["desktop-file-validate", "packaging/nix/lento-gui.desktop"])?;
+    if lint {
+        // cargo-deny --offline needs every target's crates in the local cache.
+        run(&["cargo", "fetch", "--quiet"])?;
+        run(&[
+            "cargo",
+            "deny",
+            "--offline",
+            "check",
+            "licenses",
+            "bans",
+            "sources",
+        ])?;
+        // Skipped when desktop-file-utils is not in the shell.
+        if Command::new("desktop-file-validate")
+            .arg("--help")
+            .output()
+            .is_ok()
+        {
+            run(&["desktop-file-validate", "packaging/nix/lento-gui.desktop"])?;
+        }
+        names()?;
     }
-    names()?;
     eprintln!("xtask check: all green");
     Ok(())
 }

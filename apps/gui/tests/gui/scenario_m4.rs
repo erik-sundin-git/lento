@@ -30,8 +30,12 @@ fn wav(dir: &Path, name: &str, secs: u32) -> PathBuf {
     };
     let p = dir.join(name);
     let mut w = hound::WavWriter::create(&p, spec).unwrap();
+    // A different tone per name: the session key is a content hash (`fast_id`), and identical
+    // files would share one session.
+    let period = 40 + (name.as_bytes()[0] % 32) as u32 * 2;
     for i in 0..RATE * secs {
-        w.write_sample(((i % 80) as i16 - 40) * 100).unwrap();
+        w.write_sample(((i % period) as i16 - period as i16 / 2) * 100)
+            .unwrap();
     }
     w.finalize().unwrap();
     p
@@ -65,7 +69,7 @@ fn until(h: &mut Harness<'static, App>, what: &str, f: impl Fn(&App) -> bool) {
 
 fn open(h: &mut Harness<'static, App>, song: &Path) {
     h.state().open_file(song.to_path_buf());
-    until(h, "the song", |a| a.view().duration > 0.0);
+    until(h, "the song", |a| a.files().ready());
     h.run_steps(3);
 }
 

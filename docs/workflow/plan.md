@@ -40,7 +40,14 @@ replace fixed sleeps in engine/control tests with polling.
 | `--no-run` after touching `dsp` | 444 s | 42 s |
 
 The edit loop is ~10x faster. The cold build is slower, likely the deps' `opt-level = 2`;
-next: the same A/B with `opt-level = 1`.
+`opt-level = 1` (same A/B): cold 1156 s, tests 500 s, `dsp` touch 53 s: the old cold time with
+the new test time, so deps now build at 1.
+
+## CI ≤ 10 min (owner, 2026-12-03)
+- [x] Cache restore/save split, save `if: always()` (a red run kept no cache: every run was cold).
+- [ ] ~~mp3 in the main pass~~: rejected, the workspace-wide feature changes the default build the CLI/GUI tests check (4 failures). mp3 clippy runs in the lint job, mp3 tests in the test job.
+- [x] Lint and test as parallel matrix jobs (`cargo xtask check --part lint|test`).
+- [ ] Trim the slowest tests once a warm run gives timings.
 
 ## Rejected
 Committed bindgen output (drift), two vps locks (owner rule), parallel clippy + tests (cargo lock),
