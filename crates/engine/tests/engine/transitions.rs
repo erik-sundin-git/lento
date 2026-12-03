@@ -47,7 +47,9 @@ fn seek(secs: f64) -> Command {
     }
 }
 
-/// Every transport command in every state: the events it gives and the state after.
+/// Every transport command in every state: the events it gives and the state after. A
+/// rejected command must change nothing, so the rejected rows of one state share an engine
+/// (each later row also checks that the earlier rejections left it in that state).
 #[test]
 fn transport_commands_in_every_state() {
     use PlayState::*;
@@ -105,8 +107,19 @@ fn transport_commands_in_every_state() {
     if song().is_none() {
         return;
     }
+    let mut shared: Option<(PlayState, Harness)> = None;
     for (from, cmd, want, to) in table {
-        let h = engine_in(*from);
+        let fresh;
+        let h = if want[0].starts_with("Rejected") {
+            if shared.as_ref().is_none_or(|(s, _)| s != from) {
+                shared = Some((*from, engine_in(*from)));
+            }
+            &shared.as_ref().unwrap().1
+        } else {
+            fresh = engine_in(*from);
+            &fresh
+        };
+        assert_eq!(h.state(), *from, "{from:?} before {cmd:?}");
         let got = h.run(cmd.clone(), want.len());
         assert_eq!(got, *want, "{from:?} + {cmd:?}");
         h.wait_state(*to);

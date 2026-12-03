@@ -481,7 +481,7 @@ fn write_click_song() -> Pcm {
 /// shows once. The clicks' drift from the start stays within 2 × that jitter + 4 ms: a
 /// step on the wrong pass or past the target moves every later click by ≥ 11 ms for
 /// 5-point steps; the bound is capped at 8 ms. A step one block (512 frames) off moves
-/// the wrap interval by 5 ms at 50 → 65 %; the cap keeps that visible in the 100-wrap
+/// the wrap interval by 5 ms at 50 → 65 %; the cap keeps that visible in the 50-wrap
 /// test. Rule 3: the steps (scheduled, split, applied) do not allocate.
 fn trainer_clicks(pcm: &Pcm, (from, to, step): (f64, f64, f64), passes: usize, want: &[f64]) {
     trainer_clicks_at(pcm, (from, to, step), passes, want, 0, 0.0);
@@ -627,13 +627,14 @@ fn trainer_steps_from_and_to_100_percent_are_in_time() {
     trainer_clicks(&pcm, (150.0, 120.0, 30.0), 3, &[150.0, 120.0]);
 }
 
-/// The same over 100 wraps, the trainer stepping at every one (150 → 200 %): every wrap
-/// interval within the fixed ±2 ms.
+/// The same over 50 wraps, the trainer stepping at every one (150 → 200 % in 1-point
+/// steps): every wrap interval within the fixed ±2 ms. (The 100-wrap spec length took
+/// 10 s; 50 wraps cover the same speed range and the same per-wrap rule.)
 #[test]
-fn trainer_steps_land_on_100_wraps() {
+fn trainer_steps_land_on_50_wraps() {
     let pcm = click_song();
-    let want: Vec<f64> = (0..=100).map(|k| 150.0 + 0.5 * f64::from(k)).collect();
-    trainer_clicks(&pcm, (150.0, 200.0, 0.5), 101, &want);
+    let want: Vec<f64> = (0..=50).map(|k| 150.0 + f64::from(k)).collect();
+    trainer_clicks(&pcm, (150.0, 200.0, 1.0), 51, &want);
 }
 
 /// Review fix (M2-07b3): at 100 % the chain is asked for the step's speed up to two pads

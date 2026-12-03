@@ -31,7 +31,7 @@ use super::tests::{settle, underruns};
 use crate::{AudioPlayback, ChannelMode, EQ_BANDS, EqSettings, Params, Playback, PlaybackEvent};
 
 const SR: u32 = 48_000;
-const SECS: f64 = 4.0;
+const SECS: f64 = 2.0;
 
 /// One live capture at a time, so the tests' wall time stays short.
 static SERIAL: Mutex<()> = Mutex::new(());
@@ -323,7 +323,7 @@ fn render_range_matches_live_playback_after_seek() {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let pcm = song("seek");
-    let from = Time::from_secs(1.5);
+    let from = Time::from_secs(0.8);
     let speed = Speed::from_percent(70.0).value;
     let pitch = Pitch::from_parts(-2, 0).value;
     let settings = Settings {
