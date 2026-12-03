@@ -65,7 +65,7 @@ At speed 100.0% and pitch 0 st 0 c, with all effects neutral, the output matches
 - AC3: steps: ±1 semitone and ±5 cents; "reset pitch" sets both to 0.
 - AC4: a combined value (CLI `-2st+15c`, or a fractional `-1.85`) is normalised to total cents `T`, then semitones = `T / 100` rounded half toward zero, cents = `T − 100 × semitones`. Example: `-1.85` → −2 st +15 c; `+50c` stays 0 st +50 c. Totals beyond ±1250 cents are clamped.
 - AC5: [v1] the pitch toggle switches between 0 and the last non-zero pitch.
-- AC6: [v1] *formant preservation* option for vocal material, off by default.
+- AC6: [v1] *formant preservation* option for vocal material, on by default (owner, 2026-12-03).
 
 ## Quality modes
 

@@ -470,7 +470,7 @@ fn play_track(
                 rewind_on_stop: a.rewind_on_stop,
                 start_delay: a.start_delay,
                 loop_count: p.loop_count,
-                formant: p.formant,
+                formant: !p.no_formant,
             }
         } else {
             Default::default()

@@ -38,14 +38,14 @@ fn formant_toggles_into_the_session_and_the_open_commands() {
     let mut v = view();
     assert!(has(&v.mix_commands(), |c| matches!(
         c,
-        Command::SetFormant(false)
+        Command::SetFormant(true)
     )));
     let p = plan(&mut v, Action::Mix(MixAction::ToggleFormant));
-    assert_eq!(p.commands, vec![Command::SetFormant(true)]);
-    assert!(v.session.playback.formant);
+    assert_eq!(p.commands, vec![Command::SetFormant(false)]);
+    assert!(!v.session.playback.formant);
     assert!(has(&v.mix_commands(), |c| matches!(
         c,
-        Command::SetFormant(true)
+        Command::SetFormant(false)
     )));
 }
 

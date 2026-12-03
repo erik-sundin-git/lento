@@ -296,7 +296,10 @@ fn m3_file_migrates_additively() {
     assert_eq!(s.version, 1);
     assert_eq!(s.playback.speed, 0.8);
     assert_eq!(s.playback.balance, 0.0);
-    assert!(!s.playback.formant, "an old file has no formant field: off");
+    assert!(
+        s.playback.formant,
+        "an old file has no formant field: on (SPEC-PLAY-030 AC6)"
+    );
     assert_eq!(s.playback.channel_mode, ChannelMode::Stereo);
     assert_eq!(s.loops[0].personal_best, None);
     assert!(!s.loop_owns_settings);
@@ -416,4 +419,14 @@ fn legacy_session_format_opens_and_resaves_as_lento() {
             .unwrap()
             .contains("\"lento-session\"")
     );
+}
+
+/// SPEC-PLAY-030 AC6: formant preservation is on for a new session; a stored `false` stays.
+#[test]
+fn formant_is_on_by_default_and_a_stored_off_is_kept() {
+    assert!(lento_session::Session::default().playback.formant);
+    let off: lento_session::Playback = serde_json::from_str(r#"{"formant":false}"#).unwrap();
+    assert!(!off.formant);
+    let none: lento_session::Playback = serde_json::from_str("{}").unwrap();
+    assert!(none.formant);
 }

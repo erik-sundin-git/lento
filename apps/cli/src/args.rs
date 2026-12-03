@@ -250,9 +250,12 @@ pub struct Processing {
     /// Bypass all processing
     #[arg(long)]
     pub bypass: bool,
-    /// Keep the voice's character while the pitch shifts (formant preservation)
-    #[arg(long)]
+    /// Keep the voice's character while the pitch shifts (formant preservation; the default)
+    #[arg(long, conflicts_with = "no_formant")]
     pub formant: bool,
+    /// Turn formant preservation off
+    #[arg(long)]
+    pub no_formant: bool,
     /// Stop after N passes of the loop (play) or render N passes (same as --repeat)
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..=999))]
     pub loop_count: Option<u32>,
