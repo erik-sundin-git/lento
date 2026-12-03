@@ -31,6 +31,7 @@
 ## Commands
 Commands:
 - `cargo xtask check` runs everything CI runs (fmt, clippy, nextest + doctests, `cargo deny`, the vendor-name grep). Agents run `cargo xtask check --changed` (changed crates and their dependents); the orchestrator runs the full check once per merged batch (owner, 2026-12-01/02).
+- **Time budget (owner, 2026-12-03):** build + tests (CI and the full `cargo xtask check`) take about 10–15 min. A change that pushes them past that is a bug to fix (slow tests, extra builds, cache misses).
 - Heavy runs go to the vps through `scripts/vps` (detached; `scripts/vps status`/`wait`/`fetch`); `scripts/housekeep.sh` removes merged worktrees. See `scripts/README.md`.
 - `nix develop` gives the toolchain and native libraries (NixOS: add any new tool or library to `flake.nix`, never install globally). Run one-off commands with `nix develop -c <cmd>`.
 - `cargo nextest run -p lento-<crate>` (or `cargo test -p`) tests one crate (packages are `lento-<dir>`). `cargo run -p lento-cli -- render in.wav -o out.wav --speed 70%` renders a file (from M1).
@@ -77,7 +78,7 @@ Commands:
   - Docs-only and test-only changes: the orchestrator checks the diff, no reviewer.
   - Reviewer prompts are scoped to the diff plus the named spec IDs, with a capped reply length.
 - **Token budget (owner, 2026-12-01).** The orchestrator greps first and names the exact files, functions and test files in each prompt, so agents don't explore. Agent and reviewer prompts follow `docs/workflow/agent-prompt.md` and `review-prompt.md` (the orchestrator fills only the slots). Closed issues go to `M<n>-archive.md`.
-- **Parallelism:** 2 coding agents at once by default; up to 8 only when the owner asks for speed (owner, 2026-12-01). The vps still takes one run at a time; other checks fall back to the host. Prefer one agent doing related issues back to back while its context is fresh. Don't resume an agent after a long break; start a fresh one with the context packs.
+- **Leader and team (owner, 2026-12-03):** the main session is the leader agent. It runs a team of at most 4 Sonnet agents and 1 Opus agent at once (Haiku per the tiers above as well), and merges, checks and keeps `STATE.md`. The vps still takes one run at a time; other checks fall back to the host. Prefer one agent doing related issues back to back while its context is fresh. Don't resume an agent after a long break; start a fresh one with the context packs.
 - **State lives in files, not chat:** `docs/milestones/STATE.md` (≤ 40 lines, one table row per open branch or run, updated on every state change) is the handoff; decisions and follow-ups go in `docs/milestones/M<n>.md`. Agents commit work in progress at least every ~100 lines, so a usage limit or reboot loses nothing.
 - **Snapshots** are re-recorded once per merged batch on the vps, not per branch; agents list the snapshot tests their change breaks.
 - **Tests:** one integration-test binary per crate (`tests/<crate>/main.rs` with modules; new tests go into a module, never a new `tests/*.rs` file). Known flaky tests are listed in `.config/nextest.toml` (retried once, owner-approved list).
