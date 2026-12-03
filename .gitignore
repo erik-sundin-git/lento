@@ -13,3 +13,6 @@ spikes/symphonia/fixtures/
 *.new.png
 *.diff.png
 *.old.png
+
+# direnv cache
+.direnv/
