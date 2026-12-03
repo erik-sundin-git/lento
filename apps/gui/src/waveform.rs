@@ -140,6 +140,12 @@ fn alpha(c: Color32, a: u8) -> Color32 {
 }
 
 /// One bar per column: a quad from the column's min to its max, at least one pixel tall.
+/// True when another layer (popup, menu, window) is on top of `p`, so a press there is not
+/// the waveform's.
+fn covered(ui: &egui::Ui, p: egui::Pos2) -> bool {
+    ui.ctx().layer_id_at(p).is_some_and(|l| l != ui.layer_id())
+}
+
 fn bars(rect: Rect, cols: &[(f32, f32)], ppp: f32, color: Color32) -> Mesh {
     let mut mesh = Mesh::default();
     mesh.reserve_triangles(cols.len() * 2);
@@ -237,7 +243,7 @@ impl WaveView {
         let free = mods.ctrl || mods.command;
         if self.drag.is_none()
             && pressed
-            && let Some(o) = origin.filter(|o| rect.contains(*o))
+            && let Some(o) = origin.filter(|o| rect.contains(*o) && !covered(ui, *o))
         {
             let x0 = o.x - rect.left();
             let hit = self
@@ -381,7 +387,9 @@ impl WaveView {
             )
         });
         if down {
-            self.press = origin.or(pos).filter(|o| rect.contains(*o));
+            self.press = origin
+                .or(pos)
+                .filter(|o| rect.contains(*o) && !covered(ui, *o));
         }
         if up
             && let (Some(o), Some(q)) = (self.press.take(), pos)
