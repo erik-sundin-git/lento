@@ -16,7 +16,8 @@ Build time dominates, and every agent worktree and vps check started cold.
 
 ## Phase 1: after M4-25/26/27 merge
 - [ ] Snapshots re-recorded once per merged batch, not per branch (agents list failing snapshots).
-      Check once whether the host renders byte-identical PNGs to the vps.
+      Host check: the host (lavapipe) passes every vps-recorded snapshot (2026-12-03), so the
+      host may re-record.
 - [ ] One integration-test binary per crate (`tests/<name>/main.rs` + modules): GUI first, then
       engine, render, dsp.
 - [ ] `cargo xtask check --changed`: changed crates + reverse dependents; full check per batch and in CI.
