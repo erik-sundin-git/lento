@@ -36,44 +36,73 @@ collect_local() {
 }
 
 collect_vps() {
-  local out l tag st ex rest key
+  local out tag st ex secs prog last key l t
+  # One ssh call: per run its status, exit, seconds in that status, progress line and the
+  # last finished xtask step (for runs without a progress file).
   # shellcheck disable=SC2086
-  out=$($SSH "$HOST" 'now=$(date +%s); for d in ~/runs/*; do [ -f $d/status ] || continue
+  out=$($SSH "$HOST" 'now=$(date +%s); cur=$(cat ~/runs/current 2>/dev/null)
+    for d in ~/runs/*; do [ -f $d/status ] || continue
     s=$(cat $d/status); m=$(stat -c %Y $d/status)
-    if [ "$s" = running ] || { [ "$s" = done ] && [ $((now-m)) -lt 1200 ]; }; then
-      echo "$(basename $d)|$s|$(cat $d/exit 2>/dev/null || echo -)|$(cat $d/lento-progress/*.txt 2>/dev/null | head -n1)"
+    if [ "$s" != done ] || [ $((now-m)) -lt 1200 ]; then
+      p=$(cat $d/lento-progress/*.txt 2>/dev/null | head -n1)
+      l=$(grep -E "^(ok|FAIL) " $d/log 2>/dev/null | tail -n1 | cut -c1-60)
+      echo "$(basename $d)~$s~$(cat $d/exit 2>/dev/null || echo -)~$((now-m))~$p~$l~$cur"
     fi; done' 2>/dev/null) || return 0
-  while IFS='|' read -r tag st ex rest; do
+  while IFS='~' read -r tag st ex secs prog last cur; do
     [ -n "$tag" ] || continue
     key="vps:$tag"; SEEN[$key]=1
-    if [ "$st" = running ]; then
-      l="vps $tag | ${rest:-running}"; RUN+=("$l"); PREV[$key]=$l
-    elif [ -n "${PREV[$key]:-}" ]; then
-      if [ "$ex" = 0 ]; then FIN+=("vps $tag | done: ok"); else FIN+=("vps $tag | done: FAILED (exit $ex)"); fi
-    fi
+    t=$(printf '%d:%02d' $((secs / 60)) $((secs % 60)))
+    case $st in
+      running)
+        if [ -n "$prog" ]; then l="vps $tag | ${prog#*| }"
+        else last=${last/cargo /}; l="vps $tag | running $t${last:+ | last: ${last:0:40}}"; fi
+        RUN+=("$l"); PREV[$key]=$l ;;
+      queued) l="vps $tag | queued $t behind ${cur:-?}"; RUN+=("$l"); PREV[$key]=$l ;;
+      *)
+        if [ -n "${PREV[$key]:-}" ]; then
+          if [ "$ex" = 0 ]; then FIN+=("vps $tag | done: all green"); else FIN+=("vps $tag | done: FAILED (exit $ex)${last:+ | $last}"); fi
+        fi ;;
+    esac
   done <<<"$out"
+}
+
+declare -A TYPICAL=() # CI job name -> minutes in the last completed run
+TYPICAL_AT=0
+typical_ci() { # refresh TYPICAL from the newest completed run, at most every 10 min
+  [ $(( $(date +%s) - TYPICAL_AT )) -lt 600 ] && return 0
+  TYPICAL_AT=$(date +%s)
+  local id name m
+  id=$(gh run list -s completed -L 1 --json databaseId --jq '.[0].databaseId' 2>/dev/null) || return 0
+  [ -n "$id" ] || return 0
+  while IFS='~' read -r name m; do [ -n "$name" ] && TYPICAL[$name]=$m; done < <(gh run view "$id" --json jobs \
+    --jq '.jobs[] | select(.completedAt != null and .startedAt != null) | "\(.name)~\((((.completedAt|fromdate)-(.startedAt|fromdate))/60)|floor)"' 2>/dev/null)
 }
 
 collect_ci() {
   command -v gh >/dev/null 2>&1 || return 0
-  local runs id status concl title mins key j l
-  runs=$(gh run list -L 3 --json status,conclusion,displayTitle,databaseId,createdAt,updatedAt \
-    --jq '.[] | [.databaseId,.status,.conclusion,.displayTitle[0:32],((((.updatedAt|fromdate)-(.createdAt|fromdate))/60)|floor)] | join("~")' 2>/dev/null) || return 0
-  while IFS="~" read -r id status concl title mins; do
+  typical_ci
+  local runs id status concl title age dur key j l name rest active=""
+  runs=$(gh run list -L 4 --json status,conclusion,displayTitle,databaseId,createdAt,updatedAt \
+    --jq '.[] | [.databaseId,.status,.conclusion,.displayTitle[0:30],(((now-(.createdAt|fromdate))/60)|floor),((((.updatedAt|fromdate)-(.createdAt|fromdate))/60)|floor)] | join("~")' 2>/dev/null) || return 0
+  while IFS="~" read -r id status concl title age dur; do
+    [ "$status" = in_progress ] && active=$title
+  done <<<"$runs"
+  while IFS="~" read -r id status concl title age dur; do
     [ -n "$id" ] || continue
     key="ci:$id"; SEEN[$key]=1
     if [ "$status" = completed ]; then
-      [ -n "${PREV[$key]:-}" ] && FIN+=("CI $title | done: $concl (${mins}m)")
+      [ -n "${PREV[$key]:-}" ] && FIN+=("CI $title | done: $concl (${dur}m)")
     elif [ "$status" != in_progress ]; then
-      l="CI $title | $status"; RUN+=("$l"); PREV[$key]=$l
+      l="CI $title | $status ${age}m${active:+, waits for: $active}"; RUN+=("$l"); PREV[$key]="CI $title | $status"
     else
-      # One line per job: its current step (shortened) and minutes since the job started.
+      # One line per job: current step (shortened), minutes so far, the last run's minutes.
       l=""
-      while IFS= read -r j; do
-        [ -n "$j" ] || continue
+      while IFS='~' read -r name rest; do
+        [ -n "$name" ] || continue
+        j="$name: $rest${TYPICAL[$name]:+ (last run ${TYPICAL[$name]}m)}"
         RUN+=("CI $title | $j"); l+="$j;"
-      done < <(gh run view "$id" --json jobs --jq '.jobs[] | select(.status=="in_progress") |
-        "\(.name): \((([.steps[]|select(.status=="in_progress")|.name][0]) // "-") | sub(" \\(.*\\)$"; "") | sub("cargo xtask check --part "; "check ") | .[0:28]) \(((now-(.startedAt|fromdate))/60)|floor)m"' 2>/dev/null)
+      done < <(gh run view "$id" --json jobs --jq '.jobs[] | select(.status!="completed") |
+        "\(.name)~\(if .status=="in_progress" then ((([.steps[]|select(.status=="in_progress")|.name][0]) // "-") | sub(" \\(.*\\)$"; "") | sub("cargo xtask check --part "; "check ") | .[0:24]) + " \(((now-(.startedAt|fromdate))/60)|floor)m" else .status end)"' 2>/dev/null)
       PREV[$key]="CI $title | ${l:-running}"
     fi
   done <<<"$runs"
