@@ -91,6 +91,8 @@ pub fn live_chain(quality: Quality) -> Chain<LoopSource, RubberBand> {
     let mut s = RubberBand::new(cfg, RubberBandEngine::for_quality(quality)).unwrap();
     s.set_speed(0.5);
     s.set_pitch_cents(200.0);
+    // Formant preservation is on by default since 2026-12-03 (SPEC-PLAY-030 AC6): budget it.
+    s.set_formant_preserved(true);
     warm_up(&mut s);
     let mut chain = Chain::new(LoopSource::new(clip()), s);
     chain.set_speed(Speed::from_percent(50.0).value);
