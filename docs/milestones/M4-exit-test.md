@@ -15,6 +15,10 @@ issues after the test; nothing here is fixed yet unless its status says so.
 | 6 | Pitch (owner decision) | **Formant preservation on by default.** Change the spec (SPEC-PLAY-030 AC6 in `docs/spec/playback.md`: "off by default" → on; owner approved 2026-12-03), the session default (`crates/session/src/model.rs` `formant: false`), and check the live CPU budget (`cargo xtask bench-check`, live CPU ≤ 25 %) with formants on. Existing sessions keep their stored value. | open |
 | 7 | View (owner) | **Hide the trainer strip:** a key (proposed **Ctrl+T**, free; plain `T` starts/stops the trainer) and a View menu entry "Trainer strip" next to "Library sidebar" and "Drawer" (`crates/control/src/menu.rs` View menu, `gui_keys.rs` like `ToggleDrawer`, a new `UiAction::ToggleTrainerStrip`; the strip is drawn in `apps/gui/src/app.rs` ~l.434). Saved with the shell layout like the sidebar and drawer. | open |
 
+## Result (owner, 2026-12-03)
+Exit test done. Fix all 7 items above, then tag `v0.2.0`. Some manual checklist items were not run
+(they do not block the tag). The trainer chime (silent, no engine cue command) moves to M5.
+
 ## Notes
 - Running the GUI: `nix develop -c target/release/lento-gui FILE` or `nix run .#lento-gui -- FILE`
   (outside the dev shell the binary cannot find the Wayland library on NixOS).
