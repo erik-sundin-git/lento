@@ -32,6 +32,16 @@ Build time dominates, and every agent worktree and vps check started cold.
 `xtask release` + draft-release workflow; measure audio-out default features in test builds;
 replace fixed sleeps in engine/control tests with polling.
 
+## Measurements: fair A/B (vps, 4 cores, own empty target, no sccache, 2026-12-03)
+| Step | before (`99708c5`) | after (main `ac0f7b5`) |
+|---|---|---|
+| cold `cargo test --workspace --no-run` | 1150 s | 1439 s |
+| `cargo test --workspace` | 590 s | 495 s (one failure, not named; plain `cargo test`) |
+| `--no-run` after touching `dsp` | 444 s | 42 s |
+
+The edit loop is ~10x faster. The cold build is slower, likely the deps' `opt-level = 2`;
+next: the same A/B with `opt-level = 1`.
+
 ## Rejected
 Committed bindgen output (drift), two vps locks (owner rule), parallel clippy + tests (cargo lock),
 shared target dir on the host (blocks parallel agents).
