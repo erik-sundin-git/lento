@@ -72,7 +72,7 @@ fn scene(with_loop: bool) -> (tempfile::TempDir, Harness<'static, App>) {
         .save_for(&song, &key, &s)
         .unwrap();
     let mut h = open(&sessions, &song);
-    until(&mut h, "the restore", |a| a.view().duration > 0.0);
+    until(&mut h, "the restore", |a| a.files().ready());
     h.step();
     (d, h)
 }
@@ -126,7 +126,7 @@ fn settings_survive_a_reopen() {
     drop(h); // `Files` saves on drop
     let song = d.path().join("a.wav");
     let mut h = open(&d.path().join("s"), &song);
-    until(&mut h, "the restore", |a| a.view().duration > 0.0);
+    until(&mut h, "the restore", |a| a.files().ready());
     h.step();
     let _ = h.get_by_label("60 -> 100 %, +2.5 every 2");
 }

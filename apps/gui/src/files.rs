@@ -149,6 +149,13 @@ impl Files {
         self.song_loaded && self.has_session
     }
 
+    /// Whether the open song is fully set up: its `Loaded` switch ran, no other open is pending
+    /// and the engine has echoed every params command of the restore. Tests wait for this, not
+    /// for `view().duration`, which `App` copies from the engine before the switch.
+    pub fn ready(&self) -> bool {
+        self.song_loaded && self.pending.is_none() && self.view.aux.pending_params == 0
+    }
+
     /// The session view of the open song (what is saved).
     pub fn view(&self) -> &View {
         &self.view

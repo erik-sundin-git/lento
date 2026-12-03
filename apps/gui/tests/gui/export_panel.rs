@@ -55,9 +55,7 @@ fn scene(secs: u32) -> (tempfile::TempDir, PathBuf, Harness<'static, App>) {
         .build_ui_state(|ui, app: &mut App| app.show(ui), app);
     h.state().open_file(song.clone());
     // Restore's params echoes too: a late one would reset the speed a test sets on the view.
-    until(&mut h, "the song", |a| {
-        a.view().duration > 0.0 && a.view().aux.pending_params == 0
-    });
+    until(&mut h, "the song", |a| a.files().ready());
     h.step();
     (d, song, h)
 }
@@ -184,7 +182,7 @@ fn snapshot(name: &str, c: lento_gui::theme::ThemeChoice) {
         .wgpu()
         .build_ui_state(|ui, app: &mut App| app.show(ui), app);
     h.state().open_file(song);
-    until(&mut h, "the song", |a| a.view().duration > 0.0);
+    until(&mut h, "the song", |a| a.files().ready());
     click(&mut h, "Opus");
     // The song plays from the start: stop and rewind so the clock reads the same each run.
     h.key_press(egui::Key::Space);

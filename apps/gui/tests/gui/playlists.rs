@@ -28,7 +28,8 @@ fn wav(dir: &Path, name: &str) -> PathBuf {
     // files would share one session (track 3 then got track 2's speed, now and then).
     let period = 40 + i32::from(name.as_bytes()[0] % 32) * 2;
     for i in 0..8000 * 2 {
-        w.write_sample(((i % period) - period / 2) as i16 * 100).unwrap();
+        w.write_sample(((i % period) - period / 2) as i16 * 100)
+            .unwrap();
     }
     w.finalize().unwrap();
     p
@@ -81,7 +82,7 @@ fn scene() -> (tempfile::TempDir, Harness<'static, App>, Vec<PathBuf>) {
     }
     h.state().open_file(songs[0].clone());
     until(&mut h, "the first song", |a| {
-        a.files().view().duration > 0.0 && a.files().view().aux.nav.current == Some(0)
+        a.files().ready() && a.files().view().aux.nav.current == Some(0)
     });
     (d, h, songs)
 }
