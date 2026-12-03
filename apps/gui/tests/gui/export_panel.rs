@@ -54,7 +54,10 @@ fn scene(secs: u32) -> (tempfile::TempDir, PathBuf, Harness<'static, App>) {
         .wgpu()
         .build_ui_state(|ui, app: &mut App| app.show(ui), app);
     h.state().open_file(song.clone());
-    until(&mut h, "the song", |a| a.view().duration > 0.0);
+    // Restore's params echoes too: a late one would reset the speed a test sets on the view.
+    until(&mut h, "the song", |a| {
+        a.view().duration > 0.0 && a.view().aux.pending_params == 0
+    });
     h.step();
     (d, song, h)
 }

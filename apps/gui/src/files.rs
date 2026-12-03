@@ -8,7 +8,7 @@ use std::sync::mpsc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use lento_control::session::{Init, apply, restore};
+use lento_control::session::{Init, apply, restore, send_counted};
 use lento_control::{Opened, SessionCtx, View, new_view, open_song, param_commands, session::sync};
 use lento_engine::{Command, Engine, EngineWarning, Event};
 use lento_session::{Autosave, QUIET_S, Recent, Session, Store};
@@ -376,9 +376,9 @@ impl Files {
         self.view.duration = engine.snapshot().duration.map_or(0.0, |d| d.secs());
         if self.view.session != Session::default() || reset {
             // Speed and pitch: `param_commands` updates the view and returns the commands.
-            param_commands(&mut self.view)
-                .into_iter()
-                .for_each(|c| engine.send(c));
+            for c in param_commands(&mut self.view) {
+                send_counted(engine, &mut self.view, c);
+            }
         }
         restore(engine, &mut self.view, &init);
         if !self.view.msg.is_empty() {
