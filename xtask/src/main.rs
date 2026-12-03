@@ -176,7 +176,32 @@ fn failure_lines(text: &str) -> Vec<&str> {
             || t.starts_with("test result:")
             || (t.starts_with('+') || t.starts_with('-')) && !t.starts_with("---")
     };
-    let picked: Vec<&str> = text.lines().filter(|l| keep(l)).collect();
+    // After a `panicked at` line keep up to 3 lines of the message (until a blank line or `note:`).
+    let lines: Vec<&str> = text.lines().collect();
+    let mut picked: Vec<&str> = Vec::new();
+    let mut i = 0;
+    while i < lines.len() {
+        let l = lines[i];
+        i += 1;
+        if !keep(l) {
+            continue;
+        }
+        picked.push(l);
+        if l.contains("panicked at") {
+            let mut n = 0;
+            while n < 3 && i < lines.len() {
+                let m = lines[i];
+                if m.trim().is_empty() || m.trim_start().starts_with("note:") {
+                    break;
+                }
+                if !keep(m) {
+                    picked.push(m);
+                }
+                i += 1;
+                n += 1;
+            }
+        }
+    }
     if picked.is_empty() {
         // Unknown failure shape: show the tail.
         let all: Vec<&str> = text.lines().collect();
@@ -799,5 +824,19 @@ fn walk(root: &Path, dir: &Path, hits: &mut Vec<String>) {
                 hits.push(format!("{rel}:{}: {}", n + 1, line.trim()));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::failure_lines;
+
+    #[test]
+    fn panic_message_is_kept() {
+        let text = "noise\nthread 'a::b' panicked at src/x.rs:3:5:\nassertion failed: x == 1\nextra detail\n\nnote: run with RUST_BACKTRACE=1\nmore noise\n";
+        let got = failure_lines(text);
+        assert!(got.contains(&"extra detail"), "{got:?}");
+        assert!(!got.contains(&"more noise"));
+        assert!(!got.iter().any(|l| l.starts_with("note:")));
     }
 }
