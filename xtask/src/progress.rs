@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Progress file for `scripts/watch`: one line per running `cargo xtask`, rewritten at most
-//! every 10 s and at each step start/end. Path: `$XDG_RUNTIME_DIR/lento-progress/<name>.txt`
+//! every 10 s and at each step start/end. Path: `$LENTO_PROGRESS_DIR/<name>.txt`, else
+//! `$XDG_RUNTIME_DIR/lento-progress/<name>.txt`
 //! (fallback `/tmp/lento-progress-$USER/`); `<name>` is the worktree directory name or
 //! `LENTO_PROGRESS_NAME`. Best effort: write errors are ignored.
 
@@ -76,8 +77,12 @@ pub fn short_label(args: &[&str]) -> String {
 }
 
 fn path() -> PathBuf {
-    let dir = match std::env::var_os("XDG_RUNTIME_DIR") {
-        Some(d) if !d.is_empty() => PathBuf::from(d).join("lento-progress"),
+    let dir = match (
+        std::env::var_os("LENTO_PROGRESS_DIR"),
+        std::env::var_os("XDG_RUNTIME_DIR"),
+    ) {
+        (Some(d), _) if !d.is_empty() => PathBuf::from(d),
+        (_, Some(d)) if !d.is_empty() => PathBuf::from(d).join("lento-progress"),
         _ => PathBuf::from(format!(
             "/tmp/lento-progress-{}",
             std::env::var("USER").unwrap_or_default()

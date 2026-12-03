@@ -39,7 +39,7 @@ R=\$HOME/runs/\$TAG
 echo running > \$R/status; echo \$TAG > \$HOME/runs/current
 export CARGO_TARGET_DIR=\$HOME/target-shared CARGO_INCREMENTAL=0 SCCACHE_CACHE_SIZE=10G TMPDIR=\$R/tmp
 # Progress file for scripts/watch (xtask writes it; plain runs get a ticker below).
-export LENTO_PROGRESS_NAME=\$TAG XDG_RUNTIME_DIR=\$R; mkdir -p \$R/lento-progress
+export LENTO_PROGRESS_NAME=\$TAG LENTO_PROGRESS_DIR=\$R/lento-progress; mkdir -p \$R/lento-progress
 # One fixed source path for the shared target: cargo keys fingerprints on file paths, so per-run
 # source dirs made it reuse binaries built from an older run's tree. Copy after taking the lock;
 # --checksum without -t gives changed files a fresh mtime, so cargo rebuilds exactly those.
