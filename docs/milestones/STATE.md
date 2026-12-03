@@ -11,10 +11,10 @@ _Updated 2026-12-03 (session 13)._ Milestone **M4** (exit test, then tag `v0.2.0
 
 | # | Item | Where | Next step |
 |---|---|---|---|
-| 1 | CI ≤ 10–15 min | cache never saved (path had '..'), fixed `d382308`; dsp `gap::beats_keep_time_across_the_gap` + `loop_reader::beat_and_pass_length_hold_across_the_wrap` fail on every CI run (2 ms R3 onset asserts; pass on vps/host) | next CI run prints the assert text (xtask keeps panic lines now) → decide |
+| 1 | CI ≤ 10–15 min | first green run with a saved cache (`dcbe185`, cold: lint 12.9 m, test 37.5 m); dsp 2 ms tests passed | next push = first warm run: read timings |
 | 3 | vps timing noise | `system_clock_smoke`, `playhead_live` 5 ms failed once on the vps (host green) | watch; vps vCPU stalls (owner 2026-11-26: rerun, don't fix) |
 | 4 | Host snapshot determinism | done: host lavapipe check (2026-12-03) passed every vps-recorded snapshot within kittest's threshold | host re-records allowed |
-| 6 | Slow tests: all merged (gui `c732793`, render `45b7b66`, dsp/engine `33bb813`, audits updated) | vps `batch6` (full check of the batch) | green → flake runs 5 idle + 5 load (engine, render, control), 3 idle (dsp) |
+| 6 | Slow tests merged; vps `batch6` green (nextest 397 s) | vps `flake1`: 5 idle + 5 load (engine, render, control), 3 idle dsp | all green → owner exit test |
 | 7 | Progress reports: merged `d25619c`; `scripts/watch` running | — | — |
 
 Lessons this session: vps jobs must build from one fixed dir (`~/work`, done in `scripts/vps`); the sccache server is restarted per job; never put backticks in the `scripts/vps` job heredoc; `cargo test` without `--no-fail-fast` stops at the first failing binary (bad timings).
