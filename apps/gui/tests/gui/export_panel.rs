@@ -126,10 +126,10 @@ fn an_existing_file_is_replaced_only_after_a_yes() {
 
 #[test]
 fn cancel_leaves_no_file_and_ctrl_e_opens_the_tab() {
-    // 10 minutes of 8 kHz mono. A slow renderer (lavapipe frames) can let the export end
+    // 30 s of 8 kHz mono (was 10 min: 43 s per run). A slow renderer (lavapipe frames) can let the export end
     // before the click lands, so the Cancel button is only pressed while it still runs; the
     // 1 s cancel and the missing partial file are pinned in `lento-render` (background tests).
-    let (d, _song, mut h) = scene(600);
+    let (d, _song, mut h) = scene(30);
     h.get_by_label("Start export").click();
     h.step();
     let mut cancelled = false;
