@@ -7,17 +7,17 @@ owner decisions and design notes: `M4.md`. Closed work: `M4-archive.md`.
 
 _Updated 2026-12-03 (session 13)._ Milestone **M4** (exit test, then tag `v0.2.0`, pre-approved).
 
-**Session 13 (2026-12-03).** Goal in progress: the workflow plan (`docs/workflow/plan.md`, all owner-approved).
+**Session 13 (2026-12-03).** Goal in progress: CI ≤ 10 min, then the workflow plan (`docs/workflow/plan.md`).
 
 | # | Item | Where | Next step |
 |---|---|---|---|
-| 1+2 | Race fix merged (`8ff9c2b`): counted params echoes; full host check green | main | CI run must be green |
-| 3 | Full check, push, CI | part of `race1` | `gh run list` must be green (first green since 2026-11-30) |
-| 4 | Speed A/B | `ab-old` (99708c5): cold `--no-run` 1150 s, tests 590 s, dsp touch 444 s; `ab-new` (main) queued | record both in `docs/workflow/plan.md`; tune dep opt-level |
-| 5 | Cleanup | vps `/home/erik/tgt-ab-new` after ab-new | delete; `scripts/housekeep.sh --yes` |
-| 6 | Host snapshot determinism | — | lavapipe host render vs vps PNGs |
-| 7 | CLI tests into one binary | `apps/cli/tests` (4 files) | keep insta snapshot names |
-| 8 | Owner question | — | playlists `auto_advance_...` to the flaky list? (may be the same echo race; recheck after #1) |
+| 1 | CI under 10 min (owner goal, approved 2026-12-03: cache save on failure, mp3 in the main pass, lint/test parallel jobs, trim slow tests) | branch `agent/ci-speed` (worktree `.claude/worktrees/ci`), WIP commit: `xtask check --part lint\|test`, mp3 via `--features lento-render/mp3` | finish `ci.yml`: two jobs (`--part lint`, `--part test`), `actions/cache/restore` + `actions/cache/save` with `if: always()`; build + `cargo xtask check`; merge; compare warm CI timings |
+| 2 | CI status | race fix merged `8ff9c2b`: first green CI since 2026-11-30 (45 min, cold: clippy 770 s, nextest 1385 s, mp3 350 s; cache was never saved before) | next run should restore the sccache cache |
+| 3 | Dep opt-level A/B | vps run `ab-o1` on branch `agent/opt-level-1` (worktree `.claude/worktrees/opt1`) | `scripts/vps log ab-o1 60 \| grep -E "^AB\|FAILED"`; compare with `docs/workflow/plan.md` table; merge if cold build faster and tests not slower; delete vps `/home/erik/tgt-ab-o1` |
+| 4 | Slow tests | — | after warm CI: list the slowest via nextest, trim |
+| 5 | Host snapshot determinism | — | lavapipe host render vs vps PNGs |
+| 6 | CLI tests into one binary | `apps/cli/tests` (4 files) | keep insta snapshot names |
+| 7 | Owner question | — | playlists `auto_advance_...` to the flaky list? (maybe the echo race, fixed in `8ff9c2b`; recheck) |
 
 Lessons this session: vps jobs must build from one fixed dir (`~/work`, done in `scripts/vps`); the sccache server is restarted per job; never put backticks in the `scripts/vps` job heredoc; `cargo test` without `--no-fail-fast` stops at the first failing binary (bad timings).
 
