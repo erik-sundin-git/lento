@@ -139,13 +139,13 @@ fn alpha(c: Color32, a: u8) -> Color32 {
     Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), a)
 }
 
-/// One bar per column: a quad from the column's min to its max, at least one pixel tall.
 /// True when another layer (popup, menu, window) is on top of `p`, so a press there is not
 /// the waveform's.
 fn covered(ui: &egui::Ui, p: egui::Pos2) -> bool {
     ui.ctx().layer_id_at(p).is_some_and(|l| l != ui.layer_id())
 }
 
+/// One bar per column: a quad from the column's min to its max, at least one pixel tall.
 fn bars(rect: Rect, cols: &[(f32, f32)], ppp: f32, color: Color32) -> Mesh {
     let mut mesh = Mesh::default();
     mesh.reserve_triangles(cols.len() * 2);
