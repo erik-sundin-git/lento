@@ -12,9 +12,11 @@
 //! - `fixtures`: encode the format fixture set into `target/fixtures/` (needs ffmpeg).
 
 mod changed;
+mod progress;
 
+use std::io::BufRead;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode};
+use std::process::{Command, ExitCode, Stdio};
 use std::time::Instant;
 
 fn main() -> ExitCode {
@@ -40,6 +42,9 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    if task == "check" {
+        progress::finish(&result);
+    }
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
@@ -65,40 +70,82 @@ fn run(args: &[&str]) -> Result<(), String> {
 fn run_env(args: &[&str], env: &[(&str, std::ffi::OsString)]) -> Result<(), String> {
     let label = args.join(" ");
     let start = Instant::now();
+    progress::step_start(&progress::short_label(args));
     let mut cmd = Command::new(args[0]);
     cmd.args(&args[1..]).current_dir(root());
     cmd.envs(env.iter().map(|(k, v)| (k, v)));
+    if args.get(1) == Some(&"nextest") {
+        // One line per finished test, with its `(n/m)` counter, for the progress file.
+        cmd.env("NEXTEST_STATUS_LEVEL", "pass");
+    }
     if std::env::var_os("XTASK_VERBOSE").is_some() {
         eprintln!("$ {label}");
         let status = cmd
             .status()
             .map_err(|e| format!("failed to start {}: {e}", args[0]))?;
+        progress::step_end();
         return if status.success() {
             Ok(())
         } else {
             Err(format!("`{label}` failed ({status})"))
         };
     }
-    let out = cmd
-        .output()
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = cmd
+        .spawn()
         .map_err(|e| format!("failed to start {}: {e}", args[0]))?;
-    if out.status.success() {
+    let readers = [
+        pump(child.stdout.take().expect("piped stdout")),
+        pump(child.stderr.take().expect("piped stderr")),
+    ];
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(s)) => break s,
+            Ok(None) => {
+                progress::tick();
+                std::thread::sleep(std::time::Duration::from_millis(500));
+            }
+            Err(e) => return Err(format!("waiting for {}: {e}", args[0])),
+        }
+    };
+    let [out, err] = readers.map(|h| h.join().unwrap_or_default());
+    progress::step_end();
+    if status.success() {
         eprintln!("ok   {label} ({:.1}s)", start.elapsed().as_secs_f64());
         return Ok(());
     }
     eprintln!("FAIL {label} ({:.1}s)", start.elapsed().as_secs_f64());
     let text = format!(
         "{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
+        String::from_utf8_lossy(&out),
+        String::from_utf8_lossy(&err)
     );
     for line in failure_lines(&text) {
         eprintln!("  {line}");
     }
     Err(format!(
-        "`{label}` failed ({}); rerun with XTASK_VERBOSE=1 for full output",
-        out.status
+        "`{label}` failed ({status}); rerun with XTASK_VERBOSE=1 for full output"
     ))
+}
+
+/// Read a pipe to the end into memory, feeding each line to the progress file.
+fn pump<R: std::io::Read + Send + 'static>(r: R) -> std::thread::JoinHandle<Vec<u8>> {
+    std::thread::spawn(move || {
+        let mut all = Vec::new();
+        let mut rd = std::io::BufReader::new(r);
+        let mut line = Vec::new();
+        loop {
+            line.clear();
+            match rd.read_until(b'\n', &mut line) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {
+                    progress::feed(&String::from_utf8_lossy(&line));
+                    all.extend_from_slice(&line);
+                }
+            }
+        }
+        all
+    })
 }
 
 /// The useful part of a failed step's output: error/warning blocks and test failures,

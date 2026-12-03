@@ -38,6 +38,8 @@ TAG=$tag
 R=\$HOME/runs/\$TAG
 echo running > \$R/status; echo \$TAG > \$HOME/runs/current
 export CARGO_TARGET_DIR=\$HOME/target-shared CARGO_INCREMENTAL=0 SCCACHE_CACHE_SIZE=10G TMPDIR=\$R/tmp
+# Progress file for scripts/watch (xtask writes it; plain runs get a ticker below).
+export LENTO_PROGRESS_NAME=\$TAG XDG_RUNTIME_DIR=\$R; mkdir -p \$R/lento-progress
 # One fixed source path for the shared target: cargo keys fingerprints on file paths, so per-run
 # source dirs made it reuse binaries built from an older run's tree. Copy after taking the lock;
 # --checksum without -t gives changed files a fresh mtime, so cargo rebuilds exactly those.
@@ -76,11 +78,17 @@ $lst > \$R/after
 comm -13 \$R/before \$R/after | awk \"{print \\\$2}\" > \$R/changed
 (exit \$rc0)" ;;
 run) [ $# -ge 4 ] && [ "$3" = -- ] || die "usage: run <worktree> <tag> -- <cmd...>"
-  wt=$1; tag=$2; shift 3; start run "$wt" "$tag" "inshell $(printf '%q ' "$@")" ;;
+  wt=$1; tag=$2; shift 3; start run "$wt" "$tag" "( s=\$(date +%s); while :; do e=\$((\$(date +%s)-s)); printf '%s | running %02d:%02d\\n' \$TAG \$((e/60)) \$((e%60)) > \$R/lento-progress/\$TAG.txt; sleep 10; done ) &
+tk=\$!
+inshell $(printf '%q ' "$@")
+rc0=\$?
+kill \$tk 2>/dev/null
+(exit \$rc0)" ;;
 status)
   rsh "now=\$(date +%s); for d in ~/runs/${1:-*}; do [ -f \$d/status ] || continue
     e=\$(cat \$d/exit 2>/dev/null || echo -); m=\$(stat -c %Y \$d/status)
-    printf '%-24s %-8s exit=%-3s age=%ss\n' \$(basename \$d) \$(cat \$d/status) \$e \$((now-m)); done" ;;
+    printf '%-24s %-8s exit=%-3s age=%ss\n' \$(basename \$d) \$(cat \$d/status) \$e \$((now-m))
+    [ \$(cat \$d/status) = running ] && sed 's/^/    /' \$d/lento-progress/*.txt 2>/dev/null; done" ;;
 wait) [ $# -eq 1 ] || die "usage: wait <tag>"
   until [ "$(rsh "[ -f ~/runs/$1/exit ] && echo y" 2>/dev/null)" = y ]; do sleep "${VPS_POLL:-20}"; done
   rsh "tail -n 300 ~/runs/$1/log | grep -E 'ok|FAIL|error|test result|Summary|panicked|exit' | tail -n 15; echo exit \$(cat ~/runs/$1/exit)" ;;
