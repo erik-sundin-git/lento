@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use egui::{Event, Modifiers, PointerButton, Pos2, pos2};
 use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
 use lento_control::{Action, plan};
 use lento_engine::{Engine, EngineConfig, PeakPyramid};
 use lento_gui::App;
@@ -297,4 +298,49 @@ fn pinch_zooms_about_the_pointer() {
         (time_at(&mut h, 400.0) - t).abs() < 0.05,
         "pointer time kept"
     );
+}
+
+/// A press on a layer above the waveform (a popup, menu or window) is not the waveform's:
+/// it neither seeks nor starts a loop (M4-29).
+#[test]
+#[allow(deprecated)]
+fn press_on_a_layer_above_the_waveform_does_nothing() {
+    let (engine, rx) = Engine::new(EngineConfig::default()).expect("null engine");
+    let mut app = App::new(&egui::Context::default(), engine, rx, None, None);
+    let frames = (DUR * f64::from(RATE)) as u64;
+    let py = PeakPyramid::new(1, frames);
+    py.fill(0, &vec![0.3f32; frames as usize]);
+    app.wave_mut().set_song(Arc::new(py), RATE);
+    app.view_mut().duration = DUR;
+    let clicked = std::rc::Rc::new(std::cell::Cell::new(false));
+    let seen = clicked.clone();
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(800.0, 480.0))
+        .build_ui_state(
+            move |ui, app: &mut App| {
+                app.show(ui);
+                let r = app.wave_mut().detail_rect;
+                egui::Area::new(egui::Id::new("test_cover"))
+                    .fixed_pos(r.center() - egui::vec2(40.0, 15.0))
+                    .order(egui::Order::Foreground)
+                    .show(ui.ctx(), |ui| {
+                        egui::Frame::popup(ui.style()).show(ui, |ui| {
+                            if ui.button("Cover button").clicked() {
+                                seen.set(true);
+                            }
+                        });
+                    });
+            },
+            app,
+        );
+    h.run();
+    let before = h.state_mut().view_mut().pos;
+    let p = h.get_by_label("Cover button").rect().center();
+    drag(&mut h, p, p + egui::vec2(30.0, 0.0), Modifiers::NONE);
+    assert_eq!(h.state_mut().view_mut().pos, before, "playhead moved");
+    assert_eq!(region(&mut h), None, "loop started");
+    h.get_by_label("Cover button").click();
+    h.run();
+    assert!(clicked.get(), "cover button not clicked");
+    assert_eq!(h.state_mut().view_mut().pos, before);
 }
