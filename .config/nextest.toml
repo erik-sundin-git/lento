@@ -14,11 +14,15 @@ failure-output = "final"
 # vps KVM guest stalls a vCPU for 0.2-0.45 s (owner decision 2026-11-26: rerun, don't fix).
 filter = 'package(lento-control) & test(=export_playback::playback_has_no_xruns_during_an_export)'
 retries = 1
+# Wall-clock budget: runs alone, so the other tests cannot starve it of CPU.
+threads-required = "num-cpus"
 
 [[profile.default.overrides]]
 # Wall-clock: a progress gap >= 1 s under load (session 11).
 filter = 'package(lento-render) & test(=background::tests::progress_comes_at_least_once_a_second)'
 retries = 1
+# Wall-clock budget: runs alone, so the other tests cannot starve it of CPU.
+threads-required = "num-cpus"
 
 [[profile.default.overrides]]
 # lavapipe crashed once in drop_in_place (M4-18 note).
