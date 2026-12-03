@@ -170,7 +170,10 @@ fn echoes_params(c: &Command) -> bool {
             | Command::SetVolume(_)
             | Command::SetQuality(_)
             | Command::SetBypass(_)
-            | Command::SetEq { band: 0..lento_engine::EQ_BANDS, .. }
+            | Command::SetEq {
+                band: 0..lento_engine::EQ_BANDS,
+                ..
+            }
             | Command::SetEqBands { .. }
             | Command::SetEqPreamp(_)
             | Command::SetEqBypass(_)
