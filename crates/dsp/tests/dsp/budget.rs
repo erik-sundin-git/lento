@@ -134,7 +134,9 @@ fn switches_stay_within_twice_the_steady_work() {
 }
 
 /// Review round 2 #5: at 192 kHz and 20% speed, swaps and bypass (following and re-primed
-/// engines) stay inside the history; `History::get` debug-asserts every read.
+/// engines) stay inside the history; `History::get` debug-asserts every read. The timeline
+/// is compressed (1 s steady, 1 s bypass, swap at 2.5 s, 4 s in all): what the history must
+/// hold depends on the engines' latency, not on how long each phase lasts.
 #[test]
 fn history_suffices_at_192_khz() {
     let cfg = StretchConfig {
@@ -142,13 +144,13 @@ fn history_suffices_at_192_khz() {
         ..cfg()
     };
     for engine in [RubberBandEngine::R3Finer, RubberBandEngine::R2Mixed] {
-        let input = stereo_pattern(cfg.sample_rate, 5.0);
+        let input = stereo_pattern(cfg.sample_rate, 3.0);
         let mut chain = Chain::new(VecSource::new(input), instance(cfg, engine, 0.2));
         chain.set_speed(Speed::from_ratio(0.2).value);
         let mut spare = Some(instance(cfg, engine, 0.2));
-        let work = work_per_call(&mut chain, cfg.sample_rate, 8.0, |c, t| {
-            c.set_bypass((2.0..4.0).contains(&t));
-            if t >= 5.0
+        let work = work_per_call(&mut chain, cfg.sample_rate, 4.0, |c, t| {
+            c.set_bypass((1.0..2.0).contains(&t));
+            if t >= 2.5
                 && let Some(s) = spare.take()
             {
                 assert!(c.swap_stretcher(s).is_ok());
@@ -159,6 +161,6 @@ fn history_suffices_at_192_khz() {
             chain.take_retired().is_some(),
             "{engine:?}: the swap completed"
         );
-        assert_eq!(work.len(), (8.0 * 192_000.0 / 512.0) as usize);
+        assert_eq!(work.len(), (4.0 * 192_000.0 / 512.0) as usize);
     }
 }

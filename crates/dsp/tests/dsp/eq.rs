@@ -46,9 +46,14 @@ fn layout_ranges_and_steps() {
     assert!(eq.set_preamp(-0.1).is_sign_positive());
 }
 
-/// SPEC-DSP-010 AC5 at every supported rate.
+/// SPEC-DSP-010 AC5 at every supported rate. SPEC-DSP-010 AC4: the preamp scales the
+/// signal. That it comes before the bands is not observable here: the filters are linear
+/// and run in f64, so the order changes nothing measurable.
 #[test]
 fn peaking_band_gain_at_centre_and_one_octave_away() {
+    let mut eq = Eq::new(48_000, 1);
+    eq.set_preamp(-6.0);
+    assert!((gain_db(&mut eq, 48_000, 1000.0) + 6.0).abs() < 0.01);
     for sr in RATES {
         for (band, &f) in BAND_HZ.iter().enumerate().take(9).skip(1) {
             let centre = gain_db(&mut eq_with(sr, band, 6.0), sr, f);
@@ -65,9 +70,16 @@ fn peaking_band_gain_at_centre_and_one_octave_away() {
 }
 
 /// SPEC-DSP-010 AC6; the high shelf mirrored on a log scale (15 Hz ↔ 33.6 kHz, capped at
-/// 0.45 × rate; 250 Hz ↔ 2016 Hz).
+/// 0.45 × rate; 250 Hz ↔ 2016 Hz). SPEC-DSP-010 AC7: a band above 0.45 × rate is off.
 #[test]
 fn shelves() {
+    let eq = Eq::new(32_000, 1);
+    assert!(!eq.band_enabled(9) && eq.band_enabled(8));
+    assert!((0..BANDS).all(|b| Eq::new(44_100, 1).band_enabled(b)));
+    let x = sine(32_000, 0.5, 14_000.0, 0.5);
+    let mut y = x.clone();
+    eq_with(32_000, 9, 12.0).process(&mut [&mut y[..]]);
+    assert_eq!(x, y);
     for sr in RATES {
         let lo15 = gain_db(&mut eq_with(sr, 0, 6.0), sr, 15.0);
         let lo250 = gain_db(&mut eq_with(sr, 0, 6.0), sr, 250.0);
@@ -83,28 +95,6 @@ fn shelves() {
             "{sr}: {hi_top:.2} / {hi_low:.2} dB"
         );
     }
-}
-
-/// SPEC-DSP-010 AC4: the preamp scales the signal. That it comes before the bands is not
-/// observable here: the filters are linear and run in f64, so the order changes nothing
-/// measurable (it matters only for overload, and there is none in f64).
-#[test]
-fn preamp_applies() {
-    let mut eq = Eq::new(48_000, 1);
-    eq.set_preamp(-6.0);
-    assert!((gain_db(&mut eq, 48_000, 1000.0) + 6.0).abs() < 0.01);
-}
-
-/// SPEC-DSP-010 AC7: a band above 0.45 × rate is off.
-#[test]
-fn bands_above_045_rate_are_off() {
-    let eq = Eq::new(32_000, 1);
-    assert!(!eq.band_enabled(9) && eq.band_enabled(8));
-    assert!((0..BANDS).all(|b| Eq::new(44_100, 1).band_enabled(b)));
-    let x = sine(32_000, 0.5, 14_000.0, 0.5);
-    let mut y = x.clone();
-    eq_with(32_000, 9, 12.0).process(&mut [&mut y[..]]);
-    assert_eq!(x, y);
 }
 
 /// SPEC-DSP-011 AC1–AC3: bypass and all-zero are bit-exact skips; bypass keeps values.
@@ -177,19 +167,10 @@ fn preamp_step_and_bypass_toggle_have_no_clicks() {
     }
 }
 
-/// A non-finite sample resets that channel; the following samples are finite.
+/// A non-finite sample resets that channel; the following samples are finite. No channels:
+/// processing is a no-op, never a panic.
 #[test]
 fn non_finite_input_recovers() {
-    let mut eq = eq_with(48_000, 4, 6.0);
-    let mut x = sine(48_000, 0.1, 500.0, 0.5);
-    x[100] = f32::NAN;
-    eq.process(&mut [&mut x[..]]);
-    assert!(x[100] == 0.0 && x[101..].iter().all(|s| s.is_finite()));
-}
-
-/// No channels: processing is a no-op, never a panic.
-#[test]
-fn zero_channels_is_a_no_op() {
     let mut eq = eq_with(48_000, 4, 6.0);
     eq.reset();
     let mut e = Eq::new(48_000, 0);
@@ -198,6 +179,12 @@ fn zero_channels_is_a_no_op() {
     e.process_interleaved(&mut buf);
     e.process(&mut [&mut buf[..]]);
     assert_eq!(buf, vec![0.5; 64]);
+
+    let mut eq = eq_with(48_000, 4, 6.0);
+    let mut x = sine(48_000, 0.1, 500.0, 0.5);
+    x[100] = f32::NAN;
+    eq.process(&mut [&mut x[..]]);
+    assert!(x[100] == 0.0 && x[101..].iter().all(|s| s.is_finite()));
 }
 
 /// SPEC-DSP-002 AC2: neither processing nor parameter changes allocate.

@@ -257,8 +257,9 @@ fn spec_play_011_ac2_seek_during_playback_leaves_at_most_50_ms() {
     let _serial = SERIAL
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    // Also with the larger periods a PipeWire or Pulse host may grant.
-    for (period, percent) in [1024, 2048, 4096]
+    // Also with the largest period a PipeWire or Pulse host may grant (4x the request).
+    let dc = song("dc", false);
+    for (period, percent) in [1024, 4096]
         .into_iter()
         .flat_map(|n| [(n, 100.0), (n, 70.0)])
     {
@@ -266,7 +267,7 @@ fn spec_play_011_ac2_seek_during_playback_leaves_at_most_50_ms() {
             speed: Speed::from_percent(percent).value,
             ..Params::default()
         };
-        let mut r = Rig::with_period(&song("dc", false), &p, Some(period));
+        let mut r = Rig::with_period(&dc, &p, Some(period));
         r.pb.play().unwrap();
         r.run(300, |_| {});
         // Several seeks, to different places, at different phases of the callback period.

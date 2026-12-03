@@ -336,32 +336,35 @@ fn lp(b: f64) -> Option<LoopRegion> {
     Some(LoopRegion::new(t(1.0), t(b), t(10.0)).value)
 }
 
-/// `SPEC-LOOP-001` AC5, `SPEC-LOOP-002` AC5: play from 0 into a loop [1.0, 1.5) s. The
+/// `SPEC-LOOP-001` AC5, `SPEC-LOOP-002` AC5: play from 0.5 s into a loop [1.0, 1.5) s. The
 /// playhead stays inside and follows the folded timeline within 2 ms (away from the
-/// wrap, where it holds one callback); every wrap is reported once, as heard.
+/// wrap, where it holds one callback); every wrap is reported once, as heard. (Starting
+/// at 0.5 s, not 0, keeps two wraps at 70 % in a shorter run.)
 #[test]
 fn loop_positions_and_wraps() {
     let Some(pcm) = song() else { return };
     for speed in [1.0, 0.7] {
         let mut r = Rig::new(pcm.clone(), &params(speed * 100.0));
         r.pb.set_loop(&looped(lp(1.5), 10.0));
+        r.pb.seek(Time::from_secs(0.5));
         r.run_to(10.0);
         r.pb.play().unwrap();
         let mut t = 10.0;
-        while t < 3200.0 {
+        while t < 2500.0 {
             t += 10.0;
             r.run_to(t);
-            let e = expected_ms(t, 10.0, 0.0, speed);
+            let e = expected_ms(t, 10.0, 500.0, speed);
             let (pos, phase) = (r.pos_ms(), (e - 1000.0).rem_euclid(500.0));
             if e >= 1000.0 {
                 assert!((999.0..1501.0).contains(&pos), "{speed}: {pos} ms at {t}");
             }
-            if (100.0..1000.0).contains(&e) || e >= 1000.0 && phase > 25.0 * speed {
+            if (600.0..1000.0).contains(&e) || e >= 1000.0 && phase > 25.0 * speed {
                 let want = if e < 1500.0 { e } else { 1000.0 + phase };
                 assert_near(pos, want, 2.0);
             }
         }
-        let want = ((expected_ms(t, 10.0, 0.0, speed) - 1000.0) / 500.0).floor() as u32;
+        let want = ((expected_ms(t, 10.0, 500.0, speed) - 1000.0) / 500.0).floor() as u32;
+        assert!(want >= 2, "{speed}: {want} wraps");
         assert_eq!(wraps(&r.events), want, "{speed}");
     }
 }

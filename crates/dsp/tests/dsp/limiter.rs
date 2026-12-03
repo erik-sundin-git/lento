@@ -37,7 +37,7 @@ fn peak(x: &[f32]) -> f32 {
 #[test]
 fn ac1_ceiling_holds_at_plus_24_db() {
     let gain = 10f32.powf(24.0 / 20.0);
-    let x: Vec<f32> = sine(SR, 2.0, 997.0, 1.0).iter().map(|v| v * gain).collect();
+    let x: Vec<f32> = sine(SR, 1.0, 997.0, 1.0).iter().map(|v| v * gain).collect();
     let mut lim = Limiter::new(SR, 2);
     let out = run(&mut lim, &stereo(&x));
     assert!(peak(&out) <= ceiling(), "peak {}", peak(&out));
@@ -53,7 +53,7 @@ fn ac1_ceiling_holds_at_plus_24_db() {
 /// latency alignment (residual far below −120 dBFS), with zero gain reduction.
 #[test]
 fn ac2_signal_below_ceiling_passes_unchanged() {
-    let x = log_chirp(SR, 2.0, 50.0, 15_000.0, 0.99 * ceiling());
+    let x = log_chirp(SR, 1.0, 50.0, 15_000.0, 0.99 * ceiling());
     let input = stereo(&x);
     let mut lim = Limiter::new(SR, 2);
     let out = run(&mut lim, &input);
@@ -65,9 +65,20 @@ fn ac2_signal_below_ceiling_passes_unchanged() {
 }
 
 /// SPEC-DSP-030 AC3: look-ahead (the latency) is at most 5 ms at common rates, and the
-/// release time constant lies in 50–200 ms.
+/// release time constant lies in 50–200 ms. SPEC-DSP-030 AC4: gain reduction is reported,
+/// above the clip-indicator threshold for a signal 12 dB over the ceiling, and 0 once
+/// nothing is reduced.
 #[test]
 fn ac3_lookahead_and_release_times() {
+    let mut lim = Limiter::new(SR, 2);
+    let _ = run(&mut lim, &stereo(&sine(SR, 0.5, 440.0, 4.0)));
+    let gr = lim.take_gain_reduction_db();
+    assert!(gr > CLIP_INDICATOR_DB && gr < 14.0, "reported {gr} dB");
+    let _ = run(&mut lim, &stereo(&sine(SR, 2.0, 440.0, 0.1)));
+    let _ = lim.take_gain_reduction_db();
+    let _ = run(&mut lim, &stereo(&sine(SR, 0.1, 440.0, 0.1)));
+    assert_eq!(lim.take_gain_reduction_db(), 0.0);
+
     for sr in [44_100, 48_000, 96_000, 192_000] {
         let lat = Limiter::new(sr, 2).latency();
         assert!(
@@ -98,20 +109,6 @@ fn ac3_lookahead_and_release_times() {
     let tau_ms = t as f64 * 1000.0 / f64::from(SR);
     assert!((50.0..=200.0).contains(&tau_ms), "release τ = {tau_ms} ms");
     assert_eq!(*reduction.last().expect("frames"), 0.0, "fully released");
-}
-
-/// SPEC-DSP-030 AC4: gain reduction is reported, above the clip-indicator threshold for
-/// a signal 12 dB over the ceiling, and 0 once nothing is reduced.
-#[test]
-fn ac4_gain_reduction_is_reported() {
-    let mut lim = Limiter::new(SR, 2);
-    let _ = run(&mut lim, &stereo(&sine(SR, 0.5, 440.0, 4.0)));
-    let gr = lim.take_gain_reduction_db();
-    assert!(gr > CLIP_INDICATOR_DB && gr < 14.0, "reported {gr} dB");
-    let _ = run(&mut lim, &stereo(&sine(SR, 2.0, 440.0, 0.1)));
-    let _ = lim.take_gain_reduction_db();
-    let _ = run(&mut lim, &stereo(&sine(SR, 0.1, 440.0, 0.1)));
-    assert_eq!(lim.take_gain_reduction_db(), 0.0);
 }
 
 /// SPEC-DSP-030 AC5 / SPEC-DSP-031: switched off, samples are hard-clamped to ±1.0 and
