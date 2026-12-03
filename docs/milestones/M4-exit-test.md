@@ -11,6 +11,7 @@ issues after the test; nothing here is fixed yet unless its status says so.
 | 2 | Playlist sidebar | Rename **Import…** to **Open playlist…** (it loads an `.m3u`/`.m3u8` as the current list). | open (proposed) |
 | 3 | Playlist sidebar | File filters in the pickers: audio files for Add song, `.m3u`/`.m3u8` for Open playlist. | open (proposed) |
 | 4 | Playlist sidebar | Add song takes several files at once (multi-select). | open (proposed) |
+| 5 | EQ presets (bug) | Clicking an EQ preset also clicks the timeline and moves the playhead (the click goes through to the waveform). | open |
 
 ## Notes
 - Running the GUI: `nix develop -c target/release/lento-gui FILE` or `nix run .#lento-gui -- FILE`
