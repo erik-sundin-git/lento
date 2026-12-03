@@ -125,6 +125,7 @@ fn snappy_timings() {
         sidebar: false,
         drawer: true,
         tab: lento_control::Tab::Eq,
+        trainer_strip: true,
     });
     h.step();
     let mut drawer_ms = Vec::new();

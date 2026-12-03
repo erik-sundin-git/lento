@@ -31,6 +31,8 @@ pub enum Change {
     Sidebar(bool),
     Drawer(bool),
     DrawerTab(Tab),
+    /// The trainer strip is shown (`true`) or hidden (M4-30).
+    TrainerStrip(bool),
     /// A user EQ preset stored in slot 1..=10 (SPEC-DSP-012 AC2): `[eq.presets.<slot>]`.
     Preset(u8, lento_control::mix::UserPreset),
 }
@@ -58,6 +60,11 @@ impl Change {
             Change::RewindOnStop(s) => ("playback", "rewind_on_stop", EditValue::Float(*s)),
             Change::Sidebar(on) => ("gui", "sidebar", open_closed(*on)),
             Change::Drawer(on) => ("gui", "drawer", open_closed(*on)),
+            Change::TrainerStrip(on) => (
+                "gui",
+                "trainer_strip",
+                EditValue::Str(if *on { "shown" } else { "hidden" }.into()),
+            ),
             Change::DrawerTab(t) => ("gui", "drawer_tab", EditValue::Str(t.name().into())),
             Change::Preset(n, p) => {
                 let bands: Vec<f64> = p.bands.iter().map(|b| f64::from(*b)).collect();

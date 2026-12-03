@@ -84,7 +84,7 @@ Autosave::new(); .changed(now_s); .dirty(); .due(now_s); .saved()   // QUIET_S =
 - Explicit CLI speed/pitch flags win over the stored session (config precedence); `Store::save` is synchronous file I/O, so a GUI should call it from a worker thread. `Autosave::failed(now)` schedules a retry after `MAX_WAIT_S`. An unknown duration (`<= 0` or NaN) clamps nothing in `restore`; a stored position within 0.5 s of the end restores as 0.
 
 ## v1 fields, reset, loop packs, playlists (M4-07, additive, no version bump)
-- `Playback { balance (-100..100), channel_mode: ChannelMode, rewind_on_stop_s, formant: bool (M4-25, serde default false) }`; `ChannelMode { Stereo, Left, Right, Mono, Swap, Invert }` is session's own serde enum (lowercase names; map to `dsp` in `engine`). `Eq { bypass, preamp_db, bands }` already existed.
+- `Playback { balance (-100..100), channel_mode: ChannelMode, rewind_on_stop_s, formant: bool (M4-25, serde default true (owner, 2026-12-03)) }`; `ChannelMode { Stereo, Left, Right, Mono, Swap, Invert }` is session's own serde enum (lowercase names; map to `dsp` in `engine`). `Eq { bypass, preamp_db, bands }` already existed.
 - `Loop` gains `pitch_semitones, cents, eq: Option<Eq>` (used when `Session.loop_owns_settings`), `trainer: Option<Trainer>`, `trainer_reached`, `personal_best`. `Session` gains `loop_owns_settings` and `playlist: Playlist`. All have serde defaults; old files load unchanged.
 - `Session::reset_song()` resets speed, pitch, cents, volume, balance, channel mode, EQ; keeps loops, markers, rewind. `Store::delete` removes a whole session (below).
 

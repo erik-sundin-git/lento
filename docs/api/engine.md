@@ -35,7 +35,7 @@ engine.song_pcm() -> Option<Pcm>   // current song's audio (read-only, grows whi
 EngineConfig { params: Params }       // #[non_exhaustive]; EngineConfig::with_params(p)
 Params { speed: Speed, pitch: Pitch, volume_db: f32 /* -inf..=+12 */, quality: Quality, bypass: bool,
          eq: EqSettings, channel_mode: ChannelMode, balance: f32 /* ±100 */, mono: bool, limiter: bool /* default on */,
-         rewind_on_stop: f64 /* 0–99 s, 0 off */, start_delay: f64 /* 0–30 s */, formant: bool /* off */ }
+         rewind_on_stop: f64 /* 0–99 s, 0 off */, start_delay: f64 /* 0–30 s */, formant: bool /* off; the session default (on) is sent by control */ }
          // build with `..Params::default()` (fields get added; not #[non_exhaustive] so that works)
 EqSettings { bands: [f32; EQ_BANDS] /* ±12, 0.5 dB */, preamp_db: f32 /* -12..=6 */, bypass: bool }  // Default flat; from_preset(&EqPreset)
 // Re-exported from dsp (front ends never depend on dsp): ChannelMode {Stereo, Left, Right, Mono, Swap, Invert},

@@ -97,7 +97,7 @@ impl Default for Playback {
             balance: 0.0,
             channel_mode: ChannelMode::Stereo,
             rewind_on_stop_s: 0.0,
-            formant: false,
+            formant: true,
             extra: Extra::new(),
         }
     }

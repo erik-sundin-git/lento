@@ -49,6 +49,7 @@ fn harness(sessions: &Path, tab: Tab) -> Harness<'static, App> {
         sidebar: false,
         drawer: true,
         tab,
+        trainer_strip: true,
     });
     let mut h = Harness::builder()
         .with_size(egui::vec2(1280.0, 1600.0))

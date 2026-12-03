@@ -62,11 +62,24 @@ pub fn placement(width: f32) -> Placement {
 }
 
 /// Which panels are open. Both start closed; the window restores them from the config.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Shell {
     pub sidebar: bool,
     pub drawer: bool,
     pub tab: Tab,
+    /// The trainer strip under the waveform (`Ctrl+T`, M4-30). Shown by default.
+    pub trainer_strip: bool,
+}
+
+impl Default for Shell {
+    fn default() -> Self {
+        Shell {
+            sidebar: false,
+            drawer: false,
+            tab: Tab::default(),
+            trainer_strip: true,
+        }
+    }
 }
 
 impl Shell {
@@ -76,6 +89,10 @@ impl Shell {
 
     pub fn toggle_drawer(&mut self) {
         self.drawer = !self.drawer;
+    }
+
+    pub fn toggle_trainer_strip(&mut self) {
+        self.trainer_strip = !self.trainer_strip;
     }
 
     /// Opens the drawer on `tab` (or closes it when it already shows that tab).
@@ -98,6 +115,14 @@ mod tests {
         assert_eq!(placement(900.0), Placement::Side);
         assert_eq!(placement(899.0), Placement::BottomSheet);
         assert_eq!(placement(800.0), Placement::BottomSheet);
+    }
+
+    #[test]
+    fn the_trainer_strip_is_shown_by_default_and_toggles() {
+        let mut s = Shell::default();
+        assert!(s.trainer_strip);
+        s.toggle_trainer_strip();
+        assert!(!s.trainer_strip);
     }
 
     #[test]

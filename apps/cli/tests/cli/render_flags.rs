@@ -270,12 +270,12 @@ fn fades_and_normalize_shape_the_output() {
     assert!((20.0 * peak.log10() + 1.0).abs() < 0.3, "{peak}");
 }
 
-/// SPEC-PLAY-030 AC6: `--formant` reaches the render's stretcher.
+/// SPEC-PLAY-030 AC6: `--formant` / `--no-formant` reach the render's stretcher.
 #[test]
 fn formant_flag_changes_a_pitch_shifted_render() {
     let f = Fixture::new();
     wav(Path::new(&f.p("in.wav")), 2, 440.0, None);
-    let o = f.render("in.wav", "a.wav", &["--pitch", "+5"]);
+    let o = f.render("in.wav", "a.wav", &["--pitch", "+5", "--no-formant"]);
     assert_eq!(code(&o), 0, "{}", err(&o));
     let o = f.render("in.wav", "b.wav", &["--pitch", "+5", "--formant"]);
     assert_eq!(code(&o), 0, "{}", err(&o));
