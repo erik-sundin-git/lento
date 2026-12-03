@@ -333,4 +333,3 @@ fn many_channels_pass_through_and_odd_lengths_are_safe() {
     m.process(&mut odd);
     assert_eq!(odd[6], x[6], "the trailing half frame is left alone");
 }
-
