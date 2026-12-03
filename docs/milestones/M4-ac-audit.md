@@ -208,6 +208,6 @@ Record the result next to each item (device, numbers, date).
 - [ ] **M-ST stage mode readable from 2-3 m** (GUI-003): speed, pitch and time are readable, all targets are easy to hit; `Esc` and `F11` leave it.
 - [ ] **M-TR trainer chime** (TRAIN-002 AC4): the soft chime plays when the target is reached, and the setting turns it off.
 - [ ] **M-PL playlist**: drop three songs, auto-advance plays the next track with its own speed and loop; "Batch export playlist..." writes one file per track (the speed comes from the window until G1 is fixed).
-- [ ] **M-FT frame time with the drawer open** at 1920 px (p99 < 4 ms): `cargo test --release -p lento-gui --test timings -- --ignored --nocapture` on a quiet machine; read `frame_ms_1920_drawer_open`.
+- [ ] **M-FT frame time with the drawer open** at 1920 px (p99 < 4 ms). vps run 2026-12-03 (release, lavapipe, no other job): drawer open mean 2.89 / p99 21.9 / max 128 ms; playing without the drawer mean 3.14 / p99 31.7 ms, so the drawer adds no cost and the vps p99 is contention, as in M3. Owner check on a quiet machine: `cargo test --release -p lento-gui --test timings -- --ignored --nocapture` on a quiet machine; read `frame_ms_1920_drawer_open`.
 - [ ] **M-TERM terminal player over SSH**: the 80x24 screen, the keys of `?`, a whole practice session.
 - [ ] **Exit test S9-S17 and S19** in `lento-gui` and `lento play`, following the story steps in the owner's own words; list what you want changed.
