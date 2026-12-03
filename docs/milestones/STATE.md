@@ -11,9 +11,9 @@ _Updated 2026-12-03 (session 13)._ Milestone **M4** (exit test, then tag `v0.2.0
 
 | # | Item | Where | Next step |
 |---|---|---|---|
-| 1 | CI under 10 min (owner goal, approved 2026-12-03: cache save on failure, mp3 in the main pass, lint/test parallel jobs, trim slow tests) | branch `agent/ci-speed` (worktree `.claude/worktrees/ci`), WIP commit: `xtask check --part lint\|test`, mp3 via `--features lento-render/mp3` | finish `ci.yml`: two jobs (`--part lint`, `--part test`), `actions/cache/restore` + `actions/cache/save` with `if: always()`; build + `cargo xtask check`; merge; compare warm CI timings |
+| 1 | CI under 10 min (owner goal, approved 2026-12-03) | branch `agent/ci-speed` (worktree `.claude/worktrees/ci`): parallel lint/test jobs, cache save `if: always()`, mp3 in main pass, deps opt-level 1 | vps check `ci1` → green → merge, push, read the 2 CI job timings (2nd push = warm) |
 | 2 | CI status | race fix merged `8ff9c2b`: first green CI since 2026-11-30 (45 min, cold: clippy 770 s, nextest 1385 s, mp3 350 s; cache was never saved before) | next run should restore the sccache cache |
-| 3 | Dep opt-level A/B | vps run `ab-o1` on branch `agent/opt-level-1` (worktree `.claude/worktrees/opt1`) | `scripts/vps log ab-o1 60 \| grep -E "^AB\|FAILED"`; compare with `docs/workflow/plan.md` table; merge if cold build faster and tests not slower; delete vps `/home/erik/tgt-ab-o1` |
+| 3 | Dep opt-level A/B | done: opt 1 (cold 1156 s, tests 500 s), in `agent/ci-speed` | delete branch `agent/opt-level-1` + worktree `opt1` after merge |
 | 4 | Slow tests | — | after warm CI: list the slowest via nextest, trim |
 | 5 | Host snapshot determinism | — | lavapipe host render vs vps PNGs |
 | 6 | CLI tests into one binary | `apps/cli/tests` (4 files) | keep insta snapshot names |
