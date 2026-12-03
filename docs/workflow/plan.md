@@ -45,7 +45,7 @@ the new test time, so deps now build at 1.
 
 ## CI ≤ 10 min (owner, 2026-12-03)
 - [x] Cache restore/save split, save `if: always()` (a red run kept no cache: every run was cold).
-- [x] mp3 feature in the main workspace pass (`--features lento-render/mp3`), no second build.
+- [ ] ~~mp3 in the main pass~~: rejected, the workspace-wide feature changes the default build the CLI/GUI tests check (4 failures). mp3 clippy runs in the lint job, mp3 tests in the test job.
 - [x] Lint and test as parallel matrix jobs (`cargo xtask check --part lint|test`).
 - [ ] Trim the slowest tests once a warm run gives timings.
 

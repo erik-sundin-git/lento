@@ -142,10 +142,6 @@ fn check() -> Result<(), String> {
     check_parts(true, true)
 }
 
-/// The optional MP3 encoder (ADR 0007) is built and tested in the same pass as the rest, so the
-/// feature cannot rot and the workspace is compiled once.
-const MP3: [&str; 2] = ["--features", "lento-render/mp3"];
-
 /// `lint`: fmt, clippy, deny, desktop file, names. `test`: nextest (or `cargo test`) and doctests.
 fn check_parts(lint: bool, test: bool) -> Result<(), String> {
     if lint {
@@ -154,8 +150,20 @@ fn check_parts(lint: bool, test: bool) -> Result<(), String> {
             "cargo",
             "clippy",
             "--workspace",
-            MP3[0],
-            MP3[1],
+            "--all-targets",
+            "--",
+            "-D",
+            "warnings",
+        ])?;
+        // The optional MP3 encoder (ADR 0007), separately: enabling it workspace-wide would
+        // change the default build the CLI and GUI tests check.
+        run(&[
+            "cargo",
+            "clippy",
+            "-p",
+            "lento-render",
+            "--features",
+            "mp3",
             "--all-targets",
             "--",
             "-D",
@@ -173,21 +181,25 @@ fn check_parts(lint: bool, test: bool) -> Result<(), String> {
             .is_ok()
         {
             run_env(
-                &[
-                    "cargo",
-                    "nextest",
-                    "run",
-                    "--workspace",
-                    MP3[0],
-                    MP3[1],
-                    "--no-fail-fast",
-                ],
+                &["cargo", "nextest", "run", "--workspace", "--no-fail-fast"],
                 &env,
             )?;
-            run(&["cargo", "test", "--workspace", MP3[0], MP3[1], "--doc"])?;
+            run(&["cargo", "test", "--workspace", "--doc"])?;
         } else {
-            run_env(&["cargo", "test", "--workspace", MP3[0], MP3[1]], &env)?;
+            run_env(&["cargo", "test", "--workspace"], &env)?;
         }
+        // Only the code the MP3 feature changes: the library's unit tests and the MP3 test file.
+        run(&[
+            "cargo",
+            "test",
+            "-p",
+            "lento-render",
+            "--features",
+            "mp3",
+            "--lib",
+            "--test",
+            "mp3",
+        ])?;
     }
     if lint {
         // cargo-deny --offline needs every target's crates in the local cache.

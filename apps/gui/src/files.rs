@@ -143,6 +143,12 @@ impl Files {
         &self.recent
     }
 
+    /// Whether the open song's session is set up (its `Loaded` switch ran), so a save writes it.
+    /// `view().duration` alone can come first: `App` copies it from the engine every frame.
+    pub fn has_session(&self) -> bool {
+        self.song_loaded && self.has_session
+    }
+
     /// The session view of the open song (what is saved).
     pub fn view(&self) -> &View {
         &self.view

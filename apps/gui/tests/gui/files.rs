@@ -186,9 +186,7 @@ fn closing_the_window_saves_the_session() {
     let song = wav(d.path(), "a.wav", 3);
     let mut h = harness(&sessions);
     drop_file(&mut h, &song);
-    until(&mut h, "the song loaded", |a| {
-        a.files().view().duration > 0.0
-    });
+    until(&mut h, "the song's session", |a| a.files().has_session());
     drop(h); // no `on_exit`: `Files` saves on drop
     let key = lento_session::fast_id(&song).unwrap();
     let path = Store::new(sessions).path_for(&key).unwrap();
