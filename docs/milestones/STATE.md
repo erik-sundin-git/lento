@@ -16,6 +16,7 @@ _Updated 2026-12-03 (session 13)._ Milestone **M4** (exit test, then tag `v0.2.0
 | 3 | vps timing noise | `system_clock_smoke`, `playhead_live` 5 ms failed once on the vps (host green) | watch; vps vCPU stalls (owner 2026-11-26: rerun, don't fix) |
 | 4 | Host snapshot determinism | done: host lavapipe check (2026-12-03) passed every vps-recorded snapshot within kittest's threshold | host re-records allowed |
 | 5 | CLI tests into one binary | Sonnet agent, branch `agent/cli-one-test-binary` (worktree) | check diff (test-only), merge |
+| 6 | Fewer tests (owner, 2026-12-03; `docs/workflow/test-cut-prompt.md`) | agents: `agent/test-cuts-gui`, `-control`, `-misc` (render, session, decode, types, testkit, config, analysis) Sonnet; `-dsp-engine` (+ audio-out) Opus; cli after item 5 | review diffs; apply AUDIT rows from `docs/milestones/test-cuts/*.md` to the ac-audits; merge one at a time; full check |
 
 Lessons this session: vps jobs must build from one fixed dir (`~/work`, done in `scripts/vps`); the sccache server is restarted per job; never put backticks in the `scripts/vps` job heredoc; `cargo test` without `--no-fail-fast` stops at the first failing binary (bad timings).
 
