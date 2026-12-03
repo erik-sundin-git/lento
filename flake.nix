@@ -49,14 +49,33 @@
               platforms = pkgs.lib.platforms.linux;
             };
           };
+          # `lento-watch` (scripts/watch): live build/test progress of host checks, vps runs and CI.
+          lento-watch = pkgs.stdenvNoCC.mkDerivation {
+            pname = "lento-watch";
+            version = "0.1.0";
+            src = ./scripts;
+            nativeBuildInputs = [ pkgs.makeWrapper ];
+            installPhase = ''
+              install -Dm755 watch $out/bin/lento-watch
+              wrapProgram $out/bin/lento-watch \
+                --prefix PATH : ${pkgs.lib.makeBinPath (with pkgs; [ bash coreutils findutils gnused gnugrep gawk openssh gh libnotify ncurses ])} \
+                --set-default GH_REPO erik-sundin-git/lento
+            '';
+            meta = {
+              description = "Live build/test progress for Lento development (host, vps, CI)";
+              license = pkgs.lib.licenses.gpl3Plus;
+              mainProgram = "lento-watch";
+            };
+          };
         in {
-          inherit lento;
+          inherit lento lento-watch;
           default = lento;
         });
 
       apps = forAll (pkgs: {
         lento-gui = { type = "app"; program = "${self.packages.${pkgs.system}.lento}/bin/lento-gui"; };
         lento = { type = "app"; program = "${self.packages.${pkgs.system}.lento}/bin/lento"; };
+        watch = { type = "app"; program = "${self.packages.${pkgs.system}.lento-watch}/bin/lento-watch"; };
       });
 
       devShells = forAll (pkgs:
@@ -65,6 +84,8 @@
         in {
           default = pkgs.mkShell {
             packages = with pkgs; [
+              # Build/test progress view (`lento-watch`, from scripts/watch).
+              self.packages.${pkgs.system}.lento-watch
               # Rust toolchain
               rustc cargo clippy rustfmt rust-analyzer cargo-deny
               # Native build

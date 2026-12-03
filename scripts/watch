@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Desktop notification every WATCH_EVERY seconds (default 300) summarising running builds:
-# host `cargo xtask` runs (progress files), vps runs (one ssh call) and GitHub CI (gh).
-# Stops when nothing ran for two rounds. `scripts/watch --once`: one round to stdout only.
-# `scripts/watch --live [secs]`: a live terminal view, redrawn every secs (default 15), no
-# notifications, runs until Ctrl+C.
-# Test overrides: WATCH_DIR (host progress dir), VPS_SSH, VPS_HOST, WATCH_NOTIFY (notify cmd).
+# Build/test progress: host `cargo xtask` runs (progress files), vps runs (one ssh call) and
+# GitHub CI (gh). Default: a live terminal view, redrawn every 15 s (`lento-watch [secs]`).
+# `--notify`: a desktop notification every WATCH_EVERY s (default 300), stops after two idle
+# rounds. `--once`: one round to stdout.
+# Overrides: WATCH_DIR (host progress dir), VPS_SSH, VPS_HOST, WATCH_NOTIFY (notify cmd),
+# GH_REPO (owner/repo when not run inside the repo), NO_COLOR.
 set -u
 EVERY=${WATCH_EVERY:-300}
 SSH=${VPS_SSH:-ssh -o ControlPath=none -o ConnectTimeout=8 -o BatchMode=yes}
@@ -13,8 +13,15 @@ HOST=${VPS_HOST:-vps}
 DIR=${WATCH_DIR:-${XDG_RUNTIME_DIR:+$XDG_RUNTIME_DIR/lento-progress}}
 DIR=${DIR:-/tmp/lento-progress-${USER:-user}}
 NOTIFY=${WATCH_NOTIFY:-notify-send -a lento}
-ONCE=0; [ "${1:-}" = --once ] && ONCE=1
-LIVE=0; [ "${1:-}" = --live ] && { LIVE=1; EVERY=${2:-15}; }
+ONCE=0 LIVE=0
+case "${1:-}" in
+  --once) ONCE=1 ;;
+  --notify) ;;
+  --live) LIVE=1; EVERY=${2:-15} ;;
+  ''|[0-9]*) LIVE=1; EVERY=${1:-15} ;;
+  -h|--help) sed -n '3,8p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  *) echo "usage: lento-watch [secs] | --notify | --once" >&2; exit 2 ;;
+esac
 
 declare -A PREV=() # key -> last running line, from the previous round
 declare -a RUN=() FIN=() # this round: running lines, finished lines
