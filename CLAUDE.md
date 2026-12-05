@@ -63,6 +63,7 @@ Commands:
 - Issue prompts name the exact spec IDs, ADR sections and files to read. Don't read whole folders (`docs/spec/`, `docs/research/`) unless told to.
 - Compare reference audio renders within tolerances, never bit for bit. Updating them needs `cargo xtask golden-update` and a PR label.
 - The human must approve changes to licences, dependencies, CI, this file, public engine API or ADRs, `docs/legal/` and `docs/spec/`, and release tags.
+- **Autonomy between releases (owner, 2026-12-05):** the leader decides other open questions on its own, taking its recommended option, and records each choice in `docs/milestones/M<n>.md`. Before every release tag, the owner gets an exit test (checklist plus notification); tag only after it passes.
 - Out of scope: Spotify or any streaming or DRM integration.
 - Mobile (iOS/Android) is far off (PLAN.md M9): a paid app is planned and the desktop app stays free and GPL. Keep the door open, and build nothing for mobile now:
   - Keep `types`, `dsp`, `session` and `engine` free of desktop-only assumptions.
