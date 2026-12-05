@@ -27,6 +27,9 @@ pub struct Restore {
     pub snap: bool,
     /// Where the playhead goes, seconds of the song.
     pub position_s: f64,
+    /// Stored stem mix, gains clamped to [-60, +6] dB. Names are as stored: a stem (or solo
+    /// flag) not in the current model is kept but must be ignored by the engine.
+    pub stems: Vec<crate::RestoredStem>,
     /// One line per value that was out of range and clamped (SPEC-SESS-020 AC4).
     pub warnings: Vec<String>,
 }
@@ -120,6 +123,7 @@ impl Session {
         } else {
             pos
         };
+        let stems = self.stems.restored(&mut warnings);
         Restore {
             speed: speed.value,
             pitch: pitch.value,
@@ -127,6 +131,7 @@ impl Session {
             grid,
             snap,
             position_s,
+            stems,
             warnings,
         }
     }

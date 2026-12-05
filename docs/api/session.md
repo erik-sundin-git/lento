@@ -6,6 +6,7 @@ Per-song session model and store: JSON, atomic writes, corruption recovery, sche
 - `Store::new(dir)` / `from_env()`; `open(key) -> Opened { session, status }`, `save(key, &Session)`, `peek(key)` (read-only).
 - `Store::lookup(song) -> Lookup::{Found, RelinkCandidate, Fresh}`, `save_for(song, key, &Session)`, `relink`, `recent()` / `touch_recent`.
 - `Session`: playback, EQ, loops, markers, tempo grid, practice, trainer, playlist; `Session::restore(duration) -> Restore` clamps stored values.
+- `Session.stems: StemMix` (additive field; `CURRENT_VERSION` stays 1, no migration): per-stem gain/mute/solo by stem name and named presets; see `## Stem mix`.
 - Pure model operations on `Session`: `save_loop`, `recall_loop`, `recall_slot`, `step_loop`, `add_marker`, `next_marker`, `set_tempo_grid`, `reset_song`, `export_loops_json` / `import_loops_json`.
 - `Autosave` (`changed`, `due`, `saved`): the caller passes the clock.
 - Times are seconds of the original song. Every struct has a flattened `extra`, so unknown fields round-trip.
@@ -92,3 +93,17 @@ Autosave::new(); .changed(now_s); .dirty(); .due(now_s); .saved()   // QUIET_S =
 - `Store::delete(key) -> Result<bool, SessionError>`: removes the session file and its path-index entries; `false` if there was none. `lento_control::session::SessionCtx::delete()` wraps it for all targets (song, key, file). Used by `lento session reset FILE --all`.
 - `Session::export_loops_json() -> String`, `import_loops_json(&str) -> Result<(loops, markers), serde_json::Error>` (`LOOPS_FORMAT = "lento-loops"`). Import appends with fresh ids, no slots, loops off; loops with non-finite or empty A/B and non-finite markers are dropped (not counted); wrong format = error, session untouched.
 - `Playlist { name, tracks: Vec<Track{path, key, title, missing}>, auto_advance (default true), loop_playlist }`: `add, remove, reorder(from, to), next_after(i), refresh_missing()`; `from_m3u(bytes, base)`, `to_m3u(base, utf8)`, `load_m3u(file)`, `save_m3u(file)` (`.m3u8` = UTF-8, else Latin-1 with `?`). Reads handle BOM, CR/CRLF, comments, `#EXTINF` titles, Latin-1 fallback; URLs skipped; missing files kept with `missing = true` (not serialised). Writes relative paths when they share more than the root with the playlist dir.
+
+## Stem mix
+SPEC-DSP-041 AC4/AC7. Stems are keyed by name (any string; never assume four). Additive serde-default field, so old files load unchanged and unknown fields round-trip (`extra` on each struct).
+```rust
+pub struct StemMix { model: Option<String>, stems: Vec<StemSetting>, presets: Vec<StemPreset>, extra }
+pub struct StemSetting { name, gain_db: f32, mute: bool, solo: bool, extra }   // -inf is stored as mute
+pub struct StemPreset { name, stems: Vec<StemSetting>, extra }                 // only the stems it names
+StemMix::{get, set_gain, set_mute, set_solo, any_solo(model_stems)}   // set_gain clamps to [GAIN_MIN_DB -60, GAIN_MAX_DB +6]; -inf mutes
+save_preset(&mut StemMix, name) -> bool; apply_preset(&mut StemMix, &StemPreset); delete_preset(&mut StemMix, name) -> bool
+builtin_presets(stem_names: &[&str]) -> Vec<StemPreset>  // "no bass", "bass only", "no drums", "drums + bass"; only those whose names exist
+Session::restore -> Restore.stems: Vec<RestoredStem{name, gain_db, mute, solo}>   // gains clamped, one warning per clamp
+```
+- `apply_preset` makes stems the preset does not name neutral (0 dB, unmuted, no solo). Built-ins are not stored; apply them from `builtin_presets`.
+- A stem or solo flag whose name is not in the current model is kept in the file but ignored: use `any_solo(model_stems)`, not a raw scan, so a stale solo does not silence the mix.

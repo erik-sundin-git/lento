@@ -140,6 +140,8 @@ pub struct Session {
     pub loop_owns_settings: bool,
     /// Playlist (SPEC-SESS-025): paths, order, per-track key, auto-advance and loop settings.
     pub playlist: crate::Playlist,
+    /// Per-song stem mix and presets (SPEC-DSP-041 AC4, AC7).
+    pub stems: crate::StemMix,
     /// RFC 3339 time of the last update.
     pub updated: Option<String>,
     #[serde(flatten)]
@@ -167,6 +169,7 @@ impl Default for Session {
             notes: String::new(),
             loop_owns_settings: false,
             playlist: crate::Playlist::default(),
+            stems: crate::StemMix::default(),
             updated: None,
             extra: Extra::new(),
         }
