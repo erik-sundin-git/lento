@@ -1,0 +1,170 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! FLAC stem cache: `<root>/<fast_id>/<model>/<stem>.flac`, re-splits under
+//! `<root>/<fast_id>/<model>/<parent stem>/<model2>/`. 16-bit, atomic writes, completion marker.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use flacenc::bitsink::ByteSink;
+use flacenc::component::BitRepr;
+use flacenc::config::Encoder;
+use flacenc::error::Verify;
+use flacenc::source::MemSource;
+
+use crate::{Stem, StemAudio, StemError, StemName, Stems};
+
+const MARKER: &str = ".complete";
+
+/// Identifies one cached split.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StemKey {
+    segments: Vec<String>,
+}
+
+impl StemKey {
+    /// A split of the song `fast_id` by `model`.
+    pub fn new(fast_id: &str, model: &str) -> Self {
+        Self {
+            segments: vec![fast_id.into(), model.into()],
+        }
+    }
+    /// A re-split of `parent_stem` (a stem of this split) by `model`.
+    pub fn resplit(&self, parent_stem: &str, model: &str) -> Self {
+        let mut segments = self.segments.clone();
+        segments.push(parent_stem.into());
+        segments.push(model.into());
+        Self { segments }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct StemCache {
+    root: PathBuf,
+}
+
+fn valid(seg: &str) -> bool {
+    !seg.is_empty() && !seg.starts_with('.') && !seg.contains(['/', '\\', '\0'])
+}
+
+fn enc(e: impl std::fmt::Display) -> StemError {
+    StemError::Encode(e.to_string())
+}
+
+impl StemCache {
+    /// Cache rooted at `root` (tests, overrides).
+    pub fn at(root: impl Into<PathBuf>) -> Self {
+        Self { root: root.into() }
+    }
+    /// `$XDG_CACHE_HOME/lento/stems`, else `$HOME/.cache/lento/stems`.
+    pub fn default_location() -> Option<Self> {
+        let base = std::env::var_os("XDG_CACHE_HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| Path::new(&h).join(".cache")))?;
+        Some(Self::at(base.join("lento").join("stems")))
+    }
+
+    pub fn dir(&self, key: &StemKey) -> Result<PathBuf, StemError> {
+        let mut p = self.root.clone();
+        for s in &key.segments {
+            if !valid(s) {
+                return Err(StemError::InvalidName(s.clone()));
+            }
+            p.push(s);
+        }
+        Ok(p)
+    }
+
+    /// Write all stems; no partial results are ever visible: files are renamed into place
+    /// and the marker (listing the stem names in order) comes last. Cancel removes it all.
+    pub fn store(
+        &self,
+        key: &StemKey,
+        stems: &Stems,
+        cancel: &AtomicBool,
+    ) -> Result<(), StemError> {
+        let dir = self.dir(key)?;
+        for s in stems {
+            if !valid(s.name.as_str()) {
+                return Err(StemError::InvalidName(s.name.to_string()));
+            }
+        }
+        std::fs::create_dir_all(&dir)?;
+        let _ = std::fs::remove_file(dir.join(MARKER));
+        let result = (|| {
+            for s in stems {
+                if cancel.load(Ordering::Relaxed) {
+                    return Err(StemError::Cancelled);
+                }
+                let tmp = dir.join(format!(".{}.tmp", s.name));
+                std::fs::write(&tmp, encode(&s.pcm)?)?;
+                std::fs::rename(&tmp, dir.join(format!("{}.flac", s.name)))?;
+            }
+            if cancel.load(Ordering::Relaxed) {
+                return Err(StemError::Cancelled);
+            }
+            let names: Vec<_> = stems.iter().map(|s| s.name.as_str()).collect();
+            let tmp = dir.join(".marker.tmp");
+            std::fs::write(&tmp, names.join("\n"))?;
+            std::fs::rename(&tmp, dir.join(MARKER))?;
+            Ok(())
+        })();
+        if result.is_err() {
+            for s in stems {
+                let _ = std::fs::remove_file(dir.join(format!("{}.flac", s.name)));
+                let _ = std::fs::remove_file(dir.join(format!(".{}.tmp", s.name)));
+            }
+            let _ = std::fs::remove_file(dir.join(".marker.tmp"));
+            let _ = std::fs::remove_dir(&dir);
+        }
+        result
+    }
+
+    /// The cached stems, or `None` if the marker or any file is missing or unreadable (the
+    /// caller re-splits). Note: the decoder refuses files under 0.25 s, which also gives `None`.
+    pub fn load(&self, key: &StemKey) -> Option<Stems> {
+        let dir = self.dir(key).ok()?;
+        let marker = std::fs::read_to_string(dir.join(MARKER)).ok()?;
+        let mut out = Vec::new();
+        for name in marker.lines().filter(|l| !l.is_empty()) {
+            let src = lento_decode::open(&dir.join(format!("{name}.flac"))).ok()?;
+            let pcm = src.decode(|_| {}).ok()?;
+            out.push(Stem {
+                name: StemName::new(name),
+                pcm: StemAudio {
+                    sample_rate: pcm.sample_rate(),
+                    channels: pcm.channels(),
+                    samples: pcm.to_interleaved(),
+                },
+            });
+        }
+        Stems::new(out).ok()
+    }
+}
+
+fn encode(a: &StemAudio) -> Result<Vec<u8>, StemError> {
+    let samples: Vec<i32> = a
+        .samples
+        .iter()
+        .map(|&x| (x * 32768.0).round().clamp(-32768.0, 32767.0) as i32)
+        .collect();
+    let src = MemSource::from_samples(
+        &samples,
+        usize::from(a.channels),
+        16,
+        a.sample_rate as usize,
+    );
+    let mut config = Encoder::default();
+    config.multithread = false;
+    let config = config.into_verified().map_err(|(_, e)| enc(e))?;
+    let stream =
+        flacenc::encode_with_fixed_block_size(&config, src, config.block_size).map_err(enc)?;
+    let mut sink = ByteSink::new();
+    stream.write(&mut sink).map_err(enc)?;
+    // Same STREAMINFO fix as lento-render: min block size = max (Symphonia treats a short
+    // last block as variable-block otherwise).
+    let mut bytes = sink.as_slice().to_vec();
+    let max = [bytes[10], bytes[11]];
+    bytes[8..10].copy_from_slice(&max);
+    Ok(bytes)
+}
