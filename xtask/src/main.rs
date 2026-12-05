@@ -755,6 +755,7 @@ const NAME_ALLOWED: &[&str] = &[
     "target",
     ".git",
     ".claude",
+    ".direnv",
 ];
 
 /// Trademarks of the original product. Matched case-insensitively.
