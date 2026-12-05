@@ -81,6 +81,29 @@ With the limiter switched off, output samples are clamped to ±1.0 instead.
 Optional per-song gain so songs play at about −16 LUFS, measured during the waveform scan (EBU R128). Off by default.
 
 ### SPEC-DSP-041 [v2] Stem separation and mixer (milestone M5, before 1.0)
-Offline separation into **four stems: vocals, drums, bass, other** (the default model is htdemucs_ft), run as a background job and cached per song. Each stem has mute, solo and gain, and the mix feeds the normal chain (speed, pitch, loops, EQ). The model is downloaded on demand, never bundled. Design: `docs/research/stems.md`. Detailed acceptance criteria are written at the start of M5.
+Offline separation into **four stems: vocals, drums, bass, other** (the default model is htdemucs_ft), run as a background job and cached per song. Each stem has mute, solo and gain, and the mix feeds the normal chain (speed, pitch, loops, EQ). The model is downloaded on demand, never bundled. Design: `docs/research/stems.md`. Acceptance criteria (owner, 2026-12-05):
+
+- AC1: separation returns a **list of named stems** (four for htdemucs and htdemucs_ft), each at
+  the source's rate and length, sample-aligned with it (encoder delay removed). No code assumes a
+  count: tested with a fake separator of 3 and 5 stems.
+- AC2: separation is a background job: progress at least once a second, cancel takes effect within
+  1 s and leaves no partial cache; playback keeps running during it without xruns.
+- AC3: stems are cached as FLAC under `$XDG_CACHE_HOME/lento/stems/<fast_id>/<model>/`, a re-split
+  stem under its parent's directory. Reopening a song uses the cache; a missing or unreadable file
+  re-splits that song.
+- AC4: each stem has gain (−∞ to +6 dB), mute and solo. Any solo plays only the soloed stems;
+  mute applies otherwise. Changes ramp over ≥ 10 ms with no click (SPEC-DSP-002 detector).
+- AC5: the neutral mix (all 0 dB, none muted) equals the sum of the stems within −90 dBFS. The mix
+  feeds the normal chain (speed, pitch, loops, EQ) with one stretcher; stems are held as 16-bit.
+- AC6: export with a stem mix equals live playback (the SPEC-EXP-001 AC1 test with a stem mix).
+- AC7: the per-song mix and named presets are saved in the session; built-ins: no bass, bass
+  only, no drums, drums + bass.
+- AC8: models are downloaded on demand into `$XDG_DATA_HOME/lento/models/`, checked by SHA-256,
+  never bundled; no network or a bad checksum gives a clear error, never a crash.
+- AC9 (CLI): `lento stems split FILE [--model M] [--backend onnx|demucs|audio-separator]` and
+  `render --stems "NAME=GAIN,..."` (GAIN in dB like `-6dB`, or `off`).
+- AC10 (GUI): a "Split stems" action with progress and cancel; a mixer strip with a fader, M and S
+  per stem, built from the stem list.
+
 
 Sources: `docs/research/t2-a3-dsp-chain.md` (§1–§4, §7), `docs/research/t1-a1-feature-inventory.md` (§2), `docs/research/t1-a3-stories-scope.md` (S12, S13, S20), `docs/research/t4-a1-gui-ux.md` (EQ & Mix tab), `PLAN.md` (§2 DSP order, M4); RBJ Audio EQ Cookbook (https://www.w3.org/TR/audio-eq-cookbook/); ITU-R BS.1770 / EBU R128 (https://tech.ebu.ch/publications/r128).
