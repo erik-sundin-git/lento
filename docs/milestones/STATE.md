@@ -5,13 +5,13 @@ One row per open branch or run. The orchestrator edits a row on every state chan
 session (after a usage limit, a reboot or a break) resumes from this table alone. Milestone goals,
 owner decisions and design notes: `M4.md`. Closed work: `M4-archive.md`.
 
-_Updated 2026-12-03 (session 13)._ Milestone **M4** (exit test, then tag `v0.2.0`, pre-approved).
+_Updated 2026-12-05 (session 14)._ Milestone **M4** (exit test, then tag `v0.2.0`, pre-approved).
 
-**PAUSED 2026-12-03 (battery 7 %, discharging).** **Session 13 (2026-12-03).** Goal: M4 exit-test fixes, then tag `v0.2.0`. CI warm ≈ 10.5 min. Leader agent with up to 4 Sonnet + 1 Opus agents (owner, 2026-12-03).
+**Session 14 (2026-12-05):** resumed at 26 % battery. **Session 13 (2026-12-03).** Goal: M4 exit-test fixes, then tag `v0.2.0`. CI warm ≈ 10.5 min. Leader agent with up to 4 Sonnet + 1 Opus agents (owner, 2026-12-03).
 
 | # | Item | Where | Next step |
 |---|---|---|---|
-| 1 | Exit-test fixes M4-28, 29, 30 merged (all 7 items, `M4-exit-test.md`); snapshots re-recorded on the host | main | **check `settings_light.png` changed** (not expected from M4-28..30: look at the diff), then one full check (`scripts/vps check . exit1`), CI green |
+| 1 | Exit-test fixes M4-28, 29, 30 merged (all 7 items, `M4-exit-test.md`); snapshots re-recorded on the host | main | `settings_light.png` checked: only timing state differs (old vps frame caught pos 0:00.194 + a status message; new = clean 0:00.000), fine. Full check `exit1` running on the vps → then CI green |
 | 2 | Tag | — | `git tag -a v0.2.0 -m "Lento 0.2.0 (M4)"` + push (owner approved), only after 1 is green |
 | 3 | M5 backlog | — | trainer chime (engine cue); `playhead_live` on the retry list? (owner) |
 
