@@ -11,9 +11,9 @@ _Updated 2026-12-05 (session 14)._ Milestone **M4** (exit test, then tag `v0.2.0
 
 | # | Item | Where | Next step |
 |---|---|---|---|
-| 1 | Exit-test fixes M4-28, 29, 30 merged (all 7 items, `M4-exit-test.md`); snapshots re-recorded on the host | main | `settings_light.png` checked: only timing state differs (old vps frame caught pos 0:00.194 + a status message; new = clean 0:00.000), fine. `exit1` died at setup (vps devshell lacked `scripts/` for `lento-watch`; fixed in `scripts/vps`); `exit2`: all builds/tests ok, name grep hit `.direnv` (now skipped + not synced); `exit3` green. CI run 47532411075 red: dsp `beats_keep_time_across_the_gap` + `beat_and_pass_length_hold_across_the_wrap` ~7 ms off (±2 ms = LOOP-032 AC3), runner-CPU dependent (host passes); watching run 47533050118. `flake3` (5 idle + 5 load + 3 dsp) running on the vps |
+| 1 | Exit-test fixes M4-28, 29, 30 merged (all 7 items, `M4-exit-test.md`); snapshots re-recorded on the host | main | `settings_light.png` checked: only timing state differs (old vps frame caught pos 0:00.194 + a status message; new = clean 0:00.000), fine. `exit1` died at setup (vps devshell lacked `scripts/` for `lento-watch`; fixed in `scripts/vps`); `exit2`: all builds/tests ok, name grep hit `.direnv` (now skipped + not synced); `exit3` green. CI run 47532411075 red: dsp `beats_keep_time_across_the_gap` + `beat_and_pass_length_hold_across_the_wrap` ~7 ms off (±2 ms = LOOP-032 AC3), runner-CPU dependent (host passes); run 47533050118 green (same code). Owner 2026-12-05: tag after `flake3`, dsp timing → M5. `flake3` (5 idle + 5 load + 3 dsp) running on the vps |
 | 2 | Tag | — | `git tag -a v0.2.0 -m "Lento 0.2.0 (M4)"` + push (owner approved), only after 1 is green |
-| 3 | M5 backlog | — | trainer chime (engine cue); `playhead_live` on the retry list? (owner) |
+| 3 | M5 backlog | — | trainer chime (engine cue); dsp beat timing on some CI CPUs (owner 2026-12-05, `M4.md`); `playhead_live` on the retry list? (owner) |
 
 Lessons this session: vps jobs must build from one fixed dir (`~/work`, done in `scripts/vps`); the sccache server is restarted per job; never put backticks in the `scripts/vps` job heredoc; `cargo test` without `--no-fail-fast` stops at the first failing binary (bad timings).
 
