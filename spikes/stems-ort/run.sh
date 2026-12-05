@@ -18,6 +18,6 @@ echo "onnxruntime: $ORT"; nproc; grep -m1 'model name' /proc/cpuinfo
 cargo build --release -q
 for m in htdemucs htdemucs_ft; do
   echo "=== $m threads=$THREADS"
-  /usr/bin/env time -f 'wall %e s' ./target/release/stems-ort-spike "$M/$m.onnx" "$OUT/$m" "$THREADS" "$SECS" 2>&1 \
-    | grep -E '^(load|stem|residual|segments|peak|wall)'
+  "${CARGO_TARGET_DIR:-target}/release/stems-ort-spike" "$M/$m.onnx" "$OUT/$m" "$THREADS" "$SECS" 2>&1 \
+    | grep -E '^(load|stem|residual|segments|peak)'
 done
