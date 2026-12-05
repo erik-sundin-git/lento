@@ -44,7 +44,7 @@ export LENTO_PROGRESS_NAME=\$TAG LENTO_PROGRESS_DIR=\$R/lento-progress; mkdir -p
 # source dirs made it reuse binaries built from an older run's tree. Copy after taking the lock;
 # --checksum without -t gives changed files a fresh mtime, so cargo rebuilds exactly those.
 W=\$HOME/work; mkdir -p \$TMPDIR ~/devshell \$W
-rsync -rl --checksum --delete \$R/src/ \$W/ && cd \$W && cp flake.nix flake.lock ~/devshell/ || { echo 2 > \$R/exit; echo done > \$R/status; exit 1; }
+rsync -rl --checksum --delete \$R/src/ \$W/ && cd \$W && cp flake.nix flake.lock ~/devshell/ && rm -rf ~/devshell/scripts && cp -r scripts ~/devshell/ || { echo 2 > \$R/exit; echo done > \$R/status; exit 1; }
 inshell() { nix develop ~/devshell -c bash -c 'export VK_DRIVER_FILES=\$LAVAPIPE_ICD; exec "\$@"' _ "\$@"; }
 # The sccache server outlives a job and keeps the TMPDIR it started with: restart it per job.
 inshell sccache --stop-server >/dev/null 2>&1
