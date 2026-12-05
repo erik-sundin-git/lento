@@ -5,7 +5,7 @@ One row per open branch or run. The orchestrator edits a row on every state chan
 session (after a usage limit, a reboot or a break) resumes from this table alone. Milestone goals,
 owner decisions and design notes: `M4.md`. Closed work: `M4-archive.md`.
 
-_Updated 2026-12-05 (session 14)._ Milestone **M4** (exit test, then tag `v0.2.0`, pre-approved).
+_Updated 2026-12-05 (session 14)._ **M4 done: `v0.2.0` tagged 2026-12-05.** Next: M5 planning (owner).
 
 **Session 14 (2026-12-05):** resumed at 26 % battery. **Session 13 (2026-12-03).** Goal: M4 exit-test fixes, then tag `v0.2.0`. CI warm ≈ 10.5 min. Leader agent with up to 4 Sonnet + 1 Opus agents (owner, 2026-12-03).
 
