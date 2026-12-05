@@ -28,3 +28,9 @@ threads-required = "num-cpus"
 # lavapipe crashed once in drop_in_place (M4-18 note).
 filter = 'package(lento-gui) & test(=export_panel::snapshot_light)'
 retries = 1
+
+# vps vCPU stalls disturb every measurement window (flake2, 2026-12-03); owner OK 2026-12-05.
+[[profile.default.overrides]]
+filter = 'package(lento-control) & test(=playhead_live::estimate_follows_the_engine_within_5_ms_at_60_hz)'
+retries = 1
+threads-required = "num-cpus"

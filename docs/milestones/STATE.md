@@ -5,14 +5,15 @@ One row per open branch or run. The orchestrator edits a row on every state chan
 session (after a usage limit, a reboot or a break) resumes from this table alone. Milestone goals,
 owner decisions and design notes: `M4.md`. Closed work: `M4-archive.md`.
 
-_Updated 2026-12-05 (session 14)._ **M4 done: `v0.2.0` tagged 2026-12-05.** Next: M5 planning (owner).
+_Updated 2026-12-05 (session 14)._ M4 done (`v0.2.0` tagged). Milestone **M5** (stems): plan and issues in `M5.md`.
 
 **Session 14 (2026-12-05):** exit3 full check green, flake3 green, CI green; `v0.2.0` tagged and pushed. Tooling fixes: `scripts/vps` copies `scripts/` into the devshell; `.direnv` skipped by the name grep and the vps sync. CI warm ≈ 10.5–15 min. Leader agent with up to 4 Sonnet + 1 Opus agents (owner, 2026-12-03).
 
 | # | Item | Where | Next step |
 |---|---|---|---|
-| 1 | M5 planning | — | owner: pick M5 scope (`PLAN.md`), then issues |
-| 2 | M5 backlog | — | trainer chime (engine cue); dsp beat timing on some CI CPUs (owner 2026-12-05, `M4.md`); `playhead_live` on the retry list? (owner) |
+| 1 | M5-01 dsp beat timing (Opus, report + fix proposal) | `agent/m5-01-dsp-beat-timing` | agent running |
+| 2 | M5-03 ONNX spike (Sonnet) → ADR 0008 draft | `agent/m5-03-stems-onnx-spike` | agent running |
+| 3 | Owner approvals (`M5.md` "Needs the owner" 1–4) | — | waiting: SPEC-DSP-041 ACs unblock M5-04..07 |
 
 Lessons this session: vps jobs must build from one fixed dir (`~/work`, done in `scripts/vps`); the sccache server is restarted per job; never put backticks in the `scripts/vps` job heredoc; `cargo test` without `--no-fail-fast` stops at the first failing binary (bad timings).
 
