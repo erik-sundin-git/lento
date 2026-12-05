@@ -2537,6 +2537,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "lento-stems"
+version = "0.1.0"
+dependencies = [
+ "flacenc",
+ "hound",
+ "lento-decode",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "lento-testkit"
 version = "0.1.0"
 dependencies = [

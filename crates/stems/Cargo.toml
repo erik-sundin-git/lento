@@ -1,0 +1,25 @@
+[package]
+name = "lento-stems"
+description = "Stem separation: named stem list, separator trait, background job, FLAC cache"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+lento-decode = { path = "../decode" }
+# Approved in M5.md (2026-12-05): new crate; only dependencies already in Cargo.lock.
+flacenc = { version = "0.5.1", default-features = false }
+thiserror = "2"
+
+[dev-dependencies]
+hound = "3.5.1"
+tempfile = "3"
+
+[lints]
+workspace = true
+
+[[test]]
+name = "stems"
+path = "tests/stems/main.rs"
