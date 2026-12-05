@@ -168,7 +168,14 @@ fn cancel_leaves_no_file_and_ctrl_e_opens_the_tab() {
 
 /// The tab with a song loaded from a fixed folder (the file line shows the path).
 fn snapshot(name: &str, c: lento_gui::theme::ThemeChoice) {
-    let dir = std::env::temp_dir().join(format!("lento-export-snap-{name}"));
+    // A fixed base, not `temp_dir()`: the panel shows the output path, and a `TMPDIR` of another
+    // length (xtask, vps jobs) wraps that label and changes the drawer's scroll height.
+    let base = if cfg!(unix) {
+        std::path::PathBuf::from("/tmp")
+    } else {
+        std::env::temp_dir()
+    };
+    let dir = base.join(format!("lento-export-snap-{name}"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let song = wav(&dir, 2);
