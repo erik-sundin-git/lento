@@ -2,6 +2,7 @@
 //! M2-05b: the gap and count-in stage (SPEC-LOOP-011, SPEC-LOOP-012, SPEC-LOOP-032).
 
 use crate::chain_util;
+use crate::loop_reader::perturbed_clicks;
 
 use chain_util::{BLOCK, Fifo, SR, VecSource, render, run_to, warmed};
 use lento_dsp::stretch::{RubberBandEngine, Stretcher};
@@ -100,22 +101,45 @@ fn no_clicks_at_the_gap_edges_and_chunking_never_changes_the_output() {
 /// the gap in output time.
 #[test]
 fn beats_keep_time_across_the_gap() {
-    let clicks = bpm_click_track(SR, 2.0, 240.0, 0, 0.8);
-    for (speed, gap, secs, pre) in [
-        (0.5, GapLen::Beats(2.0), 1.0, 0.0),
-        (1.0, GapLen::Beats(2.0), 0.5, 0.0),
-        (1.5, GapLen::Beats(2.0), 0.5 / 1.5, 0.0),
-        (1.5, GapLen::Seconds(0.3), 0.3, 0.0),
-        (1.0, GapLen::Beats(2.0), 0.5, 0.25), // pre-roll every pass: 1 more click a pass
-    ] {
-        let mut c = chain(&clicks, (0.5, 1.5), warmed(RubberBandEngine::R3Finer));
+    gap_beats(
+        &bpm_click_track(SR, 2.0, 240.0, 0, 0.8),
+        &[
+            (0.5, GapLen::Beats(2.0), 1.0, 0.0),
+            (1.0, GapLen::Beats(2.0), 0.5, 0.0),
+            (1.5, GapLen::Beats(2.0), 0.5 / 1.5, 0.0),
+            (1.5, GapLen::Seconds(0.3), 0.3, 0.0),
+            (1.0, GapLen::Beats(2.0), 0.5, 0.25), // pre-roll every pass: 1 more click a pass
+        ],
+    );
+}
+
+/// M5-01: inaudible input changes (0.1 % gain, 1 LSB dither) must not move a measured
+/// beat; with floor-timed onsets they moved one by about 7 ms at 150 % (the CI failure).
+#[test]
+fn gap_beat_timing_ignores_inaudible_input_changes() {
+    for (gain, lsb) in [(1.001, 0.0), (0.999, 0.0), (1.0, 1.0)] {
+        gap_beats(
+            &perturbed_clicks(gain, lsb),
+            &[(1.5, GapLen::Beats(2.0), 0.5 / 1.5, 0.0)],
+        );
+    }
+}
+
+/// (speed, gap, gap in output s, pre-roll s) cases of [`beats_keep_time_across_the_gap`].
+type GapCase = (f64, GapLen, f64, f64);
+
+/// Beats are timed with [`audible_onsets`], not floor-timed [`lento_testkit::onsets`],
+/// which reads R3's pre-ringing and flips by several ms with inaudible changes (M5-01).
+fn gap_beats(clicks: &[f32], cases: &[GapCase]) {
+    for &(speed, gap, secs, pre) in cases {
+        let mut c = chain(clicks, (0.5, 1.5), warmed(RubberBandEngine::R3Finer));
         c.source_mut().set_pre_roll(pre, true);
         c.set_speed(Speed::from_ratio(speed).value);
         c.set_beat_secs(0.25);
         c.set_gap(gap);
         let pass = (1.0 + pre) / speed + secs;
         let n = ((0.5 / speed + 3.05 * pass) * f64::from(SR)) as usize;
-        let on = onsets(&channel(&render(&mut c, BLOCK, n, |_, _| {}), 2, 0), SR);
+        let on = audible_onsets(&channel(&render(&mut c, BLOCK, n, |_, _| {}), 2, 0), SR);
         let m = if pre > 0.0 { 5 } else { 4 };
         assert_eq!(on.len(), 2 + m * 3, "onsets at {speed}");
         let beat = 0.25 / speed;

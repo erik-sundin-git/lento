@@ -10,7 +10,7 @@ use lento_dsp::{Chain, LoopReader, Source, SourceRead};
 use lento_testkit::signal::{channel, interleave, sine};
 use lento_testkit::{
     assert_beat_intervals, assert_no_alloc, assert_no_clicks, assert_no_seam_clicks,
-    bpm_click_track, onsets, rt::permit_alloc,
+    audible_onsets, bpm_click_track, rt::permit_alloc,
 };
 use lento_types::{LoopRegion, Speed, Time};
 use std::f32::consts::FRAC_PI_2;
@@ -112,14 +112,33 @@ fn no_seam_clicks_spec_length() {
     seams(0.500_3, 2.500_7, 100, 0.0);
 }
 
+/// The 240 BPM click track of [`beats`] with every sample scaled by `gain` and `lsb` × ±1
+/// LSB (16 bit) of deterministic white dither added: inaudible changes that must not move
+/// a measured beat (M5-01).
+pub(crate) fn perturbed_clicks(gain: f32, lsb: f32) -> Vec<f32> {
+    let mut seed = 12_345u32;
+    bpm_click_track(SR, 2.0, 240.0, 0, 0.8)
+        .into_iter()
+        .map(|v| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let r = (seed >> 8) as f32 / (1u32 << 24) as f32 * 2.0 - 1.0;
+            v * gain + lsb * r / 32_768.0
+        })
+        .collect()
+}
+
 /// SPEC-LOOP-031 AC4 and SPEC-LOOP-002 AC4 on a 240 BPM click track (clicks every 0.25 s,
 /// half a beat in) looped over the 4 beats [0.5, 1.5) for `passes` passes.
-fn beats(passes: usize) {
-    let clicks = bpm_click_track(SR, 2.0, 240.0, 0, 0.8);
+///
+/// Beats are timed with [`audible_onsets`]: [`lento_testkit::onsets`] times the first sample above
+/// -60 dBFS, which here is R3's pre-ringing about 7 ms before a click at 150 %, and
+/// whether that crosses the floor flips with a 0.1 % gain change or a different CPU's
+/// floating point (M5-01, CI 2026-12-03).
+fn beats(clicks: &[f32], passes: usize, speeds: &[f64]) {
     let (a, b) = (0.5, 1.5);
-    for speed in [0.5, 1.0, 1.5] {
+    for &speed in speeds {
         let secs = (a + (passes as f64 + 0.1) * (b - a)) / speed;
-        let on = onsets(&play(&clicks, (a, b), 0.0, speed, secs).0, SR);
+        let on = audible_onsets(&play(clicks, (a, b), 0.0, speed, secs).0, SR);
         assert_eq!(on.len(), 2 + 4 * passes, "onsets at {speed}");
         let (beat, want) = (0.25 / speed, (b - a) / speed);
         // Interval i (onset i to i + 1) crosses a wrap when onset i is the last click of a
@@ -158,13 +177,30 @@ fn beats(passes: usize) {
 
 #[test]
 fn beat_and_pass_length_hold_across_the_wrap() {
-    beats(5);
+    beats(
+        &bpm_click_track(SR, 2.0, 240.0, 0, 0.8),
+        5,
+        &[0.5, 1.0, 1.5],
+    );
+}
+
+/// M5-01: a 0.1 % gain change or 1 LSB of dither moved one floor-timed onset by about
+/// 6 ms at 150 % (the CI failure); the measured beats must not move.
+#[test]
+fn beat_timing_ignores_inaudible_input_changes() {
+    for (gain, lsb) in [(1.001, 0.0), (0.999, 0.0), (1.0, 1.0)] {
+        beats(&perturbed_clicks(gain, lsb), 5, &[0.5, 1.5]);
+    }
 }
 
 #[test]
 #[ignore = "the full 100-wrap SPEC-LOOP-031 AC4 run takes minutes"]
 fn beat_and_pass_length_spec_length() {
-    beats(101);
+    beats(
+        &bpm_click_track(SR, 2.0, 240.0, 0, 0.8),
+        101,
+        &[0.5, 1.0, 1.5],
+    );
 }
 
 /// Read `n` frames from `r` (stereo) in `chunk`-frame reads; returns the left channel.
