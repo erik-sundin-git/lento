@@ -79,6 +79,11 @@ fn main() {
     if threads > 0 {
         b = b.with_intra_threads(threads).unwrap();
     }
+    if std::env::var("STEMS_LOWMEM").is_ok() {
+        // Try to cut peak RSS: no memory-pattern pre-planning, basic graph optimisations only.
+        b = b.with_memory_pattern(false).unwrap();
+        b = b.with_optimization_level(ort::session::builder::GraphOptimizationLevel::Level1).unwrap();
+    }
     let mut sess = b.commit_from_file(model).unwrap();
     let in_name = sess.inputs()[0].name().to_string();
     let out_name = sess.outputs()[0].name().to_string();
@@ -106,7 +111,7 @@ fn main() {
 
     // Triangular weight as in demucs.apply: arange(1..=S/2), arange(S-S/2..=1), / max.
     let w: Vec<f32> = (0..seg).map(|i| if i < seg / 2 { (i + 1) as f32 } else { (seg - i) as f32 }).collect();
-    let wmax = w.iter().cloned().fold(0.0, f32::max);
+    let wmax = w.iter().copied().fold(0.0, f32::max);
     let w: Vec<f32> = w.iter().map(|x| x / wmax).collect();
 
     let stride = ((1.0 - OVERLAP) * seg as f32) as usize;
