@@ -11,6 +11,7 @@ mod ops;
 mod playlist;
 mod portable;
 mod restore;
+mod stems;
 mod store;
 
 pub use autosave::{Autosave, MAX_WAIT_S, QUIET_S};
@@ -20,6 +21,10 @@ pub use ops::{Recalled, format_color, parse_color};
 pub use playlist::{Playlist, Track};
 pub use portable::LOOPS_FORMAT;
 pub use restore::{Restore, RestoredLoop};
+pub use stems::{
+    GAIN_MAX_DB, GAIN_MIN_DB, RestoredStem, StemMix, StemPreset, StemSetting, apply_preset,
+    builtin_presets, delete_preset, save_preset,
+};
 pub use store::{Opened, SessionError, Status, Store, adopt_legacy_dir, session_dir_from_env};
 
 /// Value of `"format"` in every session file.

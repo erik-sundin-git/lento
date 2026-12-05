@@ -430,3 +430,17 @@ fn formant_is_on_by_default_and_a_stored_off_is_kept() {
     let none: lento_session::Playback = serde_json::from_str("{}").unwrap();
     assert!(none.formant);
 }
+
+#[test]
+fn stem_mix_survives_save_and_open() {
+    let st = Store::new(tmp("stems"));
+    let mut s = Session::default();
+    s.stems.model = Some("model-x".into());
+    s.stems.set_gain("choir", -4.0);
+    s.stems.set_solo("pad", true);
+    save_preset(&mut s.stems, "mine");
+    st.save("abcdef", &s).unwrap();
+    let o = st.open("abcdef").unwrap().session;
+    assert_eq!(o.stems, s.stems);
+    assert_eq!(o.stems.presets[0].name, "mine");
+}
