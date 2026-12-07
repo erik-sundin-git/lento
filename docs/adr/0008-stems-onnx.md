@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 # ADR 0008: Stem separation with HTDemucs ONNX graphs through `ort`
 
-- Status: Accepted (owner, 2026-12-05: `ort` + onnxruntime, model licence; 2026-12-07: htdemucs default). The model download dependencies (below) are pending the owner.
+- Status: Accepted (owner, 2026-12-05: `ort` + onnxruntime, model licence; 2026-12-07: htdemucs default). 2026-12-07: `ureq` + `sha2` for the model download.
 - Date: 2026-12-05
 
 ## Context
@@ -39,9 +39,9 @@ M5 adds a built-in four-stem splitter (vocals, drums, bass, other; `PLAN.md` M5,
 
 The host (i7-8650U, ort 1.24.4) was at load average 21 to 25 during the runs, so its timings (about 175 to 190 s per minute for htdemucs) are void. Stems sum to the input at -27.9 dB (htdemucs) and -17.5 dB (ft) on the synthetic clip; no quality claim.
 
-## Model download (pending the owner)
+## Model download (approved by the owner, 2026-12-07)
 
-Downloading and checking models needs an HTTP client and SHA-256, neither in `Cargo.lock`. Proposed: `ureq` (MIT OR Apache-2.0, rustls, blocking, small) and `sha2` (MIT OR Apache-2.0, RustCrypto). Alternative without new crates: run the system `curl` and hash in a subprocess (not portable to Windows or mobile).
+Downloading and checking models needs an HTTP client and SHA-256, neither in `Cargo.lock`. Decision: `ureq` (MIT OR Apache-2.0, rustls, blocking, small) and `sha2` (MIT OR Apache-2.0, RustCrypto). Alternative without new crates: run the system `curl` and hash in a subprocess (not portable to Windows or mobile).
 
 ## Consequences
 
