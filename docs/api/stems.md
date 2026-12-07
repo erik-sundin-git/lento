@@ -7,7 +7,8 @@ Stem separation plumbing for SPEC-DSP-041: named stem list, separator trait, bac
 - `FakeSeparator::new(n)`: round-robin frame split into `stem1..stemN`, sums exactly to the input; `with_chunk_delay` for job tests.
 - `SeparationJob::spawn(Box<dyn StemSeparator>, Pcm, Option<(StemCache, StemKey)>)`: own thread; `progress()`, `updates()`, `cancel()`, `is_finished()`, `join() -> Result<JobResult, StemError>`. Cancel gives `Err(Cancelled)` and leaves no cache files.
 - `StemCache::{at(root), default_location(), store, load, dir}` with `StemKey::new(fast_id, model)` and `.resplit(parent_stem, model)`. Layout `<root>/<fast_id>/<model>/<stem>.flac`; a re-split is `<root>/<fast_id>/<model>/<parent stem>/<model2>/`.
-- Depends on: lento-decode (reads the FLAC back), flacenc. Not on lento-session: the caller passes the fast_id string.
+- `ModelStore::{at, default_location, path_if_present(id), download(id, progress, cancel)}`, manifest `MODELS` / `model(id)` / `default_model()` (`DEFAULT_MODEL_ID = "htdemucs"`): on-demand model download with SHA-256 check (`## Models`). Stem names come from `ModelInfo::stem_names`.
+- Depends on: lento-decode (reads the FLAC back), flacenc, ureq (rustls + ring) and sha2 (download). Not on lento-session: the caller passes the fast_id string.
 
 ## Invariants
 - Stems are 16-bit FLAC in the cache; the round trip is within 1 LSB of 16-bit. Samples scale by 32768.
@@ -20,3 +21,10 @@ Stem separation plumbing for SPEC-DSP-041: named stem list, separator trait, bac
 ## Gotchas
 - `lento-decode` refuses files under 0.25 s, so `load` returns `None` for stems that short.
 - Single-threaded FLAC encode (deterministic), same STREAMINFO fix as `lento-render`.
+
+## Models
+- `ModelInfo { id, stem_names, url, size, sha256, licence }`; `MODELS` holds `htdemucs` (default) and `htdemucs_ft`; list in `docs/legal/MODELS.md`.
+- `ModelStore::at(dir)` / `default_location()` (`$XDG_DATA_HOME/lento/models`, else `$HOME/.local/share/lento/models`). File is `<id>.onnx`.
+- `path_if_present(id)` returns the path only when size and SHA-256 match. The verified hash is cached in `<id>.onnx.sha256ok` (hash, size, mtime); a changed size or mtime re-hashes.
+- `download(id, &progress, &cancel)` streams to `<id>.onnx.part`, hashing as it goes, then renames. Progress `0..=1` about every 250 ms; cancel is polled per 64 KiB chunk and gives `Cancelled`; every failure removes the `.part` file. Errors: `StemError::{Download, Checksum, UnknownModel}`. `download_from(info, url, ..)` is the same with an explicit URL (tests use a local server).
+- Gotchas: blocking (call from a job thread); a stalled connection only notices cancel after the 30 s receive timeout; the TLS provider is ring (no aws-lc-rs).

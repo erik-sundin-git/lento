@@ -6,9 +6,11 @@
 mod cache;
 mod fake;
 mod job;
+mod models;
 mod types;
 
 pub use cache::{StemCache, StemKey};
 pub use fake::FakeSeparator;
 pub use job::{JobResult, SeparationJob};
+pub use models::{DEFAULT_MODEL_ID, MODELS, ModelInfo, ModelStore, default_model, model};
 pub use types::{Stem, StemAudio, StemError, StemName, StemSeparator, StemSet, Stems};
