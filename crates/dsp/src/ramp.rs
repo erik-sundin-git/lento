@@ -44,6 +44,11 @@ impl Ramp {
         self.pos = self.len;
     }
 
+    /// True once the target is reached (no glide under way).
+    pub(crate) fn settled(&self) -> bool {
+        self.pos >= self.len
+    }
+
     pub(crate) fn value(&self) -> f32 {
         if self.pos >= self.len {
             return self.to;
