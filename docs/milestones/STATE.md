@@ -14,7 +14,7 @@ _Updated 2026-12-07 (session 14)._ M4 done (`v0.2.0`). Milestone **M5** (stems):
 | 1 | Merged: M5-01, 03 (spike, ADR 0008), 04 (`crates/stems`), 06 (session mix); export snapshots fixed (fixed base dir) | main | batch check `m5b1` green |
 | 2 | M5-05 dsp stem mixer (Opus, rt-critical → independent review) | `agent/m5-05-dsp-stem-mixer` | agent running |
 | 3 | M5-12 model download (Sonnet; ureq + sha2 approved) | `agent/m5-12-model-download` | agent running |
-| 4 | M5-13 external backends (Sonnet) | `agent/m5-13-external-backends` | agent running |
+| 4 | M5-13 external backends | main | merged 2026-12-07 |
 | 5 | Queue | — | M5-07 engine (Opus, after M5-05), M5-11 ONNX backend (Opus), M5-10 trainer chime, M5-08 CLI, M5-09 GUI, M5-15 floor-timed onsets in other tests (M5-01 follow-up) |
 
 Lessons this session: vps jobs must build from one fixed dir (`~/work`, done in `scripts/vps`); the sccache server is restarted per job; never put backticks in the `scripts/vps` job heredoc; `cargo test` without `--no-fail-fast` stops at the first failing binary (bad timings).
