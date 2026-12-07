@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Throwaway spike for ADR 0008 (HTDemucs ONNX through `ort`). Not in the workspace.
+[package]
+name = "stems-ort-spike"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+# rc.15 with api-24: nixpkgs onnxruntime is 1.24.4 (API level 24).
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["load-dynamic", "std", "api-24"] }
