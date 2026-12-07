@@ -34,7 +34,7 @@ This plan combines 15 research drafts written by 5 agent teams. The drafts are i
 | Sessions | One JSON file per song in `$XDG_DATA_HOME`, keyed by BLAKE3 `fast_id` (first and last MiB plus file size). An optional sidecar file sits next to the song. Times are stored as seconds of the original song. | `t3-a2`; the CLI and GUI share the same files. |
 | Platform | `souvlaki` (MPRIS media keys), `directories` (XDG paths), `rfd` (portal file dialogs), `midir` (MIDI), `ashpd` (Wayland global shortcuts portal), Fluent (i18n), AccessKit (screen readers) | `t3-a3` |
 | Packaging | GUI on **Flathub**. CLI as GitHub release binaries and `cargo install`, plus a Nix flake and an AUR package. | `t5-a2`. No telemetry, crash reports stay on the user's machine, and no AAC encoder is shipped. |
-| Stems (M5) | HTDemucs **htdemucs_ft, 4 stems** (vocals, drums, bass, other) over ONNX Runtime via `ort`; external `audio-separator` / `demucs` backends | See `docs/research/stems.md`. |
+| Stems (M5) | HTDemucs **htdemucs (default) or htdemucs_ft, 4 stems** (vocals, drums, bass, other) over ONNX Runtime via `ort`; external `audio-separator` / `demucs` backends | See `docs/research/stems.md`. |
 | Analysis (later) | aubio (beats), qm-dsp (downbeats), libKeyFinder (key) | Avoid Essentia (AGPL) and madmom (non-commercial models). |
 
 ## 3. Step-by-step plan
@@ -106,7 +106,7 @@ Each milestone ends with something that can be demoed. Issues are sized at one P
 
 ### M5: Built-in stem splitter and mixer (moved before 1.0 by the owner, 2026-11-16)
 Design and options: [`docs/research/stems.md`](docs/research/stems.md).
-- **Four stems: vocals, drums, bass, other.** The default model is **htdemucs_ft** (best 4-stem quality). htdemucs (faster) is also offered.
+- **Four stems: vocals, drums, bass, other.** The default model is **htdemucs** (fast: ~0.75× real time, 1.1 GB on a 4-core CPU); **htdemucs_ft** (best quality, ~3× real time, 5.7 GB) is opt-in (owner, 2026-12-07; ADR 0008).
 - A `StemSeparator` trait. The built-in backend is HTDemucs ONNX graphs run through `ort` (`load-dynamic` with the system onnxruntime from the flake), with chunking and overlap-add.
 - Optional external backends run the user's installed `audio-separator` (RoFormer models) or `demucs` CLI as a subprocess.
 - Separation is a background job with progress and cancel. On a CPU it takes about 0.2–0.4× the song's length. Stems are cached per song as FLAC in `$XDG_CACHE_HOME`, keyed by `fast_id` and model.

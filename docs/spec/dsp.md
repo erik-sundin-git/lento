@@ -81,7 +81,7 @@ With the limiter switched off, output samples are clamped to ±1.0 instead.
 Optional per-song gain so songs play at about −16 LUFS, measured during the waveform scan (EBU R128). Off by default.
 
 ### SPEC-DSP-041 [v2] Stem separation and mixer (milestone M5, before 1.0)
-Offline separation into **four stems: vocals, drums, bass, other** (the default model is htdemucs_ft), run as a background job and cached per song. Each stem has mute, solo and gain, and the mix feeds the normal chain (speed, pitch, loops, EQ). The model is downloaded on demand, never bundled. Design: `docs/research/stems.md`. Acceptance criteria (owner, 2026-12-05):
+Offline separation into **four stems: vocals, drums, bass, other** (the default model is htdemucs; htdemucs_ft is the slower best-quality option, owner 2026-12-07), run as a background job and cached per song. Each stem has mute, solo and gain, and the mix feeds the normal chain (speed, pitch, loops, EQ). The model is downloaded on demand, never bundled. Design: `docs/research/stems.md`. Acceptance criteria (owner, 2026-12-05):
 
 - AC1: separation returns a **list of named stems** (four for htdemucs and htdemucs_ft), each at
   the source's rate and length, sample-aligned with it (encoder delay removed). No code assumes a

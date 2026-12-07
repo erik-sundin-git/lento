@@ -43,4 +43,5 @@ Speed: HTDemucs-6s over ONNX Runtime on a modern CPU separates at about **0.2× 
 ## Decisions (owner, 2026-11-09)
 
 - **Four stems are enough, as long as bass and drums are separate**: vocals, drums, bass, other. The default model is **htdemucs_ft**. The 6-stem model is not needed for now.
+- **Update (owner, 2026-12-07):** the default is **htdemucs**; htdemucs_ft is opt-in. The M5-03 spike measured ft at ~3× real time and 5.7 GB RAM on a 4-core CPU (ADR 0008).
 - **Timing:** milestone M5 in `PLAN.md`, before 1.0 (moved from M7 by the owner on 2026-11-16).
