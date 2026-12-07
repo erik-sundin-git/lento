@@ -7,6 +7,7 @@ Stem separation plumbing for SPEC-DSP-041: named stem list, separator trait, bac
 - `FakeSeparator::new(n)`: round-robin frame split into `stem1..stemN`, sums exactly to the input; `with_chunk_delay` for job tests.
 - `SeparationJob::spawn(Box<dyn StemSeparator>, Pcm, Option<(StemCache, StemKey)>)`: own thread; `progress()`, `updates()`, `cancel()`, `is_finished()`, `join() -> Result<JobResult, StemError>`. Cancel gives `Err(Cancelled)` and leaves no cache files.
 - `StemCache::{at(root), default_location(), store, load, dir}` with `StemKey::new(fast_id, model)` and `.resplit(parent_stem, model)`. Layout `<root>/<fast_id>/<model>/<stem>.flac`; a re-split is `<root>/<fast_id>/<model>/<parent stem>/<model2>/`.
+- `ExternalSeparator` (desktop only): runs the user's `demucs` or `audio-separator` CLI as a subprocess; see `## External backends`.
 - Depends on: lento-decode (reads the FLAC back), flacenc. Not on lento-session: the caller passes the fast_id string.
 
 ## Invariants
@@ -20,3 +21,11 @@ Stem separation plumbing for SPEC-DSP-041: named stem list, separator trait, bac
 ## Gotchas
 - `lento-decode` refuses files under 0.25 s, so `load` returns `None` for stems that short.
 - Single-threaded FLAC encode (deterministic), same STREAMINFO fix as `lento-render`.
+
+## External backends
+Desktop only (`cfg(not(any(target_os = "ios", target_os = "android")))`).
+- `ExternalSeparator::new(ExternalTool::{Demucs, AudioSeparator}, model)` finds `demucs` / `audio-separator` on `PATH` (`with_search_path` takes an explicit path, used by tests); missing tool gives `StemError::Model("... not found on PATH ...")`.
+- `separate` writes the input as a temp 32-bit float WAV, runs the tool (`demucs -n <model> -o <out> in.wav`; `audio-separator in.wav --output_dir <out> -m <model>`), reads every audio file under `<out>` back through lento-decode, and removes the temp dir (also on cancel/error).
+- Stem names: file stem (`bass.wav` is "bass"); for audio-separator the first `(Word)` in the file name, lower-cased. Whatever files appear are the stems, sorted by name. `stem_names()` is empty (unknown before a run).
+- Output rate or channels differing from the input, or a length off by more than 16 frames, is an error; a smaller difference is trimmed or zero-padded.
+- Progress: `NN%` parsed from stderr (tqdm `\r` redraws), scaled to 0.99; the last value is re-reported every second while the tool is silent; 1.0 at the end. Cancel kills the child within ~50 ms.

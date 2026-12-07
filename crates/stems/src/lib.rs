@@ -4,11 +4,15 @@
 //! [`SeparationJob`] and a FLAC [`StemCache`]. No model code lives here.
 
 mod cache;
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+mod external;
 mod fake;
 mod job;
 mod types;
 
 pub use cache::{StemCache, StemKey};
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+pub use external::{ExternalSeparator, ExternalTool};
 pub use fake::FakeSeparator;
 pub use job::{JobResult, SeparationJob};
 pub use types::{Stem, StemAudio, StemError, StemName, StemSeparator, StemSet, Stems};
