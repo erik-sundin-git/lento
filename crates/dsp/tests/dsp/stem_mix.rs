@@ -59,7 +59,11 @@ fn region(a: f64, b: f64) -> LoopRegion {
 
 fn max_diff_dbfs(a: &[f32], b: &[f32]) -> f64 {
     assert_eq!(a.len(), b.len());
-    let d = a.iter().zip(b).map(|(x, y)| (x - y).abs()).fold(0.0f32, f32::max);
+    let d = a
+        .iter()
+        .zip(b)
+        .map(|(x, y)| (x - y).abs())
+        .fold(0.0f32, f32::max);
     20.0 * f64::from(d).max(1e-12).log10()
 }
 
@@ -98,7 +102,15 @@ fn the_sum_is_not_clipped() {
 
 #[test]
 fn from_f32_rounds_and_clips_to_16_bit() {
-    let x = [0.0, 1.5, -2.0, 0.4 / 32_768.0, 0.6 / 32_768.0, -0.6 / 32_768.0, f32::NAN];
+    let x = [
+        0.0,
+        1.5,
+        -2.0,
+        0.4 / 32_768.0,
+        0.6 / 32_768.0,
+        -0.6 / 32_768.0,
+        f32::NAN,
+    ];
     let mut mix = StemMix::from_f32(&[&x], SR, 1).expect("mix");
     let out = drain(&mut mix, 16, |_, _| {});
     let want: Vec<f32> = [0i16, 32_767, -32_768, 0, 1, -1, 0]
@@ -110,9 +122,18 @@ fn from_f32_rounds_and_clips_to_16_bit() {
 
 #[test]
 fn rejects_unequal_or_malformed_stems() {
-    assert_eq!(StemMix::new(vec![], SR, 2).err(), Some(StemMixError::NoStems));
-    assert_eq!(StemMix::new(vec![vec![0; 4]], SR, 0).err(), Some(StemMixError::InvalidConfig));
-    assert_eq!(StemMix::new(vec![vec![0; 4]], 0, 2).err(), Some(StemMixError::InvalidConfig));
+    assert_eq!(
+        StemMix::new(vec![], SR, 2).err(),
+        Some(StemMixError::NoStems)
+    );
+    assert_eq!(
+        StemMix::new(vec![vec![0; 4]], SR, 0).err(),
+        Some(StemMixError::InvalidConfig)
+    );
+    assert_eq!(
+        StemMix::new(vec![vec![0; 4]], 0, 2).err(),
+        Some(StemMixError::InvalidConfig)
+    );
     assert_eq!(
         StemMix::new(vec![vec![0; 4], vec![0; 5]], SR, 2).err(),
         Some(StemMixError::PartialFrame { stem: 1 })
@@ -135,7 +156,11 @@ fn solo_plays_only_soloed_stems_at_their_gains_else_mute_applies() {
         let got = last(&mut mix);
         assert!((got - want).abs() < 1e-5, "{what}: {got} vs {want}");
     };
-    check(&|m| m.set_mute(1, true), v(0) + v(2) + v(3) + v(4), "mute 1");
+    check(
+        &|m| m.set_mute(1, true),
+        v(0) + v(2) + v(3) + v(4),
+        "mute 1",
+    );
     let half = 10f32.powf(-6.0 / 20.0);
     check(
         &|m| {
@@ -193,9 +218,18 @@ fn changes_glide_over_at_least_10_ms() {
     });
     let (full, rest) = ((16_000.0 + 8_000.0) / 32_768.0, 8_000.0 / 32_768.0);
     assert_eq!(out[at - 1], full);
-    assert!(out[at + ten_ms - 1] > rest + 1e-4, "reached the target before 10 ms");
-    assert!((out[at + ramp] - rest).abs() < 1e-6, "settled after the glide");
-    assert!(out[at..at + ramp].windows(2).all(|w| w[1] <= w[0]), "monotonic glide");
+    assert!(
+        out[at + ten_ms - 1] > rest + 1e-4,
+        "reached the target before 10 ms"
+    );
+    assert!(
+        (out[at + ramp] - rest).abs() < 1e-6,
+        "settled after the glide"
+    );
+    assert!(
+        out[at..at + ramp].windows(2).all(|w| w[1] <= w[0]),
+        "monotonic glide"
+    );
 }
 
 #[test]
@@ -209,8 +243,8 @@ fn gain_sweeps_mute_and_solo_toggles_at_full_scale_have_no_clicks() {
             if f % step < 64 {
                 let s = k % n;
                 match (k / n) % 3 {
-                    0 => m.set_mute(s, k % 2 == 0),
-                    1 => m.set_solo(s, k % 2 == 1),
+                    0 => m.set_mute(s, k.is_multiple_of(2)),
+                    1 => m.set_solo(s, !k.is_multiple_of(2)),
                     _ => {
                         m.set_mute(s, false);
                         m.set_solo(s, false);
@@ -281,11 +315,11 @@ fn read_seek_and_setters_do_not_allocate() {
     let region = region(0.1, 0.3);
     let mut buf = vec![0.0f32; 2 * 512];
     assert_no_alloc(|| {
-        for i in 0..60 {
+        for i in 0..60usize {
             let m = r.inner_mut();
             m.set_gain_db(i % 4, -6.0 + (i % 7) as f32);
-            m.set_mute((i + 1) % 4, i % 2 == 0);
-            m.set_solo((i + 2) % 4, i % 3 == 0);
+            m.set_mute((i + 1) % 4, i.is_multiple_of(2));
+            m.set_solo((i + 2) % 4, i.is_multiple_of(3));
             if i == 5 {
                 r.set_loop(Some(region));
             }
@@ -324,10 +358,10 @@ fn mixer_cost_per_block_for_4_and_8_stems() {
             mix.seek(0);
             let (mut blocks, mut worst) = (0u32, 0f64);
             let t0 = Instant::now();
-            for b in 0.. {
-                if gliding && b % 8 == 0 {
+            for b in 0u32.. {
+                if gliding && b.is_multiple_of(8) {
                     for s in 0..n {
-                        mix.set_gain_db(s, if b % 16 == 0 { -3.0 } else { 0.0 });
+                        mix.set_gain_db(s, if b.is_multiple_of(16) { -3.0 } else { 0.0 });
                     }
                 }
                 let t = Instant::now();

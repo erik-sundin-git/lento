@@ -109,7 +109,9 @@ impl StemMix {
                 return Err(StemMixError::LengthMismatch { stem: i });
             }
         }
-        let ramp_len = (STEM_RAMP_MS / 1000.0 * f64::from(sample_rate)).round().max(1.0) as u32;
+        let ramp_len = (STEM_RAMP_MS / 1000.0 * f64::from(sample_rate))
+            .round()
+            .max(1.0) as u32;
         let stems = stems
             .into_iter()
             .map(|pcm| Stem {
