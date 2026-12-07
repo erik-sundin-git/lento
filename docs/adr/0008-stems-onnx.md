@@ -1,14 +1,14 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 # ADR 0008: Stem separation with HTDemucs ONNX graphs through `ort`
 
-- Status: Proposed (owner approval needed: new crate `ort`, new native library onnxruntime, downloaded model weights; CLAUDE.md rule 5)
+- Status: Accepted (owner, 2026-12-05: `ort` + onnxruntime, model licence; 2026-12-07: htdemucs default). The model download dependencies (below) are pending the owner.
 - Date: 2026-12-05
 
 ## Context
 
 M5 adds a built-in four-stem splitter (vocals, drums, bass, other; `PLAN.md` M5, `docs/research/stems.md`). It is a background job per song, never real time. The spike M5-03 (`docs/research/stems-onnx-spike.md`, code in `spikes/stems-ort/`) tested the plan "HTDemucs ONNX graphs run by `ort` with `load-dynamic`".
 
-## Decision (proposed)
+## Decision
 
 - New dependency `ort` 2.0.0-rc.15 (MIT OR Apache-2.0), `default-features = false`, features `load-dynamic`, `std`, `api-24`; pinned exactly (release candidate). No ONNX Runtime binaries are downloaded at build time.
 - onnxruntime (MIT) is a **system library**: nixpkgs `onnxruntime` in the flake and the Nix package (`ORT_DYLIB_PATH` set in the wrapper), a Flatpak module for the runtime, and a documented search path for other installs. If it is missing, the splitter reports "stem separation unavailable" and everything else works.
@@ -16,7 +16,7 @@ M5 adds a built-in four-stem splitter (vocals, drums, bass, other; `PLAN.md` M5,
   - `htdemucs.onnx` (304 MB) and `htdemucs_ft.onnx` (811 MB, bag of 4 fused) from `smank/htdemucs-onnx`.
   - STFT and iSTFT are inside the graph, so our code is only chunking (7.8 s segments, 25 % overlap, triangular weights), normalisation and overlap-add (the spike does it in about 100 lines).
 - Output order is read from the model manifest, not hard-coded to four (M5 owner rule: a list of named stems).
-- Default model: **htdemucs**, with htdemucs_ft as the "best quality, slow" option (deviation from the research note, which made ft the default; see Consequences). The owner decides.
+- Default model: **htdemucs**, with htdemucs_ft as the "best quality, slow" option (owner, 2026-12-07; the research note had ft as the default).
 - Session options: no memory pattern, graph optimisation level 1, 4 intra-op threads by default (spike: faster and 35 % less RAM than the defaults).
 
 ## Alternatives
@@ -38,6 +38,10 @@ M5 adds a built-in four-stem splitter (vocals, drums, bass, other; `PLAN.md` M5,
 | vps | htdemucs / ft, default options | 65 / 277 | 1.7 / 7.2 GB |
 
 The host (i7-8650U, ort 1.24.4) was at load average 21 to 25 during the runs, so its timings (about 175 to 190 s per minute for htdemucs) are void. Stems sum to the input at -27.9 dB (htdemucs) and -17.5 dB (ft) on the synthetic clip; no quality claim.
+
+## Model download (pending the owner)
+
+Downloading and checking models needs an HTTP client and SHA-256, neither in `Cargo.lock`. Proposed: `ureq` (MIT OR Apache-2.0, rustls, blocking, small) and `sha2` (MIT OR Apache-2.0, RustCrypto). Alternative without new crates: run the system `curl` and hash in a subprocess (not portable to Windows or mobile).
 
 ## Consequences
 
