@@ -50,18 +50,26 @@ impl StemSeparator for FakeSeparator {
         if !pcm.is_complete() {
             return Err(StemError::Model("input not fully decoded".into()));
         }
-        let input = pcm.to_interleaved();
+        // Reads chunk by chunk (no whole-song copy first), so cancel is seen within one chunk
+        // even for a long song on a loaded machine.
         let ch = usize::from(pcm.channels());
-        let frames = input.len() / ch;
-        let mut out = vec![vec![0.0f32; input.len()]; self.n];
+        let frames = pcm.frames_ready() as usize;
+        let mut out = vec![vec![0.0f32; frames * ch]; self.n];
+        let mut buf = vec![0.0f32; CHUNK_FRAMES * ch];
         let mut start = 0;
         while start < frames {
             if cancel.load(Ordering::Relaxed) {
                 return Err(StemError::Cancelled);
             }
             let end = (start + CHUNK_FRAMES).min(frames);
+            let got = pcm.read(start as u64, &mut buf[..(end - start) * ch]);
+            let end = start + got.min(end - start);
             for f in start..end {
-                out[f % self.n][f * ch..(f + 1) * ch].copy_from_slice(&input[f * ch..(f + 1) * ch]);
+                let i = (f - start) * ch;
+                out[f % self.n][f * ch..(f + 1) * ch].copy_from_slice(&buf[i..i + ch]);
+            }
+            if end == start {
+                break;
             }
             start = end;
             if !self.delay.is_zero() {
