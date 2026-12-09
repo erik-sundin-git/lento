@@ -16,7 +16,8 @@ _Updated 2026-12-09 (session 15)._ M4 done (`v0.2.0`). Milestone **M5** (stems):
 | 3 | M5-12 model download | main | merged 2026-12-09 (review fixes: body budget, unique `.part`) |
 | 4 | Batch check `m5b2` (M5-05 + M5-12) | vps | `scripts/vps status m5b2` |
 | 6 | M5-07 engine stems (Opus rt → independent review; engine API needs owner OK) | `agent/m5-07-engine-stems` | agent running |
-| 5 | Queue | — | M5-11 ONNX backend (Opus), M5-10 trainer chime, M5-08 CLI, M5-09 GUI, M5-15 floor-timed onsets in other tests (M5-01 follow-up) |
+| 7 | M5-15 audible onsets in tests (Sonnet, test-only; engine `rt_tests.rs` deferred until M5-07 merges) | `agent/m5-15-audible-onsets` | agent running |
+| 5 | Queue | — | M5-11 ONNX backend (Opus), M5-10 trainer chime, M5-08 CLI, M5-09 GUI, M5-15 part 2: engine `rt_tests.rs` after M5-07 |
 
 Lessons: never chain `git merge && … ; git commit -a` (session 15 pushed a merge with conflict markers, fixed forward in the next commit).
 Lessons session 14: vps jobs must build from one fixed dir (`~/work`, done in `scripts/vps`); the sccache server is restarted per job; never put backticks in the `scripts/vps` job heredoc; `cargo test` without `--no-fail-fast` stops at the first failing binary (bad timings).
