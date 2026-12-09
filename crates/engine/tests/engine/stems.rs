@@ -43,7 +43,10 @@ fn stem_commands_check_the_song_and_the_stem_count() {
     let pcm = h.engine.song_pcm().unwrap();
     let (rate, ch) = (pcm.sample_rate(), pcm.channels());
     let other_rate = StemTracks::new(&[&[0.0; 64]], rate + 1, ch).unwrap();
-    assert_eq!(h.run(Command::LoadStems(other_rate), 1), ["Rejected load-stems"]);
+    assert_eq!(
+        h.run(Command::LoadStems(other_rate), 1),
+        ["Rejected load-stems"]
+    );
     for n in [3, 5] {
         let t = tracks(&pcm, n);
         assert_eq!(t.len(), n);

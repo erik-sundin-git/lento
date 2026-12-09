@@ -264,9 +264,10 @@ impl<P: Playback> Control<P> {
             (Command::PlayCue { samples, rate }, Playing) => self.playback.play_cue(samples, *rate),
             (Command::PlayCue { .. }, _) => {}
             (Command::LoadStems(t), _) => {
-                let fits = self.song.as_ref().is_some_and(|s| {
-                    t.format() == (s.pcm.sample_rate(), s.pcm.channels())
-                });
+                let fits = self
+                    .song
+                    .as_ref()
+                    .is_some_and(|s| t.format() == (s.pcm.sample_rate(), s.pcm.channels()));
                 // A rejected load leaves them to the caller; an accepted one takes them.
                 if !fits || self.snap.loading {
                     return self.reject(&c);

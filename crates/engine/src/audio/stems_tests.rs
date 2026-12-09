@@ -25,7 +25,12 @@ use crate::{Params, Playback, StemTracks};
 
 /// One stereo sine per stem, `amp` each.
 fn sine_stems(freqs: &[f64], secs: f64, amp: f32) -> Vec<Vec<f32>> {
-    let stereo = |f| signal::sine(SR, secs, f, amp).iter().flat_map(|&v| [v, v]).collect();
+    let stereo = |f| {
+        signal::sine(SR, secs, f, amp)
+            .iter()
+            .flat_map(|&v| [v, v])
+            .collect()
+    };
     freqs.iter().map(|&f| stereo(f)).collect()
 }
 
@@ -81,9 +86,17 @@ fn stem_levels_and_a_seek_with_stems_never_allocate() {
     let st = worker::build(key(Quality::Best)).unwrap();
     let next = rt::live_with(&pcm, Some(Input::Carry), 0.5, st, &p, 2);
     assert_no_alloc(|| {
-        assert!(t.p.to_dsp.push(ToDsp::Stem(1, level(-6.0, true, false))).is_ok());
+        assert!(
+            t.p.to_dsp
+                .push(ToDsp::Stem(1, level(-6.0, true, false)))
+                .is_ok()
+        );
         t.seek(next);
-        assert!(t.p.to_dsp.push(ToDsp::Stem(2, level(0.0, false, true))).is_ok());
+        assert!(
+            t.p.to_dsp
+                .push(ToDsp::Stem(2, level(0.0, false, true)))
+                .is_ok()
+        );
         for _ in 0..4 {
             t.callback();
         }
@@ -100,7 +113,9 @@ fn stem_levels_and_a_seek_with_stems_never_allocate() {
 /// (at most N·½ LSB per sample; the fake split puts each frame in one stem).
 #[test]
 fn neutral_stems_play_the_song() {
-    let _serial = SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let pcm = pcm_of(&signal::stereo_pattern(SR, 2.0));
     let stems = tracks(&fake(&pcm, 3));
     let p = params(100.0);
@@ -116,11 +131,21 @@ fn neutral_stems_play_the_song() {
         |_, _| false,
     );
     for ch in 0..2 {
-        let (s, m) = (signal::channel(&song, 2, ch), signal::channel(&mixed, 2, ch));
+        let (s, m) = (
+            signal::channel(&song, 2, ch),
+            signal::channel(&mixed, 2, ch),
+        );
         let t = null_test(&s, &m, SR as usize).unwrap();
-        eprintln!("neutral ch{ch}: lag {} residual {:.1} dBFS", t.lag, t.residual_dbfs);
+        eprintln!(
+            "neutral ch{ch}: lag {} residual {:.1} dBFS",
+            t.lag, t.residual_dbfs
+        );
         assert_eq!(t.lag, 0);
-        assert!(t.residual_dbfs <= -90.0, "ch{ch}: {:.1} dBFS", t.residual_dbfs);
+        assert!(
+            t.residual_dbfs <= -90.0,
+            "ch{ch}: {:.1} dBFS",
+            t.residual_dbfs
+        );
     }
 }
 
@@ -128,13 +153,19 @@ fn neutral_stems_play_the_song() {
 /// the same mix, as `SPEC-EXP-001` AC1 (−60 dBFS), for 3 and 5 stems.
 #[test]
 fn export_with_a_stem_mix_equals_live_playback() {
-    let _serial = SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let pcm = pcm_of(&signal::stereo_pattern(SR, 2.0));
     let cases: [(&str, f64, Vec<StemLevel>); 2] = [
         (
             "3 stems, solo 100%",
             100.0,
-            vec![level(3.0, false, true), level(0.0, false, false), level(0.0, true, true)],
+            vec![
+                level(3.0, false, true),
+                level(0.0, false, false),
+                level(0.0, true, true),
+            ],
         ),
         (
             "5 stems 70%",
@@ -171,7 +202,14 @@ fn export_with_a_stem_mix_equals_live_playback() {
             pb.set_stem_mix(&levels);
         };
         let captured = live_with(&pcm, &p, None, setup, |_, _| false);
-        compare(name, &rendered, &captured, (-60.0, 0.1), &mut report, &mut failures);
+        compare(
+            name,
+            &rendered,
+            &captured,
+            (-60.0, 0.1),
+            &mut report,
+            &mut failures,
+        );
     }
     eprintln!("{}", report.join("\n"));
     assert!(failures.is_empty(), "{}", failures.join("\n"));
@@ -181,7 +219,9 @@ fn export_with_a_stem_mix_equals_live_playback() {
 /// on carries the mix (it keeps playing); unloading them plays the song (here silence).
 #[test]
 fn stem_changes_glide_and_the_source_switches() {
-    let _serial = SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let secs = 3.0;
     let pcm = pcm_of(&vec![0.0; (secs * f64::from(SR)) as usize * 2]);
     let stems = tracks(&sine_stems(&[220.0, 440.0, 660.0], secs, 0.2));
@@ -212,7 +252,10 @@ fn stem_changes_glide_and_the_source_switches() {
     let sr = f64::from(SR);
     assert_no_clicks(&left[(0.1 * sr) as usize..(1.45 * sr) as usize], SR);
     let solo = rms(&captured, 1.0, 1.15);
-    assert!((solo - 0.2 / 2f64.sqrt()).abs() < 0.01, "only the soloed stem: {solo}");
+    assert!(
+        (solo - 0.2 / 2f64.sqrt()).abs() < 0.01,
+        "only the soloed stem: {solo}"
+    );
     assert!(rms(&captured, 1.7, 1.95) > 0.2, "all stems after the seek");
     assert!(rms(&captured, 2.2, 2.5) < 1e-4, "the song after unloading");
 }

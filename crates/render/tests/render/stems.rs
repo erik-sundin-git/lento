@@ -11,7 +11,11 @@ const SR: u32 = 48_000;
 /// `n` stereo stems of 1000 frames: stem `k` is a ramp scaled by `k + 1`.
 fn stems(n: usize) -> Vec<Vec<f32>> {
     (0..n)
-        .map(|k| (0..2000).map(|i| (k + 1) as f32 * (i as f32 / 2000.0 - 0.5) * 0.1).collect())
+        .map(|k| {
+            (0..2000)
+                .map(|i| (k + 1) as f32 * (i as f32 / 2000.0 - 0.5) * 0.1)
+                .collect()
+        })
         .collect()
 }
 
@@ -44,7 +48,10 @@ fn mix_stems_sums_the_16_bit_stems_at_their_levels() {
         mix_stems(&refs, SR, 2, &levels).unwrap().read(0, &mut out);
         let g = 10f32.powf(-6.0 / 20.0);
         for (i, v) in out.iter().enumerate() {
-            assert!((v - g * q(s[n - 1][i])).abs() < 1e-6, "{n} stems, solo, sample {i}");
+            assert!(
+                (v - g * q(s[n - 1][i])).abs() < 1e-6,
+                "{n} stems, solo, sample {i}"
+            );
         }
     }
     assert!(mix_stems(&[&[0.0; 4], &[0.0; 6]], SR, 2, &[]).is_err());

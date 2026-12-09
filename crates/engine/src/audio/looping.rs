@@ -79,7 +79,11 @@ impl LoopSource {
     /// The song (tests).
     #[cfg(test)]
     pub(crate) fn new(cursor: lento_decode::Cursor, rate: u32, channels: usize) -> Self {
-        Self::reading(Input::Song(CursorSource(cursor, f64::from(rate))), rate, channels)
+        Self::reading(
+            Input::Song(CursorSource(cursor, f64::from(rate))),
+            rate,
+            channels,
+        )
     }
 
     /// Allocates: call off the real-time threads.

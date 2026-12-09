@@ -1183,9 +1183,8 @@ pub(crate) fn live_with(
 ) -> Box<Live> {
     let channels = usize::from(pcm.channels()).max(1);
     let rate = pcm.sample_rate();
-    let input = input.unwrap_or_else(|| {
-        Input::Song(CursorSource(Cursor::new(pcm.clone()), f64::from(rate)))
-    });
+    let input = input
+        .unwrap_or_else(|| Input::Song(CursorSource(Cursor::new(pcm.clone()), f64::from(rate))));
     let mut source = LoopSource::reading(input, rate, channels);
     source.seek(pcm.frame_at(at_secs));
     let mut chain = Chain::new(source, Stepped::new(stretcher, true));

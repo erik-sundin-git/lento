@@ -7,9 +7,7 @@ use std::sync::Arc;
 
 use lento_decode::{DecodeError, SongInfo};
 use lento_dsp::GapLen;
-use lento_types::{
-    LoopRegion, Pitch, Quality, RangeWarning, Speed, StemLevel, TempoGrid, Time,
-};
+use lento_types::{LoopRegion, Pitch, Quality, RangeWarning, Speed, StemLevel, TempoGrid, Time};
 
 use crate::effects::{ChannelMode, EqSettings, MAX_VOLUME_DB};
 use crate::stems::StemTracks;
