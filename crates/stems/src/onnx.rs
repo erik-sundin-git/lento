@@ -5,10 +5,11 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc;
+use std::sync::{Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use lento_decode::Pcm;
+use ort::environment::Environment;
 use ort::session::builder::GraphOptimizationLevel;
 use ort::session::{RunOptions, Session};
 use ort::value::Tensor;
@@ -44,6 +45,25 @@ pub fn default_library_path() -> PathBuf {
             std::env::consts::DLL_SUFFIX
         )),
     }
+}
+
+/// The process-wide ONNX Runtime environment: `ort` allows only one per process, ever, so it is
+/// built on first success and shared by every separator.
+fn environment(library: &Path) -> Result<Environment, StemError> {
+    static ENV: Mutex<Option<Environment>> = Mutex::new(None);
+    let mut env = ENV
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(e) = env.as_ref() {
+        return Ok(e.clone());
+    }
+    let built = ort::init_from(library)
+        .map_err(|e| unavailable(format_args!("cannot load onnxruntime: {e}")))?
+        .with_name("lento-stems")
+        .build()
+        .map_err(|e| unavailable(format_args!("onnxruntime: {e}")))?;
+    *env = Some(built.clone());
+    Ok(built)
 }
 
 /// HTDemucs (or any graph with the same contract) through ONNX Runtime.
@@ -88,11 +108,7 @@ impl OnnxSeparator {
                 model_path.display()
             )));
         }
-        let env = ort::init_from(library)
-            .map_err(|e| unavailable(format_args!("cannot load onnxruntime: {e}")))?
-            .with_name("lento-stems")
-            .build()
-            .map_err(|e| unavailable(format_args!("onnxruntime: {e}")))?;
+        let env = environment(library)?;
         let load = |e: &dyn std::fmt::Display| {
             unavailable(format_args!(
                 "cannot load model {} from {}: {e}",
