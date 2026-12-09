@@ -1,0 +1,223 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Built-in HTDemucs backend (ADR 0008): an ONNX graph run by `ort` on the system onnxruntime
+//! (loaded at run time). Graph contract: input `[1, 2, N]` f32, output `[1, S, 2, N]` with the
+//! sources in [`ModelInfo::stem_names`] order; STFT/iSTFT are inside the graph.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use lento_decode::Pcm;
+use ort::session::builder::GraphOptimizationLevel;
+use ort::session::{RunOptions, Session};
+use ort::value::Tensor;
+
+use crate::chunk::{DEFAULT_OVERLAP, HTDEMUCS_SEGMENT, Segment, separate_chunked};
+use crate::{ModelInfo, Stem, StemAudio, StemError, StemName, StemSeparator, Stems};
+
+/// Sample rate the HTDemucs graphs are trained on. Other rates are refused (no resampling).
+pub const MODEL_RATE: u32 = 44_100;
+/// Default intra-op threads (ADR 0008: faster and less RAM than the runtime default).
+pub const DEFAULT_THREADS: usize = 4;
+/// How often progress is reported and `cancel` polled while one segment runs.
+const TICK: Duration = Duration::from_millis(250);
+/// Progress estimate for the first segment, before one has been timed.
+const FIRST_SEGMENT_GUESS: Duration = Duration::from_secs(5);
+
+fn unavailable(what: impl std::fmt::Display) -> StemError {
+    StemError::Unavailable(what.to_string())
+}
+
+fn model_err(e: impl std::fmt::Display) -> StemError {
+    StemError::Model(e.to_string())
+}
+
+/// The onnxruntime library `ort` loads: `$ORT_DYLIB_PATH`, else `libonnxruntime.so`
+/// (`.dylib`, `.dll`) from the dynamic loader's search path.
+pub fn default_library_path() -> PathBuf {
+    match std::env::var_os("ORT_DYLIB_PATH") {
+        Some(p) if !p.is_empty() => PathBuf::from(p),
+        _ => PathBuf::from(format!(
+            "{}onnxruntime{}",
+            std::env::consts::DLL_PREFIX,
+            std::env::consts::DLL_SUFFIX
+        )),
+    }
+}
+
+/// HTDemucs (or any graph with the same contract) through ONNX Runtime.
+pub struct OnnxSeparator {
+    info: &'static ModelInfo,
+    session: Session,
+    in_name: String,
+    out_name: String,
+    /// Wall time of the last segment, for progress between segments.
+    last_segment: Option<Duration>,
+}
+
+impl std::fmt::Debug for OnnxSeparator {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OnnxSeparator").field("model", &self.info.id).finish_non_exhaustive()
+    }
+}
+
+impl OnnxSeparator {
+    /// Load `model_path` (the graph of `info`) with the [`default_library_path`] runtime and
+    /// [`DEFAULT_THREADS`] threads.
+    pub fn new(info: &'static ModelInfo, model_path: &Path) -> Result<Self, StemError> {
+        Self::with_library(&default_library_path(), info, model_path, DEFAULT_THREADS)
+    }
+
+    /// As [`OnnxSeparator::new`] with an explicit onnxruntime library and thread count.
+    /// A missing model file, a missing or too old library, or a graph that does not load gives
+    /// [`StemError::Unavailable`]. The library is loaded once per process: after the first
+    /// success, later `library` paths are ignored.
+    pub fn with_library(
+        library: &Path,
+        info: &'static ModelInfo,
+        model_path: &Path,
+        threads: usize,
+    ) -> Result<Self, StemError> {
+        if !model_path.is_file() {
+            return Err(unavailable(format_args!(
+                "model {} not found at {} (download it first)",
+                info.id,
+                model_path.display()
+            )));
+        }
+        let env = ort::init_from(library)
+            .map_err(|e| unavailable(format_args!("cannot load onnxruntime: {e}")))?
+            .with_name("lento-stems")
+            .build()
+            .map_err(|e| unavailable(format_args!("onnxruntime: {e}")))?;
+        let load = |e: &dyn std::fmt::Display| {
+            unavailable(format_args!("cannot load model {} from {}: {e}", info.id, model_path.display()))
+        };
+        let session = Session::builder(&env)
+            .and_then(|b| Ok(b.with_intra_threads(threads.max(1))?))
+            .and_then(|b| Ok(b.with_memory_pattern(false)?))
+            .and_then(|b| Ok(b.with_optimization_level(GraphOptimizationLevel::Level1)?))
+            .map_err(|e| load(&e))?
+            .commit_from_file(model_path)
+            .map_err(|e| load(&e))?;
+        let (Some(input), Some(output)) = (session.inputs().first(), session.outputs().first()) else {
+            return Err(load(&"graph has no input or output"));
+        };
+        let (in_name, out_name) = (input.name().to_owned(), output.name().to_owned());
+        Ok(Self { info, session, in_name, out_name, last_segment: None })
+    }
+
+    /// Run one segment on a helper thread; report interpolated progress in
+    /// `[lo, hi)` and poll `cancel` every [`TICK`], terminating the run when it is set.
+    fn infer(
+        &mut self,
+        seg: Segment,
+        input: Vec<f32>,
+        progress: &dyn Fn(f32),
+        cancel: &AtomicBool,
+    ) -> Result<Vec<f32>, StemError> {
+        let channels = input.len() / HTDEMUCS_SEGMENT;
+        let sources = self.info.stem_names.len();
+        let opts = RunOptions::new().map_err(model_err)?;
+        let (lo, hi) = (seg.index as f32 / seg.count as f32, (seg.index + 1) as f32 / seg.count as f32);
+        let estimate = self.last_segment.unwrap_or(FIRST_SEGMENT_GUESS).max(TICK);
+        let t0 = Instant::now();
+        let Self { session, in_name, out_name, .. } = self;
+        let result = std::thread::scope(|s| {
+            let (tx, rx) = mpsc::channel();
+            let opts = &opts;
+            s.spawn(move || {
+                let run = || -> Result<Vec<f32>, StemError> {
+                    let tensor = Tensor::from_array(([1usize, channels, HTDEMUCS_SEGMENT], input)).map_err(model_err)?;
+                    let outs = session
+                        .run_with_options(ort::inputs![in_name.as_str() => tensor], opts)
+                        .map_err(model_err)?;
+                    let (shape, data) = outs[out_name.as_str()].try_extract_tensor::<f32>().map_err(model_err)?;
+                    let want = [1, sources as i64, channels as i64, HTDEMUCS_SEGMENT as i64];
+                    if shape[..] != want {
+                        return Err(StemError::Model(format!("output shape {:?}, expected {want:?}", &shape[..])));
+                    }
+                    Ok(data.to_vec())
+                };
+                let _ = tx.send(run());
+            });
+            loop {
+                match rx.recv_timeout(TICK) {
+                    Ok(r) => return r,
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        if cancel.load(Ordering::Relaxed) {
+                            let _ = opts.terminate();
+                        }
+                        let done = (t0.elapsed().as_secs_f32() / estimate.as_secs_f32()).min(0.95);
+                        progress(lo + (hi - lo) * done);
+                    }
+                    Err(mpsc::RecvTimeoutError::Disconnected) => {
+                        return Err(StemError::Model("inference thread ended".into()));
+                    }
+                }
+            }
+        });
+        self.last_segment = Some(t0.elapsed());
+        if cancel.load(Ordering::Relaxed) {
+            return Err(StemError::Cancelled);
+        }
+        result
+    }
+}
+
+impl StemSeparator for OnnxSeparator {
+    fn model_id(&self) -> &str {
+        self.info.id
+    }
+    fn stem_names(&self) -> Vec<StemName> {
+        self.info.stem_names()
+    }
+    /// Mono input is fed as two equal channels and each stem mixed back to mono; more than two
+    /// channels or a rate other than [`MODEL_RATE`] is an error (resample first).
+    fn separate(&mut self, pcm: &Pcm, progress: &dyn Fn(f32), cancel: &AtomicBool) -> Result<Stems, StemError> {
+        if !pcm.is_complete() {
+            return Err(StemError::Model("input not fully decoded".into()));
+        }
+        if pcm.sample_rate() != MODEL_RATE {
+            return Err(StemError::Model(format!(
+                "model {} needs {MODEL_RATE} Hz audio, this song is {} Hz (resampling is not supported yet)",
+                self.info.id,
+                pcm.sample_rate()
+            )));
+        }
+        let ch = pcm.channels();
+        let input = pcm.to_interleaved();
+        let stereo = match ch {
+            2 => input,
+            1 => input.iter().flat_map(|&x| [x, x]).collect(),
+            n => return Err(StemError::Model(format!("{n}-channel audio: only mono and stereo can be split"))),
+        };
+        let names = self.info.stem_names();
+        let mut out = separate_chunked(
+            &stereo,
+            2,
+            names.len(),
+            HTDEMUCS_SEGMENT,
+            DEFAULT_OVERLAP,
+            progress,
+            cancel,
+            &mut |seg, buf| self.infer(seg, buf, progress, cancel),
+        )?;
+        if ch == 1 {
+            for s in &mut out {
+                *s = s.chunks_exact(2).map(|f| 0.5 * (f[0] + f[1])).collect();
+            }
+        }
+        Stems::new(
+            names
+                .into_iter()
+                .zip(out)
+                .map(|(name, samples)| Stem {
+                    name,
+                    pcm: StemAudio { sample_rate: pcm.sample_rate(), channels: ch, samples },
+                })
+                .collect(),
+        )
+    }
+}
