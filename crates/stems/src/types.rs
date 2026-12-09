@@ -18,6 +18,16 @@ pub enum StemError {
     Encode(String),
     #[error("invalid stem or model name {0:?}")]
     InvalidName(String),
+    #[error("unknown model {0:?}")]
+    UnknownModel(String),
+    #[error("model download failed: {0}")]
+    Download(String),
+    #[error("model {model} failed its SHA-256 check (expected {expected}, got {actual})")]
+    Checksum {
+        model: String,
+        expected: String,
+        actual: String,
+    },
     #[error("inconsistent stems: {0}")]
     Inconsistent(&'static str),
 }

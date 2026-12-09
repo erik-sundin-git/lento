@@ -3,8 +3,11 @@
 #![allow(clippy::unwrap_used)] // Tests panic on purpose.
 
 mod cache;
+#[cfg(unix)]
+mod external;
 mod fake;
 mod job;
+mod models;
 
 use lento_decode::Pcm;
 use std::path::Path;
