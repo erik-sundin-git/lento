@@ -536,6 +536,7 @@ fn sync_stems<S: OutputStream>(s: &mut Session<S>) {
     let mut pushed = false;
     match &mut s.stems {
         StemState::Off => {}
+        StemState::Parked(_) if want == sent => {}
         StemState::Parked(m) => {
             for (i, l) in want.iter().enumerate() {
                 rt::set_stem(m, i, *l);
