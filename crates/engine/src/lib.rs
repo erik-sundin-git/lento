@@ -29,6 +29,7 @@ mod playback;
 mod probe;
 mod reaper;
 mod snapshot;
+mod stems;
 
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -52,9 +53,11 @@ pub use effects::{
 pub use lento_analysis::{PeakPyramid, Peaks};
 pub use lento_decode::{DecodeError, DecodeJob, ErrorKind as DecodeErrorKind, Pcm, SongInfo};
 pub use lento_dsp::GapLen;
+pub use lento_types::StemLevel;
 pub use playback::{NoAudio, Playback, PlaybackEvent};
 pub use probe::{probe, start_decode};
 pub use snapshot::PlayerSnapshot;
+pub use stems::StemTracks;
 
 use control::{Control, SongSlot};
 use snapshot::SnapshotCell;

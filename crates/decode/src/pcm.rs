@@ -65,6 +65,16 @@ pub enum WaitStatus {
 pub struct Pcm(Arc<Inner>);
 
 impl Pcm {
+    /// Complete audio from interleaved samples in memory (a partial last frame is dropped),
+    /// e.g. a stem mix to export. `None` if longer than a decoded song may be. Allocates.
+    pub fn from_interleaved(sample_rate: u32, channels: u16, samples: &[f32]) -> Option<Pcm> {
+        let ch = usize::from(channels.max(1));
+        let whole = samples.len() / ch * ch;
+        let mut w = PcmWriter::new(sample_rate, channels, Some((whole / ch) as u64));
+        w.push(&samples[..whole]).ok()?;
+        w.complete().ok()
+    }
+
     /// Sample rate in Hz.
     pub fn sample_rate(&self) -> u32 {
         self.0.sample_rate

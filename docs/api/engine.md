@@ -15,6 +15,7 @@ The player engine: front ends send `Command`s and read `Event`s; a control threa
 - Out-of-range commands are clamped with `Warning(Clamped)`; commands invalid in the current state are ignored with `Warning(Rejected)`.
 - `Load` keeps the old song playing until the new one has its first chunk; a failed load with a song loaded is a warning, not an error. A newer `Load` supersedes an older one.
 - Without a tempo grid, gaps in beats and the count-in are off.
+- Stems (M5-07, SPEC-DSP-041): `StemTracks::new(&[&[f32]], rate, channels)` (16-bit, built by the caller off the engine's threads), `Command::LoadStems(tracks)` plays their mix through the one chain instead of the song; `SetStem{stem, level}`, `SetStemMix(Vec<StemLevel>)`, `UnloadStems`. Export the same mix with `lento_render::mix_stems`.
 - The snapshot is published before each event is sent. `Playback` is called only on the control thread; the audio and DSP threads are internal.
 - Depends on: dsp, decode, audio-out, analysis, types. Used by: CLI, GUI, control.
 
@@ -69,7 +70,8 @@ every_pass}`, `PlayFromA` (needs a region; turns looping on; starts at A − pre
 `StartTrainer(TrainerSettings)` (needs a region, like `PlayFromA`), `StopTrainer`,
 `PlayCue{samples: Arc<[f32]>, rate: u32}` (M4-17c, the trainer chime: a mono sound ≤ 2 s mixed once
 over the music like the count-in clicks, volume and limiter apply; ignored unless `Playing`, silently;
-a new cue restarts it; a pause, seek or new song cuts one already playing; never exported), `Shutdown`.
+a new cue restarts it; a pause, seek or new song cuts one already playing; never exported),
+`LoadStems(StemTracks)`, `UnloadStems`, `SetStem{stem: usize, level: StemLevel}`, `SetStemMix(Vec<StemLevel>)` (see Stems below), `Shutdown`.
 Loop commands work in every state and echo `LoopChanged(LoopSettings{region, enabled,
 crossfade_ms, grid, pre_roll, pre_roll_every_pass, gap, count_in, count_in_every_pass})`
 (`#[non_exhaustive]`). `SetLoop` is rejected with no song and none loading; it is clamped to
@@ -87,7 +89,7 @@ gaps in beats and the count-in are off** ("beats per loop" is not wired yet).
 a loop-count stop: the front end's playlist hook, `SPEC-PLAY-010` AC4), `Xrun{count}`, `DeviceChanged`, `DeviceLost`,
 `Warning(EngineWarning::{Rejected{command, state}, Clamped(RangeWarning), LoadFailed(EngineError),
 Truncated{at: Time, error}})`,
-`Error(EngineError::{Decode(Arc<DecodeError>), Output(String), Thread(&str)})`.
+`Error(EngineError::{Decode(Arc<DecodeError>), Output(String), Thread(&str), Stems(&str)})`.
 
 **Playback** (the seam, called only on the control thread): `attach(Pcm)` (on error the old
 song must stay attached and unchanged), `detach()`, `play()`,
@@ -101,7 +103,18 @@ song must stay attached and unchanged), `detach()`, `play()`,
 10 ms even with no song, so device events are not late),
 `set_trainer(Option<TrainerSettings>)` (provided, default ignores it: the speed then steps
 by `set_params` as wraps are heard; applies from the next seek on); `cancel_trainer()` (provided: stop for an explicit speed that follows; a bare `set_trainer(None)` keeps a step already rendered and reports `TrainerStopped`, this drops it);
-`take_gain_reduction_db() -> f32` (provided, default 0: the limiter's peak since the last call; the control thread polls it every tick for the snapshot meter).
+`take_gain_reduction_db() -> f32` (provided, default 0: the limiter's peak since the last call; the control thread polls it every tick for the snapshot meter);
+`set_stems(Option<&StemTracks>)` and `set_stem_mix(&[StemLevel])` (provided, default ignore them; `attach`/`detach` drop the stems).
+
+**Stems** (M5-07, `SPEC-DSP-041`): `StemTracks::new(stems: &[&[f32]], sample_rate, channels) -> Result<_, EngineError::Stems>`
+(one interleaved slice per stem, e.g. `lento_stems::Stems` in order; converts to 16-bit `dsp::StemMix`, allocates: call it
+off the engine's threads), `len()`. Clone shares the one mix: the first accepted `LoadStems` takes it (a later one with a
+clone is rejected). `StemLevel{gain_db, mute, solo}` (`lento_types`, re-exported; `Default` neutral). `LoadStems` is
+rejected without a song, while one loads, or for another rate or channel count; it plays the stems from the playhead
+(a new chain, like a seek: a short fade) with a neutral mix. `SetStem` (stem index < count) and `SetStemMix` (missing
+levels neutral, extra ignored) are rejected without stems; gains above +6 dB are clamped (`Clamped "stem gain"`),
+NaN keeps the old level (warned). `UnloadStems` plays the song again; `Load`/`Unload` drop the stems. No event echoes
+the mix (the front end keeps it, e.g. in the session). Any stem count ≥ 1.
 
 **Trainer** (`SPEC-TRAIN-001`): `TrainerSettings{start: Speed, target: Speed, step: f64
 points (0.1–50), every: u32 passes (1–99)}` (`#[non_exhaustive]`, `::new(..)`, `Default` 60 →
@@ -229,6 +242,13 @@ points (0.1–50), every: u32 passes (1–99)}` (`#[non_exhaustive]`, `::new(..)
   song frames (crossfade frames count toward B). A block is split at a jump (≤ 3 `Mark`s); the
   stamp carries the wraps heard, reported per generation as `LoopWrapped`. Each new chain gets
   the loop after its seek: a seek before B loops, one past B plays on.
+- Stems (M5-07): the reader's input is `looping::Input::{Song(CursorSource), Stems(StemMix), Carry}`. The session
+  holds `StemState::{Off, Parked(StemMix), Live}`: `set_stems` parks the mix and restarts at the heard position;
+  `send_chain` puts a parked mix into the new chain, else (stems live) builds it with `Carry`, and the DSP thread
+  moves the mix over from the chain it replaces (`LoopSource::adopt`, a swap plus `LoopReader::seek` to the same
+  frame before the first read): one mix, never copied, its glides continue. A failed send parks the mix again.
+  Levels: `set_stem_mix` stores the wanted levels; `service` applies them to a parked mix directly, or pushes
+  `ToDsp::Stem(i, level)` for each changed stem (`rt-critical`, glides; retried when the queue is full).
 - Cue (M4-17c): `Playback::play_cue` (default no-op) converts the samples to the output rate on
   the control thread (linear, ≤ 2 s, `Box<[f32]>`) and pushes `ToDsp::Cue`; the DSP thread hands it
   to `Chain::play_cue` and sends a replaced buffer back as `Trash::Cue` (no chain: the cue itself).

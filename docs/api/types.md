@@ -6,6 +6,7 @@ Plain shared data types and the parsers every front end uses (CLI, GUI, IPC). No
 - `Speed` (percent of original, 20..=200, 0.1% steps; `ratio()`), `Pitch` (total cents, +-1250; `from_parts`), `Quality { Best, Fast }` (`engine()` maps to a stretch engine).
 - `Time` (seconds of the original song), `SamplePos` (frame index), `TimeRef::parse` + `resolve(&TimeContext)` for "1:23.4", "end-2", "@verse +2", "@3".
 - `LoopRegion::new(p, q, duration)` (A < B, 50 ms minimum), `Marker`, `TempoGrid` (bpm 20..=300, snap, nudge), `SnapUnit`, `tap_tempo`.
+- `StemLevel { gain_db: f32, mute, solo }` (M5-07): one stem's mixer setting, `Default` neutral; shared by engine and render.
 - `Speed::parse`, `Pitch::parse`, `validate_name`; errors are `ParseError`, `ResolveError`.
 - Out-of-range input is clamped, not an error: constructors and parsers return `Clamped<T> { value, warning }`. Show the warning (SPEC-CLI-003 AC2). `Err` only for unparseable text.
 - Parsers use integer math, so equal decimals give equal results; no exponent, inf or nan.

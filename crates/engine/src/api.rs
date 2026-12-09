@@ -7,9 +7,10 @@ use std::sync::Arc;
 
 use lento_decode::{DecodeError, SongInfo};
 use lento_dsp::GapLen;
-use lento_types::{LoopRegion, Pitch, Quality, RangeWarning, Speed, TempoGrid, Time};
+use lento_types::{LoopRegion, Pitch, Quality, RangeWarning, Speed, StemLevel, TempoGrid, Time};
 
 use crate::effects::{ChannelMode, EqSettings, MAX_VOLUME_DB};
+use crate::stems::StemTracks;
 
 /// Where the player is. `Empty → Loading → Ready ⇄ Playing ⇄ Paused`, and `Error`
 /// when a song failed to load and none is playing.
@@ -380,6 +381,22 @@ pub enum Command {
         samples: std::sync::Arc<[f32]>,
         rate: u32,
     },
+    /// Play the song's stems mixed (`SPEC-DSP-041`) instead of the song, through the same
+    /// chain, from the playhead; the mix starts neutral. They must match the song's rate
+    /// and channels (else rejected). A new song or `Unload` drops them.
+    LoadStems(StemTracks),
+    /// Play the song itself again.
+    UnloadStems,
+    /// One stem's gain (dB, at most +6, `-inf` silent), mute and solo; changes glide over
+    /// 20 ms (`SPEC-DSP-041` AC4). Rejected without stems or for a stem that is not there.
+    SetStem {
+        /// Index into the loaded stems.
+        stem: usize,
+        level: StemLevel,
+    },
+    /// The whole mix, one level per stem (missing ones neutral, extra ones ignored), e.g. a
+    /// session's per-song mix or a preset.
+    SetStemMix(Vec<StemLevel>),
     /// Stop the engine threads. Later commands are ignored.
     Shutdown,
 }
@@ -425,6 +442,10 @@ impl Command {
             Command::StartTrainer(_) => "start-trainer",
             Command::StopTrainer => "stop-trainer",
             Command::PlayCue { .. } => "play-cue",
+            Command::LoadStems(_) => "load-stems",
+            Command::UnloadStems => "unload-stems",
+            Command::SetStem { .. } => "set-stem",
+            Command::SetStemMix(_) => "set-stem-mix",
             Command::Shutdown => "shutdown",
         }
     }
@@ -535,6 +556,9 @@ pub enum EngineError {
     /// An engine thread could not be started.
     #[error("could not start the {0} thread")]
     Thread(&'static str),
+    /// Stems that cannot be played (`StemTracks::new`).
+    #[error("stems: {0}")]
+    Stems(&'static str),
 }
 
 impl From<DecodeError> for EngineError {

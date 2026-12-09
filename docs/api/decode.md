@@ -5,6 +5,7 @@ Decodes an audio file into interleaved f32 `Pcm` in RAM, gapless (encoder delay/
 Decodes an audio file to interleaved f32 `Pcm` in RAM, gapless (encoder delay and padding removed), optionally on a background thread while the decoded prefix is already readable (ADR 0002).
 - `open(path) -> Source`; `Source::decode(progress)` (blocking) or `Source::spawn(progress) -> DecodeJob` (`pcm()`, `cancel()`, `join()`).
 - `Pcm`: cheap-clone shared handle; `read(start, out)` is lock-free and `rt-critical`; `frame_at(secs)`, `duration_secs()`, `frames_ready()`, `is_complete()`.
+- `Pcm::from_interleaved(rate, channels, &[f32]) -> Option<Pcm>`: complete audio from memory (M5-07: the export's stem mix).
 - `Cursor::new(pcm)`: `seek(secs)`, `read(out) -> ReadStatus::{Frames(n), NotReady, End}` (`rt-critical`).
 - `SongInfo` (container, codec, rate, channels, tags, `duration_secs()`); `DecodeError { path, kind: ErrorKind }`.
 - Frame 0 is the first real sample, so a seek is plain indexing (`round(secs * rate)`).

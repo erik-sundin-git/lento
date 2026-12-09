@@ -30,14 +30,14 @@ use lento_types::{Pitch, Quality, Speed, Time};
 use super::tests::{settle, underruns};
 use crate::{AudioPlayback, ChannelMode, EQ_BANDS, EqSettings, Params, Playback, PlaybackEvent};
 
-const SR: u32 = 48_000;
+pub(super) const SR: u32 = 48_000;
 const SECS: f64 = 2.0;
 
 /// One live capture at a time, so the tests' wall time stays short.
-static SERIAL: Mutex<()> = Mutex::new(());
+pub(super) static SERIAL: Mutex<()> = Mutex::new(());
 
 /// `NullOutput` that also records every callback buffer.
-struct Capture {
+pub(super) struct Capture {
     inner: NullOutput<ManualClock>,
     buf: Arc<Mutex<Vec<f32>>>,
 }
@@ -77,6 +77,18 @@ fn song(name: &str) -> Pcm {
 
 /// Live playback of the whole song; returns the interleaved capture.
 fn live(pcm: &Pcm, p: &Params, start: Option<Time>) -> Vec<f32> {
+    live_with(pcm, p, start, |_| {}, |_, _| false)
+}
+
+/// [`live`], with `setup` run after the song is attached and `tick` after each 10 ms step
+/// of play (with the step's number; true: it changed something, settle again).
+pub(super) fn live_with(
+    pcm: &Pcm,
+    p: &Params,
+    start: Option<Time>,
+    setup: impl FnOnce(&mut AudioPlayback<Capture>),
+    mut tick: impl FnMut(&mut AudioPlayback<Capture>, u32) -> bool,
+) -> Vec<f32> {
     let clock = Arc::new(ManualClock::default());
     let buf = Arc::new(Mutex::new(Vec::new()));
     let out = Capture {
@@ -86,6 +98,7 @@ fn live(pcm: &Pcm, p: &Params, start: Option<Time>) -> Vec<f32> {
     let mut pb = AudioPlayback::new(out).unwrap();
     pb.set_params(p);
     pb.attach(pcm.clone()).unwrap();
+    setup(&mut pb);
     // The first sound waits for a warmed stretcher (slow in debug builds).
     let mut events = settle(&mut pb);
     if let Some(t) = start {
@@ -96,10 +109,15 @@ fn live(pcm: &Pcm, p: &Params, start: Option<Time>) -> Vec<f32> {
     let step = Duration::from_millis(10);
     let mut ended = false;
     let mut after_end = 0;
+    let mut steps = 0;
     while after_end < 60 {
         assert!(clock.now_ns() < 120_000_000_000, "playback never ended");
         clock.advance_and_settle(step, step);
         events.extend(settle(&mut pb));
+        steps += 1;
+        if tick(&mut pb, steps) {
+            events.extend(settle(&mut pb));
+        }
         for e in events.drain(..) {
             match e {
                 PlaybackEvent::EndOfSong => ended = true,
@@ -212,7 +230,7 @@ const CASES: &[Case] = &[
 
 /// The callback's fade-in at play (`Render::copy`): the gain rises by 1/240 per frame
 /// (5 ms at 48 kHz) from the first frame of sound.
-fn play_fade_in(interleaved: &mut [f32]) {
+pub(super) fn play_fade_in(interleaved: &mut [f32]) {
     let n = SR as usize / 200;
     for (k, frame) in interleaved
         .as_chunks_mut::<2>()
@@ -228,7 +246,7 @@ fn play_fade_in(interleaved: &mut [f32]) {
 
 /// Null-tests `rendered` against `captured` per channel; pushes the measurements to
 /// `report` and anything over the `(residual dBFS, envelope dB)` limits to `failures`.
-fn compare(
+pub(super) fn compare(
     name: &str,
     rendered: &[f32],
     captured: &[f32],

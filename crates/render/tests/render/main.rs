@@ -7,3 +7,4 @@ mod effects;
 mod looping;
 mod render;
 mod split;
+mod stems;

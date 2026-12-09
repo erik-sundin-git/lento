@@ -18,6 +18,7 @@ mod opus;
 mod quant;
 mod resample;
 mod split;
+mod stems;
 mod tags;
 mod wav;
 
@@ -31,6 +32,7 @@ pub use effects::{
     BAND_RANGE_DB, ChannelMode, DEFAULT_NORMALIZE_DBFS, EQ_BANDS, Effects, MAX_FADE_SECS,
     PREAMP_RANGE_DB,
 };
+pub use lento_types::StemLevel;
 pub use looping::{LoopExport, MAX_PASSES, TrainerExport};
 pub use naming::{DEFAULT_TEMPLATE, NameFields, expand_name};
 pub use quant::{DITHER_SEED, Dither};
@@ -38,6 +40,7 @@ pub use split::{
     LEAD_LABEL, MIN_LEAD_SECS, Marker, SplitOutput, SplitRegion, export_split, split_names,
     split_regions,
 };
+pub use stems::mix_stems;
 pub use tags::Tags;
 
 /// Whether MP3 export is compiled in (the `mp3` cargo feature).
