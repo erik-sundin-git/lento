@@ -207,6 +207,7 @@ mod tests {
         assert_eq!(amps, [0.8, 0.4, 0.4, 0.4, 0.8, 0.4, 0.4, 0.4]);
         let flat = bpm_click_track(SR, 4.0, 120.0, 0, 0.8);
         assert!(pos.iter().all(|&i| flat[i] == 0.8));
+        // Unprocessed click track (no stretcher): floor-timed onsets are exact here.
         assert_beat_intervals(&onsets(&x, SR), 120.0, 1.0, 0.002);
     }
 

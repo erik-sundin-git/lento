@@ -8,7 +8,7 @@ use chain_util::{BLOCK, Fifo, SR, VecSource, render, run_to, warmed};
 use lento_dsp::stretch::{RubberBandEngine, Stretcher};
 use lento_dsp::{Chain, GapLen, LoopReader};
 use lento_testkit::signal::{channel, interleave, sine};
-use lento_testkit::{assert_no_alloc, assert_no_clicks, audible_onsets, bpm_click_track, onsets};
+use lento_testkit::{assert_no_alloc, assert_no_clicks, audible_onsets, bpm_click_track};
 use lento_types::{LoopRegion, Speed, Time};
 
 fn chain<S: Stretcher>(mono: &[f32], (a, b): (f64, f64), s: S) -> Chain<LoopReader<VecSource>, S> {
@@ -228,7 +228,7 @@ fn count_in_ends_one_beat_before_a() {
         c.source_mut().seek_loop_start();
         c.start_count_in();
         run_to(&mut c, &mut out, BLOCK, 21_600 + 72_000, |_, _| {});
-        let on = onsets(&channel(&out, 2, 0), SR);
+        let on = audible_onsets(&channel(&out, 2, 0), SR);
         assert!(on.len() >= 7 && on[2] > 0.45, "{on:?}");
         for i in 2..5 {
             assert!(
