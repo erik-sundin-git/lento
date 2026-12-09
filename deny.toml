@@ -48,3 +48,9 @@ allow = ["LGPL-3.0"]
 [[licenses.exceptions]]
 crate = "mp3lame-sys"
 allow = ["LGPL-3.0"]
+
+# ADR 0008 (owner, 2026-12-07): ureq's `rustls-webpki-roots` feature bundles the Mozilla CA list
+# as data under CDLA-Permissive-2.0 (a permissive data licence). Allowed for this crate only.
+[[licenses.exceptions]]
+crate = "webpki-roots"
+allow = ["CDLA-Permissive-2.0"]

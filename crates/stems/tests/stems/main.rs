@@ -7,6 +7,7 @@ mod cache;
 mod external;
 mod fake;
 mod job;
+mod models;
 
 use lento_decode::Pcm;
 use std::path::Path;

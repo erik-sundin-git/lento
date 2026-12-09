@@ -12,8 +12,16 @@ lento-decode = { path = "../decode" }
 # Approved in M5.md (2026-12-05): new crate; only dependencies already in Cargo.lock.
 flacenc = { version = "0.5.1", default-features = false }
 thiserror = "2"
+<<<<<<< HEAD
 # Already in Cargo.lock; writes the temp WAV handed to external tools.
 hound = "3.5.1"
+||||||| e830b83
+=======
+ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+# ring provider (no aws-lc-rs: it needs cmake/nasm); ADR 0008. Already a transitive dep of ureq.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+sha2 = "0.11.3"
+>>>>>>> agent/m5-12-model-download
 
 [dev-dependencies]
 tempfile = "3"
