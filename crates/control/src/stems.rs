@@ -35,12 +35,13 @@ pub enum Backend {
 }
 
 impl Backend {
-    /// The cache directory name for this backend (distinct per model and stem count).
+    /// The cache directory name for this backend (distinct per backend, model and stem
+    /// count; always a valid single path component, so the split result can be cached).
     pub fn cache_model(&self) -> String {
         match self {
-            Backend::Builtin(m) => m.clone(),
-            Backend::Demucs(m) => format!("external-demucs-{m}"),
-            Backend::AudioSeparator(m) => format!("external-audio-separator-{m}"),
+            Backend::Builtin(m) => format!("builtin-{}", path_safe(m)),
+            Backend::Demucs(m) => format!("external-demucs-{}", path_safe(m)),
+            Backend::AudioSeparator(m) => format!("external-audio-separator-{}", path_safe(m)),
             Backend::Fake(n) => format!("fake-{n}"),
         }
     }
@@ -55,6 +56,21 @@ impl Backend {
             Backend::Fake(n) => Ok(Box::new(FakeSeparator::new(*n))),
         }
     }
+}
+
+/// A model name as one path component: separators become `_`, and the backend prefix
+/// keeps it from starting with a `.`.
+fn path_safe(model: &str) -> String {
+    model
+        .chars()
+        .map(|c| {
+            if matches!(c, '/' | '\\' | '\0') {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect()
 }
 
 fn external(tool: ExternalTool, model: &str) -> Result<Box<dyn StemSeparator>, String> {
@@ -191,15 +207,16 @@ pub fn default_cache() -> Option<StemCache> {
 
 /// A built-in model download in the background; nothing is downloaded unless a frontend
 /// starts this on the user's request.
+/// Dropping it without [`ModelDownload::finish`] cancels the download.
 #[derive(Debug)]
 pub struct ModelDownload {
-    handle: JoinHandle<Result<PathBuf, StemError>>,
+    handle: Option<JoinHandle<Result<PathBuf, StemError>>>,
     cancel: Arc<AtomicBool>,
     progress: Arc<AtomicU32>,
 }
 
 impl ModelDownload {
-    pub fn start(store: ModelStore, id: &str) -> Self {
+    pub fn start(store: ModelStore, id: &str) -> Result<Self, String> {
         let cancel = Arc::new(AtomicBool::new(false));
         let progress = Arc::new(AtomicU32::new(0f32.to_bits()));
         let (c, p, id) = (cancel.clone(), progress.clone(), id.to_owned());
@@ -209,27 +226,35 @@ impl ModelDownload {
                 let report = |f: f32| p.store(f.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
                 store.download(&id, &report, &c)
             })
-            .expect("spawn model download thread");
-        Self {
-            handle,
+            .map_err(|e| format!("The model download could not start: {e}"))?;
+        Ok(Self {
+            handle: Some(handle),
             cancel,
             progress,
-        }
+        })
     }
     pub fn progress(&self) -> f32 {
         f32::from_bits(self.progress.load(Ordering::Relaxed))
     }
     pub fn is_finished(&self) -> bool {
-        self.handle.is_finished()
+        self.handle.as_ref().is_none_or(JoinHandle::is_finished)
     }
     pub fn cancel(&self) {
         self.cancel.store(true, Ordering::Relaxed);
     }
     /// The path of the verified model file.
-    pub fn finish(self) -> Result<PathBuf, String> {
-        match self.handle.join() {
-            Ok(r) => r.map_err(|e| error_text(&e)),
-            Err(_) => Err("The model download stopped unexpectedly.".into()),
+    pub fn finish(mut self) -> Result<PathBuf, String> {
+        match self.handle.take().map(JoinHandle::join) {
+            Some(Ok(r)) => r.map_err(|e| error_text(&e)),
+            _ => Err("The model download stopped unexpectedly.".into()),
+        }
+    }
+}
+
+impl Drop for ModelDownload {
+    fn drop(&mut self) {
+        if self.handle.is_some() {
+            self.cancel();
         }
     }
 }
@@ -247,11 +272,19 @@ pub fn error_text(e: &StemError) -> String {
             format!("Stem splitting needs an external tool: {m}.")
         }
         StemError::Model(m) => format!("Stem splitting failed: {m}"),
-        StemError::Io(_) => format!("The stem cache could not be used: {e}."),
+        StemError::Io(_) => sentence(format!("The stem cache could not be used: {e}")),
         StemError::UnknownModel(m) => format!("There is no stem model called {m:?}."),
         StemError::Download(m) => {
             format!("The model download failed: {m}. Check the network and try again.")
         }
-        _ => format!("Stem splitting failed: {e}."),
+        _ => sentence(format!("Stem splitting failed: {e}")),
     }
+}
+
+/// Ends `s` with one full stop.
+fn sentence(mut s: String) -> String {
+    if !s.ends_with('.') {
+        s.push('.');
+    }
+    s
 }

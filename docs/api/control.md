@@ -16,7 +16,7 @@ Toolkit-free control layer shared by the GUI and the terminal player (ADR 0006):
 - Times are seconds of the original song. Errors are plain `String` messages.
 - Nothing here runs on an audio thread; the only thread it starts is the `wave-fill` thread.
 - Session saves and `open_song` do file I/O: call them off the UI thread.
-- `stems` module (M5-08a): the only frontend route to `lento-stems`: `Backend::{Builtin, Demucs, AudioSeparator, Fake(n)}`, `open(cache, fast_id, backend, pcm) -> Opened::{Cached(SongStems), Splitting(Split)}`, `Split::{progress, is_finished, cancel, finish}`, `SongStems::{names, len, tracks}`, `stem_tracks` (the single hand-off to `StemTracks`), `ModelDownload`, `error_text`. Errors are user-facing `String`s; no stem count is assumed.
+- `stems` module (M5-08a): the only frontend route to `lento-stems`: `Backend::{Builtin, Demucs, AudioSeparator, Fake(n)}`, `Backend::cache_model` (prefixed per backend, path-safe), `open(cache, fast_id, backend, pcm) -> Opened::{Cached(SongStems), Splitting(Split)}`, `start` (forced re-split), `cached`, `default_cache`, `Split::{progress, is_finished, cancel, model, finish}`, `SongStems::{names, len, is_empty, rate_channels, tracks}`, `stem_tracks` (the single hand-off to `StemTracks`), `ModelDownload::start -> Result` (dropping it cancels), `model_path`, `error_text`; re-exports `Cache` (= `StemCache`), `Models` (= `ModelStore`), `MODELS`, `ModelInfo`, `DEFAULT_MODEL_ID`. Progress ≥ 1/s is tested in lento-stems' job tests. Errors are user-facing `String`s; no stem count is assumed.
 - Depends on: `engine`, `session`, `stems`, `types` (plus `serde_json`). Used by: CLI (terminal player), GUI.
 
 ## Public API

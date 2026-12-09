@@ -92,8 +92,49 @@ fn model_download_is_reachable_without_network() {
     let store = Models::at(dir.path());
     // An unknown id fails before any request is made.
     let e = ModelDownload::start(store.clone(), "no-such-model")
+        .unwrap()
         .finish()
         .unwrap_err();
     assert!(e.contains("no-such-model"), "{e}");
     assert!(model_path(&store, "htdemucs").is_none());
+}
+
+#[test]
+fn a_damaged_cache_is_split_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = StemCache::at(dir.path());
+    split(&cache, 3, "song");
+    let stem_dir = cache
+        .dir(&StemKey::new("song", &Backend::Fake(3).cache_model()))
+        .unwrap();
+    // Truncate one stem file: unreadable, so the song is split again.
+    let flac = std::fs::read_dir(&stem_dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.extension().is_some_and(|x| x == "flac"))
+        .unwrap();
+    std::fs::write(&flac, b"fLaC").unwrap();
+    match open(&cache, "song", &Backend::Fake(3), pcm(20_000)).unwrap() {
+        Opened::Splitting(s) => assert_eq!(s.finish().unwrap().0.len(), 3),
+        Opened::Cached(_) => panic!("damaged cache was used"),
+    }
+}
+
+#[test]
+fn model_names_with_path_separators_still_cache() {
+    for b in [
+        Backend::AudioSeparator("UVR/foo.ckpt".into()),
+        Backend::Demucs("..\\x".into()),
+        Backend::Builtin("fake-3".into()),
+    ] {
+        let m = b.cache_model();
+        assert!(
+            !m.contains('/') && !m.contains('\\') && !m.starts_with('.'),
+            "{m}"
+        );
+    }
+    assert_ne!(
+        Backend::Builtin("fake-3".into()).cache_model(),
+        Backend::Fake(3).cache_model()
+    );
 }
