@@ -331,7 +331,10 @@ fn mix_feeds_one_chain_like_the_summed_signal() {
     });
     run_to(&mut b, &mut y, BLOCK, frames + sr as usize / 2, |_, _| {});
     assert!(a.source_mut().inner().muted(1));
-    assert!(max_diff_dbfs(&y[before..], &x[before..]) > -40.0, "mute had no effect");
+    assert!(
+        max_diff_dbfs(&y[before..], &x[before..]) > -40.0,
+        "mute had no effect"
+    );
     for c in 0..2 {
         assert_no_clicks(&channel(&x[before..], 2, c), sr);
     }
