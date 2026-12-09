@@ -144,10 +144,18 @@ fn render_stems_mutes_and_attenuates_by_name_case_insensitively() {
     let mute = ok("mute.wav", format!("{}=off", first.to_uppercase()));
     let solo = ok("solo.wav", format!("{first}=solo"));
     let quiet = ok("quiet.wav", format!("{first}=-6dB"));
+    // The fake splits frames round-robin, so the 3 stems are disjoint and their energies
+    // add: one stem is 1/3 of the energy, muting it leaves 2/3, -6 dB (x0.25) leaves 3/4.
+    let share = |x: f64| (x / all).powi(2);
+    let near = |x: f64, want: f64| (share(x) - want).abs() < 0.06;
     assert!(
-        mute < all * 0.9 && solo < all * 0.9 && quiet < all * 0.99,
-        "{all} {mute} {solo} {quiet}"
+        near(mute, 2.0 / 3.0) && near(solo, 1.0 / 3.0) && near(quiet, 0.75),
+        "energy shares: mute {:.3} solo {:.3} -6dB {:.3}",
+        share(mute),
+        share(solo),
+        share(quiet)
     );
+    assert!(((mute / all).powi(2) + (solo / all).powi(2) - 1.0).abs() < 0.06);
 }
 
 #[test]

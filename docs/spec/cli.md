@@ -90,6 +90,9 @@ AC1: an explicit flag overrides the session value for this run only; `--save` wr
 - `man`: write man pages.
 - `config path|show|edit`: the config file.
 
+### SPEC-CLI-023 [v1] `stems` and `render --stems` (owner, 2026-12-09)
+`lento stems split FILE [--backend builtin|demucs|audio-separator] [--model NAME] [--force]` splits a song into stems with the shared stem facade and stores them in the stem cache (SPEC-DSP-041). The default backend is the built-in model (htdemucs). Progress goes to stderr at least once a second (as `render`: on a terminal or `--progress always`, not with `-q`/`--json`). Ctrl-C cancels within 1 s, leaves no cache entry and exits 130. On success it prints one stem name per line (`--json`: `{file, backend, stems}`); a failure prints the message and exits 1, a bad backend or an unreadable file exits 2. A cached split is not repeated unless `--force`. `lento stems list FILE` prints the cached stems per backend/model (`model: stem, stem, ...`), or `none`. `lento render FILE --stems "bass=off,drums=-6dB,vocals=solo"` renders the stem mix through the normal export path (SPEC-DSP-041 AC6). Entries are `NAME=LEVEL` with LEVEL `off`/`mute`, `solo`, `0dB` or `+-N dB`; names are case-insensitive; an unknown name exits 2 and lists the song's stems. It needs cached stems (otherwise exit 2 and a hint to run `lento stems split`). The session's saved stem mix is the starting point and the flag overrides it per stem; `--stems-backend/--stems-model` pick which cached split to use. Without `--stems`, `render` is unchanged.
+
 ## Configuration
 
 ### SPEC-CLI-030 [MVP] Config file and environment

@@ -279,6 +279,17 @@ mod tests {
         assert_eq!(parse_level("0dB"), Ok(Change::Gain(0.0)));
         assert!(parse_level("loud").is_err());
         assert!(parse_level("infdB").is_err());
+        assert!(parse_level("-inf dB").is_err());
+        // Above +6 dB parses; the mixer clamps it to +6 dB.
+        assert_eq!(parse_level("+12dB"), Ok(Change::Gain(12.0)));
+    }
+
+    #[test]
+    fn spec_last_entry_wins_and_needs_an_equals_sign() {
+        let names: Vec<String> = ["bass", "drums"].map(String::from).to_vec();
+        let l = apply_spec("bass=off,,bass=-6dB", &names, vec![StemLevel::default(); 2]).unwrap();
+        assert!(!l[0].mute && l[0].gain_db == -6.0, "{l:?}");
+        assert!(apply_spec("bass", &names, vec![StemLevel::default(); 2]).is_err());
     }
 
     #[test]
