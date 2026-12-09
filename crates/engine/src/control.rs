@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use crossbeam_channel::{Receiver, Sender, select};
 use lento_decode::{DecodeError, DecodeJob, ErrorKind, Pcm, Progress, SongInfo, Source};
 use lento_dsp::GapLen;
-use lento_types::{LoopRegion, Pitch, RangeWarning, Speed, Time};
+use lento_types::{LoopRegion, Pitch, RangeWarning, Speed, StemLevel, Time};
 
 use crate::api::clamp_volume;
 use crate::effects;
@@ -89,6 +89,8 @@ pub(crate) struct Control<P> {
     current: SongSlot,
     /// When the gain-reduction meter was last updated.
     gr_at: Instant,
+    /// The stem mix, one level per loaded stem (empty: the song plays).
+    stems: Vec<StemLevel>,
 }
 
 /// The current song's audio for front ends: set before `Loaded` is sent, cleared on unload.
@@ -122,6 +124,7 @@ impl<P: Playback> Control<P> {
             sent: (Time::ZERO, Instant::now()),
             current: SongSlot::default(),
             gr_at: Instant::now(),
+            stems: Vec::new(),
         }
     }
 
@@ -260,6 +263,34 @@ impl<P: Playback> Control<P> {
             (Command::StopTrainer, _) => self.stop_trainer(true),
             (Command::PlayCue { samples, rate }, Playing) => self.playback.play_cue(samples, *rate),
             (Command::PlayCue { .. }, _) => {}
+            (Command::LoadStems(t), _) => {
+                let fits = self.song.as_ref().is_some_and(|s| {
+                    t.format() == (s.pcm.sample_rate(), s.pcm.channels()) && t.available()
+                });
+                if !fits || self.snap.loading {
+                    return self.reject(&c);
+                }
+                self.stems = vec![StemLevel::default(); t.len()];
+                self.playback.set_stems(Some(t));
+                self.playback.set_stem_mix(&self.stems);
+            }
+            (Command::UnloadStems, _) => self.drop_stems(),
+            (Command::SetStem { stem, level }, _) if *stem < self.stems.len() => {
+                if let Some(l) = self.stem_level(*level) {
+                    self.stems[*stem] = l;
+                    self.playback.set_stem_mix(&self.stems);
+                }
+            }
+            (Command::SetStemMix(levels), _) if !self.stems.is_empty() => {
+                let n = self.stems.len();
+                let mut mix = vec![StemLevel::default(); n];
+                for (m, l) in mix.iter_mut().zip(levels) {
+                    *m = self.stem_level(*l).unwrap_or_default();
+                }
+                self.stems = mix;
+                self.playback.set_stem_mix(&self.stems);
+            }
+            (Command::SetStem { .. } | Command::SetStemMix(_), _) => self.reject(&c),
             (Command::PlayFromLastStart, Ready | Playing | Paused) => {
                 self.play_from(self.last_start);
             }
@@ -504,7 +535,30 @@ impl<P: Playback> Control<P> {
         self.emit_position();
     }
 
+    /// Back to the song (`attach` and `detach` drop the audio side's stems themselves).
+    fn drop_stems(&mut self) {
+        if !self.stems.is_empty() {
+            self.stems.clear();
+            self.playback.set_stems(None);
+        }
+    }
+
+    /// A stem level with its gain clamped to at most +6 dB (warned); NaN is rejected.
+    fn stem_level(&self, l: StemLevel) -> Option<StemLevel> {
+        let max = lento_dsp::stem_mix::MAX_STEM_GAIN_DB;
+        if l.gain_db.is_nan() {
+            self.warn_clamped("stem gain", "NaN".into(), "unchanged".into());
+            return None;
+        }
+        let gain_db = l.gain_db.min(max);
+        if gain_db != l.gain_db {
+            self.warn_clamped("stem gain", l.gain_db.to_string(), gain_db.to_string());
+        }
+        Some(StemLevel { gain_db, ..l })
+    }
+
     fn unload(&mut self) {
+        self.stems.clear();
         self.set_current(None);
         if let Some(song) = self.song.take() {
             self.playback.detach();
@@ -622,6 +676,7 @@ impl<P: Playback> Control<P> {
         if let Some(old) = self.song.take() {
             self.reaper.bury(old);
         }
+        self.stems.clear();
         self.snap.duration = song_length(&song.pcm);
         self.snap.position = Time::ZERO;
         self.last_start = Time::ZERO;

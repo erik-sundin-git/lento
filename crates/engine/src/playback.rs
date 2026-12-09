@@ -7,9 +7,9 @@
 //! real-time thread, and must not block for long.
 
 use lento_decode::Pcm;
-use lento_types::{Speed, Time};
+use lento_types::{Speed, StemLevel, Time};
 
-use crate::{EngineError, LoopSettings, Params, TrainerSettings};
+use crate::{EngineError, LoopSettings, Params, StemTracks, TrainerSettings};
 
 /// Something the audio side noticed, drained by the control thread with
 /// [`Playback::poll_event`].
@@ -102,6 +102,15 @@ pub trait Playback: Send + 'static {
     fn take_gain_reduction_db(&mut self) -> f32 {
         0.0
     }
+
+    /// Play the mix of `stems` (taken from them) instead of the song, or the song again
+    /// (`None`), from the playhead (`SPEC-DSP-041`). They match the song's rate and
+    /// channels. `attach` and `detach` drop them. The default ignores it.
+    fn set_stems(&mut self, _stems: Option<&StemTracks>) {}
+
+    /// The stem mix: one level per loaded stem, gains already clamped. Changes glide.
+    /// The default ignores it.
+    fn set_stem_mix(&mut self, _levels: &[StemLevel]) {}
 }
 
 /// A [`Playback`] with no audio: it only remembers the playhead. Used until M1-09b and for

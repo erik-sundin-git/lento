@@ -18,6 +18,7 @@ mod opus;
 mod quant;
 mod resample;
 mod split;
+mod stems;
 mod tags;
 mod wav;
 
@@ -38,6 +39,8 @@ pub use split::{
     LEAD_LABEL, MIN_LEAD_SECS, Marker, SplitOutput, SplitRegion, export_split, split_names,
     split_regions,
 };
+pub use lento_types::StemLevel;
+pub use stems::mix_stems;
 pub use tags::Tags;
 
 /// Whether MP3 export is compiled in (the `mp3` cargo feature).

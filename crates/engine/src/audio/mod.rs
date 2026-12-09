@@ -44,11 +44,14 @@ use lento_audio_out::{
 };
 use lento_decode::Pcm;
 use lento_dsp::stretch::{MAX_CHANNELS, RubberBand, Stretcher};
-use lento_dsp::{Matrix, SwapError};
-use lento_types::{Speed, Time};
+use lento_dsp::{Matrix, StemMix, SwapError};
+use lento_types::{Speed, StemLevel, Time};
 use rtrb::{Consumer, Producer, PushError};
 
-use crate::{EngineError, LoopSettings, Params, Playback, PlaybackEvent, TrainerSettings};
+use crate::{
+    EngineError, LoopSettings, Params, Playback, PlaybackEvent, StemTracks, TrainerSettings,
+};
+use looping::Input;
 use rt::{Shared, ToDsp, Trash};
 use stepped::Stepped;
 use worker::{Key, Worker};
@@ -135,6 +138,20 @@ struct Session<S: OutputStream> {
     retired: usize,
     /// A cue sent while a seek waits: it starts on the new chain (a pause drops it).
     cue: Option<Box<[f32]>>,
+    /// The stem mix (`SPEC-DSP-041`), and the levels wanted and those sent to the DSP thread.
+    stems: StemState,
+    levels: (Vec<StemLevel>, Vec<StemLevel>),
+}
+
+/// Where the one stem mix of the song is: it moves from chain to chain, never copied.
+#[derive(Debug)]
+enum StemState {
+    /// The song plays.
+    Off,
+    /// Here, for the next chain (stems just loaded, or its send failed).
+    Parked(StemMix),
+    /// In the newest chain sent (later chains carry it over on the DSP thread).
+    Live,
 }
 
 impl<S: OutputStream> Drop for Session<S> {
@@ -263,6 +280,8 @@ where
             underruns: 0,
             retired: 0,
             cue: None,
+            stems: StemState::Off,
+            levels: (Vec::new(), Vec::new()),
         };
         // The stream runs (silent) for as long as the song is attached, so the callback
         // drops stale audio and the ring is full when play starts.
@@ -302,6 +321,7 @@ where
             s.retired += usize::from(matches!(t, Trash::Stretcher(_)));
             self.worker.bury(t);
         }
+        sync_stems(s);
         if s.loop_dirty && s.generation != 0 {
             s.loop_dirty = s.to_dsp.push(ToDsp::Loop(self.looping)).is_err();
             s.sent = s.sent.wrapping_add(u32::from(!s.loop_dirty));
@@ -356,7 +376,16 @@ where
             return;
         };
         let generation = s.generation.wrapping_add(1).max(1);
-        let mut live = rt::live(&s.pcm, s.target, stretcher, &self.params, generation);
+        let input = match std::mem::replace(&mut s.stems, StemState::Off) {
+            StemState::Off => None,
+            StemState::Parked(m) => Some(Input::Stems(m)),
+            StemState::Live => Some(Input::Carry),
+        };
+        if input.is_some() {
+            s.stems = StemState::Live;
+        }
+        let (pcm, at) = (&s.pcm, s.target);
+        let mut live = rt::live_with(pcm, input, at, stretcher, &self.params, generation);
         if let Some(mut one) = one
             && let Err(SwapError::RetireFull(st)) = live.chain.swap_stretcher({
                 one.set_formant_preserved(self.params.formant);
@@ -394,7 +423,15 @@ where
                 s.swap_pending = false;
                 unpark(s);
             }
-            Err(PushError::Full(m)) => self.worker.bury(m),
+            Err(PushError::Full(mut m)) => {
+                // Retried at the next tick: a mix it took stays here for it.
+                if let ToDsp::Chain(l) = &mut m
+                    && let Some(mix) = l.chain.source_mut().take_stems()
+                {
+                    s.stems = StemState::Parked(mix);
+                }
+                self.worker.bury(m);
+            }
         }
     }
 
@@ -488,6 +525,38 @@ fn flush_now<S: OutputStream>(s: &mut Session<S>) {
     s.seek_pending = true;
     let next = s.generation.wrapping_add(1).max(1);
     s.shared.flush.store(next, Ordering::Release);
+}
+
+/// Send the stem levels that changed: to the parked mix at once (no chain has read it), or
+/// to the DSP thread (later, if its queue is full).
+fn sync_stems<S: OutputStream>(s: &mut Session<S>) {
+    let (want, sent) = &mut s.levels;
+    let mut pushed = false;
+    match &mut s.stems {
+        StemState::Off => {}
+        StemState::Parked(m) => {
+            for (i, l) in want.iter().enumerate() {
+                rt::set_stem(m, i, *l);
+            }
+            sent.clone_from(want);
+        }
+        StemState::Live => {
+            sent.resize(want.len(), StemLevel::default());
+            for (i, (w, x)) in want.iter().zip(sent.iter_mut()).enumerate() {
+                if w != x {
+                    if s.to_dsp.push(ToDsp::Stem(i, *w)).is_err() {
+                        break;
+                    }
+                    *x = *w;
+                    s.sent = s.sent.wrapping_add(1);
+                    pushed = true;
+                }
+            }
+        }
+    }
+    if pushed {
+        unpark(s);
+    }
 }
 
 fn unpark<S: OutputStream>(s: &Session<S>) {
@@ -691,6 +760,40 @@ where
         s.map_or(0.0, |s| {
             f32::from_bits(s.shared.gr.swap(0, Ordering::Relaxed))
         })
+    }
+
+    fn set_stems(&mut self, stems: Option<&StemTracks>) {
+        let heard = self.position().secs();
+        let Some(s) = self.session.as_mut() else {
+            return;
+        };
+        let new = match stems.and_then(StemTracks::take) {
+            Some(m) => StemState::Parked(m),
+            None => StemState::Off,
+        };
+        let old = std::mem::replace(&mut s.stems, new);
+        s.levels = (Vec::new(), Vec::new());
+        if matches!((&old, &s.stems), (StemState::Off, StemState::Off)) {
+            return;
+        }
+        // A new chain at the playhead reads the new source (built in `service`, off the
+        // real-time threads), as a seek does; the old one goes to the trash with its mix.
+        if !s.seek_pending {
+            s.target = heard;
+            (s.loop_start, s.loop_target) = (false, None);
+            flush_now(s);
+        }
+        if let StemState::Parked(m) = old {
+            self.worker.bury(m);
+        }
+        self.service();
+    }
+
+    fn set_stem_mix(&mut self, levels: &[StemLevel]) {
+        if let Some(s) = self.session.as_mut() {
+            s.levels.0 = levels.to_vec();
+        }
+        self.service();
     }
 }
 

@@ -5,11 +5,46 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use lento_decode::Cursor;
-use lento_dsp::{LoopReader, Seam, Source, SourceRead};
+use lento_dsp::{LoopReader, Seam, SeekSource, Source, SourceRead, StemMix};
 use lento_types::LoopRegion;
 
 use super::rt::CursorSource;
+
+/// What the loop reader reads (SPEC-DSP-001 stage 1 or 2). Every method is `rt-critical`.
+#[derive(Debug)]
+pub(crate) enum Input {
+    /// The song.
+    Song(CursorSource),
+    /// The mix of its stems (SPEC-DSP-041).
+    Stems(StemMix),
+    /// The stem mix of the chain this one replaces, moved over by the DSP thread when it
+    /// takes this chain ([`LoopSource::adopt`]): one mix, never copied. Until then (or
+    /// without one) it reads silence, as a song not decoded yet.
+    Carry,
+}
+
+impl Source for Input {
+    fn read(&mut self, out: &mut [f32]) -> SourceRead {
+        match self {
+            Input::Song(s) => s.read(out),
+            Input::Stems(m) => m.read(out),
+            Input::Carry => {
+                out.fill(0.0);
+                SourceRead::NotReady
+            }
+        }
+    }
+}
+
+impl SeekSource for Input {
+    fn seek(&mut self, frame: u64) {
+        match self {
+            Input::Song(s) => s.seek(frame),
+            Input::Stems(m) => m.seek(frame),
+            Input::Carry => {}
+        }
+    }
+}
 
 /// Anchors kept: more than the wraps (≥ 50 ms apart) within the chain's look-ahead.
 const ANCHORS: usize = 64;
@@ -17,7 +52,7 @@ const ANCHORS: usize = 64;
 /// The loop reader plus the read → song map. Every method is `rt-critical`.
 #[derive(Debug)]
 pub(crate) struct LoopSource {
-    reader: LoopReader<CursorSource>,
+    reader: LoopReader<Input>,
     wraps: Arc<AtomicU64>,
     channels: usize,
     rate: u32,
@@ -42,8 +77,8 @@ pub(crate) struct LoopSource {
 
 impl LoopSource {
     /// Allocates: call off the real-time threads.
-    pub(crate) fn new(cursor: Cursor, rate: u32, channels: usize) -> Self {
-        let reader = LoopReader::new(CursorSource(cursor, f64::from(rate)), rate, channels);
+    pub(crate) fn new(input: Input, rate: u32, channels: usize) -> Self {
+        let reader = LoopReader::new(input, rate, channels);
         Self {
             wraps: reader.wrap_counter(),
             reader,
@@ -60,6 +95,39 @@ impl LoopSource {
             base: 0,
             stop: None,
             loop_region: None,
+        }
+    }
+
+    /// The stem mix, if this chain plays one (for its gain, mute and solo setters).
+    pub(crate) fn stems_mut(&mut self) -> Option<&mut StemMix> {
+        match self.reader.inner_mut() {
+            Input::Stems(m) => Some(m),
+            _ => None,
+        }
+    }
+
+    /// Take the stem mix over from `old`, the chain this one replaces, if this one is
+    /// to carry it: a move, no allocation. Before this chain's first read only: the mix is
+    /// sought to where the reader starts (`LoopReader::seek` there changes nothing else
+    /// before a read).
+    pub(crate) fn adopt(&mut self, old: &mut LoopSource) {
+        if matches!(self.reader.inner(), Input::Carry)
+            && matches!(old.reader.inner(), Input::Stems(_))
+        {
+            std::mem::swap(self.reader.inner_mut(), old.reader.inner_mut());
+            let at = self.reader.position();
+            self.reader.seek(at);
+        }
+    }
+
+    /// The stem mix out of a chain that never played (control thread: a send that failed).
+    pub(crate) fn take_stems(&mut self) -> Option<StemMix> {
+        match std::mem::replace(self.reader.inner_mut(), Input::Carry) {
+            Input::Stems(m) => Some(m),
+            other => {
+                *self.reader.inner_mut() = other;
+                None
+            }
         }
     }
 

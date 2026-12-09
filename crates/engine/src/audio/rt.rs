@@ -19,11 +19,11 @@ use std::time::Duration;
 use lento_audio_out::Timing;
 use lento_decode::{Cursor, Pcm, ReadStatus};
 use lento_dsp::stretch::{RubberBand, Stretcher};
-use lento_dsp::{Chain, GapLen, SeekSource, Source, SourceRead, SwapError};
-use lento_types::{Pitch, Speed};
+use lento_dsp::{Chain, GapLen, SeekSource, Source, SourceRead, StemMix, SwapError};
+use lento_types::{Pitch, Speed, StemLevel};
 use rtrb::{Consumer, Producer, PushError};
 
-use super::looping::LoopSource;
+use super::looping::{Input, LoopSource};
 use super::position::{History, Segment, StampCell};
 use super::stepped::Stepped;
 use crate::effects::{self, ChannelMode, EqSettings};
@@ -115,6 +115,8 @@ pub(crate) enum ToDsp {
     Loop(LoopSettings),
     /// Mix this cue (mono, at the output rate) into the playing chain (`Chain::play_cue`).
     Cue(Box<[f32]>),
+    /// One stem's level, for the chain's stem mix (`SPEC-DSP-041` AC4; it glides).
+    Stem(usize, StemLevel),
 }
 
 /// DSP thread → control thread, to be dropped off the real-time threads.
@@ -646,6 +648,10 @@ impl Dsp {
                     self.fresh = 0;
                     // It was built with these; newer ones are applied at the next step.
                     self.fx = (None, new.fx);
+                    let mut new = new;
+                    if let Some(old) = self.live.as_deref_mut() {
+                        new.chain.source_mut().adopt(old.chain.source_mut());
+                    }
                     if let Some(old) = self.live.replace(new) {
                         discard(&mut self.trash, Trash::Chain(old));
                     }
@@ -653,6 +659,12 @@ impl Dsp {
                 ToDsp::Loop(l) => {
                     if let Some(live) = self.live.as_deref_mut() {
                         apply_loop(&mut live.chain, &l);
+                    }
+                }
+                ToDsp::Stem(i, l) => {
+                    let live = self.live.as_deref_mut();
+                    if let Some(m) = live.and_then(|l| l.chain.source_mut().stems_mut()) {
+                        set_stem(m, i, l);
                     }
                 }
                 // A cue replaced (or with no chain to play it) is dropped elsewhere.
@@ -681,6 +693,13 @@ impl Dsp {
         }
         got
     }
+}
+
+/// Apply one stem's level (glides). `rt-critical`.
+pub(crate) fn set_stem(mix: &mut StemMix, i: usize, l: StemLevel) {
+    mix.set_gain_db(i, l.gain_db);
+    mix.set_mute(i, l.mute);
+    mix.set_solo(i, l.solo);
 }
 
 /// A speed from the table built off the real-time thread. `rt-critical`.
@@ -1140,8 +1159,8 @@ pub(crate) fn pipes(
     }
 }
 
-/// A chain for `pcm` starting at `at_secs`, with `params` applied. Allocates; the
-/// stretcher must be warmed up already.
+/// [`live_with`] reading the song.
+#[cfg(test)]
 pub(crate) fn live(
     pcm: &Pcm,
     at_secs: f64,
@@ -1149,8 +1168,25 @@ pub(crate) fn live(
     params: &Params,
     generation: u32,
 ) -> Box<Live> {
+    live_with(pcm, None, at_secs, stretcher, params, generation)
+}
+
+/// A chain for `pcm` (or `input`, its stems: `None` reads the song) starting at
+/// `at_secs`, with `params` applied. Allocates; the stretcher must be warmed up already.
+pub(crate) fn live_with(
+    pcm: &Pcm,
+    input: Option<Input>,
+    at_secs: f64,
+    stretcher: RubberBand,
+    params: &Params,
+    generation: u32,
+) -> Box<Live> {
     let channels = usize::from(pcm.channels()).max(1);
-    let mut source = LoopSource::new(Cursor::new(pcm.clone()), pcm.sample_rate(), channels);
+    let rate = pcm.sample_rate();
+    let input = input.unwrap_or_else(|| {
+        Input::Song(CursorSource(Cursor::new(pcm.clone()), f64::from(rate)))
+    });
+    let mut source = LoopSource::new(input, rate, channels);
     source.seek(pcm.frame_at(at_secs));
     let mut chain = Chain::new(source, Stepped::new(stretcher, true));
     chain.set_speed(params.speed);
