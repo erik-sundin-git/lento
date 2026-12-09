@@ -12,6 +12,9 @@ pub enum StemError {
     Cancelled,
     #[error("separation failed: {0}")]
     Model(String),
+    /// The backend cannot run here (missing runtime library or model file).
+    #[error("stem separation unavailable: {0}")]
+    Unavailable(String),
     #[error("stem cache I/O: {0}")]
     Io(#[from] std::io::Error),
     #[error("FLAC encode: {0}")]

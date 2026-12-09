@@ -35,7 +35,8 @@
             postInstall = ''
               for b in lento lento-gui; do
                 wrapProgram $out/bin/$b \
-                  --prefix LD_LIBRARY_PATH : ${pkgs.lib.makeLibraryPath (runtimeLibsOf pkgs)}
+                  --prefix LD_LIBRARY_PATH : ${pkgs.lib.makeLibraryPath (runtimeLibsOf pkgs)} \
+                  --set-default ORT_DYLIB_PATH ${pkgs.onnxruntime}/lib/libonnxruntime.so
               done
               install -Dm644 packaging/nix/lento-gui.desktop $out/share/applications/lento-gui.desktop
               install -Dm644 packaging/icons/lento.svg $out/share/icons/hicolor/scalable/apps/lento.svg
@@ -92,6 +93,8 @@
               pkg-config clang llvmPackages.libclang cmake
               # Audio / DSP
               rubberband
+              # Stem separation runtime, loaded with dlopen by `ort` (ADR 0008).
+              onnxruntime
               # Tooling
               git git-lfs reuse jq
               # Test-fixture generation only (spikes, xtask fixtures). Never linked.
@@ -117,6 +120,8 @@
             LIBCLANG_PATH = "${pkgs.llvmPackages.libclang.lib}/lib";
             LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath runtimeLibs;
             RUST_BACKTRACE = "1";
+            # `ort` load-dynamic: the system onnxruntime (ADR 0008); no download at build time.
+            ORT_DYLIB_PATH = "${pkgs.onnxruntime}/lib/libonnxruntime.so";
             # Link with mold in the dev shell only; `nix build` keeps the default linker.
             CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS = "-C link-arg=-fuse-ld=mold";
             RUSTC_WRAPPER = "sccache";
