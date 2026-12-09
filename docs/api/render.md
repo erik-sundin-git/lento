@@ -8,7 +8,7 @@ Offline export: runs the same `dsp::Chain` as live playback faster than real tim
 - `Settings` (speed, pitch, quality, range, `LoopExport`, `Effects`), `Format::from_path`, `Dither`, `Tags::from_song`, `expand_name` (templates).
 - `render::background` (`Running::start`, `poll`): export on a thread with progress updates for the GUI.
 - Also: loop export with pre-roll, gaps, count-in and trainer passes; split by markers (`split_regions`).
-- Stem mix (M5-07, SPEC-DSP-041 AC6): `mix_stems(&[&[f32]], rate, channels, &[StemLevel]) -> Pcm` sums the 16-bit stems with `dsp::StemMix` (as live playback does); pass it as the song to `render`/`export` (loop export too).
+- Stem mix (M5-07/M5-16, SPEC-DSP-041 AC6): `mix_stems(&StemPcm, &[StemLevel]) -> Pcm` sums the shared 16-bit stems the engine plays (`engine::StemTracks::pcm()`, no second copy) with `dsp::StemMix`; pass it as the song to `render`/`export` (loop export too). `StemPcm` is `lento_dsp::StemPcm`, re-exported.
 - Real-time stretch by default, so export matches playback (`dsp::stretch::build_live`); `offline_stretch: true` is opt-in and differs in phase.
 - Output length is `round(len / speed)` frames (loop and gap exports are longer); start latency is not in the output.
 - Times are seconds of the original song; `Progress` counts output frames.
@@ -43,7 +43,8 @@ pub struct Exported { frames: u64, path: PathBuf }
 pub struct Tags { title, artist, album: Option<String>, track: Option<u32> }  Tags::{from_song(&SongInfo), with_suffix(speed, pitch)}
 pub fn expand_name(template: &str, f: &NameFields) -> Result<String, RenderError>;  pub const DEFAULT_TEMPLATE: &str  // "{stem}-{speed}.{ext}"
 pub struct NameFields { stem, ext, speed: Speed, pitch: Pitch, marker: Option<String>, loop_name: Option<String>, n: usize }
-pub fn mix_stems(stems: &[&[f32]], sample_rate: u32, channels: u16, levels: &[StemLevel]) -> Result<Pcm, RenderError>  // M5-07; Engine(..) for mismatched stems
+pub fn mix_stems(stems: &StemPcm, levels: &[StemLevel]) -> Result<Pcm, RenderError>  // M5-16; shares the buffers, allocates the f32 result
+pub use lento_dsp::StemPcm;   // shared immutable 16-bit stems (see dsp.md StemMix)
 pub use lento_types::StemLevel;
 pub enum RenderError { Cancelled, EmptyRange, SourceStopped, Engine, UnknownFormat, Exists, SameAsInput, Template, Encode, Io }
 ```

@@ -15,7 +15,7 @@ The player engine: front ends send `Command`s and read `Event`s; a control threa
 - Out-of-range commands are clamped with `Warning(Clamped)`; commands invalid in the current state are ignored with `Warning(Rejected)`.
 - `Load` keeps the old song playing until the new one has its first chunk; a failed load with a song loaded is a warning, not an error. A newer `Load` supersedes an older one.
 - Without a tempo grid, gaps in beats and the count-in are off.
-- Stems (M5-07, SPEC-DSP-041): `StemTracks::new(&[&[f32]], rate, channels)` (16-bit, built by the caller off the engine's threads), `Command::LoadStems(tracks)` plays their mix through the one chain instead of the song; `SetStem{stem, level}`, `SetStemMix(Vec<StemLevel>)`, `UnloadStems`. Export the same mix with `lento_render::mix_stems`.
+- Stems (M5-07, SPEC-DSP-041): `StemTracks::new(&[&[f32]], rate, channels)` (16-bit, built by the caller off the engine's threads), `Command::LoadStems(tracks)` plays their mix through the one chain instead of the song; `SetStem{stem, level}`, `SetStemMix(Vec<StemLevel>)`, `UnloadStems`. Export the same mix with `lento_render::mix_stems(tracks.pcm(), levels)` (shared buffers, one copy of the stems).
 - The snapshot is published before each event is sent. `Playback` is called only on the control thread; the audio and DSP threads are internal.
 - Depends on: dsp, decode, audio-out, analysis, types. Used by: CLI, GUI, control.
 
@@ -107,8 +107,8 @@ by `set_params` as wraps are heard; applies from the next seek on); `cancel_trai
 `set_stems(Option<&StemTracks>)` and `set_stem_mix(&[StemLevel])` (provided, default ignore them; `attach`/`detach` drop the stems).
 
 **Stems** (M5-07, `SPEC-DSP-041`): `StemTracks::new(stems: &[&[f32]], sample_rate, channels) -> Result<_, EngineError::Stems>`
-(one interleaved slice per stem, e.g. `lento_stems::Stems` in order; converts to 16-bit `dsp::StemMix`, allocates: call it
-off the engine's threads), `len()`. Clone shares the one mix: the first accepted `LoadStems` takes it (a later one with a
+(one interleaved slice per stem, e.g. `lento_stems::Stems` in order; converts to a shared 16-bit `dsp::StemPcm` and builds a `StemMix` over it, allocates: call it
+off the engine's threads; the f32 stems can be dropped then), `len()`, `pcm() -> &StemPcm` (M5-16: the buffers the engine plays, for `lento_render::mix_stems`; valid after a load). Clone shares the one mix: the first accepted `LoadStems` takes it (a later one with a
 clone is rejected). `StemLevel{gain_db, mute, solo}` (`lento_types`, re-exported; `Default` neutral). `LoadStems` is
 rejected without a song, while one loads, or for another rate or channel count; it plays the stems from the playhead
 (a new chain, like a seek: a short fade) with a neutral mix. `SetStem` (stem index < count) and `SetStemMix` (missing
@@ -245,8 +245,8 @@ points (0.1–50), every: u32 passes (1–99)}` (`#[non_exhaustive]`, `::new(..)
 - Stems (M5-07): the reader's input is `looping::Input::{Song(CursorSource), Stems(StemMix), Carry}`. The session
   holds `StemState::{Off, Parked(StemMix), Live}`: `set_stems` parks the mix and restarts at the heard position;
   `send_chain` puts a parked mix into the new chain, else (stems live) builds it with `Carry`, and the DSP thread
-  moves the mix over from the chain it replaces (`LoopSource::adopt`, a swap plus `LoopReader::seek` to the same
-  frame before the first read): one mix, never copied, its glides continue. A failed send parks the mix again.
+  moves the mix over from the chain it replaces (`LoopSource::adopt`, a swap plus a seek of the mix alone to the reader's
+  position before the first read): one mix, never copied, its glides continue; the old chain keeps `Carry` and goes to the trash, so the mix's `Arc` stem buffers never drop on the DSP thread. A failed send parks the mix again.
   Levels: `set_stem_mix` stores the wanted levels; `service` applies them to a parked mix directly, or pushes
   `ToDsp::Stem(i, level)` for each changed stem (`rt-critical`, glides; retried when the queue is full).
 - Cue (M4-17c): `Playback::play_cue` (default no-op) converts the samples to the output rate on

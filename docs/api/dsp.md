@@ -7,7 +7,7 @@ Real-time DSP with no I/O and no threads: time-stretch and pitch shift behind th
 - Chain order: source, channel matrix, stretcher, EQ, gap/count-in, volume, limiter. One `Chain` serves live playback and render.
 - `Stretcher` trait; `RubberBand::new(cfg, RubberBandEngine::for_quality(q))`; `warm_up(&mut s)`; `stretch::build_live(rate, channels, quality)` is THE live and export stretcher.
 - `LoopReader<R: SeekSource>` crossfades loop wraps before the stretcher (never reset the stretcher on a wrap); `Source` / `SeekSource` are the input traits.
-- `StemMix` (M5-05, SPEC-DSP-041): a `SeekSource` summing N ≥ 1 16-bit stems with per-stem gain/mute/solo (20 ms glides, never clipped; gains below −150 dB are silence; a change mid-glide restarts the raised cosine from the current value, continuous but with a slope step); the source is `LoopReader<StemMix>`, setters via `chain.source_mut().inner_mut()`.
+- `StemMix` (M5-05, SPEC-DSP-041): a `SeekSource` summing N ≥ 1 16-bit stems (held in a shared, immutable `StemPcm`, one `Arc<[i16]>` per stem: live and export mixes share them, M5-16) with per-stem gain/mute/solo (20 ms glides, never clipped; gains below −150 dB are silence; a change mid-glide restarts the raised cosine from the current value, continuous but with a slope step); the source is `LoopReader<StemMix>`, setters via `chain.source_mut().inner_mut()`.
 - `Eq`, `Limiter`, `Matrix`, `ChannelMode`, `GapLen`, `loudness::integrated_lufs`.
 - Real-time: the `rt-critical` methods never allocate, lock or panic. `RubberBand::new`, `warm_up`, `configure`, `reset` and `Chain::new` allocate: do them off the RT thread, then swap in with `swap_stretcher` / `take_retired`.
 - `set_speed` / `set_pitch_cents` are rt-safe only if `live_changes_rt_safe()` (not `R2Mixed`); otherwise build, warm and swap a spare (`stretch_change_pending()`).
@@ -105,13 +105,19 @@ fn inner(&self) -> &R;  fn inner_mut(&mut self) -> &mut R   // rt-critical; for 
 - `set_loop` applies at once to what is not yet read: the next wrap goes to the new A; a B behind the playhead (or within X) wraps at once if it was looping or headed for B; a loop wholly behind a playhead that had left the loop is not entered. `seek` arms it if before B; it cancels a crossfade under way, while `set_loop` (even `None`) lets it finish into the old A. A B moved to within X of the playhead lets up to X frames past the new B be heard.
 - `wraps` counts every wrap since `new` and is never reset by `set_loop`: the engine keeps a baseline to number passes from the loop start (SPEC-LOOP-002 AC5). The chain's `source_position()` counts frames read from the reader (monotonic across wraps), not song frames. - Pre-roll (SPEC-LOOP-010): song seconds, clamped 0–10 s, converted to frames in the setter (no allocation). `seek_loop_start` starts the first pass at A − pre-roll (clamped to 0; call it for play from A, loop recall, trainer start). With `every_pass` each wrap goes to A − pre-roll instead of A (from the next wrap), crossfading into it exactly as into A, so a pass is B − A + pre-roll frames; the wrap counter is unchanged (pre-roll is not a pass). For `set_loop`, a playhead in the pre-roll counts as inside the loop.
 
-## Public API (`lento_dsp::stem_mix`; `StemMix`, `StemMixError` at the root; M5-05)
+## Public API (`lento_dsp::stem_mix`; `StemMix`, `StemMixError`, `StemPcm` at the root; M5-05, M5-16)
 ```rust
 pub const STEM_RAMP_MS: f64 = 20.0;  pub const MAX_STEM_GAIN_DB: f32 = 6.0;
 pub enum StemMixError { NoStems, InvalidConfig, PartialFrame { stem }, LengthMismatch { stem } }
 pub struct StemMix;  impl Source, SeekSource;   // read/seek rt-critical; take_seam: default (never wraps)
-StemMix::new(stems: Vec<Vec<i16>>, sample_rate: u32, channels: usize) -> Result<Self, StemMixError>  // allocates; takes the buffers, no copy
-StemMix::from_f32(stems: &[&[f32]], sample_rate, channels) -> Result<..>   // round(x·32768), clipped to i16; non-finite → 0
+pub struct StemPcm;  impl Clone (shares the buffers, no sample copied), Debug   // M5-16
+StemPcm::new(stems: Vec<Vec<i16>>, sample_rate: u32, channels: usize) -> Result<Self, StemMixError>  // allocates; copies each Vec once into its Arc
+StemPcm::from_f32(stems: &[&[f32]], sample_rate, channels) -> Result<..>   // round(x·32768), clipped to i16; non-finite → 0; straight into the Arcs
+fn stems(&self) -> usize;  fn samples(&self, stem) -> Option<&[i16]>;  fn channels(&self) -> usize;  fn sample_rate(&self) -> u32;  fn frames(&self) -> u64
+StemMix::from_pcm(pcm: &StemPcm) -> Self   // neutral mix sharing the buffers (allocates only the per-stem state)
+fn shares(&self, pcm: &StemPcm) -> bool   // reads the very buffers of `pcm` (Arc::ptr_eq per stem)
+StemMix::new(stems: Vec<Vec<i16>>, sample_rate: u32, channels: usize) -> Result<Self, StemMixError>  // = StemPcm::new + from_pcm
+StemMix::from_f32(stems: &[&[f32]], sample_rate, channels) -> Result<..>   // = StemPcm::from_f32 + from_pcm
 fn set_gain_db(&mut self, stem: usize, db: f32) -> Option<f32>;  // rt-critical; ≤ +6 (clamped), NEG_INFINITY = silent, NaN ignored; None: no such stem
 fn set_mute(&mut self, stem: usize, bool);  fn set_solo(&mut self, stem: usize, bool)   // rt-critical; bad index ignored
 fn gain_db(&self, usize) -> Option<f32>;  fn muted(&self, usize) -> bool;  fn soloed(&self, usize) -> bool
@@ -120,7 +126,7 @@ fn stems(&self) -> usize;  fn channels(&self) -> usize;  fn sample_rate(&self) -
 - SPEC-DSP-001 stage 2: `Chain<LoopReader<StemMix>, _>`; loop crossfades and seeks act on the mixed signal. The engine reaches the setters with `chain.source_mut().inner_mut()`; no other chain access is needed.
 - Effective gain: any solo → only soloed stems play, at their gains (solo overrides mute); else unmuted stems play. Every change glides 20 ms (raised cosine, SPEC-DSP-002; no clicks at full scale with the testkit detector). Glides count frames read: a loop wrap reads its ≤ 20 ms crossfade twice, so a glide is never shorter than 10 ms of output. Settings made before the first `read` apply at once (render and live start alike).
 - **No clipping:** i16 `s` plays as `s / 32768`; the sum can exceed ±1.0 and is left to the limiter (or its hard clamp). Neutral (0 dB, nothing muted/soloed) equals the plain sum of the 16-bit stems (tested within −90 dBFS for 1, 3, 4, 5 stems).
-- N is any count ≥ 1 (tested with 3 and 5); all stems share rate, channels and length (checked). Memory: a 4-minute stereo 44.1 kHz song with 4 stems is about 85 MB of i16; the buffers are written at construction, so they are resident before playback.
+- N is any count ≥ 1 (tested with 3 and 5); all stems share rate, channels and length (checked in `StemPcm`). Memory: a 4-minute stereo 44.1 kHz song with 4 stems is about 85 MB of i16, held once however many mixes read it (live chain, export); the buffers are written at construction, so they are resident before playback. A `StemMix` may hold the last reference to the buffers: drop it off the real-time thread (the engine trashes old chains).
 - Cost per 512-frame stereo block at 44.1 kHz (11.6 ms), release, `mixer_cost_per_block_for_4_and_8_stems`: settled 4 stems ≈ 2 µs, 8 stems ≈ 2–5 µs; with every stem gliding (a `cos` per frame per stem) 4 stems ≈ 17–19 µs, 8 stems ≈ 20–40 µs, worst ≈ 0.1 ms (host preemption aside). Debug: 40–230 µs mean (≤ 2 % of the block). A silent settled stem (muted, unsoloed, −∞) costs nothing.
 
 ## Public API (`lento_dsp::gap`; `GapLen` at the root)

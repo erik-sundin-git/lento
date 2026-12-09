@@ -4,7 +4,7 @@
 //! tested in the engine (`src/audio/stems_tests.rs`).
 #![allow(clippy::unwrap_used)]
 
-use lento_render::{StemLevel, mix_stems};
+use lento_render::{StemLevel, StemPcm, mix_stems};
 
 const SR: u32 = 48_000;
 
@@ -29,7 +29,8 @@ fn mix_stems_sums_the_16_bit_stems_at_their_levels() {
         let s = stems(n);
         let refs: Vec<&[f32]> = s.iter().map(Vec::as_slice).collect();
         let mut out = vec![0.0f32; 2000];
-        let neutral = mix_stems(&refs, SR, 2, &[]).unwrap();
+        let pcm = StemPcm::from_f32(&refs, SR, 2).unwrap();
+        let neutral = mix_stems(&pcm, &[]).unwrap();
         assert_eq!((neutral.sample_rate(), neutral.channels()), (SR, 2));
         assert_eq!(neutral.length(), Some(1000));
         neutral.read(0, &mut out);
@@ -45,7 +46,7 @@ fn mix_stems_sums_the_16_bit_stems_at_their_levels() {
             solo: true,
         };
         levels[0].mute = true;
-        mix_stems(&refs, SR, 2, &levels).unwrap().read(0, &mut out);
+        mix_stems(&pcm, &levels).unwrap().read(0, &mut out);
         let g = 10f32.powf(-6.0 / 20.0);
         for (i, v) in out.iter().enumerate() {
             assert!(
@@ -54,5 +55,5 @@ fn mix_stems_sums_the_16_bit_stems_at_their_levels() {
             );
         }
     }
-    assert!(mix_stems(&[&[0.0; 4], &[0.0; 6]], SR, 2, &[]).is_err());
+    assert!(StemPcm::from_f32(&[&[0.0; 4], &[0.0; 6]], SR, 2).is_err());
 }

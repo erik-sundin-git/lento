@@ -20,4 +20,4 @@ pub use gap::GapLen;
 pub use limiter::Limiter;
 pub use loop_reader::{LoopReader, SeekSource};
 pub use matrix::{ChannelMode, Matrix};
-pub use stem_mix::{StemMix, StemMixError};
+pub use stem_mix::{StemMix, StemMixError, StemPcm};
