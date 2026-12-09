@@ -13,6 +13,7 @@ mod sess;
 mod session_cmd;
 mod settings;
 mod signal;
+mod stems_cmd;
 
 use std::process::ExitCode;
 
@@ -54,7 +55,7 @@ fn run(cli: &Cli, no_color: bool) -> Result<Exit, CliError> {
         Command::Render(r) => &r.processing,
         Command::Play(p) => &p.processing,
         Command::Batch(b) => &b.processing,
-        Command::Info(_) | Command::Session(_) => &default_processing,
+        Command::Info(_) | Command::Session(_) | Command::Stems(_) => &default_processing,
     };
     let (mut layer, clamp_warnings) = settings::flag_layer(&cli.global, processing)?;
     if let Command::Play(p) = &cli.command {
@@ -81,6 +82,7 @@ fn run(cli: &Cli, no_color: bool) -> Result<Exit, CliError> {
         Command::Render(r) => render::run(&cli.global, r, &loaded.config),
         Command::Play(p) => play::run(&cli.global, p, &loaded.config),
         Command::Batch(b) => batch::run(&cli.global, b, &loaded.config),
+        Command::Stems(c) => stems_cmd::run(&cli.global, c),
     }
 }
 

@@ -42,6 +42,9 @@ Options:
       --trainer-step <POINTS>       Trainer step in percentage points (0.1-50)
       --trainer-every <N>           Trainer: passes per step (1-99)
       --split-markers               Write one file per marker region of the session into the -o directory
+      --stems <LEVELS>              Render a mix of the cached stems: per-stem levels like "bass=off,drums=-6dB,vocals=solo"
+      --stems-backend <BACKEND>     Backend whose cached stems --stems uses (default: the first one cached)
+      --stems-model <NAME>          Model of --stems-backend
   -s, --speed <SPEED>               Playback speed, e.g. 70% or 0.7 (render, batch: a list 60,70,85 gives one output per speed)
   -p, --pitch <PITCH>               Pitch shift, e.g. -2, +3st, -2st+15c, -35c
       --range <A-B>                 Section to process, A-B (use .. between @names)

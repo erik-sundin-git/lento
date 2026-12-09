@@ -191,7 +191,16 @@ pub(crate) fn render(
             "--repeat, --loop-count and --trainer need --loop".into(),
         ));
     }
-    let pcm = job.pcm().clone();
+    let pcm = match &r.stems {
+        Some(spec) => crate::stems_cmd::mixed_song(
+            &r.input,
+            spec,
+            r.stems_backend.as_deref(),
+            r.stems_model.as_deref(),
+            session,
+        )?,
+        None => job.pcm().clone(),
+    };
     let stem = r
         .input
         .file_stem()
