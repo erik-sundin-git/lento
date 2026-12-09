@@ -13,5 +13,6 @@ mod limiter;
 mod loop_reader;
 mod matrix;
 mod no_alloc;
+mod stem_mix;
 mod stretch;
 mod switch;

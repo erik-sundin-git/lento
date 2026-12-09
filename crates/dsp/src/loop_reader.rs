@@ -89,6 +89,18 @@ impl<R: SeekSource> LoopReader<R> {
         }
     }
 
+    /// The source it reads, e.g. a [`StemMix`](crate::StemMix) to read its mix settings.
+    pub fn inner(&self) -> &R {
+        &self.inner
+    }
+
+    /// `rt-critical`. The source it reads, for that source's own rt-safe setters (e.g. the
+    /// [`StemMix`](crate::StemMix) gains through `chain.source_mut().inner_mut()`). Never
+    /// seek or read it through this: the reader's position and crossfade would not follow.
+    pub fn inner_mut(&mut self) -> &mut R {
+        &mut self.inner
+    }
+
     /// `rt-critical`. Jump to song frame `frame` (no crossfade: use it where the output
     /// fades or starts anyway). The loop wraps there if `frame` is before B.
     pub fn seek(&mut self, frame: u64) {
