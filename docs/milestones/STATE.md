@@ -5,15 +5,15 @@ One row per open branch or run. The orchestrator edits a row on every state chan
 session (after a usage limit, a reboot or a break) resumes from this table alone. Milestone goals,
 owner decisions and design notes: `M4.md`. Closed work: `M4-archive.md`.
 
-_Updated 2026-12-07 (session 14)._ M4 done (`v0.2.0`). Milestone **M5** (stems): plan and issues in `M5.md`.
+_Updated 2026-12-09 (session 15)._ M4 done (`v0.2.0`). Milestone **M5** (stems): plan and issues in `M5.md`.
 
 **Session 14 (2026-12-05):** exit3 full check green, flake3 green, CI green; `v0.2.0` tagged and pushed. Tooling fixes: `scripts/vps` copies `scripts/` into the devshell; `.direnv` skipped by the name grep and the vps sync. CI warm ≈ 10.5–15 min. Leader agent with up to 4 Sonnet + 1 Opus agents (owner, 2026-12-03).
 
 | # | Item | Where | Next step |
 |---|---|---|---|
 | 1 | Merged: M5-01, 03 (spike, ADR 0008), 04 (`crates/stems`), 06 (session mix); export snapshots fixed (fixed base dir) | main | batch check `m5b1` green |
-| 2 | M5-05 dsp stem mixer (Opus, rt-critical → independent review) | `agent/m5-05-dsp-stem-mixer` | agent running |
-| 3 | M5-12 model download (Sonnet; ureq + sha2 approved) | `agent/m5-12-model-download` | agent running |
+| 2 | M5-05 dsp stem mixer (Opus, rt-critical → independent review) | `agent/m5-05-dsp-stem-mixer` | session 15: fresh Opus agent finishing wip (ACs, check --changed), then review |
+| 3 | M5-12 model download (Sonnet; ureq + sha2 approved) | `agent/m5-12-model-download` | code done (57b018b); Sonnet review running |
 | 4 | M5-13 external backends | main | merged 2026-12-07 |
 | 5 | Queue | — | M5-07 engine (Opus, after M5-05), M5-11 ONNX backend (Opus), M5-10 trainer chime, M5-08 CLI, M5-09 GUI, M5-15 floor-timed onsets in other tests (M5-01 follow-up) |
 
