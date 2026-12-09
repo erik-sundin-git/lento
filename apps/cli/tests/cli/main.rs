@@ -4,3 +4,4 @@ mod batch;
 mod cli;
 mod render_flags;
 mod session;
+mod stems;

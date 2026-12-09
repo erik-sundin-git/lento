@@ -98,6 +98,9 @@ pub enum Command {
     /// Render a file with speed, pitch and loop settings applied
     #[command(visible_alias = "export")]
     Render(Box<RenderArgs>),
+    /// Split a song into stems (vocals, drums, ...) or list its cached stems
+    #[command(subcommand)]
+    Stems(StemsCmd),
     /// Render many files with the same settings into one directory
     Batch(Box<BatchArgs>),
     /// Play a file in the terminal
@@ -369,6 +372,15 @@ pub struct RenderArgs {
     /// Write one file per marker region of the session into the -o directory
     #[arg(long)]
     pub split_markers: bool,
+    /// Render a mix of the cached stems: per-stem levels like "bass=off,drums=-6dB,vocals=solo"
+    #[arg(long, value_name = "LEVELS")]
+    pub stems: Option<String>,
+    /// Backend whose cached stems --stems uses (default: the first one cached)
+    #[arg(long, value_name = "BACKEND", requires = "stems")]
+    pub stems_backend: Option<String>,
+    /// Model of --stems-backend
+    #[arg(long, value_name = "NAME", requires = "stems_backend")]
+    pub stems_model: Option<String>,
     /// `{n}` of the name template (batch: the input's number, from 1)
     #[arg(skip)]
     pub name_index: usize,
@@ -460,6 +472,44 @@ impl From<&BatchArgs> for RenderArgs {
             ..RenderArgs::default()
         }
     }
+}
+
+/// `lento stems`: the separated parts of a song (SPEC-DSP-041).
+#[derive(Debug, Subcommand)]
+pub enum StemsCmd {
+    /// Split a song into stems; the result is cached for `render --stems` and the players
+    Split(StemsSplitArgs),
+    /// Show the cached stems of a song
+    List(StemsListArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct StemsSplitArgs {
+    /// Audio file
+    #[arg(value_name = "FILE")]
+    pub file: PathBuf,
+    /// Engine: builtin (default), demucs or audio-separator (the tool must be on PATH)
+    #[arg(long, value_name = "BACKEND")]
+    pub backend: Option<String>,
+    /// Model name (builtin default: htdemucs)
+    #[arg(long, value_name = "NAME")]
+    pub model: Option<String>,
+    /// Split again even when the stems are cached
+    #[arg(long)]
+    pub force: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct StemsListArgs {
+    /// Audio file
+    #[arg(value_name = "FILE")]
+    pub file: PathBuf,
+    /// Also look for the stems of this backend
+    #[arg(long, value_name = "BACKEND")]
+    pub backend: Option<String>,
+    /// Model of --backend
+    #[arg(long, value_name = "NAME", requires = "backend")]
+    pub model: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]

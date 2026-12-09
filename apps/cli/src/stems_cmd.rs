@@ -1,0 +1,296 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! `lento stems split|list` and the `render --stems` mix (SPEC-DSP-041). Everything goes
+//! through `lento_control::stems`; the CLI never touches the stem crate itself.
+
+use std::io::IsTerminal;
+use std::path::Path;
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
+
+use lento_control::stems::{self as st, Backend, SongStems};
+use lento_engine::{Pcm, StemLevel};
+
+use crate::args::{Global, Progress, StemsCmd, StemsListArgs, StemsSplitArgs};
+use crate::exit::{CliError, Exit};
+use crate::signal::INTERRUPTED;
+
+/// Progress is redrawn at least this often (SPEC-DSP-041: at least once a second).
+const TICK: Duration = Duration::from_millis(200);
+
+pub fn run(g: &Global, c: &StemsCmd) -> Result<Exit, CliError> {
+    match c {
+        StemsCmd::Split(a) => split(g, a),
+        StemsCmd::List(a) => list(g, a),
+    }
+}
+
+/// `--backend` and `--model` as a `Backend`. `fake:N` (N stems) is for tests and hidden.
+pub fn parse_backend(name: Option<&str>, model: Option<&str>) -> Result<Backend, CliError> {
+    let m = model.map(str::to_string);
+    Ok(match name.unwrap_or("builtin") {
+        "builtin" => Backend::Builtin(m.unwrap_or_else(|| st::DEFAULT_MODEL_ID.to_string())),
+        "demucs" => Backend::Demucs(m.unwrap_or_default()),
+        "audio-separator" => Backend::AudioSeparator(m.unwrap_or_default()),
+        other => match other.strip_prefix("fake:").map(str::parse::<usize>) {
+            Some(Ok(n)) if n > 0 => Backend::Fake(n),
+            _ => {
+                return Err(CliError::Usage(format!(
+                    "unknown stem backend '{other}': use builtin, demucs or audio-separator"
+                )));
+            }
+        },
+    })
+}
+
+/// The backends `list` and `render --stems` look at: every known model of each backend plus
+/// the tools' own defaults (the cache cannot be listed through the facade). Other
+/// backends are reached with `--stems-backend`.
+fn candidates() -> Vec<Backend> {
+    let mut v: Vec<Backend> = st::MODELS
+        .iter()
+        .map(|m| Backend::Builtin(m.id.to_string()))
+        .collect();
+    v.push(Backend::Demucs(String::new()));
+    v.push(Backend::AudioSeparator(String::new()));
+    v.extend(st::MODELS.iter().map(|m| Backend::Demucs(m.id.to_string())));
+    v
+}
+
+fn cache() -> Result<st::Cache, CliError> {
+    st::default_cache()
+        .ok_or_else(|| CliError::Other("There is no cache directory for the stems.".into()))
+}
+
+fn fast_id(file: &Path) -> Result<String, CliError> {
+    lento_session::fast_id(file)
+        .map_err(|e| CliError::Usage(format!("cannot read {}: {e}", file.display())))
+}
+
+/// Decodes the whole file, polling for Ctrl-C.
+fn decode(file: &Path) -> Result<Pcm, CliError> {
+    let (_, job) = lento_engine::start_decode(file)?;
+    while !job.is_finished() {
+        if INTERRUPTED.load(Ordering::Relaxed) {
+            job.cancel();
+            return Err(CliError::Render(lento_render::RenderError::Cancelled));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    Ok(job.join()?)
+}
+
+fn split(g: &Global, a: &StemsSplitArgs) -> Result<Exit, CliError> {
+    let backend = parse_backend(a.backend.as_deref(), a.model.as_deref())?;
+    let cache = cache()?;
+    let id = fast_id(&a.file)?;
+    crate::signal::install();
+    let hit = (!a.force)
+        .then(|| st::cached(&cache, &id, &backend))
+        .flatten();
+    let stems = if let Some(s) = hit {
+        if g.quiet == 0 {
+            eprintln!("lento: stems already cached (--force splits again)");
+        }
+        s
+    } else {
+        let pcm = decode(&a.file)?;
+        let job = st::start(&cache, &id, &backend, pcm).map_err(CliError::Other)?;
+        let human = !g.json
+            && g.quiet == 0
+            && match g.progress {
+                Progress::Always => true,
+                Progress::Auto => std::io::stderr().is_terminal(),
+                Progress::Never => false,
+            };
+        let mut last = Instant::now()
+            .checked_sub(TICK)
+            .unwrap_or_else(Instant::now);
+        while !job.is_finished() {
+            if INTERRUPTED.load(Ordering::Relaxed) {
+                job.cancel();
+                break;
+            }
+            if human && last.elapsed() >= TICK {
+                last = Instant::now();
+                eprint!("\rsplitting {:5.1}%", job.progress() * 100.0);
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        if human {
+            eprintln!();
+        }
+        let done = job.finish();
+        if INTERRUPTED.load(Ordering::Relaxed) {
+            return Err(CliError::Render(lento_render::RenderError::Cancelled));
+        }
+        let (stems, warning) = done.map_err(CliError::Other)?;
+        if let (Some(w), 0) = (warning, g.quiet) {
+            eprintln!("lento: warning: {w}");
+        }
+        stems
+    };
+    let names = stems.names();
+    let text = if g.json {
+        serde_json::json!({"file": a.file.display().to_string(), "backend": backend.cache_model(), "stems": names}).to_string()
+    } else {
+        names.join("\n")
+    };
+    crate::write_stdout(&(text + "\n"))?;
+    Ok(Exit::Success)
+}
+
+fn list(g: &Global, a: &StemsListArgs) -> Result<Exit, CliError> {
+    let cache = cache()?;
+    let id = fast_id(&a.file)?;
+    let mut backends = candidates();
+    if a.backend.is_some() {
+        backends.push(parse_backend(a.backend.as_deref(), a.model.as_deref())?);
+    }
+    let found: Vec<(String, Vec<String>)> = backends
+        .iter()
+        .filter_map(|b| Some((b.cache_model(), st::cached(&cache, &id, b)?.names())))
+        .collect();
+    let text = if g.json {
+        let v: Vec<_> = found
+            .iter()
+            .map(|(m, n)| serde_json::json!({"model": m, "stems": n}))
+            .collect();
+        serde_json::json!({"file": a.file.display().to_string(), "cached": v}).to_string()
+    } else if found.is_empty() {
+        "none".to_string()
+    } else {
+        found
+            .iter()
+            .map(|(m, n)| format!("{m}: {}", n.join(", ")))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    crate::write_stdout(&(text + "\n"))?;
+    Ok(Exit::Success)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Change {
+    Mute,
+    Solo,
+    Gain(f32),
+}
+
+/// One `--stems` entry's level: `off`/`mute`, `solo`, `0dB` or `±N dB`.
+pub fn parse_level(v: &str) -> Result<Change, String> {
+    let l = v.trim().to_ascii_lowercase();
+    match l.as_str() {
+        "off" | "mute" => Ok(Change::Mute),
+        "solo" => Ok(Change::Solo),
+        _ => l
+            .strip_suffix("db")
+            .and_then(|n| n.trim().parse::<f32>().ok())
+            .filter(|n| n.is_finite())
+            .map(Change::Gain)
+            .ok_or_else(|| format!("bad stem level '{v}': use off, solo or a gain like -6dB")),
+    }
+}
+
+/// Applies `spec` ("bass=off,drums=-6dB") on top of `levels` (one per name, in order).
+/// Names match case-insensitively; an unknown name lists the available ones.
+pub fn apply_spec(
+    spec: &str,
+    names: &[String],
+    mut levels: Vec<StemLevel>,
+) -> Result<Vec<StemLevel>, CliError> {
+    for part in spec.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+        let (name, value) = part.split_once('=').ok_or_else(|| {
+            CliError::Usage(format!("bad --stems entry '{part}': use NAME=LEVEL"))
+        })?;
+        let i = names
+            .iter()
+            .position(|n| n.eq_ignore_ascii_case(name.trim()))
+            .ok_or_else(|| {
+                CliError::Usage(format!(
+                    "unknown stem '{}': the stems are {}",
+                    name.trim(),
+                    names.join(", ")
+                ))
+            })?;
+        let l = &mut levels[i];
+        match parse_level(value).map_err(CliError::Usage)? {
+            Change::Mute => l.mute = true,
+            Change::Solo => l.solo = true,
+            Change::Gain(db) => {
+                l.gain_db = db;
+                l.mute = false;
+            }
+        }
+    }
+    Ok(levels)
+}
+
+/// `render --stems`: the cached stems of `file` mixed per the flag, as the song to export.
+/// The session's saved stem mix is the starting point, the flag changes it.
+pub fn mixed_song(
+    file: &Path,
+    spec: &str,
+    backend: Option<&str>,
+    model: Option<&str>,
+    session: Option<&lento_session::Session>,
+) -> Result<Pcm, CliError> {
+    let cache = cache()?;
+    let id = fast_id(file)?;
+    let stems: SongStems = match backend {
+        Some(_) => st::cached(&cache, &id, &parse_backend(backend, model)?),
+        None => candidates().iter().find_map(|b| st::cached(&cache, &id, b)),
+    }
+    .ok_or_else(|| {
+        CliError::Usage(format!(
+            "no cached stems for {0}: run `lento stems split {0}` first",
+            file.display()
+        ))
+    })?;
+    let names = stems.names();
+    let base = names
+        .iter()
+        .map(|n| {
+            session
+                .and_then(|s| s.stems.get(n))
+                .map_or_else(StemLevel::default, |s| StemLevel {
+                    gain_db: s.gain_db,
+                    mute: s.mute,
+                    solo: s.solo,
+                })
+        })
+        .collect();
+    let levels = apply_spec(spec, &names, base)?;
+    let tracks = stems.tracks().map_err(CliError::Other)?;
+    Ok(lento_render::mix_stems(tracks.pcm(), &levels)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn levels_parse() {
+        assert_eq!(parse_level("OFF"), Ok(Change::Mute));
+        assert_eq!(parse_level("mute"), Ok(Change::Mute));
+        assert_eq!(parse_level("Solo"), Ok(Change::Solo));
+        assert_eq!(parse_level("-6dB"), Ok(Change::Gain(-6.0)));
+        assert_eq!(parse_level("+3 db"), Ok(Change::Gain(3.0)));
+        assert_eq!(parse_level("0dB"), Ok(Change::Gain(0.0)));
+        assert!(parse_level("loud").is_err());
+        assert!(parse_level("infdB").is_err());
+    }
+
+    #[test]
+    fn spec_applies_by_name_and_rejects_unknown() {
+        let names: Vec<String> = ["bass", "drums"].map(String::from).to_vec();
+        let l = apply_spec(
+            "BASS=off, drums=-6dB",
+            &names,
+            vec![StemLevel::default(); 2],
+        )
+        .unwrap();
+        assert!(l[0].mute && l[1].gain_db == -6.0);
+        let e = apply_spec("guitar=off", &names, vec![StemLevel::default(); 2]).unwrap_err();
+        assert!(e.to_string().contains("bass, drums"), "{e}");
+    }
+}
