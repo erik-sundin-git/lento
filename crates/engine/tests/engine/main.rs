@@ -6,4 +6,5 @@ mod common;
 mod effects;
 mod extras;
 mod loading;
+mod stems;
 mod transitions;

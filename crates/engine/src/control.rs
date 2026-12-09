@@ -265,13 +265,17 @@ impl<P: Playback> Control<P> {
             (Command::PlayCue { .. }, _) => {}
             (Command::LoadStems(t), _) => {
                 let fits = self.song.as_ref().is_some_and(|s| {
-                    t.format() == (s.pcm.sample_rate(), s.pcm.channels()) && t.available()
+                    t.format() == (s.pcm.sample_rate(), s.pcm.channels())
                 });
+                // A rejected load leaves them to the caller; an accepted one takes them.
                 if !fits || self.snap.loading {
                     return self.reject(&c);
                 }
+                let Some(t) = t.claim() else {
+                    return self.reject(&c);
+                };
                 self.stems = vec![StemLevel::default(); t.len()];
-                self.playback.set_stems(Some(t));
+                self.playback.set_stems(Some(&t));
                 self.playback.set_stem_mix(&self.stems);
             }
             (Command::UnloadStems, _) => self.drop_stems(),

@@ -48,12 +48,13 @@ impl StemTracks {
         (self.rate, self.channels)
     }
 
-    /// Not taken yet (control thread only).
-    pub(crate) fn available(&self) -> bool {
-        self.mix
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .is_some()
+    /// The mix moved into tracks of their own (control thread only): `None` once taken.
+    pub(crate) fn claim(&self) -> Option<StemTracks> {
+        let mix = self.take()?;
+        Some(Self {
+            mix: Arc::new(Mutex::new(Some(mix))),
+            ..self.clone()
+        })
     }
 
     /// The mix, once (control thread only).
