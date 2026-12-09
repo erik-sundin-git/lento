@@ -16,7 +16,7 @@ use lento_dsp::chain::{Chain, Source};
 use lento_dsp::stretch::{RubberBandEngine, Stretcher};
 use lento_testkit::measure::rms_dbfs;
 use lento_testkit::signal::{channel, click_positions, click_track, interleave};
-use lento_testkit::{assert_no_clicks, onsets};
+use lento_testkit::{assert_no_clicks, audible_onsets};
 use lento_types::{Pitch, Speed};
 
 const LOG: usize = 32;
@@ -43,7 +43,7 @@ fn run<Src: Source, S: Stretcher>(
 fn playhead(out: &[f32], pos: &[f64], latency: usize) -> Vec<(usize, f64)> {
     let clicks = click_positions(SR, SECS, PERIOD);
     let left = channel(out, 2, 0);
-    onsets(&left, SR)
+    audible_onsets(&left, SR)
         .into_iter()
         .filter_map(|t| {
             let f = (t * f64::from(SR)).round() as usize;
