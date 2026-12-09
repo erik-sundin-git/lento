@@ -17,7 +17,7 @@ _Updated 2026-12-09 (session 15)._ M4 done (`v0.2.0`). Milestone **M5** (stems):
 | 4 | Batch check `m5b3` (M5-07 + M5-15) | vps | green 2026-12-09 |
 | 6 | M5-07 engine stems | main | merged 2026-12-09 (rt review round 1: merge; API approved) |
 | 7 | M5-15 | main | done 2026-12-09 (engine `click_times` already peak-refined: no change) |
-| 8 | M5-16 shared 16-bit stems for export (Opus rt → independent review; blocks M5-08/09 export) | `agent/m5-16-shared-stems` | done c985ffd, check --changed green; rt review round 1 running |
+| 8 | M5-16 shared 16-bit stems | main | merged 2026-12-09 (rt review round 1: merge) |
 | 9 | M5-08 part 1: control stem-split facade (Sonnet) | `agent/m5-08a-control-stems` | done f5ac0a7; review pass running; deny + name grep still to run (xtask stopped at a load flake) |
 | 5 | Queue | — | M5-11 ONNX backend (Opus, next after M5-16), M5-10 trainer chime, M5-08 CLI, M5-09 GUI |
 
