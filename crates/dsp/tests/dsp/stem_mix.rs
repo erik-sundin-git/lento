@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The stem mixer (SPEC-DSP-041 AC4/AC5, SPEC-DSP-001 stage 2, SPEC-DSP-002).
 
-use crate::chain_util::VecSource;
+use crate::chain_util::{self, BLOCK, VecSource, run_to, warmed};
 
 use lento_dsp::stem_mix::{MAX_STEM_GAIN_DB, STEM_RAMP_MS};
+use lento_dsp::stretch::RubberBandEngine::R3Finer as R3;
 use lento_dsp::stretch::Stretcher;
 use lento_dsp::{Chain, LoopReader, SeekSource, Source, SourceRead, StemMix, StemMixError};
 use lento_testkit::assert_no_clicks;
 use lento_testkit::rt::assert_no_alloc;
 use lento_testkit::signal::{channel, interleave, sine};
-use lento_types::{LoopRegion, Time};
+use lento_types::{LoopRegion, Pitch, Speed, Time};
 use std::time::Instant;
 
 const SR: u32 = 44_100;
@@ -302,10 +303,52 @@ impl<R: SeekSource> LoopSet for LoopReader<R> {
     }
 }
 
-/// How the engine reaches the stem setters while the chain owns the source (AC5).
-#[allow(dead_code)]
-fn chain_access<S: Stretcher>(chain: &mut Chain<LoopReader<StemMix>, S>) {
-    chain.source_mut().inner_mut().set_gain_db(0, -3.0);
+/// AC5: the mix feeds the normal chain (speed, pitch, loop, EQ) through one stretcher, and
+/// plays exactly as the chain over the pre-summed signal. Mix settings reach the source
+/// through `chain.source_mut().inner_mut()` while the chain plays.
+#[test]
+fn mix_feeds_one_chain_like_the_summed_signal() {
+    let stems = stereo_stems(3, 2.0, 0.3);
+    let summed = sum16(&stems);
+    let sr = chain_util::SR;
+    let mix = StemMix::new(stems, sr, 2).expect("mix");
+    let mut a = Chain::new(LoopReader::new(mix, sr, 2), warmed(R3));
+    let mut b = Chain::new(LoopReader::new(VecSource::new(summed), sr, 2), warmed(R3));
+    let frames = 3 * sr as usize;
+    let (mut x, mut y) = (Vec::new(), Vec::new());
+    a.setup(region(0.4, 1.1));
+    b.setup(region(0.4, 1.1));
+    run_to(&mut a, &mut x, BLOCK, frames, |_, _| {});
+    run_to(&mut b, &mut y, BLOCK, frames, |_, _| {});
+    assert_eq!(x.len(), y.len());
+    assert!(max_diff_dbfs(&y, &x) < -90.0, "chain over the mix differs");
+    // Muting a stem mid-play changes the output and stays click-free.
+    let before = x.len();
+    run_to(&mut a, &mut x, BLOCK, frames + sr as usize / 2, |c, f| {
+        if f >= frames + 1_000 {
+            c.source_mut().inner_mut().set_mute(1, true);
+        }
+    });
+    run_to(&mut b, &mut y, BLOCK, frames + sr as usize / 2, |_, _| {});
+    assert!(a.source_mut().inner().muted(1));
+    assert!(max_diff_dbfs(&y[before..], &x[before..]) > -40.0, "mute had no effect");
+    for c in 0..2 {
+        assert_no_clicks(&channel(&x[before..], 2, c), sr);
+    }
+}
+
+/// The same speed, pitch, EQ and loop on both chains of the test above.
+trait Setup {
+    fn setup(&mut self, region: LoopRegion);
+}
+
+impl<R: SeekSource, S: Stretcher> Setup for Chain<LoopReader<R>, S> {
+    fn setup(&mut self, region: LoopRegion) {
+        self.set_speed(Speed::from_ratio(0.7).value);
+        self.set_pitch(Pitch::from_cents(-200).value);
+        self.set_eq_band(5, 6.0);
+        self.source_mut().set_loop(Some(region));
+    }
 }
 
 #[test]
