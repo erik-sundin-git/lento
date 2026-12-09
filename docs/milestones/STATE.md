@@ -22,7 +22,7 @@ _Updated 2026-12-09 (session 15)._ M4 done (`v0.2.0`). Milestone **M5** (stems):
 | 10 | M5-11 ONNX backend (Opus, one review pass) | `agent/m5-11-onnx-backend` | agent running |
 | 5 | Queue | — | M5-10 trainer chime, M5-08 CLI, M5-09 GUI |
 
-Lessons: never chain `git merge && … ; git commit -a` (session 15 pushed a merge with conflict markers, fixed forward in the next commit).
+Lessons: agents spawned with worktree isolation may leave their work on `worktree-agent-<id>`, not `agent/<issue>`: check `git worktree list` before merging; merge, verify, then clean up in a separate step (never `branch -D` in the same command). Never chain `git merge && … ; git commit -a` (session 15 pushed a merge with conflict markers, fixed forward in the next commit).
 Lessons session 14: vps jobs must build from one fixed dir (`~/work`, done in `scripts/vps`); the sccache server is restarted per job; never put backticks in the `scripts/vps` job heredoc; `cargo test` without `--no-fail-fast` stops at the first failing binary (bad timings).
 
 **Next session:** start from the table; M4 issues go to `M4-archive.md` when M5 starts.
