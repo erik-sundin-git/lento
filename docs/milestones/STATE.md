@@ -14,8 +14,8 @@ _Updated 2026-12-09 (session 15)._ M4 done (`v0.2.0`). Milestone **M5** (stems):
 | 1 | Merged: M5-01, 03 (spike, ADR 0008), 04 (`crates/stems`), 06 (session mix); export snapshots fixed (fixed base dir) | main | batch check `m5b1` green |
 | 2 | M5-05 dsp stem mixer | main | merged 2026-12-09 (rt review round 1: merge; denormal floor fixed). Engine slot free for M5-07 |
 | 3 | M5-12 model download | main | merged 2026-12-09 (review fixes: body budget, unique `.part`) |
-| 4 | Batch check `m5b2` (M5-05 + M5-12) | vps | `scripts/vps status m5b2` |
-| 6 | M5-07 engine stems (Opus rt → independent review; engine API needs owner OK) | `agent/m5-07-engine-stems` | agent running |
+| 4 | Batch check `m5b2` (M5-05 + M5-12) | vps | green 2026-12-09 |
+| 6 | M5-07 engine stems (Opus rt → independent review; engine API needs owner OK) | worktree-agent-a807d635f7ab0051d | wip 64a4c3c; agent finishing its check |
 | 7 | M5-15 audible onsets in tests (Sonnet, test-only; engine `rt_tests.rs` deferred until M5-07 merges) | `agent/m5-15-audible-onsets` | agent running |
 | 5 | Queue | — | M5-11 ONNX backend (Opus), M5-10 trainer chime, M5-08 CLI, M5-09 GUI, M5-15 part 2: engine `rt_tests.rs` after M5-07 |
 
