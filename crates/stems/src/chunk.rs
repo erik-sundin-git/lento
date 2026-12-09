@@ -51,9 +51,16 @@ fn mono_mean_std(mix: &[f32], channels: usize) -> (f32, f32) {
     if frames == 0 {
         return (0.0, 1.0);
     }
-    let mono = |f: usize| mix[f * channels..(f + 1) * channels].iter().map(|&x| f64::from(x)).sum::<f64>() / channels as f64;
+    let mono = |f: usize| {
+        mix[f * channels..(f + 1) * channels]
+            .iter()
+            .map(|&x| f64::from(x))
+            .sum::<f64>()
+            / channels as f64
+    };
     let mean = (0..frames).map(mono).sum::<f64>() / frames as f64;
-    let var = (0..frames).map(|f| (mono(f) - mean).powi(2)).sum::<f64>() / (frames.max(2) - 1) as f64;
+    let var =
+        (0..frames).map(|f| (mono(f) - mean).powi(2)).sum::<f64>() / (frames.max(2) - 1) as f64;
     (mean as f32, (var.sqrt() as f32).max(1e-8))
 }
 
@@ -78,7 +85,7 @@ pub fn separate_chunked(
     cancel: &AtomicBool,
     model: &mut dyn FnMut(Segment, Vec<f32>) -> Result<Vec<f32>, StemError>,
 ) -> Result<Vec<Vec<f32>>, StemError> {
-    if channels == 0 || sources == 0 || segment == 0 || mix.len() % channels != 0 {
+    if channels == 0 || sources == 0 || segment == 0 || !mix.len().is_multiple_of(channels) {
         return Err(StemError::Model("invalid chunking parameters".into()));
     }
     let frames = mix.len() / channels;
@@ -102,7 +109,12 @@ pub fn separate_chunked(
                 buf[c * segment + i] = (mix[(start + i) * channels + c] - mean) / std;
             }
         }
-        let seg = Segment { index, count: starts.len(), start, len };
+        let seg = Segment {
+            index,
+            count: starts.len(),
+            start,
+            len,
+        };
         let y = model(seg, buf)?;
         if y.len() != sources * channels * segment {
             return Err(StemError::Model(format!(

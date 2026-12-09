@@ -58,7 +58,9 @@ pub struct OnnxSeparator {
 
 impl std::fmt::Debug for OnnxSeparator {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("OnnxSeparator").field("model", &self.info.id).finish_non_exhaustive()
+        f.debug_struct("OnnxSeparator")
+            .field("model", &self.info.id)
+            .finish_non_exhaustive()
     }
 }
 
@@ -92,7 +94,11 @@ impl OnnxSeparator {
             .build()
             .map_err(|e| unavailable(format_args!("onnxruntime: {e}")))?;
         let load = |e: &dyn std::fmt::Display| {
-            unavailable(format_args!("cannot load model {} from {}: {e}", info.id, model_path.display()))
+            unavailable(format_args!(
+                "cannot load model {} from {}: {e}",
+                info.id,
+                model_path.display()
+            ))
         };
         let session = Session::builder(&env)
             .and_then(|b| Ok(b.with_intra_threads(threads.max(1))?))
@@ -101,11 +107,18 @@ impl OnnxSeparator {
             .map_err(|e| load(&e))?
             .commit_from_file(model_path)
             .map_err(|e| load(&e))?;
-        let (Some(input), Some(output)) = (session.inputs().first(), session.outputs().first()) else {
+        let (Some(input), Some(output)) = (session.inputs().first(), session.outputs().first())
+        else {
             return Err(load(&"graph has no input or output"));
         };
         let (in_name, out_name) = (input.name().to_owned(), output.name().to_owned());
-        Ok(Self { info, session, in_name, out_name, last_segment: None })
+        Ok(Self {
+            info,
+            session,
+            in_name,
+            out_name,
+            last_segment: None,
+        })
     }
 
     /// Run one segment on a helper thread; report interpolated progress in
@@ -120,23 +133,37 @@ impl OnnxSeparator {
         let channels = input.len() / HTDEMUCS_SEGMENT;
         let sources = self.info.stem_names.len();
         let opts = RunOptions::new().map_err(model_err)?;
-        let (lo, hi) = (seg.index as f32 / seg.count as f32, (seg.index + 1) as f32 / seg.count as f32);
+        let (lo, hi) = (
+            seg.index as f32 / seg.count as f32,
+            (seg.index + 1) as f32 / seg.count as f32,
+        );
         let estimate = self.last_segment.unwrap_or(FIRST_SEGMENT_GUESS).max(TICK);
         let t0 = Instant::now();
-        let Self { session, in_name, out_name, .. } = self;
+        let Self {
+            session,
+            in_name,
+            out_name,
+            ..
+        } = self;
         let result = std::thread::scope(|s| {
             let (tx, rx) = mpsc::channel();
             let opts = &opts;
             s.spawn(move || {
                 let run = || -> Result<Vec<f32>, StemError> {
-                    let tensor = Tensor::from_array(([1usize, channels, HTDEMUCS_SEGMENT], input)).map_err(model_err)?;
+                    let tensor = Tensor::from_array(([1usize, channels, HTDEMUCS_SEGMENT], input))
+                        .map_err(model_err)?;
                     let outs = session
                         .run_with_options(ort::inputs![in_name.as_str() => tensor], opts)
                         .map_err(model_err)?;
-                    let (shape, data) = outs[out_name.as_str()].try_extract_tensor::<f32>().map_err(model_err)?;
+                    let (shape, data) = outs[out_name.as_str()]
+                        .try_extract_tensor::<f32>()
+                        .map_err(model_err)?;
                     let want = [1, sources as i64, channels as i64, HTDEMUCS_SEGMENT as i64];
                     if shape[..] != want {
-                        return Err(StemError::Model(format!("output shape {:?}, expected {want:?}", &shape[..])));
+                        return Err(StemError::Model(format!(
+                            "output shape {:?}, expected {want:?}",
+                            &shape[..]
+                        )));
                     }
                     Ok(data.to_vec())
                 };
@@ -175,7 +202,12 @@ impl StemSeparator for OnnxSeparator {
     }
     /// Mono input is fed as two equal channels and each stem mixed back to mono; more than two
     /// channels or a rate other than [`MODEL_RATE`] is an error (resample first).
-    fn separate(&mut self, pcm: &Pcm, progress: &dyn Fn(f32), cancel: &AtomicBool) -> Result<Stems, StemError> {
+    fn separate(
+        &mut self,
+        pcm: &Pcm,
+        progress: &dyn Fn(f32),
+        cancel: &AtomicBool,
+    ) -> Result<Stems, StemError> {
         if !pcm.is_complete() {
             return Err(StemError::Model("input not fully decoded".into()));
         }
@@ -191,7 +223,11 @@ impl StemSeparator for OnnxSeparator {
         let stereo = match ch {
             2 => input,
             1 => input.iter().flat_map(|&x| [x, x]).collect(),
-            n => return Err(StemError::Model(format!("{n}-channel audio: only mono and stereo can be split"))),
+            n => {
+                return Err(StemError::Model(format!(
+                    "{n}-channel audio: only mono and stereo can be split"
+                )));
+            }
         };
         let names = self.info.stem_names();
         let mut out = separate_chunked(
@@ -206,7 +242,12 @@ impl StemSeparator for OnnxSeparator {
         )?;
         if ch == 1 {
             for s in &mut out {
-                *s = s.chunks_exact(2).map(|f| 0.5 * (f[0] + f[1])).collect();
+                *s = s
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|[l, r]| 0.5 * (l + r))
+                    .collect();
             }
         }
         Stems::new(
@@ -215,7 +256,11 @@ impl StemSeparator for OnnxSeparator {
                 .zip(out)
                 .map(|(name, samples)| Stem {
                     name,
-                    pcm: StemAudio { sample_rate: pcm.sample_rate(), channels: ch, samples },
+                    pcm: StemAudio {
+                        sample_rate: pcm.sample_rate(),
+                        channels: ch,
+                        samples,
+                    },
                 })
                 .collect(),
         )

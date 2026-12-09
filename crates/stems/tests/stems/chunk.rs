@@ -5,35 +5,58 @@ use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use lento_stems::StemError;
-use lento_stems::chunk::{HTDEMUCS_SEGMENT, Segment, segment_starts, separate_chunked, triangular_weights};
+use lento_stems::chunk::{
+    HTDEMUCS_SEGMENT, Segment, segment_starts, separate_chunked, triangular_weights,
+};
 
 /// Interleaved test signal with a DC offset (exercises the mean handling).
 fn signal(frames: usize, channels: usize) -> Vec<f32> {
     (0..frames * channels)
-        .map(|i| 0.1 + 0.5 * (i as f32 * 0.013).sin() + 0.2 * ((i * 7919 % 101) as f32 / 101.0 - 0.5))
+        .map(|i| {
+            0.1 + 0.5 * (i as f32 * 0.013).sin() + 0.2 * ((i * 7919 % 101) as f32 / 101.0 - 0.5)
+        })
         .collect()
 }
 
 /// "Model" that splits its input over `sources` with fixed gains summing to 1.
-fn split_model(sources: usize, channels: usize, segment: usize) -> impl FnMut(Segment, Vec<f32>) -> Result<Vec<f32>, StemError> {
+fn split_model(
+    sources: usize,
+    channels: usize,
+    segment: usize,
+) -> impl FnMut(Segment, Vec<f32>) -> Result<Vec<f32>, StemError> {
     let total = (sources * (sources + 1) / 2) as f32;
     move |_, x| {
         assert_eq!(x.len(), channels * segment);
-        Ok((0..sources).flat_map(|k| x.iter().map(move |v| v * (k + 1) as f32 / total)).collect())
+        Ok((0..sources)
+            .flat_map(|k| x.iter().map(move |v| v * (k + 1) as f32 / total))
+            .collect())
     }
 }
 
 fn check_sum(frames: usize, channels: usize, sources: usize, segment: usize) {
     let mix = signal(frames, channels);
     let mut model = split_model(sources, channels, segment);
-    let out = separate_chunked(&mix, channels, sources, segment, 0.25, &|_| {}, &AtomicBool::new(false), &mut model).unwrap();
+    let out = separate_chunked(
+        &mix,
+        channels,
+        sources,
+        segment,
+        0.25,
+        &|_| {},
+        &AtomicBool::new(false),
+        &mut model,
+    )
+    .unwrap();
     assert_eq!(out.len(), sources);
     for s in &out {
         assert_eq!(s.len(), mix.len(), "frames {frames}");
     }
     for (i, x) in mix.iter().enumerate() {
         let sum: f32 = out.iter().map(|s| s[i]).sum();
-        assert!((sum - x).abs() < 1e-6, "frames {frames} ch {channels} S {sources} at {i}: {sum} vs {x}");
+        assert!(
+            (sum - x).abs() < 1e-6,
+            "frames {frames} ch {channels} S {sources} at {i}: {sum} vs {x}"
+        );
     }
 }
 
@@ -65,7 +88,17 @@ fn real_segment_length_one_sample_and_exact_multiple() {
 #[test]
 fn empty_input_gives_empty_sources() {
     let mut model = split_model(3, 2, 10);
-    let out = separate_chunked(&[], 2, 3, 10, 0.25, &|_| {}, &AtomicBool::new(false), &mut model).unwrap();
+    let out = separate_chunked(
+        &[],
+        2,
+        3,
+        10,
+        0.25,
+        &|_| {},
+        &AtomicBool::new(false),
+        &mut model,
+    )
+    .unwrap();
     assert_eq!(out, vec![Vec::<f32>::new(); 3]);
 }
 
@@ -93,20 +126,55 @@ fn model_gets_zero_padded_normalised_segments() {
         seen.borrow_mut().push(s);
         Ok(vec![0.0; 3 * 2 * seg])
     };
-    separate_chunked(&mix, 2, 3, seg, 0.25, &|_| {}, &AtomicBool::new(false), &mut model).unwrap();
+    separate_chunked(
+        &mix,
+        2,
+        3,
+        seg,
+        0.25,
+        &|_| {},
+        &AtomicBool::new(false),
+        &mut model,
+    )
+    .unwrap();
     let seen = seen.into_inner();
-    assert_eq!(seen, vec![
-        Segment { index: 0, count: 2, start: 0, len: 100 },
-        Segment { index: 1, count: 2, start: 75, len: 55 },
-    ]);
+    assert_eq!(
+        seen,
+        vec![
+            Segment {
+                index: 0,
+                count: 2,
+                start: 0,
+                len: 100
+            },
+            Segment {
+                index: 1,
+                count: 2,
+                start: 75,
+                len: 55
+            },
+        ]
+    );
 }
 
 #[test]
 fn constant_model_output_is_weight_normalised() {
     // Each source outputs 1.0 everywhere: after weight normalisation every frame is std + mean/S.
-    let mix: Vec<f32> = (0..500).map(|i| if i % 2 == 0 { 1.0 } else { -1.0 }).collect(); // mono, mean 0, std ~1
+    let mix: Vec<f32> = (0..500)
+        .map(|i| if i % 2 == 0 { 1.0 } else { -1.0 })
+        .collect(); // mono, mean 0, std ~1
     let mut model = |_: Segment, _: Vec<f32>| Ok(vec![1.0; 2 * 64]);
-    let out = separate_chunked(&mix, 1, 2, 64, 0.25, &|_| {}, &AtomicBool::new(false), &mut model).unwrap();
+    let out = separate_chunked(
+        &mix,
+        1,
+        2,
+        64,
+        0.25,
+        &|_| {},
+        &AtomicBool::new(false),
+        &mut model,
+    )
+    .unwrap();
     let std = (500.0f32 / 499.0).sqrt();
     for s in &out {
         assert!(s.iter().all(|v| (v - std).abs() < 1e-5), "{:?}", &s[..4]);
@@ -118,7 +186,17 @@ fn progress_per_segment_reaches_one() {
     let mix = signal(1000, 2);
     let reports = RefCell::new(Vec::new());
     let mut model = split_model(4, 2, 100);
-    separate_chunked(&mix, 2, 4, 100, 0.25, &|p| reports.borrow_mut().push(p), &AtomicBool::new(false), &mut model).unwrap();
+    separate_chunked(
+        &mix,
+        2,
+        4,
+        100,
+        0.25,
+        &|p| reports.borrow_mut().push(p),
+        &AtomicBool::new(false),
+        &mut model,
+    )
+    .unwrap();
     let r = reports.into_inner();
     assert_eq!(r.len(), segment_starts(1000, 100, 0.25).len());
     assert!(r.windows(2).all(|w| w[0] < w[1]));
@@ -146,6 +224,15 @@ fn cancel_stops_before_the_next_segment() {
 #[test]
 fn wrong_model_output_size_is_an_error() {
     let mut model = |_: Segment, _: Vec<f32>| Ok(vec![0.0; 7]);
-    let r = separate_chunked(&signal(10, 2), 2, 4, 100, 0.25, &|_| {}, &AtomicBool::new(false), &mut model);
+    let r = separate_chunked(
+        &signal(10, 2),
+        2,
+        4,
+        100,
+        0.25,
+        &|_| {},
+        &AtomicBool::new(false),
+        &mut model,
+    );
     assert!(matches!(r, Err(StemError::Model(_))));
 }

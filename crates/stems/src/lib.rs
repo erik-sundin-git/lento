@@ -20,7 +20,7 @@ pub use cache::{StemCache, StemKey};
 pub use external::{ExternalSeparator, ExternalTool};
 pub use fake::FakeSeparator;
 pub use job::{JobResult, SeparationJob};
+pub use models::{DEFAULT_MODEL_ID, MODELS, ModelInfo, ModelStore, default_model, model};
 #[cfg(feature = "onnx")]
 pub use onnx::{DEFAULT_THREADS, MODEL_RATE, OnnxSeparator, default_library_path};
-pub use models::{DEFAULT_MODEL_ID, MODELS, ModelInfo, ModelStore, default_model, model};
 pub use types::{Stem, StemAudio, StemError, StemName, StemSeparator, StemSet, Stems};

@@ -22,7 +22,10 @@ fn unavailable_message(r: Result<OnnxSeparator, StemError>) -> String {
 #[test]
 fn missing_model_file_is_unavailable_not_a_panic() {
     let dir = tempfile::tempdir().unwrap();
-    let msg = unavailable_message(OnnxSeparator::new(htdemucs(), &dir.path().join("htdemucs.onnx")));
+    let msg = unavailable_message(OnnxSeparator::new(
+        htdemucs(),
+        &dir.path().join("htdemucs.onnx"),
+    ));
     assert!(msg.starts_with("stem separation unavailable: "), "{msg}");
     assert!(msg.contains("htdemucs"), "{msg}");
 }
@@ -33,8 +36,16 @@ fn missing_onnxruntime_library_is_unavailable_not_a_panic() {
     let model_path = dir.path().join("htdemucs.onnx");
     std::fs::write(&model_path, b"not a graph").unwrap();
     let lib = dir.path().join("no-such-libonnxruntime.so");
-    let msg = unavailable_message(OnnxSeparator::with_library(&lib, htdemucs(), &model_path, 1));
-    assert!(msg.starts_with("stem separation unavailable: cannot load onnxruntime"), "{msg}");
+    let msg = unavailable_message(OnnxSeparator::with_library(
+        &lib,
+        htdemucs(),
+        &model_path,
+        1,
+    ));
+    assert!(
+        msg.starts_with("stem separation unavailable: cannot load onnxruntime"),
+        "{msg}"
+    );
 }
 
 /// Generated 44.1 kHz stereo clip: bass, chord, lead and noise bursts.
@@ -46,9 +57,16 @@ fn clip(secs: f32) -> lento_decode::Pcm {
     for i in 0..n {
         let t = i as f32 / 44100.0;
         seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-        let noise = if (t * 4.0).fract() < 0.05 { 0.15 * ((seed >> 8) as f32 / 8_388_608.0 - 1.0) } else { 0.0 };
+        let noise = if (t * 4.0).fract() < 0.05 {
+            0.15 * ((seed >> 8) as f32 / 8_388_608.0 - 1.0)
+        } else {
+            0.0
+        };
         let bass = 0.3 * (tau * 55.0 * t).sin();
-        let chord: f32 = [220.0f32, 277.2, 329.6].iter().map(|f| 0.06 * (tau * f * t).sin()).sum();
+        let chord: f32 = [220.0f32, 277.2, 329.6]
+            .iter()
+            .map(|f| 0.06 * (tau * f * t).sin())
+            .sum();
         let lead = 0.12 * (tau * (440.0 + 6.0 * (tau * 5.0 * t).sin()) * t).sin();
         out.push(bass + chord + lead + noise);
         out.push(bass + 0.8 * chord + 1.1 * lead + 0.8 * noise);
@@ -82,7 +100,11 @@ fn real_htdemucs_stems_sum_to_input() {
         )
         .unwrap();
     let dt = t0.elapsed().as_secs_f32();
-    eprintln!("{:.1} s per audio minute, max progress gap {:?}", dt * 60.0 / secs, max_gap.get());
+    eprintln!(
+        "{:.1} s per audio minute, max progress gap {:?}",
+        dt * 60.0 / secs,
+        max_gap.get()
+    );
     assert!(max_gap.get() < Duration::from_millis(1500));
     assert_eq!(stems.names(), sep.stem_names());
     let input = pcm.to_interleaved();
