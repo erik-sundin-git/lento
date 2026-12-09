@@ -14,7 +14,7 @@ _Updated 2026-12-09 (session 15)._ M4 done (`v0.2.0`). Milestone **M5** (stems):
 | 1 | Merged: M5-01, 03 (spike, ADR 0008), 04 (`crates/stems`), 06 (session mix); export snapshots fixed (fixed base dir) | main | batch check `m5b1` green |
 | 2 | M5-05 dsp stem mixer | main | merged 2026-12-09 (rt review round 1: merge; denormal floor fixed). Engine slot free for M5-07 |
 | 3 | M5-12 model download | main | merged 2026-12-09 (review fixes: body budget, unique `.part`) |
-| 4 | Batch check `m5b3` (M5-07 + M5-15) | vps | `scripts/vps status m5b3` |
+| 4 | Batch check `m5b3` (M5-07 + M5-15) | vps | green 2026-12-09 |
 | 6 | M5-07 engine stems | main | merged 2026-12-09 (rt review round 1: merge; API approved) |
 | 7 | M5-15 | main | done 2026-12-09 (engine `click_times` already peak-refined: no change) |
 | 8 | M5-16 shared 16-bit stems for export (Opus rt → independent review; blocks M5-08/09 export) | `agent/m5-16-shared-stems` | agent running |
