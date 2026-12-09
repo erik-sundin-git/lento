@@ -7,7 +7,7 @@ Real-time DSP with no I/O and no threads: time-stretch and pitch shift behind th
 - Chain order: source, channel matrix, stretcher, EQ, gap/count-in, volume, limiter. One `Chain` serves live playback and render.
 - `Stretcher` trait; `RubberBand::new(cfg, RubberBandEngine::for_quality(q))`; `warm_up(&mut s)`; `stretch::build_live(rate, channels, quality)` is THE live and export stretcher.
 - `LoopReader<R: SeekSource>` crossfades loop wraps before the stretcher (never reset the stretcher on a wrap); `Source` / `SeekSource` are the input traits.
-- `StemMix` (M5-05, SPEC-DSP-041): a `SeekSource` summing N ≥ 1 16-bit stems with per-stem gain/mute/solo (20 ms glides, never clipped); the source is `LoopReader<StemMix>`, setters via `chain.source_mut().inner_mut()`.
+- `StemMix` (M5-05, SPEC-DSP-041): a `SeekSource` summing N ≥ 1 16-bit stems with per-stem gain/mute/solo (20 ms glides, never clipped; gains below −150 dB are silence; a change mid-glide restarts the raised cosine from the current value, continuous but with a slope step); the source is `LoopReader<StemMix>`, setters via `chain.source_mut().inner_mut()`.
 - `Eq`, `Limiter`, `Matrix`, `ChannelMode`, `GapLen`, `loudness::integrated_lufs`.
 - Real-time: the `rt-critical` methods never allocate, lock or panic. `RubberBand::new`, `warm_up`, `configure`, `reset` and `Chain::new` allocate: do them off the RT thread, then swap in with `swap_stretcher` / `take_retired`.
 - `set_speed` / `set_pitch_cents` are rt-safe only if `live_changes_rt_safe()` (not `R2Mixed`); otherwise build, warm and swap a spare (`stretch_change_pending()`).

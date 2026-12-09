@@ -230,7 +230,8 @@ impl StemMix {
         let any_solo = self.stems.iter().any(|s| s.soloed);
         for s in &mut self.stems {
             let plays = if any_solo { s.soloed } else { !s.muted };
-            let target = if plays {
+            // Below -150 dB is silence: keeps the per-sample gain out of the denormal range.
+            let target = if plays && s.gain_db > -150.0 {
                 10f32.powf(s.gain_db / 20.0)
             } else {
                 0.0
