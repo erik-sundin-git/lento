@@ -183,7 +183,10 @@ impl OnnxSeparator {
                     }
                     Ok(data.to_vec())
                 };
-                let _ = tx.send(run());
+                // A panic inside ort becomes an error, so `scope` does not re-raise it.
+                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run))
+                    .unwrap_or_else(|_| Err(StemError::Model("the model runtime crashed".into())));
+                let _ = tx.send(r);
             });
             loop {
                 match rx.recv_timeout(TICK) {
@@ -238,7 +241,8 @@ impl StemSeparator for OnnxSeparator {
         let input = pcm.to_interleaved();
         let stereo = match ch {
             2 => input,
-            1 => input.iter().flat_map(|&x| [x, x]).collect(),
+            // Consumes the mono copy: it is freed once the stereo buffer exists.
+            1 => input.into_iter().flat_map(|x| [x, x]).collect(),
             n => {
                 return Err(StemError::Model(format!(
                     "{n}-channel audio: only mono and stereo can be split"
