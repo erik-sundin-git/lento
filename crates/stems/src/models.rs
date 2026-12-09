@@ -6,7 +6,7 @@ use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use sha2::{Digest, Sha256};
@@ -168,7 +168,14 @@ impl ModelStore {
     ) -> Result<PathBuf, StemError> {
         fs::create_dir_all(&self.dir)?;
         let dest = self.path(info);
-        let tmp = self.dir.join(format!("{}.part", info.file_name()));
+        // Unique per download: two jobs or processes fetching the same model never share it.
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let tmp = self.dir.join(format!(
+            "{}.{}-{}.part",
+            info.file_name(),
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
         let result = self.stream(info, url, &tmp, progress, cancel);
         match result {
             Ok(()) => {
@@ -209,7 +216,8 @@ impl ModelStore {
             .tls_config(tls)
             .timeout_connect(Some(Duration::from_secs(15)))
             .timeout_recv_response(Some(Duration::from_secs(30)))
-            .timeout_recv_body(Some(Duration::from_secs(30)))
+            // ureq budgets the whole body (not per read): allow 60 s plus a 64 KiB/s floor.
+            .timeout_recv_body(Some(body_budget(info.size)))
             .build()
             .into();
         if cancel.load(Ordering::Relaxed) {
@@ -288,6 +296,11 @@ fn hex(bytes: &[u8]) -> String {
         let _ = write!(s, "{b:02x}");
         s
     })
+}
+
+/// Total receive budget for a body of `size` bytes: 60 s plus `size` at 64 KiB/s.
+fn body_budget(size: u64) -> Duration {
+    Duration::from_secs(60 + size / (64 * 1024))
 }
 
 #[cfg(test)]

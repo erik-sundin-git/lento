@@ -228,3 +228,22 @@ fn sidecar_caches_the_verified_hash_by_size_and_mtime() {
     std::fs::write(&file, &data[..100]).unwrap();
     assert!(store.verified_path(&info).is_none());
 }
+
+#[test]
+fn two_concurrent_downloads_of_one_model_both_succeed() {
+    let data = payload(400_000);
+    let url = serve(data.clone(), 16 * 1024, Duration::from_millis(2), 200);
+    let dir = tempfile::tempdir().unwrap();
+    let store = ModelStore::at(dir.path());
+    let info = info_for(&data, &sha_hex(&data));
+    std::thread::scope(|s| {
+        let jobs: Vec<_> = (0..2)
+            .map(|_| s.spawn(|| store.download_from(&info, &url, &|_| {}, &AtomicBool::new(false))))
+            .collect();
+        for j in jobs {
+            j.join().unwrap().unwrap();
+        }
+    });
+    assert_eq!(std::fs::read(store.path(&info)).unwrap(), data);
+    assert!(parts(dir.path()).is_empty());
+}
