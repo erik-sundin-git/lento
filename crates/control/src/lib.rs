@@ -23,6 +23,7 @@ pub mod session;
 pub mod shell;
 pub mod slots;
 pub mod stage;
+pub mod stems;
 pub mod train;
 pub mod trainer_ui;
 pub mod tui_mix;

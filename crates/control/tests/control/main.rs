@@ -3,3 +3,4 @@
 mod export_playback;
 mod playback_extras;
 mod playhead_live;
+mod stems;

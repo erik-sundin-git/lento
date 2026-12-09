@@ -11,6 +11,7 @@ publish = false
 serde_json = "1"
 lento-engine = { path = "../engine" }
 lento-session = { path = "../session" }
+lento-stems = { path = "../stems" }
 lento-types = { path = "../types" }
 
 [dev-dependencies]
