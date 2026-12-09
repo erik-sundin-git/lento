@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use lento_control::stems::{self as st, Backend, SongStems};
 use lento_engine::{Pcm, StemLevel};
 
-use crate::args::{Global, Progress, StemsCmd, StemsListArgs, StemsSplitArgs};
+use crate::args::{Global, Progress, StemsCmd, StemsDownloadArgs, StemsListArgs, StemsSplitArgs};
 use crate::exit::{CliError, Exit};
 use crate::signal::INTERRUPTED;
 
@@ -21,6 +21,8 @@ pub fn run(g: &Global, c: &StemsCmd) -> Result<Exit, CliError> {
     match c {
         StemsCmd::Split(a) => split(g, a),
         StemsCmd::List(a) => list(g, a),
+        StemsCmd::Download(a) => download(g, a),
+        StemsCmd::Models => models(g),
     }
 }
 
@@ -167,6 +169,124 @@ fn list(g: &Global, a: &StemsListArgs) -> Result<Exit, CliError> {
     };
     crate::write_stdout(&(text + "\n"))?;
     Ok(Exit::Success)
+}
+
+fn store() -> Result<st::Models, CliError> {
+    st::Models::default_location()
+        .ok_or_else(|| CliError::Other("There is no data directory for the stem models.".into()))
+}
+
+fn mb(bytes: u64) -> u64 {
+    bytes.div_ceil(1_000_000)
+}
+
+/// `lento stems models`: id, size, licence, downloaded.
+fn models(g: &Global) -> Result<Exit, CliError> {
+    models_in(g, &store()?)
+}
+
+fn models_in(g: &Global, store: &st::Models) -> Result<Exit, CliError> {
+    let rows: Vec<_> = st::MODELS
+        .iter()
+        .map(|m| (m, st::model_path(store, m.id).is_some()))
+        .collect();
+    let text = if g.json {
+        let v: Vec<_> = rows
+            .iter()
+            .map(|(m, d)| {
+                serde_json::json!({"id": m.id, "size_mb": mb(m.size), "licence": m.licence,
+                    "downloaded": d, "stems": m.stem_names})
+            })
+            .collect();
+        serde_json::json!({"models": v}).to_string()
+    } else {
+        rows.iter()
+            .map(|(m, d)| {
+                format!(
+                    "{}\t{} MB\t{}\t{}",
+                    m.id,
+                    mb(m.size),
+                    m.licence,
+                    if *d { "downloaded" } else { "not downloaded" }
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    crate::write_stdout(&(text + "\n"))?;
+    Ok(Exit::Success)
+}
+
+/// `lento stems download [MODEL]`: fetch and verify the model; already present: just print it.
+fn download(g: &Global, a: &StemsDownloadArgs) -> Result<Exit, CliError> {
+    download_in(g, a, store()?)
+}
+
+fn download_in(g: &Global, a: &StemsDownloadArgs, store: st::Models) -> Result<Exit, CliError> {
+    let id = a.model.as_deref().unwrap_or(st::DEFAULT_MODEL_ID);
+    let info = st::MODELS.iter().find(|m| m.id == id).ok_or_else(|| {
+        CliError::Usage(format!(
+            "unknown stem model '{id}': use one of {}",
+            st::MODELS
+                .iter()
+                .map(|m| m.id)
+                .collect::<Vec<_>>()
+                .join(", ")
+        ))
+    })?;
+    let print = |path: &Path| -> Result<Exit, CliError> {
+        let text = if g.json {
+            serde_json::json!({"model": id, "path": path.display().to_string()}).to_string()
+        } else {
+            path.display().to_string()
+        };
+        crate::write_stdout(&(text + "\n"))?;
+        Ok(Exit::Success)
+    };
+    if let Some(p) = st::model_path(&store, id) {
+        if g.quiet == 0 {
+            eprintln!("lento: model {id} is already downloaded");
+        }
+        return print(&p);
+    }
+    crate::signal::install();
+    let human = !g.json
+        && g.quiet == 0
+        && match g.progress {
+            Progress::Always => true,
+            Progress::Auto => std::io::stderr().is_terminal(),
+            Progress::Never => false,
+        };
+    if g.quiet == 0 {
+        eprintln!(
+            "lento: downloading {id} ({} MB, {})",
+            mb(info.size),
+            info.licence
+        );
+    }
+    let job = st::ModelDownload::start(store, id).map_err(CliError::Other)?;
+    let mut last = Instant::now()
+        .checked_sub(TICK)
+        .unwrap_or_else(Instant::now);
+    while !job.is_finished() {
+        if INTERRUPTED.load(Ordering::Relaxed) {
+            job.cancel();
+            break;
+        }
+        if human && last.elapsed() >= TICK {
+            last = Instant::now();
+            eprint!("\rdownloading {:5.1}%", job.progress() * 100.0);
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    if human {
+        eprintln!();
+    }
+    let done = job.finish();
+    if INTERRUPTED.load(Ordering::Relaxed) {
+        return Err(CliError::Render(lento_render::RenderError::Cancelled));
+    }
+    print(&done.map_err(CliError::Other)?)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

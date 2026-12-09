@@ -67,10 +67,7 @@ fn builtin(store: &ModelStore, id: &str) -> Result<Box<dyn StemSeparator>, Strin
     onnx(info, &path)
 }
 
-fn builtin_model(
-    store: &ModelStore,
-    id: &str,
-) -> Result<(&'static ModelInfo, PathBuf), String> {
+fn builtin_model(store: &ModelStore, id: &str) -> Result<(&'static ModelInfo, PathBuf), String> {
     let info = lento_stems::model(id)
         .ok_or_else(|| error_text(&StemError::UnknownModel(id.to_owned())))?;
     let path = store.path_if_present(id).ok_or_else(|| {
@@ -91,9 +88,11 @@ fn onnx(info: &'static ModelInfo, path: &Path) -> Result<Box<dyn StemSeparator>,
 
 #[cfg(not(feature = "onnx"))]
 fn onnx(_: &'static ModelInfo, _: &Path) -> Result<Box<dyn StemSeparator>, String> {
-    Err("The built-in stem model is not available in this build; use the demucs or \
+    Err(
+        "The built-in stem model is not available in this build; use the demucs or \
          audio-separator backend."
-        .into())
+            .into(),
+    )
 }
 
 /// A model name as one path component: separators become `_`, and the backend prefix
@@ -375,7 +374,10 @@ mod tests {
             &model,
             1,
         );
-        let e = error_text(&r.err().expect("unavailable"));
+        let Err(e) = r else {
+            panic!("expected unavailable")
+        };
+        let e = error_text(&e);
         assert!(e.starts_with("Stem splitting is not available:"), "{e}");
         assert!(e.contains("onnxruntime"), "{e}");
     }

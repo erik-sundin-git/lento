@@ -123,11 +123,43 @@ fn list_without_stems_says_none() {
 }
 
 #[test]
-fn builtin_split_fails_with_a_message_until_the_model_lands() {
+fn builtin_split_without_the_model_says_how_to_download_it() {
     let f = Fx::new();
     let o = f.run(&["stems", "split", &f.song]);
     assert_ne!(o.status.code(), Some(0));
-    assert!(err(&o).contains("not available"), "{}", err(&o));
+    let e = err(&o);
+    assert!(
+        e.contains("htdemucs") && e.contains("not downloaded"),
+        "{e}"
+    );
+    assert!(
+        e.contains("MB") && e.contains("lento stems download htdemucs"),
+        "{e}"
+    );
+}
+
+#[test]
+fn stems_models_lists_models_with_size_licence_and_state() {
+    let f = Fx::new();
+    let o = f.run(&["stems", "models"]);
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    let t = out(&o);
+    let line = t.lines().find(|l| l.starts_with("htdemucs\t")).unwrap();
+    assert!(
+        line.contains(" MB") && line.ends_with("not downloaded"),
+        "{t}"
+    );
+    assert!(t.lines().count() >= 2, "{t}");
+    let j = f.run(&["--json", "stems", "models"]);
+    assert!(out(&j).contains("\"downloaded\":false"), "{}", out(&j));
+}
+
+#[test]
+fn stems_download_of_an_unknown_model_is_a_usage_error() {
+    let f = Fx::new();
+    let o = f.run(&["stems", "download", "nope"]);
+    assert_eq!(o.status.code(), Some(2), "{}", err(&o));
+    assert!(err(&o).contains("unknown stem model 'nope'"), "{}", err(&o));
 }
 
 #[test]

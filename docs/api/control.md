@@ -16,7 +16,7 @@ Toolkit-free control layer shared by the GUI and the terminal player (ADR 0006):
 - Times are seconds of the original song. Errors are plain `String` messages.
 - Nothing here runs on an audio thread; the only thread it starts is the `wave-fill` thread.
 - Session saves and `open_song` do file I/O: call them off the UI thread.
-- `stems` module (M5-08a): the only frontend route to `lento-stems`: `Backend::{Builtin, Demucs, AudioSeparator, Fake(n)}`, `Backend::cache_model` (prefixed per backend, path-safe), `open(cache, fast_id, backend, pcm) -> Opened::{Cached(SongStems), Splitting(Split)}`, `start` (forced re-split), `cached`, `default_cache`, `Split::{progress, is_finished, cancel, model, finish}`, `SongStems::{names, len, is_empty, rate_channels, tracks}`, `stem_tracks` (the single hand-off to `StemTracks`), `ModelDownload::start -> Result` (dropping it cancels), `model_path`, `error_text`; re-exports `Cache` (= `StemCache`), `Models` (= `ModelStore`), `MODELS`, `ModelInfo`, `DEFAULT_MODEL_ID`. Progress ≥ 1/s is tested in lento-stems' job tests. Errors are user-facing `String`s; no stem count is assumed.
+- `stems` module (M5-08a, builtin wired M5-08c): the only frontend route to `lento-stems`: `Backend::{Builtin, Demucs, AudioSeparator, Fake(n)}`, `Backend::cache_model` (prefixed per backend, path-safe), `open(cache, fast_id, backend, pcm) -> Opened::{Cached(SongStems), Splitting(Split)}`, `start` (forced re-split), `cached`, `default_cache`, `Split::{progress, is_finished, cancel, model, finish}`, `SongStems::{names, len, is_empty, rate_channels, tracks}`, `stem_tracks` (the single hand-off to `StemTracks`), `ModelDownload::start -> Result` (dropping it cancels), `model_path`, `error_text`; re-exports `Cache` (= `StemCache`), `Models` (= `ModelStore`), `MODELS`, `ModelInfo`, `DEFAULT_MODEL_ID`. Progress ≥ 1/s is tested in lento-stems' job tests. Errors are user-facing `String`s; no stem count is assumed.
 - Depends on: `engine`, `session`, `stems`, `types` (plus `serde_json`). Used by: CLI (terminal player), GUI.
 
 ## Public API
@@ -200,5 +200,5 @@ v.follow_playhead(t)       // keeps t at 1/3 of the width when follow is active
 ## Stems (`stems.rs`, M5-08a)
 - Cache key is `fast_id` + `Backend::cache_model()` (`fake-N`, `external-demucs-<model>`, ...); a cache hit needs no tool on `PATH`.
 - `finish()` returns `(SongStems, Option<cache warning>)`; cancel gives "Stem splitting was cancelled." and no cache files.
-- `Backend::Builtin` errors until the ONNX model lands (M5-11). `open`, `finish`, `tracks` and `ModelDownload` do file/network I/O or allocate: not on the UI thread.
+- `Backend::Builtin(id)` builds `OnnxSeparator` from the downloaded model (`ModelStore::default_location()`); errors are user-facing: unknown model, "not downloaded (N MB)... `lento stems download ID`", onnxruntime missing (`StemError::Unavailable` text). Cargo feature `onnx` (default) passes through to `lento-stems`; off = "not available in this build". `open`, `finish`, `tracks` and `ModelDownload` do file/network I/O or allocate: not on the UI thread.
 - M5-16 changes the engine/export sharing: only `stem_tracks` should change.
