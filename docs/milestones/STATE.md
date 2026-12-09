@@ -20,7 +20,7 @@ _Updated 2026-12-09 (session 15)._ M4 done (`v0.2.0`). Milestone **M5** (stems):
 | 8 | M5-16 shared 16-bit stems | main | merged 2026-12-09 (rt review round 1: merge) |
 | 9 | M5-08 part 1: control stem-split facade | main | merged 2026-12-09 (review fixes by leader; full check green on host) |
 | 10 | M5-11 ONNX backend | `agent/m5-11-onnx-backend` | done 6dd459f (vps full check green); Opus review running; then wire `Backend::Builtin` in control |
-| 11 | M5-08 part 2: CLI stems commands | `agent/m5-08b-cli-stems` | done 2c4d006; Sonnet review running; spec paragraph approved (add to cli.md at merge) |
+| 11 | M5-08 part 2: CLI stems commands | main | merged 2026-12-09 (review test fixes by leader; SPEC-CLI-023 added). Follow-ups: session-mix base untested, `stems list` probes known models, Ctrl-C untested |
 | 5 | Queue | — | M5-10 trainer chime, M5-08 CLI, M5-09 GUI |
 
 Lessons: agents spawned with worktree isolation may leave their work on `worktree-agent-<id>`, not `agent/<issue>`: check `git worktree list` before merging; merge, verify, then clean up in a separate step (never `branch -D` in the same command). Never chain `git merge && … ; git commit -a` (session 15 pushed a merge with conflict markers, fixed forward in the next commit).
