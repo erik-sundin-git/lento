@@ -13,8 +13,12 @@
 //! ramp of SPEC-DSP-002. Ramps count frames read, so a loop wrap (which
 //! reads the X ≤ 20 ms crossfade frames twice) can shorten a ramp to no less than 10 ms of
 //! output.
+//!
+//! The samples live in a [`StemPcm`]: shared, immutable buffers (one `Arc<[i16]>` per
+//! stem), so live playback and an export mix the same stems without a second copy.
 
 use std::fmt;
+use std::sync::Arc;
 
 use crate::chain::{Source, SourceRead};
 use crate::loop_reader::SeekSource;
@@ -54,10 +58,123 @@ impl fmt::Display for StemMixError {
 
 impl std::error::Error for StemMixError {}
 
-/// One stem: its PCM and its mix settings.
+/// A song's stems as 16-bit interleaved PCM: shared and immutable (one `Arc<[i16]>` per
+/// stem), checked to share rate, channels and length. A clone, and every [`StemMix`] built
+/// with [`StemMix::from_pcm`], shares the buffers: no sample is copied. Build it off the
+/// real-time thread.
+#[derive(Clone)]
+pub struct StemPcm {
+    stems: Arc<[Arc<[i16]>]>,
+    channels: usize,
+    rate: u32,
+    frames: u64,
+}
+
+impl StemPcm {
+    /// `stems`: interleaved 16-bit, `channels` per frame, all the same length. Copies each
+    /// buffer once into its shared one. Allocates.
+    ///
+    /// # Errors
+    /// No stems, `channels`/`sample_rate` 0, a partial frame or unequal lengths.
+    pub fn new(
+        stems: Vec<Vec<i16>>,
+        sample_rate: u32,
+        channels: usize,
+    ) -> Result<Self, StemMixError> {
+        let stems = stems.into_iter().map(Arc::from).collect();
+        Self::shared(stems, sample_rate, channels)
+    }
+
+    /// From f32 stems: each sample becomes `round(x × 32768)` clipped to the i16 range
+    /// (non-finite → 0), written straight into the shared buffers. Allocates.
+    ///
+    /// # Errors
+    /// As [`StemPcm::new`].
+    pub fn from_f32(
+        stems: &[&[f32]],
+        sample_rate: u32,
+        channels: usize,
+    ) -> Result<Self, StemMixError> {
+        let to_i16 = |x: f32| {
+            if x.is_finite() {
+                (x * 32_768.0).round().clamp(-32_768.0, 32_767.0) as i16
+            } else {
+                0
+            }
+        };
+        let stems = stems
+            .iter()
+            .map(|s| s.iter().map(|&x| to_i16(x)).collect())
+            .collect();
+        Self::shared(stems, sample_rate, channels)
+    }
+
+    fn shared(
+        stems: Arc<[Arc<[i16]>]>,
+        sample_rate: u32,
+        channels: usize,
+    ) -> Result<Self, StemMixError> {
+        if channels == 0 || sample_rate == 0 {
+            return Err(StemMixError::InvalidConfig);
+        }
+        let len = stems.first().ok_or(StemMixError::NoStems)?.len();
+        for (i, s) in stems.iter().enumerate() {
+            if s.len() % channels != 0 {
+                return Err(StemMixError::PartialFrame { stem: i });
+            }
+            if s.len() != len {
+                return Err(StemMixError::LengthMismatch { stem: i });
+            }
+        }
+        Ok(Self {
+            stems,
+            channels,
+            rate: sample_rate,
+            frames: (len / channels) as u64,
+        })
+    }
+
+    /// Number of stems.
+    pub fn stems(&self) -> usize {
+        self.stems.len()
+    }
+
+    /// The interleaved samples of `stem` (`None`: no such stem).
+    pub fn samples(&self, stem: usize) -> Option<&[i16]> {
+        self.stems.get(stem).map(|s| &s[..])
+    }
+
+    /// Interleaved channels per frame.
+    pub fn channels(&self) -> usize {
+        self.channels
+    }
+
+    /// Sample rate.
+    pub fn sample_rate(&self) -> u32 {
+        self.rate
+    }
+
+    /// Length in frames.
+    pub fn frames(&self) -> u64 {
+        self.frames
+    }
+}
+
+impl fmt::Debug for StemPcm {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("StemPcm")
+            .field("stems", &self.stems.len())
+            .field("channels", &self.channels)
+            .field("rate", &self.rate)
+            .field("frames", &self.frames)
+            .finish()
+    }
+}
+
+/// One stem: its PCM (shared) and its mix settings.
 #[derive(Debug)]
 struct Stem {
-    pcm: Box<[i16]>,
+    pcm: Arc<[i16]>,
     gain_db: f32,
     muted: bool,
     soloed: bool,
@@ -66,9 +183,11 @@ struct Stem {
 }
 
 /// A [`SeekSource`] mixing N stems of equal rate, channels and length. Build it off the
-/// real-time thread ([`StemMix::new`] takes the buffers, [`StemMix::from_f32`] converts);
-/// `read`, `seek` and every setter are `rt-critical` (no allocation, locks or panics; the
-/// per-stem state is allocated once in the constructor). In the chain reach the setters
+/// real-time thread ([`StemMix::from_pcm`] shares the buffers of a [`StemPcm`];
+/// [`StemMix::new`] and [`StemMix::from_f32`] build the `StemPcm` first); `read`, `seek` and
+/// every setter are `rt-critical` (no allocation, locks or panics; the per-stem state is
+/// allocated once in the constructor). It holds references to the shared buffers: drop it
+/// off the real-time thread, as it may hold the last one. In the chain reach the setters
 /// with `chain.source_mut().inner_mut()` (the chain's source is a `LoopReader<StemMix>`).
 ///
 /// Effective gain of a stem: if any stem is soloed, a soloed stem plays at its gain and the
@@ -87,8 +206,37 @@ pub struct StemMix {
 }
 
 impl StemMix {
-    /// Mix `stems` (interleaved 16-bit, `channels` per frame, all the same length). Takes
-    /// the buffers without copying. Allocates: call it off the real-time thread.
+    /// A neutral mix of `pcm` that shares its buffers: no sample is copied. Allocates the
+    /// per-stem state: call it off the real-time thread.
+    pub fn from_pcm(pcm: &StemPcm) -> Self {
+        let ramp_len = (STEM_RAMP_MS / 1000.0 * f64::from(pcm.rate))
+            .round()
+            .max(1.0) as u32;
+        let stems = pcm
+            .stems
+            .iter()
+            .map(|p| Stem {
+                pcm: Arc::clone(p),
+                gain_db: 0.0,
+                muted: false,
+                soloed: false,
+                ramp: Ramp::new(1.0),
+            })
+            .collect();
+        Self {
+            stems,
+            channels: pcm.channels,
+            rate: pcm.rate,
+            frames: pcm.frames,
+            pos: 0,
+            ramp_len,
+            started: false,
+        }
+    }
+
+    /// Mix `stems` (interleaved 16-bit, `channels` per frame, all the same length):
+    /// [`StemPcm::new`], then [`StemMix::from_pcm`]. Allocates: call it off the real-time
+    /// thread.
     ///
     /// # Errors
     /// No stems, `channels`/`sample_rate` 0, a partial frame or unequal lengths.
@@ -97,44 +245,11 @@ impl StemMix {
         sample_rate: u32,
         channels: usize,
     ) -> Result<Self, StemMixError> {
-        if channels == 0 || sample_rate == 0 {
-            return Err(StemMixError::InvalidConfig);
-        }
-        let len = stems.first().ok_or(StemMixError::NoStems)?.len();
-        for (i, s) in stems.iter().enumerate() {
-            if s.len() % channels != 0 {
-                return Err(StemMixError::PartialFrame { stem: i });
-            }
-            if s.len() != len {
-                return Err(StemMixError::LengthMismatch { stem: i });
-            }
-        }
-        let ramp_len = (STEM_RAMP_MS / 1000.0 * f64::from(sample_rate))
-            .round()
-            .max(1.0) as u32;
-        let stems = stems
-            .into_iter()
-            .map(|pcm| Stem {
-                pcm: pcm.into_boxed_slice(),
-                gain_db: 0.0,
-                muted: false,
-                soloed: false,
-                ramp: Ramp::new(1.0),
-            })
-            .collect();
-        Ok(Self {
-            stems,
-            channels,
-            rate: sample_rate,
-            frames: (len / channels) as u64,
-            pos: 0,
-            ramp_len,
-            started: false,
-        })
+        StemPcm::new(stems, sample_rate, channels).map(|p| Self::from_pcm(&p))
     }
 
-    /// [`StemMix::new`] from f32 stems: each sample becomes `round(x × 32768)` clipped to
-    /// the i16 range (non-finite → 0). Allocates.
+    /// [`StemPcm::from_f32`] (`round(x × 32768)` clipped to i16, non-finite → 0), then
+    /// [`StemMix::from_pcm`]. Allocates.
     ///
     /// # Errors
     /// As [`StemMix::new`].
@@ -143,18 +258,17 @@ impl StemMix {
         sample_rate: u32,
         channels: usize,
     ) -> Result<Self, StemMixError> {
-        let to_i16 = |x: f32| {
-            if x.is_finite() {
-                (x * 32_768.0).round().clamp(-32_768.0, 32_767.0) as i16
-            } else {
-                0
-            }
-        };
-        let pcm = stems
-            .iter()
-            .map(|s| s.iter().map(|&x| to_i16(x)).collect())
-            .collect();
-        Self::new(pcm, sample_rate, channels)
+        StemPcm::from_f32(stems, sample_rate, channels).map(|p| Self::from_pcm(&p))
+    }
+
+    /// Whether this mix reads the very buffers of `pcm` (shared, not copied).
+    pub fn shares(&self, pcm: &StemPcm) -> bool {
+        self.stems.len() == pcm.stems.len()
+            && self
+                .stems
+                .iter()
+                .zip(pcm.stems.iter())
+                .all(|(s, p)| Arc::ptr_eq(&s.pcm, p))
     }
 
     /// Number of stems.

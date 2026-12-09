@@ -109,6 +109,42 @@ fn stem_levels_and_a_seek_with_stems_never_allocate() {
     assert_eq!(m.gain_db(1), Some(-6.0));
 }
 
+/// M5-16: the mix the engine plays shares the 16-bit buffers `StemTracks::pcm` hands to an
+/// export (no second copy), and with every other reference gone, seeks that carry the mix
+/// from chain to chain free nothing on the DSP thread (the old chains go to the trash).
+#[test]
+fn the_played_mix_shares_the_stems_and_never_frees_them_on_the_dsp_thread() {
+    let stems = sine_stems(&[220.0, 440.0, 660.0], 1.0, 0.2);
+    let pcm = pcm_of(&stems[0]);
+    let t = tracks(&stems);
+    let mix = t.take().unwrap();
+    assert!(mix.shares(t.pcm()), "the played mix copied the stems");
+    let export = t.pcm().clone();
+    assert!(mix.shares(&export));
+    drop((t, export)); // the chain's mix now holds the last references
+    let p = params(100.0);
+    let mut pipes = Pipes::new(&p);
+    let st = worker::build(key(Quality::Best)).unwrap();
+    pipes.seek(rt::live_with(&pcm, Some(Input::Stems(mix)), 0.0, st, &p, 1));
+    pipes.shared.playing.store(true, Ordering::Release);
+    for _ in 0..4 {
+        pipes.callback();
+    }
+    for g in 2..4 {
+        let st = worker::build(key(Quality::Best)).unwrap();
+        let next = rt::live_with(&pcm, Some(Input::Carry), 0.2 * f64::from(g), st, &p, g);
+        assert_no_alloc(|| {
+            pipes.seek(next);
+            for _ in 0..4 {
+                pipes.callback();
+            }
+        });
+    }
+    let live = pipes.p.dsp.live_mut().unwrap();
+    assert_eq!(live.generation, 3);
+    assert!(live.chain.source_mut().stems_mut().is_some());
+}
+
 /// AC5 live: the neutral mix of 3 stems plays the song, within the stems' 16-bit rounding
 /// (at most N·½ LSB per sample; the fake split puts each frame in one stem).
 #[test]
@@ -149,8 +185,9 @@ fn neutral_stems_play_the_song() {
     }
 }
 
-/// AC6: export of a stem mix (`render::mix_stems`, then `render`) equals live playback with
-/// the same mix, as `SPEC-EXP-001` AC1 (−60 dBFS), for 3 and 5 stems.
+/// AC6: export of a stem mix (`render::mix_stems` over the tracks' shared 16-bit stems, then
+/// `render`) equals live playback with the same mix, as `SPEC-EXP-001` AC1 (−60 dBFS), for 3
+/// and 5 stems.
 #[test]
 fn export_with_a_stem_mix_equals_live_playback() {
     let _serial = SERIAL
@@ -181,8 +218,9 @@ fn export_with_a_stem_mix_equals_live_playback() {
     ];
     let (mut report, mut failures) = (Vec::new(), Vec::new());
     for (name, pct, levels) in cases {
-        let stems = fake(&pcm, levels.len());
-        let mixed = mix_stems(&refs(&stems), SR, 2, &levels).unwrap();
+        // One copy of the stems: the tracks the engine plays, shared with the export.
+        let t = tracks(&fake(&pcm, levels.len()));
+        let mixed = mix_stems(t.pcm(), &levels).unwrap();
         let speed = Speed::from_percent(pct).value;
         let settings = Settings {
             speed,
@@ -196,7 +234,6 @@ fn export_with_a_stem_mix_equals_live_playback() {
             speed,
             ..Params::default()
         };
-        let t = tracks(&stems);
         let setup = |pb: &mut super::AudioPlayback<_>| {
             pb.set_stems(Some(&t));
             pb.set_stem_mix(&levels);

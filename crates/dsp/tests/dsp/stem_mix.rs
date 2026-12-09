@@ -6,9 +6,11 @@ use crate::chain_util::{self, BLOCK, VecSource, run_to, warmed};
 use lento_dsp::stem_mix::{MAX_STEM_GAIN_DB, STEM_RAMP_MS};
 use lento_dsp::stretch::RubberBandEngine::R3Finer as R3;
 use lento_dsp::stretch::Stretcher;
-use lento_dsp::{Chain, LoopReader, SeekSource, Source, SourceRead, StemMix, StemMixError};
+use lento_dsp::{
+    Chain, LoopReader, SeekSource, Source, SourceRead, StemMix, StemMixError, StemPcm,
+};
 use lento_testkit::assert_no_clicks;
-use lento_testkit::rt::assert_no_alloc;
+use lento_testkit::rt::{assert_no_alloc, count_allocs};
 use lento_testkit::signal::{channel, interleave, sine};
 use lento_types::{LoopRegion, Pitch, Speed, Time};
 use std::time::Instant;
@@ -142,6 +144,35 @@ fn rejects_unequal_or_malformed_stems() {
     assert_eq!(
         StemMix::new(vec![vec![0; 4], vec![0; 4], vec![0; 6]], SR, 2).err(),
         Some(StemMixError::LengthMismatch { stem: 2 })
+    );
+}
+
+/// M5-16: mixes and clones over one `StemPcm` share its buffers. A second mix allocates
+/// only its per-stem state (one box), never a sample buffer; the mixes are independent.
+#[test]
+fn mixes_over_one_stem_pcm_share_the_buffers() {
+    let pcm = StemPcm::new(stereo_stems(3, 0.5, 0.3), SR, 2).expect("pcm");
+    assert_eq!((pcm.stems(), pcm.channels(), pcm.sample_rate()), (3, 2, SR));
+    assert_eq!(pcm.frames(), u64::from(SR) / 2);
+    let mut a = StemMix::from_pcm(&pcm);
+    let (mut b, allocs) = count_allocs(|| StemMix::from_pcm(&pcm));
+    assert_eq!(allocs, 1, "the second mix copied samples");
+    let copy = count_allocs(|| pcm.clone());
+    assert_eq!(copy.1, 0, "a clone copied samples");
+    assert!(a.shares(&pcm) && b.shares(&pcm) && b.shares(&copy.0));
+    for i in 0..3 {
+        let (x, y) = (pcm.samples(i).expect("stem"), copy.0.samples(i).expect("stem"));
+        assert_eq!(x.as_ptr(), y.as_ptr());
+    }
+    let other = StemPcm::new(stereo_stems(3, 0.5, 0.3), SR, 2).expect("pcm");
+    assert!(!a.shares(&other), "equal samples in other buffers are not shared");
+    // Independent settings over the same samples.
+    b.set_mute(0, true);
+    let (ra, rb) = (drain(&mut a, 512, |_, _| {}), drain(&mut b, 512, |_, _| {}));
+    assert_ne!(ra, rb);
+    assert_eq!(
+        StemPcm::from_f32(&[&[0.0; 4], &[0.0; 6]], SR, 2).err(),
+        Some(StemMixError::LengthMismatch { stem: 1 })
     );
 }
 

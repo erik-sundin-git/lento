@@ -40,6 +40,7 @@ pub use split::{
     LEAD_LABEL, MIN_LEAD_SECS, Marker, SplitOutput, SplitRegion, export_split, split_names,
     split_regions,
 };
+pub use lento_dsp::StemPcm;
 pub use stems::mix_stems;
 pub use tags::Tags;
 

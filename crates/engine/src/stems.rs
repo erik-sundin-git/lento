@@ -3,17 +3,19 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use lento_dsp::StemMix;
+use lento_dsp::{StemMix, StemPcm};
 
 use crate::EngineError;
 
 /// A song's stems as 16-bit audio, built off the control thread and handed to the engine
 /// with [`Command::LoadStems`](crate::Command::LoadStems), which takes them (a clone shares
 /// them: only one load gets them). Any number of stems ≥ 1, in the order the mixer
-/// commands index them.
+/// commands index them. The 16-bit samples are shared, never copied: [`StemTracks::pcm`]
+/// hands the same buffers to an export (`lento_render::mix_stems`).
 #[derive(Clone)]
 pub struct StemTracks {
     mix: Arc<Mutex<Option<StemMix>>>,
+    pcm: StemPcm,
     stems: usize,
     rate: u32,
     channels: u16,
@@ -21,17 +23,27 @@ pub struct StemTracks {
 
 impl StemTracks {
     /// `stems`: one interleaved f32 slice per stem (e.g. `lento_stems::Stems`, in order),
-    /// all at the song's `sample_rate` and `channels`, the same length. Converts to 16-bit;
-    /// allocates and takes a while for a long song: call it off the engine's threads.
+    /// all at the song's `sample_rate` and `channels`, the same length. Converts to 16-bit
+    /// (the f32 stems can be dropped afterwards); allocates and takes a while for a long
+    /// song: call it off the engine's threads.
     pub fn new(stems: &[&[f32]], sample_rate: u32, channels: u16) -> Result<Self, EngineError> {
-        let mix = StemMix::from_f32(stems, sample_rate, usize::from(channels))
+        let pcm = StemPcm::from_f32(stems, sample_rate, usize::from(channels))
             .map_err(|_| EngineError::Stems("the stems do not match each other"))?;
+        let mix = StemMix::from_pcm(&pcm);
         Ok(Self {
             stems: mix.stems(),
             mix: Arc::new(Mutex::new(Some(mix))),
+            pcm,
             rate: sample_rate,
             channels,
         })
+    }
+
+    /// The 16-bit stems the engine plays, the same buffers (cloning it copies no samples):
+    /// pass them to `lento_render::mix_stems` to export the same mix. Valid also after
+    /// `LoadStems` took the mix.
+    pub fn pcm(&self) -> &StemPcm {
+        &self.pcm
     }
 
     /// The number of stems.
