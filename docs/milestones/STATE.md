@@ -14,8 +14,9 @@ _Updated 2026-12-09 (session 15)._ M4 done (`v0.2.0`). Milestone **M5** (stems):
 | 1 | Merged: M5-01, 03 (spike, ADR 0008), 04 (`crates/stems`), 06 (session mix); export snapshots fixed (fixed base dir) | main | batch check `m5b1` green |
 | 2 | M5-05 dsp stem mixer | main | merged 2026-12-09 (rt review round 1: merge; denormal floor fixed). Engine slot free for M5-07 |
 | 3 | M5-12 model download | main | merged 2026-12-09 (review fixes: body budget, unique `.part`) |
-| 4 | M5-13 external backends | main | merged 2026-12-07 |
-| 5 | Queue | — | M5-07 engine (Opus, after M5-05), M5-11 ONNX backend (Opus), M5-10 trainer chime, M5-08 CLI, M5-09 GUI, M5-15 floor-timed onsets in other tests (M5-01 follow-up) |
+| 4 | Batch check `m5b2` (M5-05 + M5-12) | vps | `scripts/vps status m5b2` |
+| 6 | M5-07 engine stems (Opus rt → independent review; engine API needs owner OK) | `agent/m5-07-engine-stems` | agent running |
+| 5 | Queue | — | M5-11 ONNX backend (Opus), M5-10 trainer chime, M5-08 CLI, M5-09 GUI, M5-15 floor-timed onsets in other tests (M5-01 follow-up) |
 
 Lessons: never chain `git merge && … ; git commit -a` (session 15 pushed a merge with conflict markers, fixed forward in the next commit).
 Lessons session 14: vps jobs must build from one fixed dir (`~/work`, done in `scripts/vps`); the sccache server is restarted per job; never put backticks in the `scripts/vps` job heredoc; `cargo test` without `--no-fail-fast` stops at the first failing binary (bad timings).
