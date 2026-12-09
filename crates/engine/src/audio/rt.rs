@@ -1186,7 +1186,7 @@ pub(crate) fn live_with(
     let input = input.unwrap_or_else(|| {
         Input::Song(CursorSource(Cursor::new(pcm.clone()), f64::from(rate)))
     });
-    let mut source = LoopSource::new(input, rate, channels);
+    let mut source = LoopSource::reading(input, rate, channels);
     source.seek(pcm.frame_at(at_secs));
     let mut chain = Chain::new(source, Stepped::new(stretcher, true));
     chain.set_speed(params.speed);

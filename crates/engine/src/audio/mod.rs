@@ -31,6 +31,8 @@ mod render_vs_live;
 #[cfg(test)]
 mod rt_tests;
 #[cfg(test)]
+mod stems_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod transitions_audio;
