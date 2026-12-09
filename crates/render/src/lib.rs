@@ -32,6 +32,7 @@ pub use effects::{
     BAND_RANGE_DB, ChannelMode, DEFAULT_NORMALIZE_DBFS, EQ_BANDS, Effects, MAX_FADE_SECS,
     PREAMP_RANGE_DB,
 };
+pub use lento_dsp::StemPcm;
 pub use lento_types::StemLevel;
 pub use looping::{LoopExport, MAX_PASSES, TrainerExport};
 pub use naming::{DEFAULT_TEMPLATE, NameFields, expand_name};

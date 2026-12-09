@@ -117,16 +117,17 @@ impl LoopSource {
     }
 
     /// Take the stem mix over from `old`, the chain this one replaces, if this one is
-    /// to carry it: a move, no allocation. Before this chain's first read only: the mix is
-    /// sought to where the reader starts (`LoopReader::seek` there changes nothing else
-    /// before a read).
+    /// to carry it: a move, no allocation (`old` is left reading `Carry`, so the mix, and
+    /// the references to the shared stem buffers it holds, never drop on the DSP thread).
+    /// Before this chain's first read only: the mix alone is sought to where the reader
+    /// starts, so the reader's own state (loop, crossfade) is untouched.
     pub(crate) fn adopt(&mut self, old: &mut LoopSource) {
         if matches!(self.reader.inner(), Input::Carry)
             && matches!(old.reader.inner(), Input::Stems(_))
         {
             std::mem::swap(self.reader.inner_mut(), old.reader.inner_mut());
             let at = self.reader.position();
-            self.reader.seek(at);
+            self.reader.inner_mut().seek(at);
         }
     }
 
