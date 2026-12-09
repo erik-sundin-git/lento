@@ -16,7 +16,8 @@ Toolkit-free control layer shared by the GUI and the terminal player (ADR 0006):
 - Times are seconds of the original song. Errors are plain `String` messages.
 - Nothing here runs on an audio thread; the only thread it starts is the `wave-fill` thread.
 - Session saves and `open_song` do file I/O: call them off the UI thread.
-- Depends on: `engine`, `session`, `types` (plus `serde_json`). Used by: CLI (terminal player), GUI.
+- `stems` module (M5-08a): the only frontend route to `lento-stems`: `Backend::{Builtin, Demucs, AudioSeparator, Fake(n)}`, `open(cache, fast_id, backend, pcm) -> Opened::{Cached(SongStems), Splitting(Split)}`, `Split::{progress, is_finished, cancel, finish}`, `SongStems::{names, len, tracks}`, `stem_tracks` (the single hand-off to `StemTracks`), `ModelDownload`, `error_text`. Errors are user-facing `String`s; no stem count is assumed.
+- Depends on: `engine`, `session`, `stems`, `types` (plus `serde_json`). Used by: CLI (terminal player), GUI.
 
 ## Public API
 
@@ -195,3 +196,9 @@ v.follow_playhead(t)       // keeps t at 1/3 of the width when follow is active
 - `MixAction::ToggleFormant` (stored in `session.playback.formant`; `mix_commands` sends `SetFormant`). `MixState::rewind_default` (config `[playback] rewind_on_stop`) and `View::rewind_command()`: the song's own non-zero `rewind_on_stop_s` wins; `restore` always sends it.
 - `Pr` gains `gap_loop` (gap = loop length in output seconds, stored as `practice.gap_unit = "loop"`), `start_delay`, `loop_count`; `practice_commands` sends `SetStartDelay`/`SetLoopCount` always. `set_practice` keys: `gap loop`, `delay`, `passes`. `View::sync_gap()` resends `SetGap` when the loop or speed changed (call once per frame, like `sync_grid`).
 - `Flags` gains `rewind_on_stop`, `start_delay`, `loop_count`, `formant`.
+
+## Stems (`stems.rs`, M5-08a)
+- Cache key is `fast_id` + `Backend::cache_model()` (`fake-N`, `external-demucs-<model>`, ...); a cache hit needs no tool on `PATH`.
+- `finish()` returns `(SongStems, Option<cache warning>)`; cancel gives "Stem splitting was cancelled." and no cache files.
+- `Backend::Builtin` errors until the ONNX model lands (M5-11). `open`, `finish`, `tracks` and `ModelDownload` do file/network I/O or allocate: not on the UI thread.
+- M5-16 changes the engine/export sharing: only `stem_tracks` should change.

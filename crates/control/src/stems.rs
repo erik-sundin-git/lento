@@ -1,0 +1,257 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Stem splitting for the frontends (SPEC-DSP-041): the one place the GUI and the CLI reach
+//! `lento-stems` (owner, 2026-12-09). Pick a [`Backend`], [`open`] a song (cache hit or a
+//! background [`Split`]), poll, cancel, and hand the stems to the engine with [`stem_tracks`].
+//! Errors are user-facing strings. Nothing here runs on an audio thread; `open`, `Split::finish`
+//! and model downloads do file or network I/O, so call them off the UI thread.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::thread::JoinHandle;
+
+use lento_engine::{Pcm, StemTracks};
+use lento_stems::{
+    ExternalSeparator, ExternalTool, FakeSeparator, ModelStore, SeparationJob, StemCache,
+    StemError, StemKey, StemSeparator, Stems,
+};
+
+pub use lento_stems::{
+    DEFAULT_MODEL_ID, MODELS, ModelInfo, ModelStore as Models, StemCache as Cache,
+};
+
+/// Which engine splits the song.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Backend {
+    /// The built-in model (ONNX, M5-11); not available in this build yet.
+    Builtin(String),
+    /// The user's `demucs` CLI on `PATH`; the string is the model name (empty: tool default).
+    Demucs(String),
+    /// The user's `audio-separator` CLI on `PATH`; the string is the model name.
+    AudioSeparator(String),
+    /// `n` round-robin stems, for tests and demos.
+    Fake(usize),
+}
+
+impl Backend {
+    /// The cache directory name for this backend (distinct per model and stem count).
+    pub fn cache_model(&self) -> String {
+        match self {
+            Backend::Builtin(m) => m.clone(),
+            Backend::Demucs(m) => format!("external-demucs-{m}"),
+            Backend::AudioSeparator(m) => format!("external-audio-separator-{m}"),
+            Backend::Fake(n) => format!("fake-{n}"),
+        }
+    }
+
+    fn separator(&self) -> Result<Box<dyn StemSeparator>, String> {
+        match self {
+            Backend::Builtin(_) => Err("The built-in stem model is not available in this build \
+                 (ONNX Runtime is missing); use the demucs or audio-separator backend."
+                .into()),
+            Backend::Demucs(m) => external(ExternalTool::Demucs, m),
+            Backend::AudioSeparator(m) => external(ExternalTool::AudioSeparator, m),
+            Backend::Fake(n) => Ok(Box::new(FakeSeparator::new(*n))),
+        }
+    }
+}
+
+fn external(tool: ExternalTool, model: &str) -> Result<Box<dyn StemSeparator>, String> {
+    ExternalSeparator::new(tool, model)
+        .map(|s| Box::new(s) as Box<dyn StemSeparator>)
+        .map_err(|e| error_text(&e))
+}
+
+/// A song's stems: names plus audio, in the model's order. Never assumes a stem count.
+#[derive(Clone, Debug)]
+pub struct SongStems {
+    stems: Stems,
+}
+
+impl SongStems {
+    pub fn names(&self) -> Vec<String> {
+        self.stems.iter().map(|s| s.name.to_string()).collect()
+    }
+    pub fn len(&self) -> usize {
+        self.stems.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.stems.is_empty()
+    }
+    /// The audio in the format the engine takes (`StemTracks`): converts to 16-bit, allocates;
+    /// call off the UI thread.
+    pub fn tracks(&self) -> Result<StemTracks, String> {
+        stem_tracks(&self.stems)
+    }
+    /// Sample rate and channel count shared by all stems.
+    pub fn rate_channels(&self) -> (u32, u16) {
+        self.stems
+            .iter()
+            .next()
+            .map_or((0, 0), |s| (s.pcm.sample_rate, s.pcm.channels))
+    }
+}
+
+/// THE hand-off to the engine: every stem's samples into `StemTracks::new`. (M5-16 changes how
+/// stems are shared with export; only this function should need to change.)
+pub fn stem_tracks(stems: &Stems) -> Result<StemTracks, String> {
+    let first = stems
+        .iter()
+        .next()
+        .ok_or_else(|| "There are no stems to play.".to_owned())?;
+    let refs: Vec<&[f32]> = stems.iter().map(|s| s.pcm.samples.as_slice()).collect();
+    StemTracks::new(&refs, first.pcm.sample_rate, first.pcm.channels)
+        .map_err(|e| format!("The stems cannot be played: {e}"))
+}
+
+/// A running split. Poll `progress`/`is_finished`, then `finish`.
+#[derive(Debug)]
+pub struct Split {
+    job: SeparationJob,
+    model: String,
+}
+
+impl Split {
+    /// 0.0..=1.0.
+    pub fn progress(&self) -> f32 {
+        self.job.progress()
+    }
+    pub fn is_finished(&self) -> bool {
+        self.job.is_finished()
+    }
+    /// Stop the split; `finish` then returns the cancelled message and no cache is left.
+    pub fn cancel(&self) {
+        self.job.cancel();
+    }
+    /// The cache directory name of the model being run.
+    pub fn model(&self) -> &str {
+        &self.model
+    }
+    /// Wait for the end. The second field is a cache-write warning: the stems are still good.
+    pub fn finish(self) -> Result<(SongStems, Option<String>), String> {
+        let r = self.job.join().map_err(|e| error_text(&e))?;
+        Ok((
+            SongStems { stems: r.stems },
+            r.cache_error.map(|e| error_text(&e)),
+        ))
+    }
+}
+
+/// What `open` found.
+#[derive(Debug)]
+pub enum Opened {
+    /// Already split before: loaded from the cache, nothing was re-split.
+    Cached(SongStems),
+    /// Not cached: a split is running in the background.
+    Splitting(Split),
+}
+
+/// The cached stems of `fast_id` for `backend`, if any (no tool or model needed).
+pub fn cached(cache: &StemCache, fast_id: &str, backend: &Backend) -> Option<SongStems> {
+    cache
+        .load(&StemKey::new(fast_id, &backend.cache_model()))
+        .map(|stems| SongStems { stems })
+}
+
+/// Cache hit, else start a split of the fully decoded `pcm` (stored under `fast_id` and the
+/// backend's model when it ends). Errors: tool not found, built-in model unavailable.
+pub fn open(
+    cache: &StemCache,
+    fast_id: &str,
+    backend: &Backend,
+    pcm: Pcm,
+) -> Result<Opened, String> {
+    if let Some(s) = cached(cache, fast_id, backend) {
+        return Ok(Opened::Cached(s));
+    }
+    start(cache, fast_id, backend, pcm).map(Opened::Splitting)
+}
+
+/// Always split (a forced refresh), caching the result.
+pub fn start(
+    cache: &StemCache,
+    fast_id: &str,
+    backend: &Backend,
+    pcm: Pcm,
+) -> Result<Split, String> {
+    let sep = backend.separator()?;
+    let model = backend.cache_model();
+    let key = StemKey::new(fast_id, &model);
+    Ok(Split {
+        job: SeparationJob::spawn(sep, pcm, Some((cache.clone(), key))),
+        model,
+    })
+}
+
+/// The default stem cache directory (`$XDG_CACHE_HOME/lento/stems`).
+pub fn default_cache() -> Option<StemCache> {
+    StemCache::default_location()
+}
+
+/// A built-in model download in the background; nothing is downloaded unless a frontend
+/// starts this on the user's request.
+#[derive(Debug)]
+pub struct ModelDownload {
+    handle: JoinHandle<Result<PathBuf, StemError>>,
+    cancel: Arc<AtomicBool>,
+    progress: Arc<AtomicU32>,
+}
+
+impl ModelDownload {
+    pub fn start(store: ModelStore, id: &str) -> Self {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let progress = Arc::new(AtomicU32::new(0f32.to_bits()));
+        let (c, p, id) = (cancel.clone(), progress.clone(), id.to_owned());
+        let handle = std::thread::Builder::new()
+            .name("lento-model-dl".into())
+            .spawn(move || {
+                let report = |f: f32| p.store(f.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
+                store.download(&id, &report, &c)
+            })
+            .expect("spawn model download thread");
+        Self {
+            handle,
+            cancel,
+            progress,
+        }
+    }
+    pub fn progress(&self) -> f32 {
+        f32::from_bits(self.progress.load(Ordering::Relaxed))
+    }
+    pub fn is_finished(&self) -> bool {
+        self.handle.is_finished()
+    }
+    pub fn cancel(&self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+    /// The path of the verified model file.
+    pub fn finish(self) -> Result<PathBuf, String> {
+        match self.handle.join() {
+            Ok(r) => r.map_err(|e| error_text(&e)),
+            Err(_) => Err("The model download stopped unexpectedly.".into()),
+        }
+    }
+}
+
+/// The verified model file, if it is already downloaded.
+pub fn model_path(store: &ModelStore, id: &str) -> Option<PathBuf> {
+    store.path_if_present(id)
+}
+
+/// A message for the user (CLI line or GUI toast) for a stems error.
+pub fn error_text(e: &StemError) -> String {
+    match e {
+        StemError::Cancelled => "Stem splitting was cancelled.".into(),
+        StemError::Model(m) if m.contains("not found on PATH") => {
+            format!("Stem splitting needs an external tool: {m}.")
+        }
+        StemError::Model(m) => format!("Stem splitting failed: {m}"),
+        StemError::Io(_) => format!("The stem cache could not be used: {e}."),
+        StemError::UnknownModel(m) => format!("There is no stem model called {m:?}."),
+        StemError::Download(m) => {
+            format!("The model download failed: {m}. Check the network and try again.")
+        }
+        _ => format!("Stem splitting failed: {e}."),
+    }
+}
