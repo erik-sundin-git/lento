@@ -161,11 +161,17 @@ fn mixes_over_one_stem_pcm_share_the_buffers() {
     assert_eq!(copy.1, 0, "a clone copied samples");
     assert!(a.shares(&pcm) && b.shares(&pcm) && b.shares(&copy.0));
     for i in 0..3 {
-        let (x, y) = (pcm.samples(i).expect("stem"), copy.0.samples(i).expect("stem"));
+        let (x, y) = (
+            pcm.samples(i).expect("stem"),
+            copy.0.samples(i).expect("stem"),
+        );
         assert_eq!(x.as_ptr(), y.as_ptr());
     }
     let other = StemPcm::new(stereo_stems(3, 0.5, 0.3), SR, 2).expect("pcm");
-    assert!(!a.shares(&other), "equal samples in other buffers are not shared");
+    assert!(
+        !a.shares(&other),
+        "equal samples in other buffers are not shared"
+    );
     // Independent settings over the same samples.
     b.set_mute(0, true);
     let (ra, rb) = (drain(&mut a, 512, |_, _| {}), drain(&mut b, 512, |_, _| {}));
