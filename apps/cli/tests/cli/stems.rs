@@ -4,6 +4,7 @@
 #![allow(clippy::unwrap_used)]
 use std::path::Path;
 use std::process::{Command, Output};
+use std::time::Duration;
 
 const RATE: u32 = 8000;
 
@@ -15,6 +16,7 @@ fn run_in(home: &Path, args: &[&str]) -> Output {
         .env("XDG_CONFIG_HOME", home.join("config"))
         .env("XDG_DATA_HOME", home.join("data"))
         .env("XDG_CACHE_HOME", home.join("cache"))
+        .env("LENTO_SESSION_DIR", home.join("sessions"))
         .output()
         .unwrap()
 }
@@ -222,4 +224,194 @@ fn fake_backend_is_hidden_from_help() {
     let f = Fx::new();
     let o = f.run(&["stems", "split", "--help"]);
     assert!(!out(&o).contains("fake"));
+}
+
+#[test]
+fn split_json_prints_file_backend_and_stems() {
+    let f = Fx::new();
+    let o = f.run(&["--json", "stems", "split", &f.song, "--backend", "fake:3"]);
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    let j: serde_json::Value = serde_json::from_str(out(&o).trim()).unwrap();
+    assert_eq!(j["file"], f.song.as_str());
+    assert_eq!(j["backend"], "fake-3");
+    assert_eq!(j["stems"].as_array().unwrap().len(), 3, "{j}");
+}
+
+#[test]
+fn a_cached_split_is_not_repeated_unless_forced() {
+    let f = Fx::new();
+    let first = f.split("fake:3");
+    assert!(!err(&first).contains("already cached"), "{}", err(&first));
+    let second = f.split("fake:3");
+    assert_eq!(second.status.code(), Some(0));
+    assert!(err(&second).contains("already cached"), "{}", err(&second));
+    assert_eq!(out(&second), out(&first));
+    let forced = f.run(&["stems", "split", &f.song, "--backend", "fake:3", "--force"]);
+    assert_eq!(forced.status.code(), Some(0), "{}", err(&forced));
+    assert!(!err(&forced).contains("already cached"), "{}", err(&forced));
+}
+
+#[test]
+fn split_exit_codes_are_1_for_a_failed_split_and_2_for_usage() {
+    let f = Fx::new();
+    // The built-in model is not downloaded: a failed split, exit 1, with the message.
+    let o = f.run(&["stems", "split", &f.song]);
+    assert_eq!(o.status.code(), Some(1), "{}", err(&o));
+    assert!(err(&o).contains("not downloaded"), "{}", err(&o));
+    let o = f.split("nonsense");
+    assert_eq!(o.status.code(), Some(2), "{}", err(&o));
+    let o = f.run(&[
+        "stems",
+        "split",
+        "/nonexistent/song.wav",
+        "--backend",
+        "fake:3",
+    ]);
+    assert_eq!(o.status.code(), Some(2), "{}", err(&o));
+}
+
+#[test]
+fn split_progress_goes_to_stderr_only_when_asked_for() {
+    // 2 chunks of 4096 frames, 300 ms each: a few polls of the progress loop.
+    let run = |extra: &[&str]| {
+        let f = Fx::new();
+        let mut a = vec!["stems", "split", &f.song, "--backend", "fake-slow:3:300"];
+        a.extend(extra);
+        let o = f.run(&a);
+        assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+        (out(&o), err(&o))
+    };
+    let (so, se) = run(&["--progress", "always"]);
+    assert!(se.contains("splitting"), "{se}");
+    assert!(!so.contains("splitting"), "{so}");
+    assert!(!run(&["--progress", "always", "-q"]).1.contains("splitting"));
+    assert!(
+        !run(&["--progress", "always", "--json"])
+            .1
+            .contains("splitting")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn sigint_mid_split_exits_130_and_leaves_no_cache_entry() {
+    use std::io::Read;
+    use std::process::Stdio;
+    let f = Fx::new();
+    // 2 chunks of 4096 frames at 2 s each: the split takes 4 s unless it is cancelled.
+    let mut child = Command::new(env!("CARGO_BIN_EXE_lento"))
+        .args([
+            "stems",
+            "split",
+            &f.song,
+            "--backend",
+            "fake-slow:3:2000",
+            "--progress",
+            "always",
+        ])
+        .env_clear()
+        .env("HOME", f.dir.path())
+        .env("XDG_CONFIG_HOME", f.dir.path().join("config"))
+        .env("XDG_CACHE_HOME", f.dir.path().join("cache"))
+        .env("XDG_DATA_HOME", f.dir.path().join("data"))
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // The first progress text means the handler is installed and the split is running.
+    let mut e = child.stderr.take().unwrap();
+    let mut seen = Vec::new();
+    let mut b = [0u8; 1];
+    while !String::from_utf8_lossy(&seen).contains("splitting") {
+        assert_eq!(e.read(&mut b).unwrap(), 1, "no progress before exit");
+        seen.push(b[0]);
+    }
+    let t = std::time::Instant::now();
+    Command::new("kill")
+        .args(["-INT", &child.id().to_string()])
+        .status()
+        .unwrap();
+    let status = child.wait().unwrap();
+    assert_eq!(status.code(), Some(130));
+    assert!(
+        t.elapsed() < Duration::from_millis(3000),
+        "{:?}",
+        t.elapsed()
+    );
+    let l = f.run(&["stems", "list", &f.song, "--backend", "fake:3"]);
+    assert_eq!(out(&l).trim(), "none", "{}", out(&l));
+}
+
+#[test]
+fn stems_download_of_a_present_model_does_not_download_and_exits_0() {
+    let f = Fx::new();
+    // The manifest's htdemucs entry: a sparse file of its size, with the sidecar that
+    // `ModelStore` writes after verifying the hash (keyed by size and mtime), so no 300 MB
+    // file is hashed and nothing is fetched.
+    let (size, sha) = (
+        304_321_552u64,
+        "d2b401f322558cd57d67a752ed7be3fa55178a0626011eda8ac7bb74e17280c0",
+    );
+    let dir = f.dir.path().join("data/lento/models");
+    std::fs::create_dir_all(&dir).unwrap();
+    let h = std::fs::File::create(dir.join("htdemucs.onnx")).unwrap();
+    h.set_len(size).unwrap();
+    let mtime = h
+        .metadata()
+        .unwrap()
+        .modified()
+        .unwrap()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    std::fs::write(
+        dir.join("htdemucs.onnx.sha256ok"),
+        format!("{sha} {size} {mtime}"),
+    )
+    .unwrap();
+    let o = f.run(&["stems", "download"]);
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    assert!(err(&o).contains("already downloaded"), "{}", err(&o));
+    assert!(!err(&o).contains("downloading"), "{}", err(&o));
+    assert!(out(&o).trim().ends_with("htdemucs.onnx"), "{}", out(&o));
+}
+
+#[test]
+fn render_stems_starts_from_the_sessions_saved_mix() {
+    use lento_session::{Session, Store};
+    let f = Fx::new();
+    let names = out(&f.split("fake:3"));
+    let first = names.lines().next().unwrap().to_string();
+    let other = names.lines().nth(1).unwrap().to_string();
+    let mut s = Session::default();
+    s.stems.set_mute(&first, true);
+    let song = Path::new(&f.song);
+    Store::new(f.dir.path().join("sessions"))
+        .save_for(song, &lento_session::fast_id(song).unwrap(), &s)
+        .unwrap();
+    let go = |name: &str, spec: &str| {
+        let o = f.out(name);
+        let r = f.run(&[
+            "render",
+            &f.song,
+            "-o",
+            o.to_str().unwrap(),
+            "--tags",
+            "none",
+            "--stems",
+            spec,
+            "--stems-backend",
+            "fake:3",
+        ]);
+        assert_eq!(r.status.code(), Some(0), "{}", err(&r));
+        rms(&o)
+    };
+    let o = f.render("all.wav", &format!("{first}=0dB"), "fake:3");
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    let all = rms(&f.out("all.wav"));
+    let share = |x: f64| (x / all).powi(2);
+    // The saved mute stays when the flag names another stem; the flag overrides it per stem.
+    let kept = go("kept.wav", &format!("{other}=0dB"));
+    assert!((share(kept) - 2.0 / 3.0).abs() < 0.06, "{}", share(kept));
+    let undone = go("undone.wav", &format!("{first}=0dB"));
+    assert!((share(undone) - 1.0).abs() < 0.06, "{}", share(undone));
 }

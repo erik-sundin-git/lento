@@ -57,7 +57,11 @@ impl Keys for Script {
 }
 
 fn wav(dir: &Path, secs: u32) -> PathBuf {
-    let (rate, n) = (8000u32, 8000 * secs);
+    wav_at(dir, secs, 8000)
+}
+
+fn wav_at(dir: &Path, secs: u32, rate: u32) -> PathBuf {
+    let n = rate * secs;
     let mut b = Vec::new();
     b.extend_from_slice(b"RIFF");
     b.extend_from_slice(&(36 + n * 2).to_le_bytes());
@@ -434,6 +438,31 @@ fn screen_80x24_shows_everything() {
     assert!(rows[22].starts_with("loop 0:15.0-0:45.0 on"));
     assert!(rows[22].contains("cpu"));
     assert!(rows[23].starts_with("hello"));
+}
+
+#[test]
+fn screen_80x24_with_the_mixer_on_fits_and_shows_the_stems_line() {
+    let mut v = view();
+    v.msg = "hello".into();
+    v.aux.stems = Some(lento_control::Mixer::new(
+        ["stem1", "stem2", "stem3"].map(String::from).to_vec(),
+    ));
+    v.stem_plan(lento_control::StemAction::ToggleMode);
+    let rows = screen_rows(&v, &two_level_peaks(), 80, 24);
+    assert_eq!(rows.len(), 24);
+    assert!(rows[0].starts_with("song.wav"));
+    // The mixer line sits between the status lines and the message line.
+    assert!(
+        rows[22].starts_with("stems [f]: stem1 0 dB  stem2 0 dB  stem3 0 dB"),
+        "{:?}",
+        &rows[19..]
+    );
+    assert!(rows[23].starts_with("stem mixer on"), "{:?}", rows[23]);
+    assert!(rows[19].starts_with("0:12.0 / 1:00.0"), "{:?}", &rows[19..]);
+    // Small terminals do not panic either.
+    for (w, h) in [(40, 10), (20, 5), (1, 1)] {
+        screen_rows(&v, &Peaks::default(), w, h);
+    }
 }
 
 #[test]
@@ -2051,6 +2080,36 @@ fn spec_dsp_041_ac7_play_mixer_restores_the_saved_mix_and_shows_the_line() {
     let mut v = r.view;
     v.stem_plan(lento_control::StemAction::ToggleMode);
     assert!(status_line(&v).contains("stems [f]: [stem1 0 dB]"));
+}
+
+#[test]
+fn rejected_stems_drop_the_mixer_and_say_so() {
+    let cache = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    // Stems of a 16 kHz file do not fit the 8 kHz song: the engine rejects `LoadStems`.
+    let odd = wav_at(other.path(), 2, 16000);
+    let r = play_full(
+        "\x1b\x1b\x1b\x1bq",
+        true,
+        |_, _| {},
+        |v, _| v.aux.stems_offer = fake_stems(cache.path(), &odd, None),
+    );
+    assert!(r.view.aux.stems.is_none());
+    assert!(!status_line(&r.view).contains("stems:"));
+    // The message itself (a key press clears it, so check the event handler).
+    let mut v = view();
+    v.aux.stems = Some(lento_control::Mixer::new(vec!["a".into()]));
+    let rejected = |command| {
+        lento_engine::Event::Warning(lento_engine::EngineWarning::Rejected {
+            command,
+            state: PlayState::Ready,
+        })
+    };
+    super::apply(rejected("set-stem-mix"), &mut v);
+    assert!(v.aux.stems.is_some(), "other rejections keep the mixer");
+    super::apply(rejected("load-stems"), &mut v);
+    assert!(v.aux.stems.is_none());
+    assert!(v.msg.contains("stems could not be loaded"), "{}", v.msg);
 }
 
 #[test]

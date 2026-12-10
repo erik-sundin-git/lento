@@ -26,7 +26,7 @@ pub fn run(g: &Global, c: &StemsCmd) -> Result<Exit, CliError> {
     }
 }
 
-/// `--backend` and `--model` as a `Backend`. `fake:N` (N stems) is for tests and hidden.
+/// `--backend` and `--model` as a `Backend`. `fake:N` (N stems) and `fake-slow:N:MS` are for tests and hidden.
 pub fn parse_backend(name: Option<&str>, model: Option<&str>) -> Result<Backend, CliError> {
     let m = model.map(str::to_string);
     Ok(match name.unwrap_or("builtin") {
@@ -35,6 +35,17 @@ pub fn parse_backend(name: Option<&str>, model: Option<&str>) -> Result<Backend,
         "audio-separator" => Backend::AudioSeparator(m.unwrap_or_default()),
         other => match other.strip_prefix("fake:").map(str::parse::<usize>) {
             Some(Ok(n)) if n > 0 => Backend::Fake(n),
+            // `fake-slow:N:MS`: a fake with a delay per chunk, for the Ctrl-C test.
+            _ if other.starts_with("fake-slow:") => {
+                let mut it = other["fake-slow:".len()..].split(':');
+                match (
+                    it.next().and_then(|n| n.parse::<usize>().ok()),
+                    it.next().and_then(|m| m.parse::<u64>().ok()),
+                ) {
+                    (Some(n), Some(ms)) if n > 0 => Backend::FakeSlow(n, ms),
+                    _ => return Err(CliError::Usage(format!("bad stem backend '{other}'"))),
+                }
+            }
             _ => {
                 return Err(CliError::Usage(format!(
                     "unknown stem backend '{other}': use builtin, demucs or audio-separator"

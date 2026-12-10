@@ -153,6 +153,14 @@ pub fn apply(ev: Event, view: &mut View) {
             view.aux.dirty = true;
             view.aux.pr.progress = Some(p);
         }
+        // The engine refused the stems (format mismatch, or a load in progress): no mixer.
+        Event::Warning(EngineWarning::Rejected {
+            command: "load-stems",
+            ..
+        }) => {
+            view.aux.stems = None;
+            view.msg = "stems could not be loaded".into();
+        }
         Event::Warning(EngineWarning::Rejected { .. }) => {}
         Event::Warning(w) => view.msg = format!("{w:?}"),
         Event::SongEnded => view.aux.nav.on_song_ended(),

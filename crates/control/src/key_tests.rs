@@ -154,6 +154,7 @@ fn stem_mixer_keys_apply_only_in_mixer_mode() {
     for (c, a) in want {
         assert_eq!(tui_map_in(&v, k(c)), Some(Action::Stem(a)), "{c:?}");
     }
-    // Other keys still reach the normal map.
+    // Other keys still reach the normal map; Tab is no mixer alias (SPEC-CLI-012 AC6).
     assert_eq!(tui_map_in(&v, ch('q')), tui_map(ch('q')));
+    assert_eq!(tui_map_in(&v, k(Code::Tab)), tui_map(k(Code::Tab)));
 }
