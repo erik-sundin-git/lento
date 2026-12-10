@@ -203,7 +203,10 @@ impl View {
         };
         let (cmds, msg) = m.apply(&mut self.session.stems, a);
         self.msg = msg;
-        self.aux.dirty = true;
+        // Mode and selection changes leave the mix alone: no session autosave for them.
+        if !cmds.is_empty() {
+            self.aux.dirty = true;
+        }
         cmds
     }
 
