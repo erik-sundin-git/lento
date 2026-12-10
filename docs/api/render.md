@@ -44,6 +44,7 @@ pub struct Tags { title, artist, album: Option<String>, track: Option<u32> }  Ta
 pub fn expand_name(template: &str, f: &NameFields) -> Result<String, RenderError>;  pub const DEFAULT_TEMPLATE: &str  // "{stem}-{speed}.{ext}"
 pub struct NameFields { stem, ext, speed: Speed, pitch: Pitch, marker: Option<String>, loop_name: Option<String>, n: usize }
 pub fn mix_stems(stems: &StemPcm, levels: &[StemLevel]) -> Result<Pcm, RenderError>  // M5-16; shares the buffers, allocates the f32 result
+pub fn mix_stems_cancellable(stems, levels, cancel: &AtomicBool) -> Result<Pcm, RenderError>  // M5-20; checks cancel per block, Err(Cancelled); used by the background export (crate-internal path `stems::`, not yet re-exported from lib.rs)
 pub use lento_dsp::StemPcm;   // shared immutable 16-bit stems (see dsp.md StemMix)
 pub use lento_types::StemLevel;
 pub enum RenderError { Cancelled, EmptyRange, SourceStopped, Engine, UnknownFormat, Exists, SameAsInput, Template, Encode, Io }

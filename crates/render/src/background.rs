@@ -13,9 +13,10 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use crate::stems::mix_stems_cancellable;
 use crate::{
     Dither, ExportJob, Format, NameFields, Progress, RenderError, Settings, StemLevel, StemPcm,
-    Tags, expand_name, export, mix_stems,
+    Tags, expand_name, export,
 };
 
 /// One export to run.
@@ -181,7 +182,7 @@ fn run(
         if let Some(tx) = tx {
             let _ = tx.send(Update::Decoding(None));
         }
-        let pcm = mix_stems(stems, levels)?;
+        let pcm = mix_stems_cancellable(stems, levels, cancel)?;
         return run_export(req, &pcm, tags, cancel, tx);
     }
     let src = lento_decode::open(&req.song).map_err(other)?;
