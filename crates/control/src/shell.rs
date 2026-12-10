@@ -13,10 +13,11 @@ pub enum Tab {
     Eq,
     Trainer,
     Export,
+    Stems,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 4] = [Tab::Loops, Tab::Eq, Tab::Trainer, Tab::Export];
+    pub const ALL: [Tab; 5] = [Tab::Loops, Tab::Eq, Tab::Trainer, Tab::Export, Tab::Stems];
 
     /// The text on the tab.
     pub fn label(self) -> &'static str {
@@ -25,6 +26,7 @@ impl Tab {
             Tab::Eq => "EQ & Mix",
             Tab::Trainer => "Trainer",
             Tab::Export => "Export",
+            Tab::Stems => "Stems",
         }
     }
 
@@ -35,6 +37,7 @@ impl Tab {
             Tab::Eq => "eq",
             Tab::Trainer => "trainer",
             Tab::Export => "export",
+            Tab::Stems => "stems",
         }
     }
 

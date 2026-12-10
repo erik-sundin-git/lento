@@ -52,6 +52,8 @@ pub struct App {
     trainer_panel: crate::trainer_panel::TrainerPanel,
     driver: lento_control::TrainerDriver,
     export_panel: crate::export_panel::ExportPanel,
+    /// The Stems tab (M5-09a).
+    stems_panel: crate::stems_panel::StemsPanel,
     /// The open marker rename prompt: marker id and text.
     renaming: Option<(String, String)>,
     help: bool,
@@ -128,6 +130,7 @@ impl App {
             audition: Default::default(),
             trainer_panel: Default::default(),
             export_panel: Default::default(),
+            stems_panel: Default::default(),
             driver: Default::default(),
             renaming: None,
             help: false,
@@ -158,6 +161,12 @@ impl App {
     /// Where per-song sessions and the recent list live (`None`: no sessions).
     pub fn set_session_dir(&mut self, dir: Option<PathBuf>) {
         self.files.set_session_dir(dir);
+    }
+
+    /// Where stems are cached, which backend splits and where the models live (tests inject a
+    /// fake backend and temporary directories; the defaults are the real ones).
+    pub fn set_stems_setup(&mut self, setup: crate::stems_panel::StemsSetup) {
+        self.files.stems = setup;
     }
 
     /// Opens a song: its session is looked up and restored (SPEC-GUI-012).
@@ -471,6 +480,8 @@ impl App {
             trainer: &mut self.trainer_panel,
             driver: &mut self.driver,
             export: &mut self.export_panel,
+            stems: &mut self.stems_panel,
+            stems_setup: &self.files.stems,
             song: self.files.song.as_deref(),
         };
         crate::drawer::show(ui, &mut self.shell, screen.width(), &mut panels);
@@ -555,6 +566,10 @@ impl App {
         self.keys(&ctx);
         self.feed(&ctx);
         self.loop_edits();
+        self.stems_panel.tick(&ctx, &mut self.files.view, &self.engine);
+        if let Some(s) = self.stems_panel.take_status() {
+            self.status = s;
+        }
         self.regions(ui);
         self.save_shell(shell);
         if let Some(g) = self.wave.take_gesture() {

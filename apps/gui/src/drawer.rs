@@ -20,6 +20,8 @@ pub struct Panels<'a> {
     pub trainer: &'a mut TrainerPanel,
     pub driver: &'a mut TrainerDriver,
     pub export: &'a mut crate::export_panel::ExportPanel,
+    pub stems: &'a mut crate::stems_panel::StemsPanel,
+    pub stems_setup: &'a crate::stems_panel::StemsSetup,
     pub song: Option<&'a std::path::Path>,
 }
 
@@ -80,5 +82,8 @@ fn body(ui: &mut egui::Ui, tab: Tab, p: &mut Panels) {
         Tab::Trainer => p.trainer.show(ui, p.view, p.engine, p.driver, p.tokens),
         Tab::Eq => crate::mix_panel::show(ui, p.view, p.engine, p.tokens),
         Tab::Export => p.export.show(ui, p.view, p.song, p.tokens),
+        Tab::Stems => p
+            .stems
+            .show(ui, p.view, p.engine, p.song, p.stems_setup, p.tokens),
     }
 }

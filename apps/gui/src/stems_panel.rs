@@ -1,0 +1,413 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The Stems tab (M5-09a; SPEC-DSP-041 AC4/AC7/AC8/AC10): split the open song into stems with
+//! progress and cancel, download the built-in model, and mix the stems. Everything slow
+//! (`open`, `finish`, `tracks`, the model download) runs on worker threads; the UI thread only
+//! polls handles and draws. The mixer rows come from `control::mixer`; every change is a
+//! `StemAction` through the planner.
+
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+
+use lento_control::mixer::StemAction;
+use lento_control::stems::{
+    self, Backend, Cache, DEFAULT_MODEL_ID, ModelDownload, Models, Opened, Split,
+};
+use lento_control::{Action, View};
+use lento_engine::{Engine, StemTracks};
+
+use crate::theme::{MIN_CONTROL, Tokens};
+use crate::transport::dispatch;
+
+/// Gain range of a fader in dB (`-60` is off).
+const GAIN_RANGE: std::ops::RangeInclusive<f32> = -60.0..=6.0;
+/// How often a running job repaints the UI.
+const REPAINT: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// Where stems are cached, which backend splits, and where the built-in models live. The
+/// defaults are the real ones; tests inject a fake backend and temporary directories.
+#[derive(Debug, Clone)]
+pub struct StemsSetup {
+    pub cache: Option<Cache>,
+    pub backend: Backend,
+    /// None: the default model directory.
+    pub models: Option<Models>,
+}
+
+impl Default for StemsSetup {
+    fn default() -> Self {
+        Self {
+            cache: stems::default_cache(),
+            backend: Backend::Builtin(DEFAULT_MODEL_ID.to_owned()),
+            models: None,
+        }
+    }
+}
+
+impl StemsSetup {
+    /// The song's cached stems, the session's `model` first (the configured backend is tried
+    /// as well as the known ones). Does file I/O.
+    pub fn cached(&self, song: &Path, model: Option<&str>) -> Option<(stems::SongStems, String)> {
+        let cache = self.cache.as_ref()?;
+        let id = lento_session::fast_id(song).ok()?;
+        let mut backends = stems::candidates();
+        if !backends.contains(&self.backend) {
+            backends.push(self.backend.clone());
+        }
+        stems::find_cached(cache, &id, backends, model)
+    }
+
+    fn models(&self) -> Option<Models> {
+        self.models.clone().or_else(Models::default_location)
+    }
+
+    /// The built-in model's id and size in MB when it is selected but not downloaded.
+    fn missing_model(&self) -> Option<u64> {
+        let Backend::Builtin(id) = &self.backend else {
+            return None;
+        };
+        let info = stems::MODELS.iter().find(|m| m.id == id.as_str())?;
+        stems::model_path(&self.models()?, id)
+            .is_none()
+            .then(|| info.size.div_ceil(1_000_000))
+    }
+}
+
+/// Stems ready for the engine (built off the UI thread).
+struct Loaded {
+    tracks: StemTracks,
+    names: Vec<String>,
+    model: String,
+    warning: Option<String>,
+}
+
+enum Started {
+    Split(Split),
+    Ready(Loaded),
+}
+
+type Reply<T> = Receiver<Result<T, String>>;
+
+enum Job {
+    Idle,
+    /// `open` is running (cache look-up, model load).
+    Starting(Reply<Started>),
+    Splitting(Split),
+    /// `finish` and `tracks` are running.
+    Loading(Reply<Loaded>),
+    Downloading(ModelDownload),
+    Failed(String),
+}
+
+/// The tab's state.
+pub struct StemsPanel {
+    job: Job,
+    /// The engine's song key the job belongs to.
+    key: u64,
+    status: Option<String>,
+}
+
+impl Default for StemsPanel {
+    fn default() -> Self {
+        Self {
+            job: Job::Idle,
+            key: 0,
+            status: None,
+        }
+    }
+}
+
+impl std::fmt::Debug for StemsPanel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StemsPanel").finish_non_exhaustive()
+    }
+}
+
+fn load(split: Split) -> Result<Loaded, String> {
+    let model = split.model().to_owned();
+    let (stems, warning) = split.finish()?;
+    Ok(Loaded {
+        tracks: stems.tracks()?,
+        names: stems.names(),
+        model,
+        warning,
+    })
+}
+
+impl StemsPanel {
+    /// A split or download is running (the app keeps repainting).
+    pub fn busy(&self) -> bool {
+        !matches!(self.job, Job::Idle | Job::Failed(_))
+    }
+
+    /// The panel's latest message for the status line, once.
+    pub fn take_status(&mut self) -> Option<String> {
+        self.status.take()
+    }
+
+    fn fail(&mut self, e: String) {
+        self.status = Some(e.clone());
+        self.job = Job::Failed(e);
+    }
+
+    /// Back to "Split stems"; a running split is stopped.
+    fn reset(&mut self) {
+        if let Job::Splitting(s) = std::mem::replace(&mut self.job, Job::Idle) {
+            abandon(s);
+        }
+    }
+
+    /// Per frame: follow the job, and hand finished stems to the engine.
+    pub fn tick(&mut self, ctx: &egui::Context, view: &mut View, engine: &Engine) {
+        let key = engine.snapshot().song;
+        if key != self.key {
+            // Another song: its stems are not this job's.
+            self.key = key;
+            self.reset();
+        }
+        match std::mem::replace(&mut self.job, Job::Idle) {
+            Job::Starting(rx) => match rx.try_recv() {
+                Ok(Ok(Started::Split(s))) => self.job = Job::Splitting(s),
+                Ok(Ok(Started::Ready(l))) => self.ready(view, engine, l),
+                Ok(Err(e)) => self.fail(e),
+                Err(TryRecvError::Empty) => self.job = Job::Starting(rx),
+                Err(TryRecvError::Disconnected) => self.fail("Stem splitting stopped.".into()),
+            },
+            Job::Splitting(s) if s.is_finished() => {
+                let (tx, rx) = mpsc::channel();
+                let spawned = std::thread::Builder::new()
+                    .name("stems-finish".into())
+                    .spawn(move || {
+                        let _ = tx.send(load(s));
+                    });
+                match spawned {
+                    Ok(_) => self.job = Job::Loading(rx),
+                    Err(e) => self.fail(format!("Stem splitting could not finish: {e}")),
+                }
+            }
+            Job::Loading(rx) => match rx.try_recv() {
+                Ok(Ok(l)) => self.ready(view, engine, l),
+                Ok(Err(e)) => self.fail(e),
+                Err(TryRecvError::Empty) => self.job = Job::Loading(rx),
+                Err(TryRecvError::Disconnected) => self.fail("Stem splitting stopped.".into()),
+            },
+            Job::Downloading(d) if d.is_finished() => match d.finish() {
+                Ok(_) => self.status = Some("Stem model downloaded".into()),
+                Err(e) => self.fail(e),
+            },
+            other => self.job = other,
+        }
+        if self.busy() {
+            ctx.request_repaint_after(REPAINT);
+        }
+    }
+
+    fn ready(&mut self, view: &mut View, engine: &Engine, l: Loaded) {
+        lento_control::session::load_stems(engine, view, l.tracks, l.names, &l.model);
+        view.aux.dirty = true;
+        self.status = Some(l.warning.unwrap_or_else(|| "Stems ready".into()));
+    }
+
+    /// Starts a split of the open song on a worker thread.
+    fn split(&mut self, engine: &Engine, song: Option<PathBuf>, setup: &StemsSetup) {
+        let (Some(file), Some(pcm), Some(cache)) = (song, engine.song_pcm(), setup.cache.clone())
+        else {
+            return self.fail("There is no song or stem cache to split into.".into());
+        };
+        if !pcm.is_complete() {
+            return self.fail("The song is still decoding; split it when that is done.".into());
+        }
+        let (backend, models) = (setup.backend.clone(), setup.models.clone());
+        let (tx, rx) = mpsc::channel();
+        let run = move || -> Result<Started, String> {
+            let id = lento_session::fast_id(&file)
+                .map_err(|e| format!("The song cannot be read: {e}"))?;
+            match stems::open_in(&cache, &id, &backend, pcm, models.as_ref())? {
+                Opened::Splitting(s) => Ok(Started::Split(s)),
+                Opened::Cached(s) => Ok(Started::Ready(Loaded {
+                    tracks: s.tracks()?,
+                    names: s.names(),
+                    model: backend.cache_model(),
+                    warning: None,
+                })),
+            }
+        };
+        let spawned = std::thread::Builder::new()
+            .name("stems-start".into())
+            .spawn(move || {
+                let _ = tx.send(run());
+            });
+        match spawned {
+            Ok(_) => self.job = Job::Starting(rx),
+            Err(e) => self.fail(format!("Stem splitting could not start: {e}")),
+        }
+    }
+
+    fn download(&mut self, setup: &StemsSetup) {
+        let Backend::Builtin(id) = &setup.backend else {
+            return;
+        };
+        let started = setup
+            .models()
+            .ok_or_else(|| "There is no data directory for the stem models.".to_owned())
+            .and_then(|m| ModelDownload::start(m, id));
+        match started {
+            Ok(d) => self.job = Job::Downloading(d),
+            Err(e) => self.fail(e),
+        }
+    }
+
+    /// The tab.
+    pub fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        view: &mut View,
+        engine: &Engine,
+        song: Option<&Path>,
+        setup: &StemsSetup,
+        t: &Tokens,
+    ) {
+        if view.aux.stems.is_some() {
+            return mixer(ui, view, engine, t);
+        }
+        let Some(song) = song else {
+            ui.weak("Open a song to split it into stems.");
+            return;
+        };
+        match &self.job {
+            Job::Idle => {
+                if button(ui, "Split stems") {
+                    self.split(engine, Some(song.into()), setup);
+                }
+            }
+            Job::Starting(_) | Job::Loading(_) => {
+                ui.add(egui::ProgressBar::new(1.0).text("Preparing stems").animate(true));
+                if button(ui, "Cancel") {
+                    self.reset();
+                }
+            }
+            Job::Splitting(s) => {
+                let p = s.progress();
+                ui.add(egui::ProgressBar::new(p).text(format!("Splitting {:.0}%", p * 100.0)));
+                if button(ui, "Cancel") {
+                    self.reset();
+                }
+            }
+            Job::Downloading(d) => {
+                let p = d.progress();
+                ui.add(egui::ProgressBar::new(p).text(format!("Downloading {:.0}%", p * 100.0)));
+                if button(ui, "Cancel") {
+                    self.job = Job::Idle; // dropping the handle cancels
+                }
+            }
+            Job::Failed(e) => {
+                ui.colored_label(ui.visuals().error_fg_color, e.as_str());
+                if let Some(mb) = setup.missing_model() {
+                    if button(ui, &format!("Download model ({mb} MB)")) {
+                        self.download(setup);
+                    }
+                } else if button(ui, "Split stems") {
+                    self.split(engine, Some(song.into()), setup);
+                }
+            }
+        }
+    }
+}
+
+/// Stops a split the user gave up and lets its thread end off the UI thread.
+fn abandon(s: Split) {
+    s.cancel();
+    let _ = std::thread::Builder::new()
+        .name("stems-abandon".into())
+        .spawn(move || {
+            let _ = s.finish();
+        });
+}
+
+fn button(ui: &mut egui::Ui, text: &str) -> bool {
+    ui.add(egui::Button::new(text).min_size(egui::Vec2::splat(MIN_CONTROL)))
+        .clicked()
+}
+
+/// One click in the mixer: the row it is for (the planner acts on the selected stem).
+enum Click {
+    Select(usize),
+    Row(usize, StemAction),
+    All(StemAction),
+}
+
+/// The mixer strip: one row per stem, then Reset and the presets.
+fn mixer(ui: &mut egui::Ui, view: &mut View, engine: &Engine, t: &Tokens) {
+    let Some(m) = view.aux.stems.as_ref() else {
+        return;
+    };
+    let mix = &view.session.stems;
+    let rows = m.rows(mix);
+    let presets: Vec<String> = m.presets(mix).into_iter().map(|p| p.name).collect();
+    let (sel, len) = (m.sel, rows.len());
+    let mut clicks = Vec::new();
+    for (i, row) in rows.iter().enumerate() {
+        let gain = mix.get(&row.name).map_or(0.0, |s| s.gain_db);
+        let gain = if gain.is_nan() {
+            0.0
+        } else {
+            gain.clamp(*GAIN_RANGE.start(), *GAIN_RANGE.end())
+        };
+        let fill = if row.selected {
+            t.accent.gamma_multiply(0.25)
+        } else {
+            egui::Color32::TRANSPARENT
+        };
+        egui::Frame::new().fill(fill).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                if ui.selectable_label(row.selected, &row.name).clicked() {
+                    clicks.push(Click::Select(i));
+                }
+                let mut g = gain;
+                let slider = egui::Slider::new(&mut g, GAIN_RANGE)
+                    .show_value(false)
+                    .step_by(1.0);
+                if ui.add(slider).changed() {
+                    clicks.push(Click::Row(i, StemAction::Gain(g - gain)));
+                }
+                ui.label(&row.gain);
+                let toggle = |on: bool, s: &str| {
+                    egui::Button::new(s)
+                        .selected(on)
+                        .min_size(egui::Vec2::splat(MIN_CONTROL))
+                };
+                if ui.add(toggle(row.mute, "M")).clicked() {
+                    clicks.push(Click::Row(i, StemAction::Mute));
+                }
+                if ui.add(toggle(row.solo, "S")).clicked() {
+                    clicks.push(Click::Row(i, StemAction::Solo));
+                }
+            });
+        });
+    }
+    ui.horizontal_wrapped(|ui| {
+        if button(ui, "Reset") {
+            clicks.push(Click::All(StemAction::Reset));
+        }
+        for (n, name) in presets.iter().enumerate() {
+            if button(ui, name) {
+                let n = u8::try_from(n + 1).unwrap_or(u8::MAX);
+                clicks.push(Click::All(StemAction::Preset(n)));
+            }
+        }
+    });
+    let mut at = sel;
+    for c in clicks {
+        let (row, act) = match c {
+            Click::Select(i) => (i, None),
+            Click::Row(i, a) => (i, Some(a)),
+            Click::All(a) => (at, Some(a)),
+        };
+        for _ in 0..(row + len - at) % len.max(1) {
+            dispatch(view, engine, Action::Stem(StemAction::Next));
+        }
+        at = row;
+        if let Some(a) = act {
+            dispatch(view, engine, Action::Stem(a));
+        }
+    }
+}

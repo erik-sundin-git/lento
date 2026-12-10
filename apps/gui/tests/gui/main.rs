@@ -15,6 +15,7 @@ mod scenario_m4;
 mod settings;
 mod shell;
 mod slots;
+mod stems_panel;
 mod stage;
 mod trainer;
 mod trainer_panel;

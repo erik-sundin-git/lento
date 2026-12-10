@@ -2002,7 +2002,7 @@ fn fake_stems(cache_dir: &Path, song: &Path, model: Option<&str>) -> Option<(Son
     let pcm = lento_engine::start_decode(song).unwrap().1.join().unwrap();
     let job = lento_control::stems::start(&cache, &id, &Backend::Fake(3), pcm).unwrap();
     job.finish().unwrap();
-    super::find_cached(&cache, &id, vec![Backend::Fake(2), Backend::Fake(3)], model)
+    lento_control::stems::find_cached(&cache, &id, vec![Backend::Fake(2), Backend::Fake(3)], model)
 }
 
 #[test]
@@ -2063,5 +2063,5 @@ fn play_without_stems_shows_no_mixer_and_f_only_says_so() {
     assert!(!status_line(&r.view).contains("stems"));
     let empty = tempfile::tempdir().unwrap();
     let c = Cache::at(empty.path().to_path_buf());
-    assert!(super::find_cached(&c, "id", vec![Backend::Fake(3)], None).is_none());
+    assert!(lento_control::stems::find_cached(&c, "id", vec![Backend::Fake(3)], None).is_none());
 }

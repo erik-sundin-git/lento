@@ -82,6 +82,8 @@ pub struct Files {
     song_loaded: bool,
     /// The open song's path (the Export tab reads it).
     pub(crate) song: Option<PathBuf>,
+    /// Where stems are cached and which backend splits (M5-09a).
+    pub(crate) stems: crate::stems_panel::StemsSetup,
     /// The sidebar asked for "Batch export playlist..." (the app starts it).
     pub(crate) batch_request: bool,
     /// Where the sidebar was drawn last frame (a drop there adds to the playlist).
@@ -114,6 +116,7 @@ impl Files {
             has_session: false,
             song_loaded: false,
             song: None,
+            stems: Default::default(),
             batch_request: false,
             list_rect: None,
         }
@@ -404,6 +407,10 @@ impl Files {
                 send_counted(engine, &mut self.view, c);
             }
         }
+        // Cached stems load with the song, as in the terminal player (SPEC-DSP-041).
+        self.view.aux.stems_offer = self
+            .stems
+            .cached(&init.path, self.view.session.stems.model.as_deref());
         restore(engine, &mut self.view, &init);
         if !self.view.msg.is_empty() {
             self.status = Some(std::mem::take(&mut self.view.msg));
