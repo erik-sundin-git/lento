@@ -22,7 +22,9 @@ _Updated 2026-12-09 (session 15)._ M4 done (`v0.2.0`). Milestone **M5** (stems):
 | 10 | M5-11 ONNX backend | main | merged 2026-12-09 (review minors fixed by leader). Next: wire `OnnxSeparator` into control `Backend::Builtin` |
 | 11 | M5-08 part 2: CLI stems commands | main | merged 2026-12-09 (review test fixes by leader; SPEC-CLI-023 added). Follow-ups: session-mix base untested, `stems list` probes known models, Ctrl-C untested |
 | 12 | M5-08 part 3: built-in wiring + `stems download/models` | main | merged 2026-12-10 (review: merge). Spec text for download/models awaits owner OK |
-| 5 | Queue | — | M5-10 trainer chime, M5-08 CLI, M5-09 GUI |
+| 13 | M5-17 load-proof engine neutral stems test (Opus) | `agent/m5-17-neutral-stems-loadproof` | agent running |
+| 14 | M5-08 part 4: control mixer model/actions + `play` mixer (Sonnet) | `agent/m5-08d-play-mixer` | agent running |
+| 5 | Queue | — | M5-08 CLI, M5-09 GUI (after M5-08d; includes M5-10: GUI sends the trainer chime) |
 
 Lessons: agents spawned with worktree isolation may leave their work on `worktree-agent-<id>`, not `agent/<issue>`: check `git worktree list` before merging; merge, verify, then clean up in a separate step (never `branch -D` in the same command). Never chain `git merge && … ; git commit -a` (session 15 pushed a merge with conflict markers, fixed forward in the next commit).
 Lessons session 14: vps jobs must build from one fixed dir (`~/work`, done in `scripts/vps`); the sccache server is restarted per job; never put backticks in the `scripts/vps` job heredoc; `cargo test` without `--no-fail-fast` stops at the first failing binary (bad timings).
