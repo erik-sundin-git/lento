@@ -12,10 +12,10 @@ _Updated 2026-12-10 (session 16)._ M4 done (`v0.2.0`). Milestone **M5** (stems):
 | # | Item | Where | Next step |
 |---|---|---|---|
 | 1 | Batch check `m5b7` (main 71d0501: M5-17 + M5-08d) | vps | running |
-| 2 | M5-17 load-proof engine `neutral_stems_play_the_song` | main (17e8f75) | **merged** 2026-12-10: `live_with` settles t = 0 before play; retry entry removed; 5 idle + 5 load green |
-| 3 | M5-08 part 4: control mixer model/actions + `play` mixer | main (71d0501) | **merged** 2026-12-10 (review: merge; autosave fix applied; SPEC-CLI-012 AC6 + SPEC-CLI-023 lines added, owner OK) |
+| 2 | M5-09a GUI stems: split/progress/cancel, mixer strip, model download (Sonnet) | `agent/m5-09a-gui-stems` (worktree agent) | running; then M5-09b GUI export with the stem mix (same agent if fresh) |
+| 3 | M5-10 silent trainer chime (Opus) | `agent/m5-10-chime` (worktree agent) | running: find cause with a failing test (GUI already sends `chime()` since M4-17, same as `play`; earlier "never sends" note was wrong) |
 | 4 | Owner decisions pending | — | none |
-| 5 | Queue | — | M5-09 GUI (after M5-08d; uses its control mixer model; includes M5-10 = GUI sends `trainer_ui::chime()`), then M5 AC audit (`M5-ac-audit.md`), flake runs, exit test |
+| 5 | Queue | — | M5-09b (GUI export with stems), then M5 AC audit (`M5-ac-audit.md`), flake runs, exit test |
 
 Follow-ups (M5.md): M5-11 44.1 kHz only (share render's resampler), cancel ≤ ~0.7 s, htdemucs_ft RAM check, 97 s CPU/audio-min on vps; CLI: session-mix base for `render --stems` untested, `stems list` probes known models only, Ctrl-C paths untested.
 
