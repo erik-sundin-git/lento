@@ -259,25 +259,37 @@ fn missing_builtin_model_offers_a_download_not_a_crash() {
     assert_eq!(stem_count(h.state()), 0);
 }
 
+/// The `.wav` files in `dir`.
+fn wavs(dir: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e == "wav"))
+        .collect()
+}
+
 /// Exports with the Export tab's WAV 16-bit button and returns the file's RMS.
 fn export_rms(h: &mut Harness<'static, App>, dir: &Path, keep_as: &str) -> f64 {
     let mut shell = h.state().shell();
     shell.tab = Tab::Export;
     h.state_mut().set_shell(shell);
     h.step();
+    let before = wavs(dir);
     click(h, "WAV 16-bit");
     click(h, "Start export");
     until(h, "the export to end", |a| !a.export_running());
-    let out = std::fs::read_dir(dir)
-        .unwrap()
-        .flatten()
-        .map(|e| e.path())
-        .find(|p| {
-            p.extension().is_some_and(|e| e == "wav")
-                && p.file_name()
-                    .is_some_and(|n| n != "a.wav" && n != "neutral.wav")
-        })
-        .unwrap_or_else(|| panic!("no file; status {:?}", h.state().export_status()));
+    let mut new: Vec<PathBuf> = wavs(dir)
+        .into_iter()
+        .filter(|p| !before.contains(p))
+        .collect();
+    assert_eq!(
+        new.len(),
+        1,
+        "one new file; status {:?}",
+        h.state().export_status()
+    );
+    let out = new.remove(0);
     let kept = dir.join(keep_as);
     std::fs::rename(&out, &kept).unwrap();
     let s: Vec<f64> = hound::WavReader::open(&kept)

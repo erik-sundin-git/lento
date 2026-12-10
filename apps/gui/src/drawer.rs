@@ -64,6 +64,8 @@ fn content(ui: &mut egui::Ui, shell: &mut Shell, p: &mut Panels) {
         .id_salt("drawer_tabs")
         .auto_shrink([false, true])
         .show(ui, |ui| {
+            let seen_id = egui::Id::NULL.with("drawer_tab_seen");
+            let shown: Option<Tab> = ui.data(|d| d.get_temp(seen_id));
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
                 ui.spacing_mut().button_padding.x = 5.0;
@@ -71,8 +73,13 @@ fn content(ui: &mut egui::Ui, shell: &mut Shell, p: &mut Panels) {
                     let b = egui::Button::new(t.label())
                         .selected(shell.tab == t)
                         .min_size(egui::Vec2::splat(MIN_CONTROL));
-                    if ui.add(b).clicked() {
+                    let r = ui.add(b);
+                    if r.clicked() {
                         shell.tab = t;
+                    }
+                    if shell.tab == t && shown != Some(t) {
+                        r.scroll_to_me(None);
+                        ui.data_mut(|d| d.insert_temp(seen_id, t));
                     }
                 }
             });

@@ -25,7 +25,7 @@ pub fn mix_stems(stems: &StemPcm, levels: &[StemLevel]) -> Result<Pcm, RenderErr
 /// [`mix_stems`] that checks `cancel` before every block and returns
 /// [`RenderError::Cancelled`] once it is set (the background export uses it, so Cancel does
 /// not wait for a pass over the whole song).
-pub fn mix_stems_cancellable(
+pub(crate) fn mix_stems_cancellable(
     stems: &StemPcm,
     levels: &[StemLevel],
     cancel: &AtomicBool,
