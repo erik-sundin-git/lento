@@ -11,11 +11,11 @@ _Updated 2026-12-10 (session 16)._ M4 done (`v0.2.0`). Milestone **M5** (stems):
 
 | # | Item | Where | Next step |
 |---|---|---|---|
-| 1 | Batch check `m5b7` (main 71d0501: M5-17 + M5-08d) | vps | running |
+| 1 | Batch check `m5b7` (main 71d0501: M5-17 + M5-08d) | vps | red only on engine `neutral_stems_play_the_song` (1075/1076 pass); retry entry restored. Next batch after M5-09a confirms |
 | 2 | M5-09a GUI stems: split/progress/cancel, mixer strip, model download (Sonnet) | `agent/m5-09a-gui-stems` (worktree agent) | running; then M5-09b GUI export with the stem mix (same agent if fresh) |
 | 3 | M5-10 silent trainer chime (Opus) | `agent/m5-10-chime` (worktree agent) | running: find cause with a failing test (GUI already sends `chime()` since M4-17, same as `play`; earlier "never sends" note was wrong) |
 | 4 | Owner decisions pending | — | none |
-| 5 | Queue | — | M5-09b (GUI export with stems), then M5 AC audit (`M5-ac-audit.md`), flake runs, exit test |
+| 5 | Queue | — | M5-17 reopened (Opus, after M5-10): the t = 0 settle (merged 17e8f75) did not fix the vps full-suite failure; get lag/residual from the vps log (`XTASK_VERBOSE=1`) first; M5-09b (GUI export with stems), then M5 AC audit (`M5-ac-audit.md`), flake runs, exit test |
 
 Follow-ups (M5.md): M5-11 44.1 kHz only (share render's resampler), cancel ≤ ~0.7 s, htdemucs_ft RAM check, 97 s CPU/audio-min on vps; CLI: session-mix base for `render --stems` untested, `stems list` probes known models only, Ctrl-C paths untested.
 
@@ -23,7 +23,8 @@ Lessons: worktree-isolated agents may leave work on `worktree-agent-<id>`: name 
 Lessons session 14: vps jobs build from one fixed dir (`~/work`); sccache restarted per job; no backticks in the `scripts/vps` heredoc; `cargo test` needs `--no-fail-fast`. `scripts/housekeep.sh` is a dry run without `--yes`.
 
 **Known flakes** (retried once by nextest, `.config/nextest.toml`): `export_playback` no-xrun (vps);
-render `progress_comes_at_least_once_a_second`; `snapshot_light` lavapipe crash; control `playhead_live`.
+render `progress_comes_at_least_once_a_second`; `snapshot_light` lavapipe crash; control `playhead_live`;
+engine `stems_tests::neutral_stems_play_the_song` (owner OK 2026-12-10; M5-17 reopened).
 
 **Session end checklist:** this table current · `main` pushed · worktrees: main + the 2 paused ·
 vps runs listed in `scripts/vps status` · battery checked.
