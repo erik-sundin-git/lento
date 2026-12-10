@@ -106,9 +106,12 @@ pub(super) fn live_with(
         events.extend(settle(&mut pb));
     }
     let step = Duration::from_millis(10);
-    // Let the driver handle t = 0 before playing: a starved driver thread would otherwise start
-    // the capture one buffer late in one run and not the other (M5-17).
+    // The session starts its stream (silent) right after the null driver thread is spawned,
+    // so the t = 0 callback runs, and is captured, only if that thread lost the race: the
+    // capture started one buffer early in one run and not the other (M5-17). Let the driver
+    // pass t = 0, then keep only what plays from here on.
     clock.advance_and_settle(step, step);
+    buf.lock().unwrap().clear();
     pb.play().unwrap();
     let mut ended = false;
     let mut after_end = 0;

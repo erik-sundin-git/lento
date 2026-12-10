@@ -172,9 +172,15 @@ fn neutral_stems_play_the_song() {
             signal::channel(&mixed, 2, ch),
         );
         let t = null_test(&s, &m, SR as usize).unwrap();
+        let first = |x: &[f32]| x.iter().position(|v| v.abs() > 1e-6);
         eprintln!(
-            "neutral ch{ch}: lag {} residual {:.1} dBFS",
-            t.lag, t.residual_dbfs
+            "neutral ch{ch}: lag {} residual {:.1} dBFS; first sound song {:?} mixed {:?}; len {} {}",
+            t.lag,
+            t.residual_dbfs,
+            first(&s),
+            first(&m),
+            s.len(),
+            m.len()
         );
         assert_eq!(t.lag, 0);
         assert!(

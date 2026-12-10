@@ -23,8 +23,7 @@ Lessons: worktree-isolated agents may leave work on `worktree-agent-<id>`: name 
 Lessons session 14: vps jobs build from one fixed dir (`~/work`); sccache restarted per job; no backticks in the `scripts/vps` heredoc; `cargo test` needs `--no-fail-fast`. `scripts/housekeep.sh` is a dry run without `--yes`.
 
 **Known flakes** (retried once by nextest, `.config/nextest.toml`): `export_playback` no-xrun (vps);
-render `progress_comes_at_least_once_a_second`; `snapshot_light` lavapipe crash; control `playhead_live`;
-engine `stems_tests::neutral_stems_play_the_song` (owner OK 2026-12-10; M5-17 reopened).
+render `progress_comes_at_least_once_a_second`; `snapshot_light` lavapipe crash; control `playhead_live`.
 
 **Session end checklist:** this table current · `main` pushed · worktrees: main + the 2 paused ·
 vps runs listed in `scripts/vps status` · battery checked.
