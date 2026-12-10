@@ -351,6 +351,7 @@ fn from_model_rate(
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)] // Tests panic on purpose.
 mod tests {
     use super::*;
 

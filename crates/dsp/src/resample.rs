@@ -180,7 +180,7 @@ mod tests {
             calls += 1;
             true
         })
-        .unwrap();
+        .expect("not cancelled");
         assert_eq!(got.len(), whole.len());
         assert!(got.iter().zip(&whole).all(|(a, b)| (a - b).abs() < 1e-6));
         assert_eq!(calls, 48);
