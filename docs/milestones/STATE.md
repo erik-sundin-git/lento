@@ -11,7 +11,7 @@ _Updated 2026-12-10 (session 16)._ M4 done (`v0.2.0`). Milestone **M5** (stems):
 
 | # | Item | Where | Next step |
 |---|---|---|---|
-| 1 | Batch check `m5b8` (main after M5-09a + 13 re-recorded snapshots, host lavapipe) | host | running (vps busy with M5-17) |
+| 1 | Batch check `m5b8` (main ad03666: M5-10 + M5-09a + snapshots) | host | **green** 2026-12-10 (exit 0) |
 | 2 | M5-09b GUI export with the stem mix (Sonnet; M5-09a merged cf77543) | `agent/m5-09b-gui-export-stems` (worktree agent) | running |
 | 3 | M5-17 reopened (Opus) | `agent/m5-17b-neutral-stems` (worktree agent) | running: diagnose + verify on the vps (tags `m517-*`), then drop the retry entry |
 | 4 | Owner decisions pending | — | none |
