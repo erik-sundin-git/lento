@@ -81,7 +81,7 @@ fn body(ui: &mut egui::Ui, tab: Tab, p: &mut Panels) {
         Tab::Loops => p.loops.show(ui, p.view, p.engine, p.undo, p.tokens),
         Tab::Trainer => p.trainer.show(ui, p.view, p.engine, p.driver, p.tokens),
         Tab::Eq => crate::mix_panel::show(ui, p.view, p.engine, p.tokens),
-        Tab::Export => p.export.show(ui, p.view, p.song, p.tokens),
+        Tab::Export => p.export.show(ui, p.view, p.song, p.stems.pcm(), p.tokens),
         Tab::Stems => p
             .stems
             .show(ui, p.view, p.engine, p.song, p.stems_setup, p.tokens),
