@@ -14,14 +14,14 @@ _Updated 2026-12-09 (session 15)._ M4 done (`v0.2.0`). Milestone **M5** (stems):
 | 1 | Merged: M5-01, 03 (spike, ADR 0008), 04 (`crates/stems`), 06 (session mix); export snapshots fixed (fixed base dir) | main | batch check `m5b1` green |
 | 2 | M5-05 dsp stem mixer | main | merged 2026-12-09 (rt review round 1: merge; denormal floor fixed). Engine slot free for M5-07 |
 | 3 | M5-12 model download | main | merged 2026-12-09 (review fixes: body budget, unique `.part`) |
-| 4 | Batch check `m5b4` | vps | exit 1: control cancel test (fake copied the song first; fixed 3b089e5) + engine neutral flake (retry list). Rerun as `m5b5` with M5-08c |
+| 4 | Batch check `m5b5` (M5-16, 08a, 08b, 08c, 11 + fixes) | vps | `scripts/vps status m5b5` |
 | 6 | M5-07 engine stems | main | merged 2026-12-09 (rt review round 1: merge; API approved) |
 | 7 | M5-15 | main | done 2026-12-09 (engine `click_times` already peak-refined: no change) |
 | 8 | M5-16 shared 16-bit stems | main | merged 2026-12-09 (rt review round 1: merge) |
 | 9 | M5-08 part 1: control stem-split facade | main | merged 2026-12-09 (review fixes by leader; full check green on host) |
 | 10 | M5-11 ONNX backend | main | merged 2026-12-09 (review minors fixed by leader). Next: wire `OnnxSeparator` into control `Backend::Builtin` |
 | 11 | M5-08 part 2: CLI stems commands | main | merged 2026-12-09 (review test fixes by leader; SPEC-CLI-023 added). Follow-ups: session-mix base untested, `stems list` probes known models, Ctrl-C untested |
-| 12 | M5-08 part 3: built-in splitter wiring + `stems download/models` (Sonnet) | `agent/m5-08c-builtin-wiring` | agent running |
+| 12 | M5-08 part 3: built-in wiring + `stems download/models` | main | merged 2026-12-10 (review: merge). Spec text for download/models awaits owner OK |
 | 5 | Queue | — | M5-10 trainer chime, M5-08 CLI, M5-09 GUI |
 
 Lessons: agents spawned with worktree isolation may leave their work on `worktree-agent-<id>`, not `agent/<issue>`: check `git worktree list` before merging; merge, verify, then clean up in a separate step (never `branch -D` in the same command). Never chain `git merge && … ; git commit -a` (session 15 pushed a merge with conflict markers, fixed forward in the next commit).
