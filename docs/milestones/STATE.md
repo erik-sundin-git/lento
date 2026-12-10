@@ -15,7 +15,7 @@ _Updated 2026-12-10 (session 16)._ M4 done (`v0.2.0`). Milestone **M5** (stems):
 | 2 | M5-09b GUI export with the stem mix | main (879f1e2) | **merged** 2026-12-10 (review: merge). Next batch check after M5-17 |
 | 3 | M5-17 reopened (Opus) | `agent/m5-17b-neutral-stems` (worktree agent) | running: diagnose + verify on the vps (tags `m517-*`), then drop the retry entry |
 | 4 | Owner decisions pending | — | none |
-| 5 | Queue | — | M5 AC audit (`M5-ac-audit.md`), flake runs, exit test (incl. owner listening check M-TR: trainer chime, M5-10 found no defect) |
+| 5 | M5 AC audit (Sonnet, docs only) | `agent/m5-ac-audit` (worktree agent) | running; then GAP fixes, flake runs, exit test (incl. owner listening check M-TR: trainer chime, M5-10 found no defect) |
 
 Follow-ups (M5.md): M5-11 44.1 kHz only (share render's resampler), cancel ≤ ~0.7 s, htdemucs_ft RAM check, 97 s CPU/audio-min on vps; CLI: session-mix base for `render --stems` untested, `stems list` probes known models only, Ctrl-C paths untested.
 
