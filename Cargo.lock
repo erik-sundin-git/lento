@@ -2622,6 +2622,7 @@ dependencies = [
  "flacenc",
  "hound",
  "lento-decode",
+ "lento-dsp",
  "ort",
  "rustls",
  "sha2",

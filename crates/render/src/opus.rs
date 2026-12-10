@@ -11,9 +11,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use ogg::{PacketWriteEndInfo, PacketWriter};
 use opusic_c::{Application, Bitrate, Channels, Encoder, SampleRate};
 
-use crate::resample::resample;
 use crate::tags::Tags;
 use crate::{RenderError, Rendered};
+use lento_dsp::resample::resample;
 
 const SERIAL: u32 = 7;
 const RATE: u32 = 48_000;

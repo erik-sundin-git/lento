@@ -16,7 +16,6 @@ mod naming;
 mod ogg;
 mod opus;
 mod quant;
-mod resample;
 mod split;
 mod stems;
 mod tags;
@@ -287,7 +286,7 @@ pub fn export(
         .filter(|&t| t > 0 && t != r.sample_rate)
     {
         let ch = usize::from(r.channels.max(1));
-        r.samples = resample::resample(&r.samples, ch, r.sample_rate, to);
+        r.samples = lento_dsp::resample::resample(&r.samples, ch, r.sample_rate, to);
         r.sample_rate = to;
     }
     let tags = job.tags.as_ref().map(|t| {
