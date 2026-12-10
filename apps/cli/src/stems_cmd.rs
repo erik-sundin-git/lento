@@ -44,18 +44,10 @@ pub fn parse_backend(name: Option<&str>, model: Option<&str>) -> Result<Backend,
     })
 }
 
-/// The backends `list` and `render --stems` look at: every known model of each backend plus
-/// the tools' own defaults (the cache cannot be listed through the facade). Other
+/// The backends `list` and `render --stems` look at (see `stems::candidates`). Other
 /// backends are reached with `--stems-backend`.
 pub fn candidates() -> Vec<Backend> {
-    let mut v: Vec<Backend> = st::MODELS
-        .iter()
-        .map(|m| Backend::Builtin(m.id.to_string()))
-        .collect();
-    v.push(Backend::Demucs(String::new()));
-    v.push(Backend::AudioSeparator(String::new()));
-    v.extend(st::MODELS.iter().map(|m| Backend::Demucs(m.id.to_string())));
-    v
+    st::candidates()
 }
 
 fn cache() -> Result<st::Cache, CliError> {

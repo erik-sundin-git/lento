@@ -197,6 +197,21 @@ pub fn send_counted(engine: &Engine, view: &mut View, c: Command) {
     engine.send(c);
 }
 
+/// Hands loaded stems to the engine and starts the mixer with the session's mix (the one route
+/// for cached stems at open and for a split that just finished).
+pub fn load_stems(
+    engine: &Engine,
+    view: &mut View,
+    tracks: lento_engine::StemTracks,
+    names: Vec<String>,
+    model: &str,
+) {
+    engine.send(Command::LoadStems(tracks));
+    for c in view.stems_loaded(names, model) {
+        engine.send(c);
+    }
+}
+
 /// Restores the loop, the grid and the playhead from the session (SPEC-SESS-020), through
 /// `Session::restore` so the GUI restores the same state. `--start` wins over the stored
 /// position.
@@ -218,12 +233,7 @@ pub fn restore(engine: &Engine, view: &mut View, init: &Init) {
     // Cached stems (SPEC-DSP-041): play them, with the session's mix.
     if let Some((stems, model)) = view.aux.stems_offer.take() {
         match stems.tracks() {
-            Ok(t) => {
-                engine.send(Command::LoadStems(t));
-                for c in view.stems_loaded(stems.names(), &model) {
-                    engine.send(c);
-                }
-            }
+            Ok(t) => load_stems(engine, view, t, stems.names(), &model),
             Err(e) => view.msg = e,
         }
     }

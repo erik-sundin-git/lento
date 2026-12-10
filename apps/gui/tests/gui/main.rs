@@ -16,6 +16,7 @@ mod settings;
 mod shell;
 mod slots;
 mod stage;
+mod stems_panel;
 mod trainer;
 mod trainer_panel;
 mod transport;

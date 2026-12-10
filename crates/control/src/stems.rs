@@ -32,6 +32,8 @@ pub enum Backend {
     AudioSeparator(String),
     /// `n` round-robin stems, for tests and demos.
     Fake(usize),
+    /// Like `Fake(n)`, sleeping `ms` per 4096-frame chunk (tests that cancel a running split).
+    FakeSlow(usize, u64),
 }
 
 impl Backend {
@@ -42,20 +44,27 @@ impl Backend {
             Backend::Builtin(m) => format!("builtin-{}", path_safe(m)),
             Backend::Demucs(m) => format!("external-demucs-{}", path_safe(m)),
             Backend::AudioSeparator(m) => format!("external-audio-separator-{}", path_safe(m)),
-            Backend::Fake(n) => format!("fake-{n}"),
+            Backend::Fake(n) | Backend::FakeSlow(n, _) => format!("fake-{n}"),
         }
     }
 
-    fn separator(&self) -> Result<Box<dyn StemSeparator>, String> {
+    fn separator(&self, models: Option<&ModelStore>) -> Result<Box<dyn StemSeparator>, String> {
         match self {
             Backend::Builtin(id) => {
-                let store = ModelStore::default_location()
-                    .ok_or_else(|| "There is no data directory for the stem models.".to_owned())?;
+                let store = match models {
+                    Some(m) => m.clone(),
+                    None => ModelStore::default_location().ok_or_else(|| {
+                        "There is no data directory for the stem models.".to_owned()
+                    })?,
+                };
                 builtin(&store, id)
             }
             Backend::Demucs(m) => external(ExternalTool::Demucs, m),
             Backend::AudioSeparator(m) => external(ExternalTool::AudioSeparator, m),
             Backend::Fake(n) => Ok(Box::new(FakeSeparator::new(*n))),
+            Backend::FakeSlow(n, ms) => Ok(Box::new(
+                FakeSeparator::new(*n).with_chunk_delay(std::time::Duration::from_millis(*ms)),
+            )),
         }
     }
 }
@@ -207,6 +216,36 @@ pub fn cached(cache: &StemCache, fast_id: &str, backend: &Backend) -> Option<Son
         .map(|stems| SongStems { stems })
 }
 
+/// The backends whose caches are looked at for a song: every known model of each backend plus
+/// the tools' own defaults (the cache cannot be listed through the facade).
+pub fn candidates() -> Vec<Backend> {
+    let mut v: Vec<Backend> = MODELS
+        .iter()
+        .map(|m| Backend::Builtin(m.id.to_string()))
+        .collect();
+    v.push(Backend::Demucs(String::new()));
+    v.push(Backend::AudioSeparator(String::new()));
+    v.extend(MODELS.iter().map(|m| Backend::Demucs(m.id.to_string())));
+    v
+}
+
+/// The first of `backends` that has cached stems for `fast_id` (the session's `model` first),
+/// with its cache model name. Cache only: never starts a split.
+pub fn find_cached(
+    cache: &StemCache,
+    fast_id: &str,
+    backends: Vec<Backend>,
+    model: Option<&str>,
+) -> Option<(SongStems, String)> {
+    let (mut first, rest): (Vec<_>, Vec<_>) = backends
+        .into_iter()
+        .partition(|b| Some(b.cache_model().as_str()) == model);
+    first.extend(rest);
+    first
+        .iter()
+        .find_map(|b| cached(cache, fast_id, b).map(|s| (s, b.cache_model())))
+}
+
 /// Cache hit, else start a split of the fully decoded `pcm` (stored under `fast_id` and the
 /// backend's model when it ends). Errors: tool not found, built-in model unavailable.
 pub fn open(
@@ -215,10 +254,21 @@ pub fn open(
     backend: &Backend,
     pcm: Pcm,
 ) -> Result<Opened, String> {
+    open_in(cache, fast_id, backend, pcm, None)
+}
+
+/// [`open`] with the built-in models taken from `models` (None: the default location).
+pub fn open_in(
+    cache: &StemCache,
+    fast_id: &str,
+    backend: &Backend,
+    pcm: Pcm,
+    models: Option<&ModelStore>,
+) -> Result<Opened, String> {
     if let Some(s) = cached(cache, fast_id, backend) {
         return Ok(Opened::Cached(s));
     }
-    start(cache, fast_id, backend, pcm).map(Opened::Splitting)
+    start_in(cache, fast_id, backend, pcm, models).map(Opened::Splitting)
 }
 
 /// Always split (a forced refresh), caching the result.
@@ -228,7 +278,18 @@ pub fn start(
     backend: &Backend,
     pcm: Pcm,
 ) -> Result<Split, String> {
-    let sep = backend.separator()?;
+    start_in(cache, fast_id, backend, pcm, None)
+}
+
+/// [`start`] with the built-in models taken from `models` (None: the default location).
+pub fn start_in(
+    cache: &StemCache,
+    fast_id: &str,
+    backend: &Backend,
+    pcm: Pcm,
+    models: Option<&ModelStore>,
+) -> Result<Split, String> {
+    let sep = backend.separator(models)?;
     let model = backend.cache_model();
     let key = StemKey::new(fast_id, &model);
     Ok(Split {
