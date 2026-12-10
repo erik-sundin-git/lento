@@ -201,7 +201,9 @@ fn snapshot(name: &str, c: lento_gui::theme::ThemeChoice) {
     click(&mut h, "Opus");
     // The song plays from the start: stop and rewind so the clock reads the same each run.
     h.key_press(egui::Key::Space);
-    until(&mut h, "playback stopped", |a| a.play_state() != PlayState::Playing);
+    until(&mut h, "playback stopped", |a| {
+        a.play_state() != PlayState::Playing
+    });
     h.key_press(egui::Key::Home);
     h.step();
     h.step();
