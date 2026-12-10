@@ -11,9 +11,8 @@ _Updated 2026-12-10 (session 16)._ M4 done (`v0.2.0`). Milestone **M5** (stems):
 
 | # | Item | Where | Next step |
 |---|---|---|---|
-| 1 | Batch check `m5b8` (main ad03666: M5-10 + M5-09a + snapshots) | host | **green** 2026-12-10 (exit 0) |
-| 2 | M5-18 built-in model at any rate (resampler → dsp) + M5-19 CLI stems edges/terminal mixer + M5-20 GUI/control stems gaps (3 Sonnet) | `agent/m5-18-stems-any-rate`, `agent/m5-19-cli-stems-edges`, `agent/m5-20-gui-stems-gaps` (worktree agents) | running (audit gaps; M5-09b merged 879f1e2) |
-| 3 | M5-19 CLI stems edges + terminal mixer | main (2dfcab3) | **merged** 2026-12-10 (review: merge, check --changed green). M5-18: review merge, chunked resample (150e2bd) still fails at 48 kHz on the vps: 268 vs 124 s per audio minute, max gap 2.06 s; agent profiling on the vps (`m518-*`). M5-20 merged (review fixes applied; 13 snapshots re-recorded on host; split_playback `threads-required`) |
+| 1 | Batch check `m5b9` (main 19ef5d0: M5-17b, 18, 19, 20 + snapshots) | vps | running |
+| 2 | Audit gap fixes M5-18/19/20 + M5-17 | main | **all merged** 2026-12-10 (M5-18 real model verified on the vps at 44.1/48 kHz) |
 | 4 | Owner decisions pending | — | none |
 | 5 | M5 AC audit | `docs/milestones/M5-ac-audit.md` (merged) | gaps G1–G11 assigned (M5.md); G11 fixed; then batch check, flake runs, exit test (checklist at the end of the audit; incl. M-TR trainer chime) |
 
