@@ -74,6 +74,9 @@ impl OnsetDetector {
 }
 
 /// Onset times of mono `x` in seconds, with the default [`OnsetDetector`].
+///
+/// Do not use it to time stretched audio: a stretcher smears transients, so the detected onset
+/// moves with the stretch quality, not the timing (M5-01). Time those with audible onsets.
 pub fn onsets(x: &[f32], sr: u32) -> Vec<f64> {
     OnsetDetector::default().find(x, sr)
 }
