@@ -9,7 +9,7 @@ use std::sync::{Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use lento_decode::Pcm;
-use lento_dsp::resample::resample;
+use lento_dsp::resample::resample_chunked;
 use ort::environment::Environment;
 use ort::session::builder::GraphOptimizationLevel;
 use ort::session::{RunOptions, Session};
@@ -247,7 +247,16 @@ impl StemSeparator for OnnxSeparator {
         };
         let rate = pcm.sample_rate();
         let frames = stereo.len() / 2;
-        let stereo = to_model_rate(stereo, rate);
+        // Progress: with resampling, 0..5 % converts in, 5..95 % is the model, 95..100 % converts
+        // the stems back; without it the model owns the whole range.
+        let resampling = rate != MODEL_RATE;
+        let (lo, span) = if resampling { (0.05, 0.9) } else { (0.0, 1.0) };
+        let model_progress = |p: f32| progress(lo + span * p);
+        let stereo = to_model_rate(stereo, rate, &mut |f| {
+            progress(0.05 * f);
+            !cancel.load(Ordering::Relaxed)
+        })
+        .ok_or(StemError::Cancelled)?;
         let names = self.info.stem_names();
         let out = separate_chunked(
             &stereo,
@@ -255,14 +264,15 @@ impl StemSeparator for OnnxSeparator {
             names.len(),
             HTDEMUCS_SEGMENT,
             DEFAULT_OVERLAP,
-            progress,
+            &model_progress,
             cancel,
-            &mut |seg, buf| self.infer(seg, buf, progress, cancel),
+            &mut |seg, buf| self.infer(seg, buf, &model_progress, cancel),
         )?;
         drop(stereo);
+        let n_stems = names.len();
         // One stem at a time: each model-rate buffer is freed once its source-rate copy exists.
         let mut stems = Vec::with_capacity(names.len());
-        for (name, mut samples) in names.into_iter().zip(out) {
+        for (si, (name, mut samples)) in names.into_iter().zip(out).enumerate() {
             if cancel.load(Ordering::Relaxed) {
                 return Err(StemError::Cancelled);
             }
@@ -274,7 +284,13 @@ impl StemSeparator for OnnxSeparator {
                     .map(|[l, r]| 0.5 * (l + r))
                     .collect();
             }
-            let samples = from_model_rate(samples, ch, rate, frames);
+            let samples = from_model_rate(samples, ch, rate, frames, &mut |f| {
+                if resampling {
+                    progress(0.95 + 0.05 * (si as f32 + f) / n_stems as f32);
+                }
+                !cancel.load(Ordering::Relaxed)
+            })
+            .ok_or(StemError::Cancelled)?;
             stems.push(Stem {
                 name,
                 pcm: StemAudio {
@@ -284,28 +300,54 @@ impl StemSeparator for OnnxSeparator {
                 },
             });
         }
+        progress(1.0);
         Stems::new(stems)
     }
 }
 
-/// Interleaved stereo at `rate` to [`MODEL_RATE`] (a no-op move when equal).
-fn to_model_rate(stereo: Vec<f32>, rate: u32) -> Vec<f32> {
+/// Interleaved stereo at `rate` to [`MODEL_RATE`] (a no-op move when equal). `tick(fraction)`
+/// runs about every quarter second of audio and returns `false` to cancel (then `None`).
+fn to_model_rate(
+    stereo: Vec<f32>,
+    rate: u32,
+    tick: &mut dyn FnMut(f32) -> bool,
+) -> Option<Vec<f32>> {
     if rate == MODEL_RATE {
-        return stereo;
+        return Some(stereo);
     }
-    resample(&stereo, 2, rate, MODEL_RATE)
+    resample_chunked(
+        &stereo,
+        2,
+        rate,
+        MODEL_RATE,
+        MODEL_RATE as usize / 4,
+        &mut |d, t| tick(d as f32 / t as f32),
+    )
 }
 
 /// Interleaved `channels` audio at [`MODEL_RATE`] back to `rate`, exactly `frames` frames
 /// (zero-padded or trimmed at the end).
-fn from_model_rate(x: Vec<f32>, channels: u16, rate: u32, frames: usize) -> Vec<f32> {
+fn from_model_rate(
+    x: Vec<f32>,
+    channels: u16,
+    rate: u32,
+    frames: usize,
+    tick: &mut dyn FnMut(f32) -> bool,
+) -> Option<Vec<f32>> {
     let mut y = if rate == MODEL_RATE {
         x
     } else {
-        resample(&x, usize::from(channels), MODEL_RATE, rate)
+        resample_chunked(
+            &x,
+            usize::from(channels),
+            MODEL_RATE,
+            rate,
+            rate as usize / 4,
+            &mut |d, t| tick(d as f32 / t as f32),
+        )?
     };
     y.resize(frames * usize::from(channels), 0.0);
-    y
+    Some(y)
 }
 
 #[cfg(test)]
@@ -322,9 +364,9 @@ mod tests {
             st.extend([v, v]);
         }
         let orig = st.clone();
-        let m = to_model_rate(st, rate);
+        let m = to_model_rate(st, rate, &mut |_| true).unwrap();
         assert_eq!(m.len() / 2, 44_100);
-        let back = from_model_rate(m, 2, rate, n);
+        let back = from_model_rate(m, 2, rate, n, &mut |_| true).unwrap();
         assert_eq!(back.len(), orig.len());
         let (lo, hi) = (4_000 * 2, (n - 4_000) * 2);
         let (mut err, mut pow) = (0f64, 0f64);
@@ -344,14 +386,14 @@ mod tests {
             .map(|i| 0.5 * (std::f32::consts::TAU * 1000.0 * i as f32 / rate as f32).sin())
             .collect();
         let stereo: Vec<f32> = mono.iter().flat_map(|&x| [x, x]).collect();
-        let m = to_model_rate(stereo, rate);
+        let m = to_model_rate(stereo, rate, &mut |_| true).unwrap();
         let m: Vec<f32> = m
             .as_chunks::<2>()
             .0
             .iter()
             .map(|[l, r]| 0.5 * (l + r))
             .collect();
-        let back = from_model_rate(m, 1, rate, n);
+        let back = from_model_rate(m, 1, rate, n, &mut |_| true).unwrap();
         assert_eq!(back.len(), n);
         let (mut err, mut pow) = (0f64, 0f64);
         for i in 4_000..n - 4_000 {
@@ -364,7 +406,17 @@ mod tests {
     #[test]
     fn from_model_rate_pads_and_trims_to_frames() {
         let x = vec![1.0f32; 44_100 * 2];
-        assert_eq!(from_model_rate(x.clone(), 2, 48_000, 48_001).len(), 96_002);
-        assert_eq!(from_model_rate(x, 2, 48_000, 47_990).len(), 95_980);
+        assert_eq!(
+            from_model_rate(x.clone(), 2, 48_000, 48_001, &mut |_| true)
+                .unwrap()
+                .len(),
+            96_002
+        );
+        assert_eq!(
+            from_model_rate(x, 2, 48_000, 47_990, &mut |_| true)
+                .unwrap()
+                .len(),
+            95_980
+        );
     }
 }
