@@ -66,6 +66,8 @@ pub enum Action {
     Quit,
     /// EQ, mix, bypass and reset (`mix.rs`).
     Mix(crate::mix::MixAction),
+    /// The stem mixer (`mixer.rs`).
+    Stem(crate::mixer::StemAction),
     /// Next (`true`) / previous track of the playlist (M4-20).
     Track(bool),
 }
@@ -180,6 +182,11 @@ pub struct Aux {
     pub mix: crate::mix::MixState,
     /// The playlist and the track that plays (`playlist.rs`).
     pub nav: crate::playlist::Nav,
+    /// The loaded stems and the selection (`mixer.rs`); None without stems.
+    pub stems: Option<crate::mixer::Mixer>,
+    /// Cached stems found at open and the model they are from: `restore` loads them into
+    /// the engine and starts the mixer.
+    pub stems_offer: Option<(crate::stems::SongStems, String)>,
 }
 
 impl Aux {
@@ -219,6 +226,8 @@ impl Default for Aux {
             trace: None,
             mix: crate::mix::MixState::default(),
             nav: crate::playlist::Nav::default(),
+            stems: None,
+            stems_offer: None,
         }
     }
 }
@@ -543,6 +552,7 @@ pub fn plan(v: &mut View, action: Action) -> Plan {
             vec![v.pitch_cmd()]
         }
         Action::Mix(m) => v.mix_plan(m),
+        Action::Stem(a) => v.stem_plan(a),
         Action::PitchReset => {
             v.remember_pitch();
             v.pitch = Pitch::ZERO;
@@ -798,6 +808,17 @@ pub const HELP: &[(&str, &[HelpRow])] = &[
             ("u/i", "speed 50%/75% toggle"),
             ("y", "pitch off/back on"),
             ("Y", "reset song settings"),
+        ],
+    ),
+    (
+        "Stems (cached stems only)",
+        &[
+            ("f", "mixer mode on/off"),
+            ("Left/Right", "mixer: select stem"),
+            ("Up/Down", "mixer: gain +1/-1 dB"),
+            ("m s", "mixer: mute, solo"),
+            ("0", "mixer: reset mix"),
+            ("1-9", "mixer: preset"),
         ],
     ),
     (

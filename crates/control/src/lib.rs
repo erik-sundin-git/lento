@@ -15,6 +15,7 @@ pub mod loop_edit;
 pub mod loopkeys;
 pub mod menu;
 pub mod mix;
+pub mod mixer;
 pub mod mouse;
 pub mod playhead;
 pub mod playlist;
@@ -38,12 +39,13 @@ pub use export::{
 };
 pub use export_track::{track_session, track_view};
 pub use gui_keys::{Binding, Bound, UiAction, gui_bindings, gui_help, gui_map, gui_ui};
-pub use key::{Code, Key, Mods, prompt_key, tui_map};
+pub use key::{Code, Key, Mods, mixer_map, prompt_key, tui_map, tui_map_in};
 /// The value types the frontends show and type (`Speed`, `Pitch`, `Quality`).
 pub use lento_types::{Pitch, Quality, Speed};
 pub use loop_edit::Audition;
 pub use loopkeys::Sel;
 pub use mix::{MixAction, MixState, UserPreset};
+pub use mixer::{Mixer, StemAction};
 pub use playhead::PlayheadEstimator;
 pub use playlist::Nav;
 pub use practice::{Ctx, Grid};

@@ -215,6 +215,18 @@ pub fn restore(engine: &Engine, view: &mut View, init: &Init) {
         engine.send(Command::SetLooping(l.enabled));
     }
     view.aux.loop_base = Some((view.region, view.looping));
+    // Cached stems (SPEC-DSP-041): play them, with the session's mix.
+    if let Some((stems, model)) = view.aux.stems_offer.take() {
+        match stems.tracks() {
+            Ok(t) => {
+                engine.send(Command::LoadStems(t));
+                for c in view.stems_loaded(stems.names(), &model) {
+                    engine.send(c);
+                }
+            }
+            Err(e) => view.msg = e,
+        }
+    }
     // Practice settings: the session's, then the flags of this run (SPEC-SESS-020 AC1).
     view.aux.pr = crate::train::Pr {
         sent_grid: view.aux.pr.sent_grid,

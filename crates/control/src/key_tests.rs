@@ -2,7 +2,8 @@
 //! The TUI key map as a table (SPEC-INPUT-001, SPEC-INPUT-011): one row per binding.
 
 use crate::actions::{Action, PromptKind};
-use crate::key::{Code, Key, Mods, tui_map};
+use crate::key::{Code, Key, Mods, tui_map, tui_map_in};
+use lento_types::{Pitch, Speed};
 
 const SHIFT: Mods = Mods {
     shift: true,
@@ -110,6 +111,10 @@ fn tui_bindings_are_unchanged() {
             Some(Action::Mix(crate::mix::MixAction::VolumeStep(-1.0))),
         ),
         (ch('Y'), Some(Action::Mix(crate::mix::MixAction::ResetSong))),
+        (
+            ch('f'),
+            Some(Action::Stem(crate::mixer::StemAction::ToggleMode)),
+        ),
         // Unbound.
         (ch('Q'), None),
         (
@@ -122,4 +127,33 @@ fn tui_bindings_are_unchanged() {
     for (k, want) in table {
         assert_eq!(tui_map(k), want, "{k:?}");
     }
+}
+
+#[test]
+#[allow(clippy::unwrap_used)]
+fn stem_mixer_keys_apply_only_in_mixer_mode() {
+    use crate::mixer::{Mixer, StemAction as S};
+    let mut v = crate::session::new_view(Default::default(), Speed::NORMAL, Pitch::ZERO);
+    let k = |c| Key::plain(c);
+    assert_eq!(tui_map_in(&v, k(Code::Left)), tui_map(k(Code::Left)));
+    v.aux.stems = Some(Mixer::new(vec!["a".into(), "b".into(), "c".into()]));
+    assert_eq!(tui_map_in(&v, k(Code::Left)), tui_map(k(Code::Left)));
+    v.aux.stems.as_mut().unwrap().active = true;
+    let want = [
+        (Code::Left, S::Prev),
+        (Code::Right, S::Next),
+        (Code::Up, S::Gain(1.0)),
+        (Code::Down, S::Gain(-1.0)),
+        (Code::Char('m'), S::Mute),
+        (Code::Char('s'), S::Solo),
+        (Code::Char('0'), S::Reset),
+        (Code::Char('3'), S::Preset(3)),
+        (Code::Esc, S::ToggleMode),
+        (Code::Char('f'), S::ToggleMode),
+    ];
+    for (c, a) in want {
+        assert_eq!(tui_map_in(&v, k(c)), Some(Action::Stem(a)), "{c:?}");
+    }
+    // Other keys still reach the normal map.
+    assert_eq!(tui_map_in(&v, ch('q')), tui_map(ch('q')));
 }

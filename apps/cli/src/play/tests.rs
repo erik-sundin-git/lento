@@ -20,6 +20,7 @@ use super::{Init, Keys, autosave_tick, run_loop, start};
 use crate::args::Global;
 use crate::exit::CliError;
 use crate::sess::{self, SessionCtx};
+use lento_control::stems::{Backend, Cache, SongStems};
 use lento_control::{Action, PromptKind, View, plan};
 
 struct Script(VecDeque<KeyEvent>);
@@ -35,6 +36,8 @@ impl Script {
                     '→' => KeyEvent::new(KeyCode::Right, KeyModifiers::NONE),
                     '⇒' => KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT),
                     '←' => KeyEvent::new(KeyCode::Left, KeyModifiers::NONE),
+                    '↓' => KeyEvent::new(KeyCode::Down, KeyModifiers::NONE),
+                    '↑' => KeyEvent::new(KeyCode::Up, KeyModifiers::NONE),
                     _ => KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE),
                 })
                 .collect(),
@@ -107,6 +110,16 @@ fn play(keys: &str, no_session: bool) -> Run {
 }
 
 fn play_with(keys: &str, no_session: bool, prep: impl FnOnce(&Path, &Path)) -> Run {
+    play_full(keys, no_session, prep, |_, _| {})
+}
+
+/// `play_with`, and `setup` can change the view (e.g. offer stems) before the loop starts.
+fn play_full(
+    keys: &str,
+    no_session: bool,
+    prep: impl FnOnce(&Path, &Path),
+    setup: impl FnOnce(&mut View, &Path),
+) -> Run {
     let dir = tempfile::tempdir().unwrap();
     let song = wav(dir.path(), 30);
     let sessions = dir.path().join("sessions");
@@ -142,6 +155,7 @@ fn play_with(keys: &str, no_session: bool, prep: impl FnOnce(&Path, &Path)) -> R
     let (engine, mut events) = start(Params::default()).unwrap();
     let mut v = view();
     v.session = sctx.as_ref().map(|c| c.session.clone()).unwrap_or_default();
+    setup(&mut v, &song);
     let init = Init {
         offset_ms: 0,
         path: song.clone(),
@@ -693,7 +707,7 @@ fn help_lists_one_key_per_row_and_scrolls_when_small() {
     // Scrolling through the 80x24 help, every binding appears on a row of its own, key left
     // of its action.
     let mut seen = Vec::new();
-    for scroll in 0..=40 {
+    for scroll in 0..=60 {
         v.aux.help_scroll = scroll;
         seen.extend(screen_rows(&v, &Peaks::default(), 80, 24));
     }
@@ -1979,4 +1993,75 @@ fn restore_echoes_do_not_undo_a_speed_key_pressed_meanwhile() {
         }
     }
     assert_eq!(v.aux.pending_params, 0);
+}
+
+/// A `Fake(3)` split of `song` in a temp cache, found the way `play` finds stems.
+fn fake_stems(cache_dir: &Path, song: &Path, model: Option<&str>) -> Option<(SongStems, String)> {
+    let cache = Cache::at(cache_dir.to_path_buf());
+    let id = lento_session::fast_id(song).unwrap();
+    let pcm = lento_engine::start_decode(song).unwrap().1.join().unwrap();
+    let job = lento_control::stems::start(&cache, &id, &Backend::Fake(3), pcm).unwrap();
+    job.finish().unwrap();
+    super::find_cached(&cache, &id, vec![Backend::Fake(2), Backend::Fake(3)], model)
+}
+
+#[test]
+fn spec_dsp_041_ac4_play_mixer_keys_change_and_save_the_stem_mix() {
+    let cache = tempfile::tempdir().unwrap();
+    // f: mixer on; Right: stem1; Down x3: -3 dB; m: mute; f: off; m: marker (plain again).
+    let r = play_full(
+        "f→↓↓↓mfmq",
+        false,
+        |_, _| {},
+        |v, song| v.aux.stems_offer = fake_stems(cache.path(), song, None),
+    );
+    let m = r.view.aux.stems.as_ref().unwrap();
+    assert_eq!(m.names().len(), 3);
+    assert!(!m.active);
+    let s = &r.view.session.stems;
+    assert_eq!(s.model.as_deref(), Some("fake-3"));
+    let b = s.get("stem2").unwrap();
+    assert_eq!((b.gain_db, b.mute), (-3.0, true));
+    assert_eq!(r.view.session.markers.len(), 1);
+    let id = lento_session::fast_id(&r.song).unwrap();
+    let saved = Store::new(r.dir.path().join("sessions"))
+        .open(&id)
+        .unwrap()
+        .session;
+    assert_eq!(saved.stems.get("stem2").map(|b| b.mute), Some(true));
+}
+
+#[test]
+fn spec_dsp_041_ac7_play_mixer_restores_the_saved_mix_and_shows_the_line() {
+    let cache = tempfile::tempdir().unwrap();
+    let r = play_full(
+        "q",
+        true,
+        |_, _| {},
+        |v, song| {
+            v.session.stems.set_mute("stem3", true);
+            v.aux.stems_offer = fake_stems(cache.path(), song, None);
+        },
+    );
+    let line = status_line(&r.view);
+    assert!(
+        line.contains("stems: stem1 0 dB  stem2 0 dB  stem3 0 dB M"),
+        "{line}"
+    );
+    let mut v = r.view;
+    v.stem_plan(lento_control::StemAction::ToggleMode);
+    assert!(status_line(&v).contains("stems [f]: [stem1 0 dB]"));
+}
+
+#[test]
+fn play_without_stems_shows_no_mixer_and_f_only_says_so() {
+    let r = play("fq", true);
+    assert!(r.view.aux.stems.is_none());
+    let mut v = view();
+    plan(&mut v, Action::Stem(lento_control::StemAction::ToggleMode));
+    assert!(v.msg.contains("no stems"), "{}", v.msg);
+    assert!(!status_line(&r.view).contains("stems"));
+    let empty = tempfile::tempdir().unwrap();
+    let c = Cache::at(empty.path().to_path_buf());
+    assert!(super::find_cached(&c, "id", vec![Backend::Fake(3)], None).is_none());
 }
