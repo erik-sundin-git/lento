@@ -53,7 +53,7 @@ enum Download {
     Real(ModelDownload),
     Fake {
         progress: Arc<AtomicU32>,
-        cancel: Arc<AtomicBool>,
+        _cancel: CancelOnDrop,
         handle: std::thread::JoinHandle<Result<(), String>>,
     },
 }
@@ -75,7 +75,7 @@ impl Download {
         });
         Self::Fake {
             progress,
-            cancel,
+            _cancel: CancelOnDrop(cancel),
             handle,
         }
     }
@@ -104,11 +104,12 @@ impl Download {
     }
 }
 
-impl Drop for Download {
+/// Sets the flag when dropped (a dropped fake download is a cancelled one).
+struct CancelOnDrop(Arc<AtomicBool>);
+
+impl Drop for CancelOnDrop {
     fn drop(&mut self) {
-        if let Self::Fake { cancel, .. } = self {
-            cancel.store(true, Ordering::Relaxed);
-        }
+        self.0.store(true, Ordering::Relaxed);
     }
 }
 
