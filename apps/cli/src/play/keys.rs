@@ -33,6 +33,7 @@ pub fn to_key(k: KeyEvent) -> Key {
     Key::new(code, mods)
 }
 
+#[cfg(test)]
 pub fn from_key(k: KeyEvent) -> Option<Action> {
     key::tui_map(to_key(k))
 }

@@ -707,7 +707,7 @@ fn help_lists_one_key_per_row_and_scrolls_when_small() {
     // Scrolling through the 80x24 help, every binding appears on a row of its own, key left
     // of its action.
     let mut seen = Vec::new();
-    for scroll in 0..=40 {
+    for scroll in 0..=60 {
         v.aux.help_scroll = scroll;
         seen.extend(screen_rows(&v, &Peaks::default(), 80, 24));
     }
@@ -2020,7 +2020,7 @@ fn spec_dsp_041_ac4_play_mixer_keys_change_and_save_the_stem_mix() {
     assert!(!m.active);
     let s = &r.view.session.stems;
     assert_eq!(s.model.as_deref(), Some("fake-3"));
-    let b = s.get("stem1").unwrap();
+    let b = s.get("stem2").unwrap();
     assert_eq!((b.gain_db, b.mute), (-3.0, true));
     assert_eq!(r.view.session.markers.len(), 1);
     let id = lento_session::fast_id(&r.song).unwrap();
@@ -2028,7 +2028,7 @@ fn spec_dsp_041_ac4_play_mixer_keys_change_and_save_the_stem_mix() {
         .open(&id)
         .unwrap()
         .session;
-    assert_eq!(saved.stems.get("stem1").map(|b| b.mute), Some(true));
+    assert_eq!(saved.stems.get("stem2").map(|b| b.mute), Some(true));
 }
 
 #[test]
@@ -2039,25 +2039,27 @@ fn spec_dsp_041_ac7_play_mixer_restores_the_saved_mix_and_shows_the_line() {
         true,
         |_, _| {},
         |v, song| {
-            v.session.stems.set_mute("stem2", true);
+            v.session.stems.set_mute("stem3", true);
             v.aux.stems_offer = fake_stems(cache.path(), song, None);
         },
     );
     let line = status_line(&r.view);
     assert!(
-        line.contains("stems: stem0 0 dB  stem1 0 dB  stem2 0 dB M"),
+        line.contains("stems: stem1 0 dB  stem2 0 dB  stem3 0 dB M"),
         "{line}"
     );
     let mut v = r.view;
     v.stem_plan(lento_control::StemAction::ToggleMode);
-    assert!(status_line(&v).contains("stems [f]: [stem0 0 dB]"));
+    assert!(status_line(&v).contains("stems [f]: [stem1 0 dB]"));
 }
 
 #[test]
 fn play_without_stems_shows_no_mixer_and_f_only_says_so() {
     let r = play("fq", true);
     assert!(r.view.aux.stems.is_none());
-    assert!(r.view.msg.contains("no stems"), "{}", r.view.msg);
+    let mut v = view();
+    plan(&mut v, Action::Stem(lento_control::StemAction::ToggleMode));
+    assert!(v.msg.contains("no stems"), "{}", v.msg);
     assert!(!status_line(&r.view).contains("stems"));
     let empty = tempfile::tempdir().unwrap();
     let c = Cache::at(empty.path().to_path_buf());

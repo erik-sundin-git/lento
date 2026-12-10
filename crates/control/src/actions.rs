@@ -811,14 +811,14 @@ pub const HELP: &[(&str, &[HelpRow])] = &[
         ],
     ),
     (
-        "Stems (only with cached stems)",
+        "Stems (cached stems only)",
         &[
-            ("f", "mixer keys on/off"),
-            ("f: Left/Right", "select stem"),
-            ("f: Up/Down", "stem gain +1/-1 dB"),
-            ("f: m / s", "stem mute / solo"),
-            ("f: 0", "reset the stem mix"),
-            ("f: 1-9", "stem preset"),
+            ("f", "mixer mode on/off"),
+            ("Left/Right", "mixer: select stem"),
+            ("Up/Down", "mixer: gain +1/-1 dB"),
+            ("m s", "mixer: mute, solo"),
+            ("0", "mixer: reset mix"),
+            ("1-9", "mixer: preset"),
         ],
     ),
     (

@@ -130,6 +130,7 @@ fn tui_bindings_are_unchanged() {
 }
 
 #[test]
+#[allow(clippy::unwrap_used)]
 fn stem_mixer_keys_apply_only_in_mixer_mode() {
     use crate::mixer::{Mixer, StemAction as S};
     let mut v = crate::session::new_view(Default::default(), Speed::NORMAL, Pitch::ZERO);
