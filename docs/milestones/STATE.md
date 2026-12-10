@@ -11,13 +11,11 @@ _Updated 2026-12-10 (session 16)._ M4 done (`v0.2.0`). Milestone **M5** (stems):
 
 | # | Item | Where | Next step |
 |---|---|---|---|
-| 1 | Batch check `m5b6` (main after the fake fixes) | vps | **green** 2026-12-10 (exit 0) |
+| 1 | Batch check `m5b7` (main 71d0501: M5-17 + M5-08d) | vps | running |
 | 2 | M5-17 load-proof engine `neutral_stems_play_the_song` | main (17e8f75) | **merged** 2026-12-10: `live_with` settles t = 0 before play; retry entry removed; 5 idle + 5 load green |
-| 3 | M5-08 part 4: control mixer model/actions + `play` mixer (Sonnet) | `agent/m5-08d-play-mixer` (worktree `agent-a7912568dd00cbc60`) | main merged in, `check --changed` green; Sonnet review running. SPEC-CLI-012 line needs owner OK |
-| 4 | Owner decisions pending | — | (a) SPEC-CLI-023 addition: "`lento stems models` lists the built-in models (id, MB, licence, downloaded). `lento stems download [MODEL]` (default htdemucs) fetches, checks SHA-256, prints the path; Ctrl-C exits 130, no partial file; present → no download; unknown id → exit 2. `stems split` never downloads by itself." (b) SPEC-CLI-012 mixer keys line (row notes). Recommendation: add both |
+| 3 | M5-08 part 4: control mixer model/actions + `play` mixer | main (71d0501) | **merged** 2026-12-10 (review: merge; autosave fix applied; SPEC-CLI-012 AC6 + SPEC-CLI-023 lines added, owner OK) |
+| 4 | Owner decisions pending | — | none |
 | 5 | Queue | — | M5-09 GUI (after M5-08d; uses its control mixer model; includes M5-10 = GUI sends `trainer_ui::chime()`), then M5 AC audit (`M5-ac-audit.md`), flake runs, exit test |
-
-Row notes: M5-08d keys: `f` toggles mixer mode; inside: Left/Right select, Up/Down ±1 dB, `m` mute, `s` solo, `0` reset, `1`–`9` presets, Esc/`f` leave. Proposed SPEC-CLI-012 line: "With cached stems, `f` turns the stem mixer on or off. While it is on: Left/Right select a stem, Up/Down change its gain by 1 dB (-60 dB is off), `m` mutes, `s` solos, `0` resets, `1`-`9` apply a stem preset; the mix is saved in the session."
 
 Follow-ups (M5.md): M5-11 44.1 kHz only (share render's resampler), cancel ≤ ~0.7 s, htdemucs_ft RAM check, 97 s CPU/audio-min on vps; CLI: session-mix base for `render --stems` untested, `stems list` probes known models only, Ctrl-C paths untested.
 
