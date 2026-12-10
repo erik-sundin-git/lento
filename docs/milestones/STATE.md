@@ -11,10 +11,10 @@ _Updated 2026-12-10 (session 16)._ M4 done (`v0.2.0`). Milestone **M5** (stems):
 
 | # | Item | Where | Next step |
 |---|---|---|---|
-| 1 | Batch check `m5b11` (main after export snapshot race fix + fmt; m5b10 stopped at fmt) | vps | running (m5b9 red only on `export_panel::snapshot_dark`: Space before auto-play started playback; fixed) |
+| 1 | Batch check `m5b11` (main after all M5 merges) | vps | **green** 2026-12-10 (exit 0, no retries) |
 | 2 | Audit gap fixes M5-18/19/20 + M5-17 | main | **all merged** 2026-12-10 (M5-18 real model verified on the vps at 44.1/48 kHz) |
 | 4 | Owner decisions pending | — | none |
-| 5 | M5 AC audit | `docs/milestones/M5-ac-audit.md` (merged) | gaps G1–G11 assigned (M5.md); G11 fixed; then batch check, flake runs, exit test (checklist at the end of the audit; incl. M-TR trainer chime) |
+| 5 | M5 exit test | owner | checklist sent 2026-12-10 (end of `M5-ac-audit.md`); waiting for results. Flake runs only if the owner wants them before the tag |
 
 Follow-ups (M5.md): cancel ≤ ~0.7 s, htdemucs_ft RAM check, 97 s CPU/audio-min on vps; CLI: session-mix base for `render --stems` untested, `stems list` probes known models only, Ctrl-C paths untested.
 
