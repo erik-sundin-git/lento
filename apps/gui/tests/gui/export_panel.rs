@@ -194,11 +194,14 @@ fn snapshot(name: &str, c: lento_gui::theme::ThemeChoice) {
         .wgpu()
         .build_ui_state(|ui, app: &mut App| app.show(ui), app);
     h.state().open_file(song);
-    until(&mut h, "the song", |a| a.files().ready());
+    // Wait for the auto-play first: a Space before it starts would start playback instead.
+    until(&mut h, "the song playing", |a| {
+        a.files().ready() && a.play_state() == PlayState::Playing
+    });
     click(&mut h, "Opus");
     // The song plays from the start: stop and rewind so the clock reads the same each run.
     h.key_press(egui::Key::Space);
-    h.step();
+    until(&mut h, "playback stopped", |a| a.play_state() != PlayState::Playing);
     h.key_press(egui::Key::Home);
     h.step();
     h.step();
