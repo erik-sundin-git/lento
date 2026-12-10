@@ -102,7 +102,7 @@ Each milestone ends with something that can be demoed. Issues are sized at one P
 - Export to WAV, FLAC, Ogg, Opus and optionally MP3 (LAME), as a loop only or the whole song. `lento batch -j`.
 - Stage mode, the loops and markers drawer, the trainer panel, rewind-on-stop and hold-to-play.
 - Playlists (m3u/m3u8). The audio of video files through Symphonia (ADR 0002, ADR 0007; FFmpeg only later, for HE-AAC/WMA). Audio CDs after 1.0.
-- **Exit:** user stories S9–S17 and S19 pass (S18 is M7, after 1.0; S13 is narrowed to the channel modes, as karaoke was dropped), and every v1 item in the feature inventory is checked off.
+- **Exit:** user stories S9–S17 and S19 pass (S18 is M10, the last milestone; S13 is narrowed to the channel modes, as karaoke was dropped), and every v1 item in the feature inventory is checked off.
 
 ### M5: Built-in stem splitter and mixer (moved before 1.0 by the owner, 2026-11-16)
 Design and options: [`docs/research/stems.md`](docs/research/stems.md).
@@ -125,17 +125,6 @@ Design and options: [`docs/research/stems.md`](docs/research/stems.md).
 - User docs and man pages. Freeze the CLI flags and session format version 1.
 - **Exit:** 1.0 is on Flathub.
 
-### M7: Hands-free control and desktop integration (after 1.0; owner, 2026-12-10)
-- One shared `Command` type that every input maps to:
-  - MIDI learn with templates (`midir`)
-  - remappable keys, which covers keyboard-style page-turner pedals
-  - raw USB pedals via `hidapi` (not available under Flatpak)
-  - MPRIS media keys
-  - global shortcuts through the Wayland portal or on X11
-- `lento ctl` over a JSON-RPC Unix socket or D-Bus; this also keeps the app to a single instance.
-- Additive after the 1.0 freeze: new flags (`play --headless`, `--input-ipc-server`), the `[keys]` remapping and IPC methods follow semantic versioning (minor release).
-- **Exit:** a full practice session can be run with a foot pedal, without touching the laptop.
-
 ### M8+: Further beyond the original (v2)
 - BPM, beat and bar detection that fills the M2 tempo grid (loops already snap to it). Key detection, with the key shown before and after the pitch shift.
 - A spectrogram view and a chord lane.
@@ -151,6 +140,18 @@ Design and options: [`docs/research/stems.md`](docs/research/stems.md).
   - a CLA from every outside contributor, in place before the first outside contribution is merged;
   - only permissive (or commercially licensed) dependencies in the mobile build.
 - Until then, nothing is built for mobile. Keep the core crates portable, and keep the `Stretcher` trait able to run on Signalsmith alone.
+
+### M10: Hands-free control and desktop integration (last; owner, 2026-12-10)
+Moved after 1.0, then to the end of the plan (owner, 2026-12-10); the number M7 is unused so M8+/M9 keep their numbers.
+- One shared `Command` type that every input maps to:
+  - MIDI learn with templates (`midir`)
+  - remappable keys, which covers keyboard-style page-turner pedals
+  - raw USB pedals via `hidapi` (not available under Flatpak)
+  - MPRIS media keys
+  - global shortcuts through the Wayland portal or on X11
+- `lento ctl` over a JSON-RPC Unix socket or D-Bus; this also keeps the app to a single instance.
+- Additive after the 1.0 freeze: new flags (`play --headless`, `--input-ipc-server`), the `[keys]` remapping and IPC methods follow semantic versioning (minor release).
+- **Exit:** a full practice session can be run with a foot pedal, without touching the laptop.
 
 ## 4. Repository layout
 
