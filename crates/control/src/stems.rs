@@ -32,6 +32,8 @@ pub enum Backend {
     AudioSeparator(String),
     /// `n` round-robin stems, for tests and demos.
     Fake(usize),
+    /// Like `Fake(n)`, sleeping `ms` per 4096-frame chunk (tests that cancel a running split).
+    FakeSlow(usize, u64),
 }
 
 impl Backend {
@@ -42,7 +44,7 @@ impl Backend {
             Backend::Builtin(m) => format!("builtin-{}", path_safe(m)),
             Backend::Demucs(m) => format!("external-demucs-{}", path_safe(m)),
             Backend::AudioSeparator(m) => format!("external-audio-separator-{}", path_safe(m)),
-            Backend::Fake(n) => format!("fake-{n}"),
+            Backend::Fake(n) | Backend::FakeSlow(n, _) => format!("fake-{n}"),
         }
     }
 
@@ -60,6 +62,9 @@ impl Backend {
             Backend::Demucs(m) => external(ExternalTool::Demucs, m),
             Backend::AudioSeparator(m) => external(ExternalTool::AudioSeparator, m),
             Backend::Fake(n) => Ok(Box::new(FakeSeparator::new(*n))),
+            Backend::FakeSlow(n, ms) => Ok(Box::new(
+                FakeSeparator::new(*n).with_chunk_delay(std::time::Duration::from_millis(*ms)),
+            )),
         }
     }
 }

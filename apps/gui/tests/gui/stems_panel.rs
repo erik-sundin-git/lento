@@ -104,20 +104,92 @@ fn split_loads_the_stems_and_shows_one_row_each() {
     }
 }
 
+fn slow(dir: &Path) -> StemsSetup {
+    StemsSetup {
+        backend: Backend::FakeSlow(3, 400),
+        ..fake(dir, 3)
+    }
+}
+
+/// Steps for `ms` of wall time (a cancelled split needs a moment to stop).
+fn settle(h: &mut Harness<'static, App>, ms: u64) {
+    let end = Instant::now() + Duration::from_millis(ms);
+    while Instant::now() < end {
+        h.step();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn cache_files(dir: &Path) -> usize {
+    fn walk(p: &Path) -> usize {
+        std::fs::read_dir(p).map_or(0, |r| {
+            r.flatten()
+                .map(|e| {
+                    if e.path().is_dir() {
+                        walk(&e.path())
+                    } else {
+                        1
+                    }
+                })
+                .sum()
+        })
+    }
+    walk(&dir.join("cache"))
+}
+
+/// Steps until the progress bar of a running split shows.
+fn until_splitting(h: &mut Harness<'static, App>) {
+    let end = Instant::now() + Duration::from_secs(30);
+    while h.query_by_label_contains("Splitting").is_none() {
+        assert!(Instant::now() < end, "the split never started");
+        h.step();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 #[test]
 fn cancel_returns_to_split_stems_without_an_error() {
-    // AC1: Cancel while a job runs; no error text, and the song stays without stems.
+    // AC1: Cancel a running split: back to Split stems, no error, no stems, no cache entry.
     let d = tempfile::tempdir().unwrap();
-    let mut h = scene(d.path(), fake(d.path(), 3));
-    h.get_by_label("Split stems").click();
-    h.step();
-    if h.query_by_label("Cancel").is_some() {
-        click(&mut h, "Cancel");
-        assert_eq!(stem_count(h.state()), 0);
-        let _ = h.get_by_label("Split stems");
-    }
+    let mut h = scene(d.path(), slow(d.path()));
+    click(&mut h, "Split stems");
+    until_splitting(&mut h);
+    click(&mut h, "Cancel");
+    let _ = h.get_by_label("Split stems");
+    settle(&mut h, 2500);
+    assert_eq!(stem_count(h.state()), 0);
     assert!(h.query_by_label_contains("failed").is_none());
     assert!(h.query_by_label_contains("cancelled").is_none());
+    assert_eq!(cache_files(d.path()), 0, "a cancelled split caches nothing");
+}
+
+#[test]
+fn a_split_of_the_old_song_is_stopped_and_dropped_when_the_song_changes() {
+    // The result of a split must never load into another song, and the split must stop.
+    let d = tempfile::tempdir().unwrap();
+    let mut h = scene(d.path(), slow(d.path()));
+    click(&mut h, "Split stems");
+    until_splitting(&mut h);
+    let b = d.path().join("b.wav");
+    std::fs::copy(d.path().join("a.wav"), &b).unwrap();
+    h.state().open_file(b);
+    settle(&mut h, 3500);
+    assert_eq!(stem_count(h.state()), 0);
+    let _ = h.get_by_label("Split stems");
+    assert_eq!(cache_files(d.path()), 0);
+}
+
+#[test]
+fn cached_stems_are_not_offered_through_restore() {
+    // The look-up and the track build run on a worker: nothing is left in `stems_offer`.
+    let d = tempfile::tempdir().unwrap();
+    {
+        let mut h = scene(d.path(), fake(d.path(), 3));
+        split(&mut h);
+    }
+    let mut h = scene(d.path(), fake(d.path(), 3));
+    assert!(h.state().view().aux.stems_offer.is_none());
+    until(&mut h, "cached stems", |a| stem_count(a) == 3);
 }
 
 #[test]

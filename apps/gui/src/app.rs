@@ -566,8 +566,15 @@ impl App {
         self.keys(&ctx);
         self.feed(&ctx);
         self.loop_edits();
-        self.stems_panel
-            .tick(&ctx, &mut self.files.view, &self.engine);
+        let pending = self.files.stems_load.take();
+        self.stems_panel.tick(
+            &ctx,
+            &mut self.files.view,
+            &self.engine,
+            pending,
+            self.files.song.as_deref(),
+            &self.files.stems,
+        );
         if let Some(s) = self.stems_panel.take_status() {
             self.status = s;
         }

@@ -73,11 +73,48 @@ impl StemsSetup {
 }
 
 /// Stems ready for the engine (built off the UI thread).
-struct Loaded {
+pub(crate) struct Loaded {
     tracks: StemTracks,
     names: Vec<String>,
     model: String,
     warning: Option<String>,
+}
+
+/// A cached-stems look-up running for the song with engine key `key` (see `start_cached`).
+pub(crate) struct CachedLoad {
+    key: u64,
+    rx: Reply<Option<Loaded>>,
+}
+
+/// Looks for the song's cached stems and builds their tracks on a worker thread (the file
+/// reads and the FLAC decode never run on the UI thread). `None` in the reply: no cache.
+pub(crate) fn start_cached(
+    setup: &StemsSetup,
+    song: &Path,
+    model: Option<String>,
+    key: u64,
+) -> CachedLoad {
+    let (setup, song) = (setup.clone(), song.to_owned());
+    let (tx, rx) = mpsc::channel();
+    let spawned = std::thread::Builder::new()
+        .name("stems-cached".into())
+        .spawn(move || {
+            let r = match setup.cached(&song, model.as_deref()) {
+                None => Ok(None),
+                Some((stems, model)) => stems.tracks().map(|tracks| {
+                    Some(Loaded {
+                        tracks,
+                        names: stems.names(),
+                        model,
+                        warning: None,
+                    })
+                }),
+            };
+            let _ = tx.send(r);
+        });
+    // A failed spawn drops the sender: the panel sees "disconnected" and shows an error.
+    let _ = spawned;
+    CachedLoad { key, rx }
 }
 
 enum Started {
@@ -93,7 +130,7 @@ enum Job {
     Starting(Reply<Started>),
     Splitting(Split),
     /// `finish` and `tracks` are running.
-    Loading(Reply<Loaded>),
+    Loading(Reply<Option<Loaded>>),
     Downloading(ModelDownload),
     Failed(String),
 }
@@ -101,8 +138,10 @@ enum Job {
 /// The tab's state.
 pub struct StemsPanel {
     job: Job,
-    /// The engine's song key the job belongs to.
+    /// The engine's song key the current job belongs to (a result for another song is dropped).
     key: u64,
+    /// The song key last seen (a change resets a job that belongs to the old song).
+    seen: u64,
     status: Option<String>,
 }
 
@@ -111,8 +150,15 @@ impl Default for StemsPanel {
         Self {
             job: Job::Idle,
             key: 0,
+            seen: 0,
             status: None,
         }
+    }
+}
+
+impl Drop for StemsPanel {
+    fn drop(&mut self) {
+        self.reset();
     }
 }
 
@@ -122,15 +168,15 @@ impl std::fmt::Debug for StemsPanel {
     }
 }
 
-fn load(split: Split) -> Result<Loaded, String> {
+fn load(split: Split) -> Result<Option<Loaded>, String> {
     let model = split.model().to_owned();
     let (stems, warning) = split.finish()?;
-    Ok(Loaded {
+    Ok(Some(Loaded {
         tracks: stems.tracks()?,
         names: stems.names(),
         model,
         warning,
-    })
+    }))
 }
 
 impl StemsPanel {
@@ -156,13 +202,30 @@ impl StemsPanel {
         }
     }
 
-    /// Per frame: follow the job, and hand finished stems to the engine.
-    pub fn tick(&mut self, ctx: &egui::Context, view: &mut View, engine: &Engine) {
-        let key = engine.snapshot().song;
-        if key != self.key {
-            // Another song: its stems are not this job's.
-            self.key = key;
-            self.reset();
+    /// Per frame: follow the job, and hand finished stems to the engine. `pending` is the
+    /// cached-stems look-up the song switch started, if any.
+    pub(crate) fn tick(
+        &mut self,
+        ctx: &egui::Context,
+        view: &mut View,
+        engine: &Engine,
+        pending: Option<CachedLoad>,
+        song: Option<&Path>,
+        setup: &StemsSetup,
+    ) {
+        let now = engine.snapshot().song;
+        if now != self.seen {
+            self.seen = now;
+            // Another song: its stems are not this job's. A model download is not tied to a song.
+            if !matches!(self.job, Job::Downloading(_)) {
+                self.reset();
+            }
+        }
+        if let Some(p) = pending.filter(|p| p.key == now) {
+            if !matches!(self.job, Job::Downloading(_)) {
+                self.reset();
+                (self.key, self.job) = (p.key, Job::Loading(p.rx));
+            }
         }
         match std::mem::replace(&mut self.job, Job::Idle) {
             Job::Starting(rx) => match rx.try_recv() {
@@ -185,13 +248,18 @@ impl StemsPanel {
                 }
             }
             Job::Loading(rx) => match rx.try_recv() {
-                Ok(Ok(l)) => self.ready(view, engine, l),
+                Ok(Ok(Some(l))) => self.ready(view, engine, l),
+                Ok(Ok(None)) => {}
                 Ok(Err(e)) => self.fail(e),
                 Err(TryRecvError::Empty) => self.job = Job::Loading(rx),
                 Err(TryRecvError::Disconnected) => self.fail("Stem splitting stopped.".into()),
             },
             Job::Downloading(d) if d.is_finished() => match d.finish() {
-                Ok(_) => self.status = Some("Stem model downloaded".into()),
+                Ok(_) => {
+                    // The user asked for a split: go on with it.
+                    self.status = Some("Stem model downloaded".into());
+                    self.split(engine, song.map(Into::into), setup);
+                }
                 Err(e) => self.fail(e),
             },
             other => self.job = other,
@@ -202,6 +270,9 @@ impl StemsPanel {
     }
 
     fn ready(&mut self, view: &mut View, engine: &Engine, l: Loaded) {
+        if self.key != engine.snapshot().song {
+            return; // stems of a song that is no longer open
+        }
         lento_control::session::load_stems(engine, view, l.tracks, l.names, &l.model);
         view.aux.dirty = true;
         self.status = Some(l.warning.unwrap_or_else(|| "Stems ready".into()));
@@ -217,6 +288,7 @@ impl StemsPanel {
             return self.fail("The song is still decoding; split it when that is done.".into());
         }
         let (backend, models) = (setup.backend.clone(), setup.models.clone());
+        self.key = engine.snapshot().song;
         let (tx, rx) = mpsc::channel();
         let run = move || -> Result<Started, String> {
             let id = lento_session::fast_id(&file)
@@ -234,7 +306,12 @@ impl StemsPanel {
         let spawned = std::thread::Builder::new()
             .name("stems-start".into())
             .spawn(move || {
-                let _ = tx.send(run());
+                // The receiver is gone when the user cancelled or left the song: stop the split.
+                if let Err(e) = tx.send(run()) {
+                    if let Ok(Started::Split(s)) = e.0 {
+                        abandon(s);
+                    }
+                }
             });
         match spawned {
             Ok(_) => self.job = Job::Starting(rx),
