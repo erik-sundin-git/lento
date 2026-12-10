@@ -34,3 +34,9 @@ retries = 1
 filter = 'package(lento-control) & test(=playhead_live::estimate_follows_the_engine_within_5_ms_at_60_hz)'
 retries = 1
 threads-required = "num-cpus"
+
+# Wall-clock budget like export_playback: runs alone, so other tests cannot starve it (M5-20).
+# No retries (not a known flake).
+[[profile.default.overrides]]
+filter = 'package(lento-control) & test(=split_playback::playback_has_no_xruns_during_a_stem_split)'
+threads-required = "num-cpus"
