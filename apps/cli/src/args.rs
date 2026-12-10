@@ -481,6 +481,17 @@ pub enum StemsCmd {
     Split(StemsSplitArgs),
     /// Show the cached stems of a song
     List(StemsListArgs),
+    /// Download the built-in stem model (once; needs the network)
+    Download(StemsDownloadArgs),
+    /// List the built-in stem models and whether they are downloaded
+    Models,
+}
+
+#[derive(Debug, Args)]
+pub struct StemsDownloadArgs {
+    /// Model id (see `lento stems models`; default: htdemucs)
+    #[arg(value_name = "MODEL")]
+    pub model: Option<String>,
 }
 
 #[derive(Debug, Args)]

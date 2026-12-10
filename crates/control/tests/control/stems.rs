@@ -72,11 +72,13 @@ fn cancel_is_quick_and_leaves_no_cache() {
 
 #[test]
 fn unavailable_backends_give_readable_errors() {
+    // The built-in backend's errors are unit-tested in `src/stems.rs` (they depend on the
+    // user's model store, which an integration test must not read).
     let dir = tempfile::tempdir().unwrap();
     let cache = StemCache::at(dir.path());
-    let b = Backend::Builtin("htdemucs".into());
+    let b = Backend::Builtin("no-such-model".into());
     let e = open(&cache, "x", &b, pcm(10_000)).unwrap_err();
-    assert!(e.contains("not available"), "{e}");
+    assert!(e.contains("no stem model"), "{e}");
     let e = error_text(&StemError::Model(
         "`demucs` was not found on PATH; install it".into(),
     ));

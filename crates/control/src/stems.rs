@@ -6,7 +6,7 @@
 //! Errors are user-facing strings. Nothing here runs on an audio thread; `open`, `Split::finish`
 //! and model downloads do file or network I/O, so call them off the UI thread.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::thread::JoinHandle;
@@ -48,14 +48,51 @@ impl Backend {
 
     fn separator(&self) -> Result<Box<dyn StemSeparator>, String> {
         match self {
-            Backend::Builtin(_) => Err("The built-in stem model is not available in this build \
-                 (ONNX Runtime is missing); use the demucs or audio-separator backend."
-                .into()),
+            Backend::Builtin(id) => {
+                let store = ModelStore::default_location()
+                    .ok_or_else(|| "There is no data directory for the stem models.".to_owned())?;
+                builtin(&store, id)
+            }
             Backend::Demucs(m) => external(ExternalTool::Demucs, m),
             Backend::AudioSeparator(m) => external(ExternalTool::AudioSeparator, m),
             Backend::Fake(n) => Ok(Box::new(FakeSeparator::new(*n))),
         }
     }
+}
+
+/// The built-in separator for model `id` from `store`. Errors (user-facing): unknown model,
+/// model not downloaded (names the size and the command), onnxruntime missing.
+fn builtin(store: &ModelStore, id: &str) -> Result<Box<dyn StemSeparator>, String> {
+    let (info, path) = builtin_model(store, id)?;
+    onnx(info, &path)
+}
+
+fn builtin_model(store: &ModelStore, id: &str) -> Result<(&'static ModelInfo, PathBuf), String> {
+    let info = lento_stems::model(id)
+        .ok_or_else(|| error_text(&StemError::UnknownModel(id.to_owned())))?;
+    let path = store.path_if_present(id).ok_or_else(|| {
+        format!(
+            "The stem model {id} is not downloaded ({} MB). Fetch it with `lento stems download {id}`.",
+            info.size.div_ceil(1_000_000)
+        )
+    })?;
+    Ok((info, path))
+}
+
+#[cfg(feature = "onnx")]
+fn onnx(info: &'static ModelInfo, path: &Path) -> Result<Box<dyn StemSeparator>, String> {
+    lento_stems::OnnxSeparator::new(info, path)
+        .map(|s| Box::new(s) as Box<dyn StemSeparator>)
+        .map_err(|e| error_text(&e))
+}
+
+#[cfg(not(feature = "onnx"))]
+fn onnx(_: &'static ModelInfo, _: &Path) -> Result<Box<dyn StemSeparator>, String> {
+    Err(
+        "The built-in stem model is not available in this build; use the demucs or \
+         audio-separator backend."
+            .into(),
+    )
 }
 
 /// A model name as one path component: separators become `_`, and the backend prefix
@@ -274,6 +311,10 @@ pub fn error_text(e: &StemError) -> String {
         StemError::Model(m) => format!("Stem splitting failed: {m}"),
         StemError::Io(_) => sentence(format!("The stem cache could not be used: {e}")),
         StemError::UnknownModel(m) => format!("There is no stem model called {m:?}."),
+        StemError::Unavailable(m) => format!(
+            "Stem splitting is not available: {m}. The built-in model needs onnxruntime 1.24 or \
+             newer (set ORT_DYLIB_PATH to its library); or use the demucs or audio-separator backend."
+        ),
         StemError::Download(m) => {
             format!("The model download failed: {m}. Check the network and try again.")
         }
@@ -287,4 +328,57 @@ fn sentence(mut s: String) -> String {
         s.push('.');
     }
     s
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    fn text(r: Result<Box<dyn StemSeparator>, String>) -> String {
+        r.err().expect("an error")
+    }
+
+    #[test]
+    fn builtin_unknown_model_is_an_error_text() {
+        let d = tempfile::tempdir().unwrap();
+        let e = text(builtin(&ModelStore::at(d.path()), "nope"));
+        assert!(e.contains("no stem model") && e.contains("nope"), "{e}");
+    }
+
+    #[test]
+    fn builtin_model_not_downloaded_names_model_size_and_command() {
+        let d = tempfile::tempdir().unwrap();
+        let e = text(builtin(&ModelStore::at(d.path()), DEFAULT_MODEL_ID));
+        let mb = lento_stems::model(DEFAULT_MODEL_ID)
+            .unwrap()
+            .size
+            .div_ceil(1_000_000);
+        assert!(e.contains(DEFAULT_MODEL_ID), "{e}");
+        assert!(e.contains(&format!("{mb} MB")), "{e}");
+        assert!(e.contains("lento stems download htdemucs"), "{e}");
+    }
+
+    /// A nonexistent library never loads, so `ort`'s process-global environment stays unset and
+    /// this does not depend on test order. The model file is a dummy: it is only checked to exist.
+    #[cfg(feature = "onnx")]
+    #[test]
+    fn missing_onnxruntime_is_a_readable_unavailable_error() {
+        let d = tempfile::tempdir().unwrap();
+        let info = lento_stems::model(DEFAULT_MODEL_ID).unwrap();
+        let model = d.path().join(info.file_name());
+        std::fs::write(&model, b"not a model").unwrap();
+        let r = lento_stems::OnnxSeparator::with_library(
+            &d.path().join("no-such-libonnxruntime.so"),
+            info,
+            &model,
+            1,
+        );
+        let Err(e) = r else {
+            panic!("expected unavailable")
+        };
+        let e = error_text(&e);
+        assert!(e.starts_with("Stem splitting is not available:"), "{e}");
+        assert!(e.contains("onnxruntime"), "{e}");
+    }
 }
