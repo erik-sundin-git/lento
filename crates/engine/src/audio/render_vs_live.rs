@@ -105,8 +105,11 @@ pub(super) fn live_with(
         pb.seek(t);
         events.extend(settle(&mut pb));
     }
-    pb.play().unwrap();
     let step = Duration::from_millis(10);
+    // Let the driver handle t = 0 before playing: a starved driver thread would otherwise start
+    // the capture one buffer late in one run and not the other (M5-17).
+    clock.advance_and_settle(step, step);
+    pb.play().unwrap();
     let mut ended = false;
     let mut after_end = 0;
     let mut steps = 0;
