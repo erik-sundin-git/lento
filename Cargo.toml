@@ -28,6 +28,10 @@ debug = "line-tables-only"
 opt-level = 1
 debug = false
 
+# Offline resampling in the stem path (and the stretcher glue) is far too slow at opt-level 0.
+[profile.dev.package.lento-dsp]
+opt-level = 2
+
 [profile.release]
 lto = "thin"
 debug = "line-tables-only"
