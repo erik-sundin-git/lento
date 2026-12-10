@@ -15,7 +15,7 @@ _Updated 2026-12-10 (session 16)._ M4 done (`v0.2.0`). Milestone **M5** (stems):
 | 2 | M5-09a GUI stems: split/progress/cancel, mixer strip, model download (Sonnet) | `agent/m5-09a-gui-stems` (worktree agent) | running; then M5-09b GUI export with the stem mix (same agent if fresh) |
 | 3 | M5-17 reopened (Opus) | — | starting: vps full-suite failure of engine `neutral_stems_play_the_song` |
 | 4 | Owner decisions pending | — | none |
-| 5 | Queue | — | M5-09b; exit test: owner listening check M-TR (trainer chime, M5-10 found no defect) (GUI export with stems), then M5 AC audit (`M5-ac-audit.md`), flake runs, exit test |
+| 5 | Queue | — | M5-09b (GUI export with stems), then M5 AC audit (`M5-ac-audit.md`), flake runs, exit test (incl. owner listening check M-TR: trainer chime, M5-10 found no defect) |
 
 Follow-ups (M5.md): M5-11 44.1 kHz only (share render's resampler), cancel ≤ ~0.7 s, htdemucs_ft RAM check, 97 s CPU/audio-min on vps; CLI: session-mix base for `render --stems` untested, `stems list` probes known models only, Ctrl-C paths untested.
 
