@@ -103,6 +103,31 @@ fn a_cue_sent_with_a_seek_plays_on_the_new_chain() {
     assert!((peak(x) - 0.2).abs() < 0.01, "{}", peak(x));
 }
 
+/// M5-10 (`SPEC-TRAIN-002` AC4): the chime the trainer driver sends once the step to the
+/// target is heard plays over the looping, stepped chain (the control-level run is
+/// `lento-control`'s `trainer_chime` test).
+#[test]
+fn a_cue_after_the_trainer_steps_to_its_target_is_heard() {
+    let pcm = transitions_audio::song("cue-trainer", false);
+    let pct = |p| lento_types::Speed::from_percent(p).value;
+    let settings = crate::TrainerSettings::new(pct(80.0), pct(100.0), 20.0, 1);
+    let mut r = Rig::new(&pcm, &params(80.0));
+    let t = Time::from_secs;
+    let region = lento_types::LoopRegion::new(t(1.0), t(1.5), t(20.0)).value;
+    r.pb.set_loop(&super::rt_tests::looped(Some(region), 10.0));
+    r.pb.set_trainer(Some(settings));
+    r.pb.seek(t(1.0));
+    r.run(10, |_| {});
+    r.pb.play().unwrap();
+    // The first wrap (the step to 100 %) is heard after 0.5 s / 0.8 plus the latency.
+    r.run(800, |_| {});
+    let at = r.frames();
+    r.pb.play_cue(&cue(), 48_000);
+    r.run(500, |_| {});
+    let x = &residual(&r, at)[..12_000];
+    assert!((peak(x) - 0.2).abs() < 0.01, "{}", peak(x));
+}
+
 #[test]
 fn mixing_and_replacing_a_cue_does_not_allocate() {
     let pcm = transitions_audio::song("cue-rt", false);
