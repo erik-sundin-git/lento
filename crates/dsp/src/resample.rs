@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Offline polyphase windowed-sinc resampler (Blackman window, zero phase). The kernel is 24
 //! input taps per side, times `ceil(from / to)` when downsampling so the transition band stays
-//! the same width at the output rate; the cutoff is 0.9 of the output Nyquist. Used by the Opus
-//! export (48 kHz, SPEC-EXP-011 AC2) and by MP3 for rates MPEG cannot carry; render thread only.
+//! the same width at the output rate; the cutoff is 0.9 of the output Nyquist. Used by the stem model (any source rate), the Opus
+//! export (48 kHz, SPEC-EXP-011 AC2) and by MP3 for rates MPEG cannot carry; offline only (allocates).
 
 const BASE_HALF: i64 = 24;
 

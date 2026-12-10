@@ -12,6 +12,7 @@ pub mod loop_reader;
 pub mod loudness;
 pub mod matrix;
 mod ramp;
+pub mod resample;
 pub mod stem_mix;
 pub mod stretch;
 

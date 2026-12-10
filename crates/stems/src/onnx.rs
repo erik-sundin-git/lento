@@ -9,6 +9,7 @@ use std::sync::{Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use lento_decode::Pcm;
+use lento_dsp::resample::resample;
 use ort::environment::Environment;
 use ort::session::builder::GraphOptimizationLevel;
 use ort::session::{RunOptions, Session};
@@ -17,7 +18,8 @@ use ort::value::Tensor;
 use crate::chunk::{DEFAULT_OVERLAP, HTDEMUCS_SEGMENT, Segment, separate_chunked};
 use crate::{ModelInfo, Stem, StemAudio, StemError, StemName, StemSeparator, Stems};
 
-/// Sample rate the HTDemucs graphs are trained on. Other rates are refused (no resampling).
+/// Sample rate the HTDemucs graphs are trained on. Other source rates are resampled to it and
+/// the stems back (`to_model_rate` / `from_model_rate`).
 pub const MODEL_RATE: u32 = 44_100;
 /// Default intra-op threads (ADR 0008: faster and less RAM than the runtime default).
 pub const DEFAULT_THREADS: usize = 4;
@@ -220,7 +222,8 @@ impl StemSeparator for OnnxSeparator {
         self.info.stem_names()
     }
     /// Mono input is fed as two equal channels and each stem mixed back to mono; more than two
-    /// channels or a rate other than [`MODEL_RATE`] is an error (resample first).
+    /// channels is an error. A rate other than [`MODEL_RATE`] is resampled to it and each stem
+    /// back to the source rate and frame count.
     fn separate(
         &mut self,
         pcm: &Pcm,
@@ -229,13 +232,6 @@ impl StemSeparator for OnnxSeparator {
     ) -> Result<Stems, StemError> {
         if !pcm.is_complete() {
             return Err(StemError::Model("input not fully decoded".into()));
-        }
-        if pcm.sample_rate() != MODEL_RATE {
-            return Err(StemError::Model(format!(
-                "model {} needs {MODEL_RATE} Hz audio, this song is {} Hz (resampling is not supported yet)",
-                self.info.id,
-                pcm.sample_rate()
-            )));
         }
         let ch = pcm.channels();
         let input = pcm.to_interleaved();
@@ -249,8 +245,11 @@ impl StemSeparator for OnnxSeparator {
                 )));
             }
         };
+        let rate = pcm.sample_rate();
+        let frames = stereo.len() / 2;
+        let stereo = to_model_rate(stereo, rate);
         let names = self.info.stem_names();
-        let mut out = separate_chunked(
+        let out = separate_chunked(
             &stereo,
             2,
             names.len(),
@@ -260,29 +259,86 @@ impl StemSeparator for OnnxSeparator {
             cancel,
             &mut |seg, buf| self.infer(seg, buf, progress, cancel),
         )?;
-        if ch == 1 {
-            for s in &mut out {
-                *s = s
+        // One stem at a time: each model-rate buffer is freed once its source-rate copy exists.
+        let mut stems = Vec::with_capacity(names.len());
+        for (name, mut samples) in names.into_iter().zip(out) {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(StemError::Cancelled);
+            }
+            if ch == 1 {
+                samples = samples
                     .as_chunks::<2>()
                     .0
                     .iter()
                     .map(|[l, r]| 0.5 * (l + r))
                     .collect();
             }
+            let samples = from_model_rate(samples, ch, rate, frames);
+            stems.push(Stem {
+                name,
+                pcm: StemAudio {
+                    sample_rate: rate,
+                    channels: ch,
+                    samples,
+                },
+            });
         }
-        Stems::new(
-            names
-                .into_iter()
-                .zip(out)
-                .map(|(name, samples)| Stem {
-                    name,
-                    pcm: StemAudio {
-                        sample_rate: pcm.sample_rate(),
-                        channels: ch,
-                        samples,
-                    },
-                })
-                .collect(),
-        )
+        Stems::new(stems)
+    }
+}
+
+/// Interleaved stereo at `rate` to [`MODEL_RATE`] (a no-op move when equal).
+fn to_model_rate(stereo: Vec<f32>, rate: u32) -> Vec<f32> {
+    if rate == MODEL_RATE {
+        return stereo;
+    }
+    resample(&stereo, 2, rate, MODEL_RATE)
+}
+
+/// Interleaved `channels` audio at [`MODEL_RATE`] back to `rate`, exactly `frames` frames
+/// (zero-padded or trimmed at the end).
+fn from_model_rate(x: Vec<f32>, channels: u16, rate: u32, frames: usize) -> Vec<f32> {
+    let mut y = if rate == MODEL_RATE {
+        x
+    } else {
+        resample(&x, usize::from(channels), MODEL_RATE, rate)
+    };
+    y.resize(frames * usize::from(channels), 0.0);
+    y
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rate_round_trip_keeps_tone_and_frame_count() {
+        let rate = 48_000;
+        let n = rate as usize; // 1 s
+        let mut st = Vec::with_capacity(2 * n);
+        for i in 0..n {
+            let v = 0.5 * (std::f32::consts::TAU * 1000.0 * i as f32 / rate as f32).sin();
+            st.extend([v, v]);
+        }
+        let orig = st.clone();
+        let m = to_model_rate(st, rate);
+        assert_eq!(m.len() / 2, 44_100);
+        let back = from_model_rate(m, 2, rate, n);
+        assert_eq!(back.len(), orig.len());
+        let (lo, hi) = (4_000 * 2, (n - 4_000) * 2);
+        let (mut err, mut pow) = (0f64, 0f64);
+        for i in lo..hi {
+            err += f64::from(back[i] - orig[i]).powi(2);
+            pow += f64::from(orig[i]).powi(2);
+        }
+        let db = 10.0 * (err / pow).log10();
+        assert!(db < -60.0, "round-trip error {db:.1} dB");
+    }
+
+    #[test]
+    fn from_model_rate_pads_and_trims_to_frames() {
+        let x = vec![1.0f32; 44_100 * 2];
+        assert_eq!(from_model_rate(x.clone(), 2, 48_000, 48_001).len(), 96_002);
+        assert_eq!(from_model_rate(x, 2, 48_000, 47_990).len(), 95_980);
     }
 }

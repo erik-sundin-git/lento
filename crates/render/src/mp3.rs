@@ -9,9 +9,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use mp3lame_encoder::{Bitrate, Builder, DualPcm, FlushGap, MonoPcm, Quality, VbrMode};
 
-use crate::resample::resample;
 use crate::tags::Tags;
 use crate::{Mp3Mode, RenderError, Rendered};
+use lento_dsp::resample::resample;
 
 const BLOCK: usize = 4096;
 /// Sample rates MPEG-1/2/2.5 layer III can carry.

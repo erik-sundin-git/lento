@@ -50,12 +50,16 @@ fn missing_onnxruntime_library_is_unavailable_not_a_panic() {
 
 /// Generated 44.1 kHz stereo clip: bass, chord, lead and noise bursts.
 fn clip(secs: f32) -> lento_decode::Pcm {
-    let n = (44100.0 * secs) as usize;
+    clip_at(secs, 44100)
+}
+
+fn clip_at(secs: f32, rate: u32) -> lento_decode::Pcm {
+    let n = (rate as f32 * secs) as usize;
     let tau = std::f32::consts::TAU;
     let mut seed = 12345u32;
     let mut out = Vec::with_capacity(2 * n);
     for i in 0..n {
-        let t = i as f32 / 44100.0;
+        let t = i as f32 / rate as f32;
         seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         let noise = if (t * 4.0).fract() < 0.05 {
             0.15 * ((seed >> 8) as f32 / 8_388_608.0 - 1.0)
@@ -71,7 +75,7 @@ fn clip(secs: f32) -> lento_decode::Pcm {
         out.push(bass + chord + lead + noise);
         out.push(bass + 0.8 * chord + 1.1 * lead + 0.8 * noise);
     }
-    lento_decode::Pcm::from_interleaved(44100, 2, &out).unwrap()
+    lento_decode::Pcm::from_interleaved(rate, 2, &out).unwrap()
 }
 
 fn real_separator() -> OnnxSeparator {
@@ -83,9 +87,15 @@ fn real_separator() -> OnnxSeparator {
 #[test]
 #[ignore = "needs LENTO_STEMS_MODEL and onnxruntime"]
 fn real_htdemucs_stems_sum_to_input() {
+    for rate in [44_100, 48_000] {
+        stems_sum_to_input_at(rate);
+    }
+}
+
+fn stems_sum_to_input_at(rate: u32) {
     let mut sep = real_separator();
     let secs = 20.0;
-    let pcm = clip(secs);
+    let pcm = clip_at(secs, rate);
     let last = std::cell::Cell::new(Instant::now());
     let max_gap = std::cell::Cell::new(Duration::ZERO);
     let t0 = Instant::now();
@@ -107,6 +117,7 @@ fn real_htdemucs_stems_sum_to_input() {
     );
     assert!(max_gap.get() < Duration::from_millis(1500));
     assert_eq!(stems.names(), sep.stem_names());
+    assert_eq!(stems.iter().next().unwrap().pcm.sample_rate, rate);
     let input = pcm.to_interleaved();
     let (mut err, mut pow) = (0f64, 0f64);
     for (i, x) in input.iter().enumerate() {

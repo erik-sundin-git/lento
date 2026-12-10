@@ -9,6 +9,7 @@ publish = false
 
 [dependencies]
 lento-decode = { path = "../decode" }
+lento-dsp = { path = "../dsp" }
 # Approved in M5.md (2026-12-05): new crate; only dependencies already in Cargo.lock.
 flacenc = { version = "0.5.1", default-features = false }
 thiserror = "2"

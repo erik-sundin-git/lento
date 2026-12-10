@@ -8,6 +8,7 @@ Real-time DSP with no I/O and no threads: time-stretch and pitch shift behind th
 - `Stretcher` trait; `RubberBand::new(cfg, RubberBandEngine::for_quality(q))`; `warm_up(&mut s)`; `stretch::build_live(rate, channels, quality)` is THE live and export stretcher.
 - `LoopReader<R: SeekSource>` crossfades loop wraps before the stretcher (never reset the stretcher on a wrap); `Source` / `SeekSource` are the input traits.
 - `StemMix` (M5-05, SPEC-DSP-041): a `SeekSource` summing N ≥ 1 16-bit stems (held in a shared, immutable `StemPcm`, one `Arc<[i16]>` per stem: live and export mixes share them, M5-16) with per-stem gain/mute/solo (20 ms glides, never clipped; gains below −150 dB are silence; a change mid-glide restarts the raised cosine from the current value, continuous but with a slope step); the source is `LoopReader<StemMix>`, setters via `chain.source_mut().inner_mut()`.
+- `resample::resample(&[f32] interleaved, channels, from, to) -> Vec<f32>` (M5-18, moved from render): offline polyphase windowed sinc, `round(frames*to/from)` frames, allocates; used by render (Opus/MP3/out_rate) and the stem separator.
 - `Eq`, `Limiter`, `Matrix`, `ChannelMode`, `GapLen`, `loudness::integrated_lufs`.
 - Real-time: the `rt-critical` methods never allocate, lock or panic. `RubberBand::new`, `warm_up`, `configure`, `reset` and `Chain::new` allocate: do them off the RT thread, then swap in with `swap_stretcher` / `take_retired`.
 - `set_speed` / `set_pitch_cents` are rt-safe only if `live_changes_rt_safe()` (not `R2Mixed`); otherwise build, warm and swap a spare (`stretch_change_pending()`).
@@ -15,7 +16,7 @@ Real-time DSP with no I/O and no threads: time-stretch and pitch shift behind th
 - A wrapper `Source` must forward `take_seam`, or gaps and count-ins are lost.
 - Speed is a ratio (0.2..=2.0), pitch is in cents (+-1250); `channels` 1..=8. Real-time stretchers emit extra frames after the end: a render must cut the output.
 - Neutral settings (100%, 0 c) and bypass play a dry lane (Rubber Band R3 is not transparent at 100%).
-- Depends on: `lento-types`, Rubber Band. Used by: engine, render. Frontends never depend on it.
+- Depends on: `lento-types`, Rubber Band. Used by: engine, render, stems (`resample`). Frontends never depend on it.
 
 ## Public API (`lento_dsp::stretch`)
 ```rust
