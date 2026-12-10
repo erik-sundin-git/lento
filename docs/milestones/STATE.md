@@ -12,10 +12,10 @@ _Updated 2026-12-10 (session 16)._ M4 done (`v0.2.0`). Milestone **M5** (stems):
 | # | Item | Where | Next step |
 |---|---|---|---|
 | 1 | Batch check `m5b8` (main ad03666: M5-10 + M5-09a + snapshots) | host | **green** 2026-12-10 (exit 0) |
-| 2 | M5-09b GUI export with the stem mix | main (879f1e2) | **merged** 2026-12-10 (review: merge). Next batch check after M5-17 |
+| 2 | M5-18 built-in model at any rate (resampler → dsp) + M5-19 CLI stems edges/terminal mixer + M5-20 GUI/control stems gaps (3 Sonnet) | `agent/m5-18-stems-any-rate`, `agent/m5-19-cli-stems-edges`, `agent/m5-20-gui-stems-gaps` (worktree agents) | running (audit gaps; M5-09b merged 879f1e2) |
 | 3 | M5-17 reopened (Opus) | `agent/m5-17b-neutral-stems` (worktree agent) | running: diagnose + verify on the vps (tags `m517-*`), then drop the retry entry |
 | 4 | Owner decisions pending | — | none |
-| 5 | M5 AC audit (Sonnet, docs only) | `agent/m5-ac-audit` (worktree agent) | running; then GAP fixes, flake runs, exit test (incl. owner listening check M-TR: trainer chime, M5-10 found no defect) |
+| 5 | M5 AC audit | `docs/milestones/M5-ac-audit.md` (merged) | gaps G1–G11 assigned (M5.md); G11 fixed; then batch check, flake runs, exit test (checklist at the end of the audit; incl. M-TR trainer chime) |
 
 Follow-ups (M5.md): M5-11 44.1 kHz only (share render's resampler), cancel ≤ ~0.7 s, htdemucs_ft RAM check, 97 s CPU/audio-min on vps; CLI: session-mix base for `render --stems` untested, `stems list` probes known models only, Ctrl-C paths untested.
 
