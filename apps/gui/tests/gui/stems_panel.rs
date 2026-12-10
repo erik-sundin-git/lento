@@ -273,7 +273,8 @@ fn export_rms(h: &mut Harness<'static, App>, dir: &Path, keep_as: &str) -> f64 {
         .map(|e| e.path())
         .find(|p| {
             p.extension().is_some_and(|e| e == "wav")
-                && p.file_name().is_some_and(|n| n != "a.wav" && n != "neutral.wav")
+                && p.file_name()
+                    .is_some_and(|n| n != "a.wav" && n != "neutral.wav")
         })
         .unwrap_or_else(|| panic!("no file; status {:?}", h.state().export_status()));
     let kept = dir.join(keep_as);

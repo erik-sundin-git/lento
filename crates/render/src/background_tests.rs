@@ -3,8 +3,8 @@
 //! M4-18: SPEC-EXP-030 AC1-AC3, EXP-031 AC2, EXP-040 AC1/AC2.
 
 use super::*;
-use crate::{StemLevel, StemPcm};
 use crate::DEFAULT_TEMPLATE;
+use crate::{StemLevel, StemPcm};
 use lento_types::Speed;
 
 fn wav(dir: &Path, name: &str, secs: u32) -> PathBuf {
@@ -339,6 +339,10 @@ fn a_stem_export_equals_a_render_of_the_other_stems() {
     let (a, b) = (read_f32(&out), read_f32(&want));
     assert_eq!(a.len(), b.len());
     assert!(a.iter().any(|x| x.abs() > 0.01));
-    let peak = a.iter().zip(&b).map(|(x, y)| (x - y).abs()).fold(0.0, f32::max);
+    let peak = a
+        .iter()
+        .zip(&b)
+        .map(|(x, y)| (x - y).abs())
+        .fold(0.0, f32::max);
     assert!(peak < 10f32.powf(-90.0 / 20.0), "difference {peak}");
 }
