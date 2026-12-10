@@ -30,7 +30,7 @@ Statement of the behaviour.
 - **IDs** are `SPEC-<AREA>-<NNN>`, three digits, never reused. A removed requirement keeps its ID, marked *withdrawn*.
 - **Priority tags:**
   - `[MVP]`: required for release 0.1 (milestones M1–M3 in `PLAN.md`).
-  - `[v1]`: required for release 1.0 (milestones M4, M6 and M7).
+  - `[v1]`: required for release 1.0 (milestones M4 and M6), except the hands-free input specs (SPEC-INPUT-010/020/030/040/041/042, CLI `--headless`/`--input-ipc-server`, `[keys]` overrides), which moved to M7 after 1.0 (owner, 2026-12-10).
   - `[v2]`: after 1.0. Listed so the design leaves room for it; not to be implemented yet.
 - A requirement tagged `[MVP]` may contain an individual criterion tagged `[v1]`; that criterion is deferred.
 - **Acceptance criteria** (AC) are written so a test can check them, headless where possible (null audio backend, generated test signals). Criteria marked *(manual)* need a human listener or a real device.
