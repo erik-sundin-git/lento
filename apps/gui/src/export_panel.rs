@@ -15,6 +15,7 @@ use lento_render::background::{
     BatchJob, BatchResult, Request as ExportRequest, Running as ExportRun, Update, batch,
 };
 
+use lento_render::StemPcm;
 use lento_session::Store;
 
 use crate::export_settings::{OptsExt, title_preview, track_settings};
@@ -223,18 +224,30 @@ impl ExportPanel {
             settings,
             format: self.opts.format(),
             overwrite: false,
+            stems: None,
         })
     }
 
     /// The Export button: starts at once, or asks first when the file exists.
-    pub fn start(&mut self, view: &View, song: Option<&Path>) {
+    ///
+    /// With `stems` (the engine's shared 16-bit stems, no copy) and a mixer, the song is
+    /// rendered from the stems at the session's current mix (M5-09b; SPEC-DSP-041 AC6).
+    pub fn start(&mut self, view: &View, song: Option<&Path>, stems: Option<&StemPcm>) {
         if self.run.is_some() {
             return;
         }
         match self.request(view, song) {
             Err(e) => self.status = e,
-            Ok(req) if req.needs_confirm() => self.confirm = Some(req),
-            Ok(req) => self.launch(req),
+            Ok(mut req) => {
+                if let (Some(pcm), Some(m)) = (stems, view.aux.stems.as_ref()) {
+                    req.stems = Some((pcm.clone(), m.levels(&view.session.stems)));
+                }
+                if req.needs_confirm() {
+                    self.confirm = Some(req);
+                } else {
+                    self.launch(req);
+                }
+            }
         }
     }
 
@@ -255,7 +268,14 @@ impl ExportPanel {
         }
     }
 
-    pub fn show(&mut self, ui: &mut egui::Ui, view: &View, song: Option<&Path>, t: &Tokens) {
+    pub fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        view: &View,
+        song: Option<&Path>,
+        stems: Option<&StemPcm>,
+        t: &Tokens,
+    ) {
         self.poll();
         if self.running() {
             ui.ctx().request_repaint_after(Duration::from_millis(100));
@@ -268,7 +288,7 @@ impl ExportPanel {
         ui.separator();
         self.name_rows(ui, view, song);
         ui.separator();
-        self.run_rows(ui, view, song);
+        self.run_rows(ui, view, song, stems);
     }
 
     fn format_rows(&mut self, ui: &mut egui::Ui, t: &Tokens) {
@@ -423,7 +443,13 @@ impl ExportPanel {
         }
     }
 
-    fn run_rows(&mut self, ui: &mut egui::Ui, view: &View, song: Option<&Path>) {
+    fn run_rows(
+        &mut self,
+        ui: &mut egui::Ui,
+        view: &View,
+        song: Option<&Path>,
+        stems: Option<&StemPcm>,
+    ) {
         if let Some(req) = self.confirm.clone() {
             let name = file_name(&req.out);
             ui.colored_label(
@@ -459,7 +485,7 @@ impl ExportPanel {
             .on_hover_text("Ctrl+E")
             .clicked()
         {
-            self.start(view, song);
+            self.start(view, song, stems);
         }
         if !self.status.is_empty() {
             ui.label(&self.status);

@@ -14,6 +14,7 @@ use lento_control::stems::{
 };
 use lento_control::{Action, View};
 use lento_engine::{Engine, StemTracks};
+use lento_render::StemPcm;
 
 use crate::theme::{MIN_CONTROL, Tokens};
 use crate::transport::dispatch;
@@ -143,6 +144,9 @@ pub struct StemsPanel {
     /// The song key last seen (a change resets a job that belongs to the old song).
     seen: u64,
     status: Option<String>,
+    /// The shared 16-bit stems the engine plays (an `Arc` clone, no samples copied), for the
+    /// export (M5-09b). Set when stems load, cleared when the song changes.
+    pcm: Option<StemPcm>,
 }
 
 impl Default for StemsPanel {
@@ -152,6 +156,7 @@ impl Default for StemsPanel {
             key: 0,
             seen: 0,
             status: None,
+            pcm: None,
         }
     }
 }
@@ -185,6 +190,11 @@ impl StemsPanel {
         !matches!(self.job, Job::Idle | Job::Failed(_))
     }
 
+    /// The stems loaded for the open song, shared with the engine (for the export).
+    pub fn pcm(&self) -> Option<&StemPcm> {
+        self.pcm.as_ref()
+    }
+
     /// The panel's latest message for the status line, once.
     pub fn take_status(&mut self) -> Option<String> {
         self.status.take()
@@ -216,6 +226,7 @@ impl StemsPanel {
         let now = engine.snapshot().song;
         if now != self.seen {
             self.seen = now;
+            self.pcm = None;
             // Another song: its stems are not this job's. A model download is not tied to a song.
             if !matches!(self.job, Job::Downloading(_)) {
                 self.reset();
@@ -273,6 +284,7 @@ impl StemsPanel {
         if self.key != engine.snapshot().song {
             return; // stems of a song that is no longer open
         }
+        self.pcm = Some(l.tracks.pcm().clone());
         lento_control::session::load_stems(engine, view, l.tracks, l.names, &l.model);
         view.aux.dirty = true;
         self.status = Some(l.warning.unwrap_or_else(|| "Stems ready".into()));

@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::DEFAULT_TEMPLATE;
+use crate::{StemLevel, StemPcm};
 use lento_types::Speed;
 
 fn wav(dir: &Path, name: &str, secs: u32) -> PathBuf {
@@ -39,6 +40,7 @@ fn request(song: PathBuf, out: PathBuf) -> Request {
         settings: Settings::default(),
         format: Format::Wav16,
         overwrite: false,
+        stems: None,
     }
 }
 
@@ -277,4 +279,70 @@ fn spec_exp_003_ac4_the_output_rate_can_be_chosen() {
     let (rate, n) = frames_of(&out);
     assert_eq!(rate, 48_000);
     assert!(n.abs_diff(48_000) < 2400, "{n}");
+}
+
+fn read_f32(p: &Path) -> Vec<f32> {
+    hound::WavReader::open(p)
+        .unwrap()
+        .into_samples::<f32>()
+        .map(Result::unwrap)
+        .collect()
+}
+
+#[test]
+fn a_stem_export_equals_a_render_of_the_other_stems() {
+    // M5-09b, SPEC-DSP-041 AC6: three stems, one muted, speed 75 %, EQ.
+    let d = tempfile::tempdir().unwrap();
+    let song = wav(d.path(), "a.wav", 2);
+    let tone = |k: usize| -> Vec<f32> {
+        (0..16_000)
+            .map(|i| 0.2 * ((i / 2) as f32 * 0.05 * (k + 1) as f32).sin())
+            .collect()
+    };
+    let t: Vec<Vec<f32>> = (0..3).map(tone).collect();
+    let refs: Vec<&[f32]> = t.iter().map(Vec::as_slice).collect();
+    let all = StemPcm::from_f32(&refs, 8000, 2).unwrap();
+    let two = StemPcm::from_f32(&[refs[0], refs[2]], 8000, 2).unwrap();
+    let mut settings = Settings {
+        speed: Speed::from_percent(75.0).value,
+        ..Settings::default()
+    };
+    settings.effects.eq_bands[3] = 4.0;
+    let mut levels = vec![StemLevel::default(); 3];
+    levels[1].mute = true;
+
+    let out = d.path().join("stems.wav");
+    let mut req = request(song.clone(), out.clone());
+    (req.settings, req.format) = (settings, Format::Wav32f);
+    req.stems = Some((all, levels));
+    let mut r = Running::start(req);
+    let ups = finish(&mut r);
+    assert_eq!(ups.last(), Some(&Update::Done(out.clone())), "{ups:?}");
+
+    let want = d.path().join("want.wav");
+    let pcm = mix_stems(&two, &[]).unwrap();
+    export(
+        &ExportJob {
+            pcm: &pcm,
+            input_path: None,
+            output: &want,
+            settings,
+            format: Format::Wav32f,
+            dither: Dither::Tpdf,
+            tags: None,
+            overwrite: false,
+        },
+        &AtomicBool::new(false),
+        &mut |_| {},
+    )
+    .unwrap();
+    let (a, b) = (read_f32(&out), read_f32(&want));
+    assert_eq!(a.len(), b.len());
+    assert!(a.iter().any(|x| x.abs() > 0.01));
+    let peak = a
+        .iter()
+        .zip(&b)
+        .map(|(x, y)| (x - y).abs())
+        .fold(0.0, f32::max);
+    assert!(peak < 10f32.powf(-90.0 / 20.0), "difference {peak}");
 }

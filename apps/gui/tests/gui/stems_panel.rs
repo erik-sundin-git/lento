@@ -57,7 +57,7 @@ fn scene(dir: &Path, setup: StemsSetup) -> Harness<'static, App> {
         trainer_strip: true,
     });
     let mut h = Harness::builder()
-        .with_size(egui::vec2(1280.0, 900.0))
+        .with_size(egui::vec2(1280.0, 1400.0))
         .wgpu()
         .build_ui_state(|ui, app: &mut App| app.show(ui), app);
     h.state().open_file(song);
@@ -256,4 +256,55 @@ fn missing_builtin_model_offers_a_download_not_a_crash() {
     assert_eq!(h.get_all_by_label_contains("is not downloaded").count(), 2);
     let _ = h.get_by_label_contains("Download model (");
     assert_eq!(stem_count(h.state()), 0);
+}
+
+/// Exports with the Export tab's WAV 16-bit button and returns the file's RMS.
+fn export_rms(h: &mut Harness<'static, App>, dir: &Path, keep_as: &str) -> f64 {
+    let mut shell = h.state().shell();
+    shell.tab = Tab::Export;
+    h.state_mut().set_shell(shell);
+    h.step();
+    click(h, "WAV 16-bit");
+    click(h, "Start export");
+    until(h, "the export to end", |a| !a.export_running());
+    let out = std::fs::read_dir(dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| {
+            p.extension().is_some_and(|e| e == "wav")
+                && p.file_name()
+                    .is_some_and(|n| n != "a.wav" && n != "neutral.wav")
+        })
+        .unwrap_or_else(|| panic!("no file; status {:?}", h.state().export_status()));
+    let kept = dir.join(keep_as);
+    std::fs::rename(&out, &kept).unwrap();
+    let s: Vec<f64> = hound::WavReader::open(&kept)
+        .unwrap()
+        .into_samples::<i16>()
+        .map(|x| f64::from(x.unwrap()) / 32768.0)
+        .collect();
+    assert!(!s.is_empty());
+    (s.iter().map(|x| x * x).sum::<f64>() / s.len() as f64).sqrt()
+}
+
+#[test]
+fn export_uses_the_current_stem_mix() {
+    // M5-09b, SPEC-DSP-041 AC6: a muted stem is silent in the exported file.
+    let d = tempfile::tempdir().unwrap();
+    let mut h = scene(d.path(), fake(d.path(), 3));
+    split(&mut h);
+    let neutral = export_rms(&mut h, d.path(), "neutral.wav");
+    assert!(neutral > 0.01, "neutral mix is silent: {neutral}");
+    let mut shell = h.state().shell();
+    shell.tab = Tab::Stems;
+    h.state_mut().set_shell(shell);
+    h.step();
+    for i in 0..2 {
+        h.get_all_by_label("M").nth(i).unwrap().click();
+        h.step();
+        h.step();
+    }
+    let muted = export_rms(&mut h, d.path(), "muted.wav");
+    assert!(muted < neutral * 0.7, "muted {muted} vs neutral {neutral}");
 }
