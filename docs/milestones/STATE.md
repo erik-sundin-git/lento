@@ -13,13 +13,13 @@ _Updated 2026-12-10 (session 16)._ M4 done (`v0.2.0`). Milestone **M5** (stems):
 |---|---|---|---|
 | 1 | Batch check `m5b8` (main ad03666: M5-10 + M5-09a + snapshots) | host | **green** 2026-12-10 (exit 0) |
 | 2 | M5-18 built-in model at any rate (resampler → dsp) + M5-19 CLI stems edges/terminal mixer + M5-20 GUI/control stems gaps (3 Sonnet) | `agent/m5-18-stems-any-rate`, `agent/m5-19-cli-stems-edges`, `agent/m5-20-gui-stems-gaps` (worktree agents) | running (audit gaps; M5-09b merged 879f1e2) |
-| 3 | M5-17 reopened (Opus) | `agent/m5-17b-neutral-stems` (worktree agent) | running: diagnose + verify on the vps (tags `m517-*`), then drop the retry entry |
+| 3 | M5-19 CLI stems edges + terminal mixer (Sonnet) | `agent/m5-19-cli-stems-edges` (worktree `agent-ab571f0d2487c099a`) | done; Sonnet review running. (M5-17 merged 1b1441f: harness race, capture cleared before play; vps 5+5 green, retry entry removed) |
 | 4 | Owner decisions pending | — | none |
 | 5 | M5 AC audit | `docs/milestones/M5-ac-audit.md` (merged) | gaps G1–G11 assigned (M5.md); G11 fixed; then batch check, flake runs, exit test (checklist at the end of the audit; incl. M-TR trainer chime) |
 
 Follow-ups (M5.md): M5-11 44.1 kHz only (share render's resampler), cancel ≤ ~0.7 s, htdemucs_ft RAM check, 97 s CPU/audio-min on vps; CLI: session-mix base for `render --stems` untested, `stems list` probes known models only, Ctrl-C paths untested.
 
-Lessons: worktree-isolated agents may leave work on `worktree-agent-<id>`: name `agent/<issue>` in the prompt (works) and check `git worktree list` before merging; merge, verify, then clean up in a separate command (never `branch -D` with the merge). Never chain `git merge && … ; git commit -a`. Test fakes that allocate per stem: `vec![v; n]` clones (real memcpy) — use `(0..n).map(|_| vec![..])`.
+Lessons: verify a flake fix where it fails (M5-17: host load runs passed, vps full suite did not). worktree-isolated agents may leave work on `worktree-agent-<id>`: name `agent/<issue>` in the prompt (works) and check `git worktree list` before merging; merge, verify, then clean up in a separate command (never `branch -D` with the merge). Never chain `git merge && … ; git commit -a`. Test fakes that allocate per stem: `vec![v; n]` clones (real memcpy) — use `(0..n).map(|_| vec![..])`.
 Lessons session 14: vps jobs build from one fixed dir (`~/work`); sccache restarted per job; no backticks in the `scripts/vps` heredoc; `cargo test` needs `--no-fail-fast`. `scripts/housekeep.sh` is a dry run without `--yes`.
 
 **Known flakes** (retried once by nextest, `.config/nextest.toml`): `export_playback` no-xrun (vps);
