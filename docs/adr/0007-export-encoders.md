@@ -30,7 +30,7 @@ Requirements: encoders run on the render thread only (never the audio path); out
 - Opus encodes at 48 kHz only: the render path resamples to 48 kHz (SPEC-EXP-011 AC2) and writes the encoder's lookahead as the OpusHead pre-skip, so our decoder trims it back (rule 4).
 - MP3 must write the LAME/Xing header (`set_to_write_vbr_tag`) so the gapless trim makes the decoded length exact.
 - `cargo xtask check` runs without the `mp3` feature, so `deny` warns "license exception not encountered" for the two LAME exceptions; harmless. **M4-06** adds a `cargo test -p lento-render --features mp3` step to xtask (a CI change: owner approval in that PR).
-- Mobile (PLAN M9): Vorbis and Opus are BSD and fine on app stores. LAME (LGPL) needs the usual relinking terms on iOS; the mobile app can drop MP3 export or use the platform encoder. The feature flag keeps that door open.
+- Mobile (PLAN M8): Vorbis and Opus are BSD and fine on app stores. LAME (LGPL) needs the usual relinking terms on iOS; the mobile app can drop MP3 export or use the platform encoder. The feature flag keeps that door open.
 - FFmpeg can still come later as a separate ADR and cargo feature (system LGPL build from the flake, never a non-free build).
 
 ## Evidence

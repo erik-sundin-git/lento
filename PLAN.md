@@ -76,7 +76,7 @@ Each milestone ends with something that can be demoed. Issues are sized at one P
 ### M2: Loops, markers, sessions, terminal player
 - A-B loops (crossfade in the source reader), with nudging in 1, 10 and 100 ms steps. Pre-roll, count-in and a gap between loop passes.
 - Named markers, loop presets (slots 1–9), and the speed trainer (+X% every N loops).
-- Beat-timed loops on a manual tempo grid (typed or tapped BPM, downbeat): loop points snap to beats or bars, and gap, pre-roll and count-in follow the grid (`SPEC-LOOP-030/031/032`). Automatic beat detection fills the same grid in M8+.
+- Beat-timed loops on a manual tempo grid (typed or tapped BPM, downbeat): loop points snap to beats or bars, and gap, pre-roll and count-in follow the grid (`SPEC-LOOP-030/031/032`). Automatic beat detection fills the same grid in M7+.
 - The `session` crate: storage keyed by hash, migrations, atomic writes, sidecar mode.
 - `lento play` as a ratatui terminal player with live keys, and `session show/set`.
 - A loop-seam click detector test.
@@ -102,7 +102,7 @@ Each milestone ends with something that can be demoed. Issues are sized at one P
 - Export to WAV, FLAC, Ogg, Opus and optionally MP3 (LAME), as a loop only or the whole song. `lento batch -j`.
 - Stage mode, the loops and markers drawer, the trainer panel, rewind-on-stop and hold-to-play.
 - Playlists (m3u/m3u8). The audio of video files through Symphonia (ADR 0002, ADR 0007; FFmpeg only later, for HE-AAC/WMA). Audio CDs after 1.0.
-- **Exit:** user stories S9–S17 and S19 pass (S18 is M10, the last milestone; S13 is narrowed to the channel modes, as karaoke was dropped), and every v1 item in the feature inventory is checked off.
+- **Exit:** user stories S9–S17 and S19 pass (S18 is M9, the last milestone; S13 is narrowed to the channel modes, as karaoke was dropped), and every v1 item in the feature inventory is checked off.
 
 ### M5: Built-in stem splitter and mixer (moved before 1.0 by the owner, 2026-11-16)
 Design and options: [`docs/research/stems.md`](docs/research/stems.md).
@@ -115,7 +115,7 @@ Design and options: [`docs/research/stems.md`](docs/research/stems.md).
 - Mix presets are saved in the session ("no bass", "drums + bass", "bass only", "no drums" and others), plus a mixer strip in the GUI.
 - CLI: `lento stems split`, `render --stems "bass=0,drums=-6dB"`.
 - Optional: import and export NI `.stem.mp4` files (the format Mixxx and Traktor use).
-- **Design for more stems later (owner, 2026-12-03):** M5 ships four stems, but nothing may hard-code four. Stems are a list of named stems (not a fixed enum or array of 4) in the `StemSeparator` output, the cache key and layout, the mixer, the session presets, the GUI strip and `--stems`. A stem can itself be split again (e.g. vocals → lead + backing, see M8+), so the cache keys a stem by its parent and model. Tests use a fake separator with a number of stems other than four.
+- **Design for more stems later (owner, 2026-12-03):** M5 ships four stems, but nothing may hard-code four. Stems are a list of named stems (not a fixed enum or array of 4) in the `StemSeparator` output, the cache key and layout, the mixer, the session presets, the GUI strip and `--stems`. A stem can itself be split again (e.g. vocals → lead + backing, see M7+), so the cache keys a stem by its parent and model. Tests use a fake separator with a number of stems other than four.
 - **Exit:** a bassist can mute the bass on a song, slow it to 70% and play along, and export that mix.
 
 ### M6: Packaging and **release 1.0**
@@ -125,7 +125,7 @@ Design and options: [`docs/research/stems.md`](docs/research/stems.md).
 - User docs and man pages. Freeze the CLI flags and session format version 1.
 - **Exit:** 1.0 is on Flathub.
 
-### M8+: Further beyond the original (v2)
+### M7+: Further beyond the original (v2)
 - BPM, beat and bar detection that fills the M2 tempo grid (loops already snap to it). Key detection, with the key shown before and after the pitch shift.
 - A spectrogram view and a chord lane.
 - More stem models (6-stem with guitar and piano) if quality improves.
@@ -133,7 +133,7 @@ Design and options: [`docs/research/stems.md`](docs/research/stems.md).
 - Ports to macOS (notarised DMG) and Windows (SignPath signing, MSI, winget).
 - A phone remote over the local network.
 
-### M9: Mobile apps (paid, far off; keep the door open only)
+### M8: Mobile apps (paid, far off; keep the door open only)
 - Owner decision (2026-11-12): the desktop app stays free and GPL. A paid iOS/Android app (about 15–20 USD) may come much later.
 - The stretch engine on mobile is **Signalsmith Stretch** (MIT) only. Rubber Band (GPL) is not used on mobile, so no commercial licence is needed.
 - App Store terms conflict with GPL, so the owner licenses their own code to the store builds separately. That needs:
@@ -141,8 +141,8 @@ Design and options: [`docs/research/stems.md`](docs/research/stems.md).
   - only permissive (or commercially licensed) dependencies in the mobile build.
 - Until then, nothing is built for mobile. Keep the core crates portable, and keep the `Stretcher` trait able to run on Signalsmith alone.
 
-### M10: Hands-free control and desktop integration (last; owner, 2026-12-10)
-Moved after 1.0, then to the end of the plan (owner, 2026-12-10); the number M7 is unused so M8+/M9 keep their numbers.
+### M9: Hands-free control and desktop integration (last; owner, 2026-12-10)
+Moved after 1.0, then to the end of the plan (owner, 2026-12-10); later milestones renumbered (old M8+ → M7+, M9 → M8).
 - One shared `Command` type that every input maps to:
   - MIDI learn with templates (`midir`)
   - remappable keys, which covers keyboard-style page-turner pedals
