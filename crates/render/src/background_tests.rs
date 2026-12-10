@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::DEFAULT_TEMPLATE;
-use crate::{StemLevel, StemPcm};
+use crate::{StemLevel, StemPcm, mix_stems};
 use lento_types::Speed;
 
 fn wav(dir: &Path, name: &str, secs: u32) -> PathBuf {
@@ -345,4 +345,16 @@ fn a_stem_export_equals_a_render_of_the_other_stems() {
         .map(|(x, y)| (x - y).abs())
         .fold(0.0, f32::max);
     assert!(peak < 10f32.powf(-90.0 / 20.0), "difference {peak}");
+}
+
+#[test]
+fn a_cancelled_stem_mix_returns_cancelled() {
+    // M5-20 (G8): the stem-export mix checks cancel per block.
+    let t: Vec<f32> = (0..16_000).map(|i| (i % 80) as f32 / 800.0).collect();
+    let pcm = StemPcm::from_f32(&[&t, &t], 8000, 2).unwrap();
+    let cancel = AtomicBool::new(true);
+    let r = crate::stems::mix_stems_cancellable(&pcm, &[], &cancel);
+    assert!(matches!(r, Err(RenderError::Cancelled)));
+    let ok = crate::stems::mix_stems_cancellable(&pcm, &[], &AtomicBool::new(false));
+    assert!(ok.is_ok());
 }

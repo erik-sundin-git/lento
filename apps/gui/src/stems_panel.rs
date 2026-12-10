@@ -6,6 +6,8 @@
 //! `StemAction` through the planner.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use lento_control::mixer::StemAction;
@@ -32,6 +34,83 @@ pub struct StemsSetup {
     pub backend: Backend,
     /// None: the default model directory.
     pub models: Option<Models>,
+    /// Test seam: a download that touches no network (see [`FakeDownload`]).
+    pub fake_download: Option<FakeDownload>,
+}
+
+/// A model download that runs `steps` steps of `step_ms` each, then succeeds (and splits with
+/// `then`) or fails with `error`. For tests; the real download is `ModelDownload`.
+#[derive(Debug, Clone)]
+pub struct FakeDownload {
+    pub steps: u32,
+    pub step_ms: u64,
+    pub error: Option<String>,
+    pub then: Backend,
+}
+
+/// A running download: the real one, or the test fake.
+enum Download {
+    Real(ModelDownload),
+    Fake {
+        progress: Arc<AtomicU32>,
+        _cancel: CancelOnDrop,
+        handle: std::thread::JoinHandle<Result<(), String>>,
+    },
+}
+
+impl Download {
+    fn fake(f: &FakeDownload) -> Self {
+        let progress = Arc::new(AtomicU32::new(0f32.to_bits()));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (p, c, f) = (progress.clone(), cancel.clone(), f.clone());
+        let handle = std::thread::spawn(move || {
+            for i in 1..=f.steps {
+                std::thread::sleep(std::time::Duration::from_millis(f.step_ms));
+                if c.load(Ordering::Relaxed) {
+                    return Err("The model download was cancelled.".into());
+                }
+                p.store((i as f32 / f.steps as f32).to_bits(), Ordering::Relaxed);
+            }
+            f.error.map_or(Ok(()), Err)
+        });
+        Self::Fake {
+            progress,
+            _cancel: CancelOnDrop(cancel),
+            handle,
+        }
+    }
+
+    fn progress(&self) -> f32 {
+        match self {
+            Self::Real(d) => d.progress(),
+            Self::Fake { progress, .. } => f32::from_bits(progress.load(Ordering::Relaxed)),
+        }
+    }
+
+    fn is_finished(&self) -> bool {
+        match self {
+            Self::Real(d) => d.is_finished(),
+            Self::Fake { handle, .. } => handle.is_finished(),
+        }
+    }
+
+    fn finish(self) -> Result<(), String> {
+        match self {
+            Self::Real(d) => d.finish().map(|_| ()),
+            Self::Fake { handle, .. } => handle
+                .join()
+                .unwrap_or_else(|_| Err("The model download stopped unexpectedly.".into())),
+        }
+    }
+}
+
+/// Sets the flag when dropped (a dropped fake download is a cancelled one).
+struct CancelOnDrop(Arc<AtomicBool>);
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
 }
 
 impl Default for StemsSetup {
@@ -40,6 +119,7 @@ impl Default for StemsSetup {
             cache: stems::default_cache(),
             backend: Backend::Builtin(DEFAULT_MODEL_ID.to_owned()),
             models: None,
+            fake_download: None,
         }
     }
 }
@@ -132,7 +212,7 @@ enum Job {
     Splitting(Split),
     /// `finish` and `tracks` are running.
     Loading(Reply<Option<Loaded>>),
-    Downloading(ModelDownload),
+    Downloading(Download),
     Failed(String),
 }
 
@@ -266,10 +346,14 @@ impl StemsPanel {
                 Err(TryRecvError::Disconnected) => self.fail("Stem splitting stopped.".into()),
             },
             Job::Downloading(d) if d.is_finished() => match d.finish() {
-                Ok(_) => {
+                Ok(()) => {
                     // The user asked for a split: go on with it.
                     self.status = Some("Stem model downloaded".into());
-                    self.split(engine, song.map(Into::into), setup);
+                    let then = setup.fake_download.as_ref().map(|f| StemsSetup {
+                        backend: f.then.clone(),
+                        ..setup.clone()
+                    });
+                    self.split(engine, song.map(Into::into), then.as_ref().unwrap_or(setup));
                 }
                 Err(e) => self.fail(e),
             },
@@ -332,6 +416,10 @@ impl StemsPanel {
     }
 
     fn download(&mut self, setup: &StemsSetup) {
+        if let Some(f) = &setup.fake_download {
+            self.job = Job::Downloading(Download::fake(f));
+            return;
+        }
         let Backend::Builtin(id) = &setup.backend else {
             return;
         };
@@ -340,7 +428,7 @@ impl StemsPanel {
             .ok_or_else(|| "There is no data directory for the stem models.".to_owned())
             .and_then(|m| ModelDownload::start(m, id));
         match started {
-            Ok(d) => self.job = Job::Downloading(d),
+            Ok(d) => self.job = Job::Downloading(Download::Real(d)),
             Err(e) => self.fail(e),
         }
     }

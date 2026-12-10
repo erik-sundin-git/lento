@@ -12,7 +12,7 @@ use lento_control::stems::{Backend, Cache, DEFAULT_MODEL_ID, Models};
 use lento_control::{Shell, Tab};
 use lento_engine::{Engine, EngineConfig, PlayState};
 use lento_gui::App;
-use lento_gui::stems_panel::StemsSetup;
+use lento_gui::stems_panel::{FakeDownload, StemsSetup};
 
 fn wav(dir: &Path) -> PathBuf {
     let spec = hound::WavSpec {
@@ -73,6 +73,7 @@ fn fake(dir: &Path, n: usize) -> StemsSetup {
         cache: Some(Cache::at(dir.join("cache"))),
         backend: Backend::Fake(n),
         models: Some(Models::at(dir.join("models"))),
+        fake_download: None,
     }
 }
 
@@ -258,25 +259,37 @@ fn missing_builtin_model_offers_a_download_not_a_crash() {
     assert_eq!(stem_count(h.state()), 0);
 }
 
+/// The `.wav` files in `dir`.
+fn wavs(dir: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e == "wav"))
+        .collect()
+}
+
 /// Exports with the Export tab's WAV 16-bit button and returns the file's RMS.
 fn export_rms(h: &mut Harness<'static, App>, dir: &Path, keep_as: &str) -> f64 {
     let mut shell = h.state().shell();
     shell.tab = Tab::Export;
     h.state_mut().set_shell(shell);
     h.step();
+    let before = wavs(dir);
     click(h, "WAV 16-bit");
     click(h, "Start export");
     until(h, "the export to end", |a| !a.export_running());
-    let out = std::fs::read_dir(dir)
-        .unwrap()
-        .flatten()
-        .map(|e| e.path())
-        .find(|p| {
-            p.extension().is_some_and(|e| e == "wav")
-                && p.file_name()
-                    .is_some_and(|n| n != "a.wav" && n != "neutral.wav")
-        })
-        .unwrap_or_else(|| panic!("no file; status {:?}", h.state().export_status()));
+    let mut new: Vec<PathBuf> = wavs(dir)
+        .into_iter()
+        .filter(|p| !before.contains(p))
+        .collect();
+    assert_eq!(
+        new.len(),
+        1,
+        "one new file; status {:?}",
+        h.state().export_status()
+    );
+    let out = new.remove(0);
     let kept = dir.join(keep_as);
     std::fs::rename(&out, &kept).unwrap();
     let s: Vec<f64> = hound::WavReader::open(&kept)
@@ -306,5 +319,112 @@ fn export_uses_the_current_stem_mix() {
         h.step();
     }
     let muted = export_rms(&mut h, d.path(), "muted.wav");
-    assert!(muted < neutral * 0.7, "muted {muted} vs neutral {neutral}");
+    // Two of three stems muted leave about a third of the neutral amplitude (the fake stems
+    // are round-robin slices of one signal); 0.6x leaves room for the 16-bit stems.
+    assert!(muted < neutral * 0.6, "muted {muted} vs neutral {neutral}");
+    assert!(muted > neutral * 0.05, "muted {muted} is silent");
+}
+
+#[test]
+fn a_neutral_stem_mix_exports_like_the_plain_song() {
+    // M5-20 (G8): stems all at 0 dB export the same energy as the song itself (+-0.5 dB).
+    let d = tempfile::tempdir().unwrap();
+    let mut h = scene(d.path(), fake(d.path(), 3));
+    let plain = export_rms(&mut h, d.path(), "plain.wav");
+    let mut shell = h.state().shell();
+    shell.tab = Tab::Stems;
+    h.state_mut().set_shell(shell);
+    h.step();
+    split(&mut h);
+    let mixed = export_rms(&mut h, d.path(), "mixed.wav");
+    let db = 20.0 * (mixed / plain).log10();
+    assert!(db.abs() < 0.5, "neutral stem export {db:.2} dB vs plain");
+}
+
+#[test]
+fn a_stem_fader_change_reaches_the_session_and_the_row() {
+    // M5-20 (G4), AC10: the gain fader sends a gain change; the row shows the new dB.
+    for n in [3, 5] {
+        let d = tempfile::tempdir().unwrap();
+        let mut h = scene(d.path(), fake(d.path(), n));
+        split(&mut h);
+        let name = h.state().view().aux.stems.as_ref().unwrap().names()[1].clone();
+        // The transport has sliders of its own; the stem faders are the last n.
+        for _ in 0..3 {
+            let sliders: Vec<_> = h.get_all_by_role(egui::accesskit::Role::Slider).collect();
+            assert!(sliders.len() >= n);
+            sliders[sliders.len() - n + 1].focus();
+            h.step();
+            h.key_press(egui::Key::ArrowLeft);
+            h.step();
+            h.step();
+        }
+        let db = h.state().view().session.stems.get(&name).map(|s| s.gain_db);
+        assert!(db.is_some_and(|g| (g + 3.0).abs() < 0.01), "gain {db:?}");
+        let _ = h.get_by_label_contains("-3");
+    }
+}
+
+fn downloading(d: &Path, steps: u32, error: Option<&str>) -> StemsSetup {
+    let mut s = fake(d, 3);
+    s.backend = Backend::Builtin(DEFAULT_MODEL_ID.to_owned());
+    s.fake_download = Some(FakeDownload {
+        steps,
+        step_ms: 200,
+        error: error.map(str::to_owned),
+        then: Backend::Fake(3),
+    });
+    s
+}
+
+/// Split stems with a missing model, then Download model.
+fn start_download(h: &mut Harness<'static, App>) {
+    click(h, "Split stems");
+    let end = Instant::now() + Duration::from_secs(30);
+    while h.query_by_label_contains("Download model (").is_none() {
+        assert!(Instant::now() < end, "no download offer");
+        h.step();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    h.get_by_label_contains("Download model (").click();
+    h.step();
+    h.step();
+}
+
+#[test]
+fn download_model_shows_progress_then_starts_the_split() {
+    // M5-20 (G5): progress shows, and on completion the split goes on (stems load).
+    let d = tempfile::tempdir().unwrap();
+    let mut h = scene(d.path(), downloading(d.path(), 5, None));
+    start_download(&mut h);
+    let _ = h.get_by_label_contains("Downloading");
+    until(&mut h, "the stems", |a| stem_count(a) == 3);
+}
+
+#[test]
+fn cancelling_a_model_download_returns_to_split_stems() {
+    let d = tempfile::tempdir().unwrap();
+    let mut h = scene(d.path(), downloading(d.path(), 50, None));
+    start_download(&mut h);
+    let _ = h.get_by_label_contains("Downloading");
+    click(&mut h, "Cancel");
+    let _ = h.get_by_label("Split stems");
+    settle(&mut h, 600);
+    assert!(h.query_by_label_contains("Downloading").is_none());
+    assert_eq!(stem_count(h.state()), 0);
+}
+
+#[test]
+fn a_failed_model_download_shows_the_error_as_text() {
+    let d = tempfile::tempdir().unwrap();
+    let mut h = scene(d.path(), downloading(d.path(), 2, Some("no network")));
+    start_download(&mut h);
+    let end = Instant::now() + Duration::from_secs(30);
+    while h.query_all_by_label_contains("no network").next().is_none() {
+        assert!(Instant::now() < end, "no error text");
+        h.step();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(stem_count(h.state()), 0);
+    let _ = h.get_by_label_contains("Download model (");
 }
