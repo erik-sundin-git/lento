@@ -34,10 +34,3 @@ retries = 1
 filter = 'package(lento-control) & test(=playhead_live::estimate_follows_the_engine_within_5_ms_at_60_hz)'
 retries = 1
 threads-required = "num-cpus"
-
-# Live real-time comparison loses time when the whole suite runs (failed twice, passes alone with
-# lag 0 / -102 dBFS); owner OK 2026-12-10. Follow-up M5-17: make it load-proof, then remove.
-[[profile.default.overrides]]
-filter = 'package(lento-engine) & test(=audio::stems_tests::neutral_stems_play_the_song)'
-retries = 1
-threads-required = "num-cpus"

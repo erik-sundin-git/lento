@@ -54,7 +54,8 @@ impl StemSeparator for FakeSeparator {
         // even for a long song on a loaded machine.
         let ch = usize::from(pcm.channels());
         let frames = pcm.frames_ready() as usize;
-        let mut out = vec![vec![0.0f32; frames * ch]; self.n];
+        // One zeroed allocation per stem (lazy pages); `vec![v; n]` would memcpy `v` n-1 times.
+        let mut out: Vec<Vec<f32>> = (0..self.n).map(|_| vec![0.0f32; frames * ch]).collect();
         let mut buf = vec![0.0f32; CHUNK_FRAMES * ch];
         let mut start = 0;
         while start < frames {
