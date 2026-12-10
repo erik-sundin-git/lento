@@ -280,7 +280,11 @@ impl StemsPanel {
                 }
             }
             Job::Starting(_) | Job::Loading(_) => {
-                ui.add(egui::ProgressBar::new(1.0).text("Preparing stems").animate(true));
+                ui.add(
+                    egui::ProgressBar::new(1.0)
+                        .text("Preparing stems")
+                        .animate(true),
+                );
                 if button(ui, "Cancel") {
                     self.reset();
                 }

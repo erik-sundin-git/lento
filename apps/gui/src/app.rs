@@ -566,7 +566,8 @@ impl App {
         self.keys(&ctx);
         self.feed(&ctx);
         self.loop_edits();
-        self.stems_panel.tick(&ctx, &mut self.files.view, &self.engine);
+        self.stems_panel
+            .tick(&ctx, &mut self.files.view, &self.engine);
         if let Some(s) = self.stems_panel.take_status() {
             self.status = s;
         }
