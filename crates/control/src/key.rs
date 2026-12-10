@@ -175,7 +175,7 @@ pub fn mixer_map(k: Key) -> Option<Action> {
     }
     Some(Action::Stem(match k.code {
         Code::Left => StemAction::Prev,
-        Code::Right | Code::Tab => StemAction::Next,
+        Code::Right => StemAction::Next,
         Code::Up => StemAction::Gain(1.0),
         Code::Down => StemAction::Gain(-1.0),
         Code::Char('m') => StemAction::Mute,
