@@ -221,11 +221,11 @@ impl StemsPanel {
                 self.reset();
             }
         }
-        if let Some(p) = pending.filter(|p| p.key == now) {
-            if !matches!(self.job, Job::Downloading(_)) {
-                self.reset();
-                (self.key, self.job) = (p.key, Job::Loading(p.rx));
-            }
+        if let Some(p) =
+            pending.filter(|p| p.key == now && !matches!(self.job, Job::Downloading(_)))
+        {
+            self.reset();
+            (self.key, self.job) = (p.key, Job::Loading(p.rx));
         }
         match std::mem::replace(&mut self.job, Job::Idle) {
             Job::Starting(rx) => match rx.try_recv() {
@@ -307,10 +307,10 @@ impl StemsPanel {
             .name("stems-start".into())
             .spawn(move || {
                 // The receiver is gone when the user cancelled or left the song: stop the split.
-                if let Err(e) = tx.send(run()) {
-                    if let Ok(Started::Split(s)) = e.0 {
-                        abandon(s);
-                    }
+                if let Err(e) = tx.send(run())
+                    && let Ok(Started::Split(s)) = e.0
+                {
+                    abandon(s);
                 }
             });
         match spawned {
