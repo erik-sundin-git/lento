@@ -26,7 +26,7 @@ use crate::args::{Global, PlayArgs};
 use crate::exit::{CliError, Exit};
 use crate::sess::{self, SessionCtx};
 use crate::signal::INTERRUPTED;
-use keys::{from_key, prompt_key};
+use keys::{from_key_in, prompt_key};
 use lento_control::practice::Ctx;
 use lento_control::session::{Init, apply, autosave_tick, restore, save};
 use lento_control::{Nav, PlayheadEstimator, View, plan};
@@ -210,7 +210,7 @@ fn handle_key(engine: &Engine, view: &mut View, key: KeyEvent) -> (lento_control
         p.commands = prompt_key(view, key);
         "prompt".into()
     } else {
-        let Some(action) = from_key(key) else {
+        let Some(action) = from_key_in(view, key) else {
             return (p, "unbound".into());
         };
         view.msg.clear();
@@ -261,6 +261,33 @@ fn wait_loaded(events: Events) -> Result<(), CliError> {
         }
     }
     Err(CliError::Other("load timed out".into()))
+}
+
+/// The first of `backends` that has cached stems for `fast_id` (the session's model first).
+/// Cache only: `play` never starts a split.
+fn find_cached(
+    cache: &lento_control::stems::Cache,
+    fast_id: &str,
+    backends: Vec<lento_control::stems::Backend>,
+    model: Option<&str>,
+) -> Option<(lento_control::stems::SongStems, String)> {
+    let (mut first, rest): (Vec<_>, Vec<_>) = backends
+        .into_iter()
+        .partition(|b| Some(b.cache_model().as_str()) == model);
+    first.extend(rest);
+    first
+        .iter()
+        .find_map(|b| lento_control::stems::cached(cache, fast_id, b).map(|s| (s, b.cache_model())))
+}
+
+/// The song's cached stems, if it has any (default cache, any known backend).
+fn cached_stems(
+    input: &Path,
+    model: Option<&str>,
+) -> Option<(lento_control::stems::SongStems, String)> {
+    let cache = lento_control::stems::default_cache()?;
+    let id = lento_session::fast_id(input).ok()?;
+    find_cached(&cache, &id, crate::stems_cmd::candidates(), model)
 }
 
 /// The engine and its event source, kept across the tracks of a playlist.
@@ -401,6 +428,7 @@ fn play_track(
             ..lento_control::Aux::default()
         },
     };
+    view.aux.stems_offer = cached_stems(input, view.session.stems.model.as_deref());
     flags_to_view(&mut view, &a.processing, &effects);
     if !first {
         // The engine still has the last track's settings: this track's own come from its

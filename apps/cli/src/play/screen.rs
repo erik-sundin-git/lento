@@ -75,6 +75,32 @@ fn msg_text(v: &View) -> String {
     }
 }
 
+/// The stem mixer as spans: `name level` per stem, `M`/`S` flags, the selected stem reversed
+/// (bracketed when `plain`). None without stems.
+fn mixer_spans(v: &View, plain: bool) -> Option<Vec<Span<'static>>> {
+    let m = v.aux.stems.as_ref()?;
+    let mut out = vec![Span::raw(if m.active { "stems [f]: " } else { "stems: " })];
+    for r in m.rows(&v.session.stems) {
+        let flags = format!(
+            "{}{}",
+            if r.mute { " M" } else { "" },
+            if r.solo { " S" } else { "" }
+        );
+        let t = format!("{} {}{flags}", r.name, r.gain);
+        let hl = r.selected && m.active;
+        out.push(if hl && plain {
+            Span::raw(format!("[{t}]"))
+        } else if hl {
+            Span::styled(t, Style::new().add_modifier(Modifier::REVERSED))
+        } else {
+            Span::raw(t)
+        });
+        out.push(Span::raw("  "));
+    }
+    out.pop();
+    Some(out)
+}
+
 /// The single `--no-tui` status line.
 pub fn status_line(v: &View) -> String {
     let mut s = format!(
@@ -93,6 +119,10 @@ pub fn status_line(v: &View) -> String {
     if let Some(fx) = lento_control::tui_mix::mix_status(v) {
         s.push_str("  ");
         s.push_str(&fx);
+    }
+    if let Some(sp) = mixer_spans(v, true) {
+        s.push_str("  ");
+        s.extend(sp.iter().map(|x| x.content.as_ref()));
     }
     let m = if v.aux.help {
         "keys: see the full screen (without --no-tui) for ?".to_owned()
@@ -289,19 +319,23 @@ pub fn render(f: &mut Frame, title: &str, v: &View, peaks: &[(f32, f32)]) {
     let area = f.area();
     let w = usize::from(area.width);
     // The waveform is at most 7 rows (odd: a centre line); the spare rows stay blank.
-    let avail = usize::from(area.height).saturating_sub(7).min(7);
+    let stems_h = u16::from(v.aux.stems.is_some());
+    let avail = usize::from(area.height.saturating_sub(stems_h))
+        .saturating_sub(7)
+        .min(7);
     let wave_h = if avail % 2 == 0 {
         avail.saturating_sub(1)
     } else {
         avail
     } as u16;
-    let [head, bracket, wave, markers, _, info, msg] = Layout::vertical([
+    let [head, bracket, wave, markers, _, info, stems, msg] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Length(1),
         Constraint::Length(wave_h),
         Constraint::Length(1),
         Constraint::Min(0),
         Constraint::Length(3),
+        Constraint::Length(stems_h),
         Constraint::Length(1),
     ])
     .areas(area);
@@ -360,6 +394,9 @@ pub fn render(f: &mut Frame, title: &str, v: &View, peaks: &[(f32, f32)]) {
         v.practice_text(),
     );
     f.render_widget(Paragraph::new(text), info);
+    if let Some(sp) = mixer_spans(v, false) {
+        f.render_widget(Line::from(sp), stems);
+    }
     f.render_widget(Line::raw(msg_text(v)), msg);
     if v.aux.help {
         f.render_widget(Clear, area);

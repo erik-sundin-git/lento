@@ -6,6 +6,7 @@
 use lento_engine::Command;
 
 use crate::actions::{Action, Prompt, PromptKind, View, commit};
+use crate::mixer::StemAction;
 
 /// A key without its modifiers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -150,6 +151,7 @@ pub fn tui_map(k: Key) -> Option<Action> {
         Code::Char(c) if crate::tui_mix::tui_mix(c).is_some() => {
             return crate::tui_mix::tui_mix_action(c);
         }
+        Code::Char('f') => Action::Stem(StemAction::ToggleMode),
         Code::Char('T') => Action::ToggleTrainer,
         Code::Char('C') => Action::ToggleCount,
         Code::Char('t') => Action::Prompt(PromptKind::Trainer),
@@ -163,6 +165,36 @@ pub fn tui_map(k: Key) -> Option<Action> {
         Code::Char('q') => Action::Quit,
         _ => return None,
     })
+}
+
+/// The keys of the stem mixer while its mode is on (`f`); they take the arrows, `m`, `s`, `0`
+/// and the digits from `tui_map`. Esc and `f` leave the mode.
+pub fn mixer_map(k: Key) -> Option<Action> {
+    if k.mods.ctrl || k.mods.alt {
+        return None;
+    }
+    Some(Action::Stem(match k.code {
+        Code::Left => StemAction::Prev,
+        Code::Right | Code::Tab => StemAction::Next,
+        Code::Up => StemAction::Gain(1.0),
+        Code::Down => StemAction::Gain(-1.0),
+        Code::Char('m') => StemAction::Mute,
+        Code::Char('s') => StemAction::Solo,
+        Code::Char('0') => StemAction::Reset,
+        Code::Char(c @ '1'..='9') => StemAction::Preset(c as u8 - b'0'),
+        Code::Esc | Code::Char('f') => StemAction::ToggleMode,
+        _ => return None,
+    }))
+}
+
+/// `tui_map`, with the mixer keys first while the mixer mode is on.
+pub fn tui_map_in(v: &View, k: Key) -> Option<Action> {
+    if v.aux.stems.as_ref().is_some_and(|m| m.active)
+        && let Some(a) = mixer_map(k)
+    {
+        return Some(a);
+    }
+    tui_map(k)
 }
 
 /// Feeds a key to the open prompt: text edits it, Enter commits, Esc cancels.

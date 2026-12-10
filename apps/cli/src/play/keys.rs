@@ -40,3 +40,8 @@ pub fn from_key(k: KeyEvent) -> Option<Action> {
 pub fn prompt_key(v: &mut View, k: KeyEvent) -> Vec<Command> {
     key::prompt_key(v, to_key(k))
 }
+
+/// `from_key`, with the stem mixer's keys first while its mode is on.
+pub fn from_key_in(v: &View, k: KeyEvent) -> Option<Action> {
+    key::tui_map_in(v, to_key(k))
+}
