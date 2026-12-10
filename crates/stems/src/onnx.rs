@@ -259,6 +259,7 @@ impl StemSeparator for OnnxSeparator {
             cancel,
             &mut |seg, buf| self.infer(seg, buf, progress, cancel),
         )?;
+        drop(stereo);
         // One stem at a time: each model-rate buffer is freed once its source-rate copy exists.
         let mut stems = Vec::with_capacity(names.len());
         for (name, mut samples) in names.into_iter().zip(out) {
@@ -333,6 +334,31 @@ mod tests {
         }
         let db = 10.0 * (err / pow).log10();
         assert!(db < -60.0, "round-trip error {db:.1} dB");
+    }
+
+    #[test]
+    fn mono_rate_round_trip_keeps_tone_channels_and_frames() {
+        let rate = 48_000;
+        let n = rate as usize;
+        let mono: Vec<f32> = (0..n)
+            .map(|i| 0.5 * (std::f32::consts::TAU * 1000.0 * i as f32 / rate as f32).sin())
+            .collect();
+        let stereo: Vec<f32> = mono.iter().flat_map(|&x| [x, x]).collect();
+        let m = to_model_rate(stereo, rate);
+        let m: Vec<f32> = m
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|[l, r]| 0.5 * (l + r))
+            .collect();
+        let back = from_model_rate(m, 1, rate, n);
+        assert_eq!(back.len(), n);
+        let (mut err, mut pow) = (0f64, 0f64);
+        for i in 4_000..n - 4_000 {
+            err += f64::from(back[i] - mono[i]).powi(2);
+            pow += f64::from(mono[i]).powi(2);
+        }
+        assert!(10.0 * (err / pow).log10() < -60.0);
     }
 
     #[test]
