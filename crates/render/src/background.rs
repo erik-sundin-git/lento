@@ -14,8 +14,8 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crate::{
-    Dither, ExportJob, Format, NameFields, Progress, RenderError, Settings, Tags, expand_name,
-    export,
+    Dither, ExportJob, Format, NameFields, Progress, RenderError, Settings, StemLevel, StemPcm,
+    Tags, expand_name, export, mix_stems,
 };
 
 /// One export to run.
@@ -27,6 +27,10 @@ pub struct Request {
     pub format: Format,
     /// The user confirmed replacing an existing file (EXP-031 AC2).
     pub overwrite: bool,
+    /// Render from these shared 16-bit stems at these levels instead of decoding `song`
+    /// (M5-09b; SPEC-DSP-041 AC6). The job mixes them on its own thread with [`mix_stems`];
+    /// `song` still names the input (same-file check) and supplies the tags.
+    pub stems: Option<(StemPcm, Vec<StemLevel>)>,
 }
 
 impl Request {
@@ -160,12 +164,26 @@ fn other(e: impl std::fmt::Display) -> RenderError {
     RenderError::Io(std::io::Error::other(e.to_string()))
 }
 
-/// Decodes `req.song` (watching the cancel flag), then exports.
+/// Decodes `req.song` (watching the cancel flag), then exports. With `req.stems` the audio
+/// is the stem mix instead and the song is only opened for its tags (headers, no decode).
 fn run(
     req: &Request,
     cancel: &AtomicBool,
     tx: Option<&Sender<Update>>,
 ) -> Result<PathBuf, RenderError> {
+    if let Some((stems, levels)) = &req.stems {
+        let tags = lento_decode::open(&req.song)
+            .ok()
+            .map(|s| Tags::from_song(s.info()));
+        if cancel.load(Ordering::Relaxed) {
+            return Err(RenderError::Cancelled);
+        }
+        if let Some(tx) = tx {
+            let _ = tx.send(Update::Decoding(None));
+        }
+        let pcm = mix_stems(stems, levels)?;
+        return run_export(req, &pcm, tags, cancel, tx);
+    }
     let src = lento_decode::open(&req.song).map_err(other)?;
     let info = src.info().clone();
     let (frames, total) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)));
@@ -197,14 +215,24 @@ fn run(
         std::thread::sleep(Duration::from_millis(20));
     }
     let pcm = job.join().map_err(other)?;
+    run_export(req, &pcm, Some(Tags::from_song(&info)), cancel, tx)
+}
+
+fn run_export(
+    req: &Request,
+    pcm: &lento_decode::Pcm,
+    tags: Option<Tags>,
+    cancel: &AtomicBool,
+    tx: Option<&Sender<Update>>,
+) -> Result<PathBuf, RenderError> {
     let job_spec = ExportJob {
-        pcm: &pcm,
+        pcm,
         input_path: Some(&req.song),
         output: &req.out,
         settings: req.settings,
         format: req.format,
         dither: Dither::Tpdf,
-        tags: Some(Tags::from_song(&info)),
+        tags,
         overwrite: req.overwrite,
     };
     let mut last = Instant::now() - Duration::from_secs(1);
@@ -300,6 +328,7 @@ fn one(job: &BatchJob, song: &Path, s: Settings, n: usize, cancel: &AtomicBool) 
         settings: s,
         format,
         overwrite: job.overwrite,
+        stems: None,
     };
     // A panic in one file is that file's failure (SPEC-EXP-030 AC3).
     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(&req, cancel, None)));

@@ -87,6 +87,7 @@ fn playback_has_no_xruns_during_an_export() {
         settings: Settings::default(),
         format: Format::Flac16,
         overwrite: false,
+        stems: None,
     });
     let start = engine.snapshot().position.secs();
     let (end, mut after, mut ticks) = (Instant::now() + Duration::from_secs(60), 0, 0);
