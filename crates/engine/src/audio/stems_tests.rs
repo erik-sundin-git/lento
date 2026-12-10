@@ -185,39 +185,6 @@ fn neutral_stems_play_the_song() {
     }
 }
 
-#[test]
-fn diag_m5_17_race() {
-    let _serial = SERIAL
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let pcm = pcm_of(&signal::stereo_pattern(SR, 2.0));
-    let stems = tracks(&fake(&pcm, 3));
-    let p = params(100.0);
-    let song = live_with(&pcm, &p, None, |_| {}, |_, _| false);
-    for (a, b) in [(3000, 0), (3000, 500)] {
-        let mixed = live_with(
-            &pcm,
-            &p,
-            None,
-            |pb| {
-                std::thread::sleep(std::time::Duration::from_millis(a));
-                pb.set_stems(Some(&stems));
-                std::thread::sleep(std::time::Duration::from_millis(b));
-                pb.set_stem_mix(&[StemLevel::default(); 3]);
-            },
-            |_, _| false,
-        );
-        for ch in 0..2 {
-            let (s, m) = (
-                signal::channel(&song, 2, ch),
-                signal::channel(&mixed, 2, ch),
-            );
-            let t = null_test(&s, &m, SR as usize).unwrap();
-            eprintln!("DIAG sleep {a}/{b} ch{ch}: lag {} residual {:.1} dBFS", t.lag, t.residual_dbfs);
-        }
-    }
-}
-
 /// AC6: export of a stem mix (`render::mix_stems` over the tracks' shared 16-bit stems, then
 /// `render`) equals live playback with the same mix, as `SPEC-EXP-001` AC1 (−60 dBFS), for 3
 /// and 5 stems.

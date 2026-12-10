@@ -235,9 +235,6 @@ impl<C: Clock> AudioOutput for NullOutput<C> {
                 let mut buf = vec![0f32; cfg.buffer_frames as usize * cfg.channels as usize];
                 let period_ns = cfg.buffer_frames as u64 * 1_000_000_000 / rate as u64;
                 let (mut next, mut n) = (start, 0u64);
-                if std::env::var_os("DIAG_LATE_DRIVER").is_some() {
-                    std::thread::sleep(Duration::from_secs(8));
-                }
                 while !s2.load(Ordering::Acquire) {
                     c2.wait_until(next, &s2);
                     // Only this thread decrements `stall`, so load-then-subtract cannot underflow.

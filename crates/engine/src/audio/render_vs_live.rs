@@ -96,7 +96,6 @@ pub(super) fn live_with(
         buf: buf.clone(),
     };
     let mut pb = AudioPlayback::new(out).unwrap();
-    let diag_t0 = std::time::Instant::now();
     pb.set_params(p);
     pb.attach(pcm.clone()).unwrap();
     setup(&mut pb);
@@ -106,7 +105,6 @@ pub(super) fn live_with(
         pb.seek(t);
         events.extend(settle(&mut pb));
     }
-    eprintln!("DIAG open->play {:?}", diag_t0.elapsed());
     pb.play().unwrap();
     let step = Duration::from_millis(10);
     let mut ended = false;
@@ -136,7 +134,6 @@ pub(super) fn live_with(
     // Not a tail expression: the guard must drop before `buf`.
     #[allow(clippy::let_and_return)]
     let captured = std::mem::take(&mut *buf.lock().unwrap());
-    eprintln!("DIAG len {} first nonzero frame {:?}", captured.len() / 2, captured.iter().position(|v| *v != 0.0).map(|i| i / 2));
     captured
 }
 
