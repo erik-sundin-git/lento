@@ -58,16 +58,25 @@ pub fn show(ui: &mut egui::Ui, shell: &mut Shell, width: f32, p: &mut Panels) {
 
 /// The tab strip and the open tab's body.
 fn content(ui: &mut egui::Ui, shell: &mut Shell, p: &mut Panels) {
-    ui.horizontal_wrapped(|ui| {
-        for t in Tab::ALL {
-            let b = egui::Button::new(t.label())
-                .selected(shell.tab == t)
-                .min_size(egui::Vec2::splat(MIN_CONTROL));
-            if ui.add(b).clicked() {
-                shell.tab = t;
-            }
-        }
-    });
+    // One row at any width (M5-20, G10): tighter spacing, and a horizontal scroll when the
+    // five tabs still do not fit.
+    egui::ScrollArea::horizontal()
+        .id_salt("drawer_tabs")
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                ui.spacing_mut().button_padding.x = 5.0;
+                for t in Tab::ALL {
+                    let b = egui::Button::new(t.label())
+                        .selected(shell.tab == t)
+                        .min_size(egui::Vec2::splat(MIN_CONTROL));
+                    if ui.add(b).clicked() {
+                        shell.tab = t;
+                    }
+                }
+            });
+        });
     ui.separator();
     egui::ScrollArea::vertical()
         .max_height(ui.available_height().max(0.0))
