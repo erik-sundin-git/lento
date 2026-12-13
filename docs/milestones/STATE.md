@@ -13,9 +13,9 @@ _Updated 2026-12-13 (session 17)._ M4 done (`v0.2.0`). **M5 done (`v0.3.0`, 2026
 |---|---|---|---|
 | 1 | Batch check `m5b11` (main after all M5 merges) | vps | **green** 2026-12-10 (exit 0, no retries) |
 | 2 | Audit gap fixes M5-18/19/20 + M5-17 | main | **all merged** 2026-12-10 (M5-18 real model verified on the vps at 44.1/48 kHz) |
-| 4 | Owner decisions pending | owner | **M6 D1–D6** (`M6.md`): public repo, app id, stems in Flatpak, release tooling, Fluent, clap_mangen |
+| 4 | Owner decisions pending | — | none (D1–D6 decided 2026-12-13, `M6.md`) |
 | 5 | M6-01 version 0.3.0 + CHANGELOG | main | done 2026-12-13 |
-| 6 | M6 wave 1 (M6-02, 03, 06, 08) | — | M6-02/06/08 can start now; M6-03 waits for D2 |
+| 6 | M6 wave 1 (M6-02, 03, 06, 08) | — | starting 2026-12-13 |
 
 Follow-ups (M5.md): cancel ≤ ~0.7 s, htdemucs_ft RAM check, 97 s CPU/audio-min on vps; CLI: session-mix base for `render --stems` untested, `stems list` probes known models only, Ctrl-C paths untested.
 
