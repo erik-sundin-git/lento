@@ -151,10 +151,18 @@ fn list(g: &Global, a: &StemsListArgs) -> Result<Exit, CliError> {
     if a.backend.is_some() {
         backends.push(parse_backend(a.backend.as_deref(), a.model.as_deref())?);
     }
-    let found: Vec<(String, Vec<String>)> = backends
+    let mut found: Vec<(String, Vec<String>)> = backends
         .iter()
         .filter_map(|b| Some((b.cache_model(), st::cached(&cache, &id, b)?.names())))
         .collect();
+    // Splits stored under any other model dir (a custom model, another tool) show up too.
+    for m in cache.models(&id) {
+        if found.iter().all(|(f, _)| *f != m) {
+            if let Some(s) = cache.load_model(&id, &m) {
+                found.push((m, s.iter().map(|s| s.name.to_string()).collect()));
+            }
+        }
+    }
     let text = if g.json {
         let v: Vec<_> = found
             .iter()

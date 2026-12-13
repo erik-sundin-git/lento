@@ -120,6 +120,32 @@ impl StemCache {
         result
     }
 
+    /// The model directories under `fast_id` that hold a completed split, sorted by name
+    /// (any model, known or not). Re-splits are not listed.
+    pub fn models(&self, fast_id: &str) -> Vec<String> {
+        let Ok(dir) = self.dir(&StemKey {
+            segments: vec![fast_id.into()],
+        }) else {
+            return Vec::new();
+        };
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            return Vec::new();
+        };
+        let mut v: Vec<String> = rd
+            .filter_map(Result::ok)
+            .filter(|e| e.path().join(MARKER).is_file())
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter(|n| valid(n))
+            .collect();
+        v.sort();
+        v
+    }
+
+    /// The cached split of `fast_id` stored under the model dir `model` (see [`models`](Self::models)).
+    pub fn load_model(&self, fast_id: &str, model: &str) -> Option<Stems> {
+        self.load(&StemKey::new(fast_id, model))
+    }
+
     /// The cached stems, or `None` if the marker or any file is missing or unreadable (the
     /// caller re-splits). Note: the decoder refuses files under 0.25 s, which also gives `None`.
     pub fn load(&self, key: &StemKey) -> Option<Stems> {
