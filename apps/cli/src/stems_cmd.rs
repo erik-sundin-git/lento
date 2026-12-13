@@ -164,34 +164,6 @@ fn list(g: &Global, a: &StemsListArgs) -> Result<Exit, CliError> {
         }
     }
     let text = if g.json {
-        serde_json::json!({"file": a.file.display().to_string(), "backend": backend.cache_model(), "stems": names}).to_string()
-    } else {
-        names.join("\n")
-    };
-    crate::write_stdout(&(text + "\n"))?;
-    Ok(Exit::Success)
-}
-
-fn list(g: &Global, a: &StemsListArgs) -> Result<Exit, CliError> {
-    let cache = cache()?;
-    let id = fast_id(&a.file)?;
-    let mut backends = candidates();
-    if a.backend.is_some() {
-        backends.push(parse_backend(a.backend.as_deref(), a.model.as_deref())?);
-    }
-    let mut found: Vec<(String, Vec<String>)> = backends
-        .iter()
-        .filter_map(|b| Some((b.cache_model(), st::cached(&cache, &id, b)?.names())))
-        .collect();
-    // Splits stored under any other model dir (a custom model, another tool) show up too.
-    for m in cache.models(&id) {
-        if found.iter().all(|(f, _)| *f != m) {
-            if let Some(s) = cache.load_model(&id, &m) {
-                found.push((m, s.iter().map(|s| s.name.to_string()).collect()));
-            }
-        }
-    }
-    let text = if g.json {
         let v: Vec<_> = found
             .iter()
             .map(|(m, n)| serde_json::json!({"model": m, "stems": n}))
