@@ -597,11 +597,11 @@ impl WaveView {
     /// They sense nothing, so mouse input is unchanged.
     fn a11y_handles(&self, ui: &egui::Ui, rect: Rect) {
         let vp = self.viewport;
-        let mut node = |name: &str, secs: f64| {
+        let node = |name: &str, secs: f64| {
             let x = (rect.left() + vp.x_at(secs)).clamp(rect.left(), rect.right());
             let r = Rect::from_x_y_ranges(x - 6.0..=x + 6.0, rect.y_range()).intersect(rect);
             let text = crate::transport::fmt_clock(secs);
-            let id = ui.id().with(("a11y", name));
+            let id = ui.scope_id().with(("a11y", name));
             ui.interact(r, id, Sense::focusable_noninteractive())
                 .widget_info(|| time_info(name, secs, text.clone()));
         };

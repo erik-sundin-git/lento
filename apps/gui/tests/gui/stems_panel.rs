@@ -349,11 +349,11 @@ fn a_stem_fader_change_reaches_the_session_and_the_row() {
         let mut h = scene(d.path(), fake(d.path(), n));
         split(&mut h);
         let name = h.state().view().aux.stems.as_ref().unwrap().names()[1].clone();
-        // The transport has sliders of its own; the stem faders are the last n.
+        // The transport and the waveform have sliders of their own; pick the stem faders.
         for _ in 0..3 {
-            let sliders: Vec<_> = h.get_all_by_role(egui::accesskit::Role::Slider).collect();
-            assert!(sliders.len() >= n);
-            sliders[sliders.len() - n + 1].focus();
+            let sliders: Vec<_> = h.get_all_by_label_contains(" fader").collect();
+            assert_eq!(sliders.len(), n);
+            sliders[1].focus();
             h.step();
             h.key_press(egui::Key::ArrowLeft);
             h.step();
