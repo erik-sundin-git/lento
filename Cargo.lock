@@ -2459,11 +2459,11 @@ checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 
 [[package]]
 name = "lento-analysis"
-version = "0.1.0"
+version = "0.3.0"
 
 [[package]]
 name = "lento-audio-out"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "cpal",
  "lento-testkit",
@@ -2473,7 +2473,7 @@ dependencies = [
 
 [[package]]
 name = "lento-cli"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -2498,7 +2498,7 @@ dependencies = [
 
 [[package]]
 name = "lento-config"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "directories",
  "lento-types",
@@ -2509,7 +2509,7 @@ dependencies = [
 
 [[package]]
 name = "lento-control"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "hound",
  "lento-audio-out",
@@ -2525,7 +2525,7 @@ dependencies = [
 
 [[package]]
 name = "lento-decode"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "lento-testkit",
  "symphonia",
@@ -2535,7 +2535,7 @@ dependencies = [
 
 [[package]]
 name = "lento-dsp"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "bindgen",
  "lento-testkit",
@@ -2546,7 +2546,7 @@ dependencies = [
 
 [[package]]
 name = "lento-engine"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "crossbeam-channel",
  "hound",
@@ -2564,7 +2564,7 @@ dependencies = [
 
 [[package]]
 name = "lento-gui"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "eframe",
  "egui",
@@ -2583,11 +2583,11 @@ dependencies = [
 
 [[package]]
 name = "lento-platform"
-version = "0.1.0"
+version = "0.3.0"
 
 [[package]]
 name = "lento-render"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "criterion",
  "flacenc",
@@ -2607,7 +2607,7 @@ dependencies = [
 
 [[package]]
 name = "lento-session"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "blake3",
  "lento-types",
@@ -2617,7 +2617,7 @@ dependencies = [
 
 [[package]]
 name = "lento-stems"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "flacenc",
  "hound",
@@ -2633,14 +2633,14 @@ dependencies = [
 
 [[package]]
 name = "lento-testkit"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "realfft",
 ]
 
 [[package]]
 name = "lento-types"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "proptest",
  "thiserror 2.0.21",
@@ -6115,7 +6115,7 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 
 [[package]]
 name = "xtask"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "lento-testkit",
 ]

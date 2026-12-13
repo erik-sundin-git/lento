@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.3.0 (2026-12-13, M5)
+Stems: split a song into named stems and mix them before the time-stretcher.
+
+- `lento-stems`: built-in HTDemucs splitter over ONNX Runtime (`htdemucs`, optional
+  `htdemucs_ft`), any input sample rate; external `demucs` / `audio-separator` backends.
+  Models are never downloaded on their own: `lento stems download` with a SHA-256 manifest.
+  Stems are cached as FLAC; nothing assumes four stems.
+- Stem mixer: per-stem gain, mute and solo, ramped without clicks, summed before the one
+  stretcher, so stems stay in time at any speed and in loops. Mixes and presets (no bass, bass
+  only, no drums, drums + bass) are saved per song.
+- CLI: `lento stems split|list|models|download`, `lento render --stems "bass=off,vocals=-6dB"`,
+  and the `f` mixer in `lento play`. GUI: Stems tab with download, split, cancel and a mixer
+  strip; export uses the current mix.
+- Trainer chime checked end to end. `.stem.mp4` import/export is deferred.
+
+## 0.2.0 (2026-12-05, M4)
+Feature parity for practice use.
+
+- 10-band EQ with presets, channel modes (mono, left/right, centre cut), balance and volume.
+- Export to WAV, FLAC, Ogg Vorbis, Opus and MP3 (`--features mp3`), with loudness option;
+  export runs the same DSP chain as live playback. Batch export of a folder from the CLI.
+- Loops and markers drawer, trainer panel with a chime at the target speed, stage mode,
+  playlists, menus, video soundtracks (MOV/M4V/MKV/WebM).
+- Formant preservation is on by default.
+
 ## 0.1.0
 First release: core engine, command-line tool and a minimal GUI.
 
