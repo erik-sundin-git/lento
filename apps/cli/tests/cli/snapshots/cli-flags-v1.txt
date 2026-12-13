@@ -1,0 +1,187 @@
+arg lento --config
+arg lento --json
+arg lento --no-color
+arg lento --no-session
+arg lento --progress
+arg lento --quality
+arg lento --quiet -q
+arg lento --relink
+arg lento --session
+arg lento --verbose -v
+arg lento batch --balance
+arg lento batch --beats-per-bar
+arg lento batch --beats-per-loop
+arg lento batch --bitrate
+arg lento batch --bits
+arg lento batch --bpm
+arg lento batch --bypass
+arg lento batch --channel
+arg lento batch --count-in
+arg lento batch --dither
+arg lento batch --downbeat
+arg lento batch --eq
+arg lento batch --eq-preset
+arg lento batch --fade-in
+arg lento batch --fade-out
+arg lento batch --formant
+arg lento batch --from --ss
+arg lento batch --gain
+arg lento batch --gap
+arg lento batch --jobs -j
+arg lento batch --loop
+arg lento batch --loop-count
+arg lento batch --loudness
+arg lento batch --name-template
+arg lento batch --no-formant
+arg lento batch --normalize
+arg lento batch --offline-stretch
+arg lento batch --out-dir
+arg lento batch --overwrite -y
+arg lento batch --pitch -p
+arg lento batch --pre-roll
+arg lento batch --preamp
+arg lento batch --range
+arg lento batch --repeat
+arg lento batch --snap
+arg lento batch --speed -s
+arg lento batch --tags
+arg lento batch --to
+arg lento batch --trainer
+arg lento batch --trainer-every
+arg lento batch --trainer-start
+arg lento batch --trainer-step
+arg lento batch --trainer-target
+arg lento batch --type -t
+arg lento batch --vbr-quality
+arg lento batch <inputs>
+arg lento info <files>
+arg lento play --balance
+arg lento play --beats-per-bar
+arg lento play --beats-per-loop
+arg lento play --bpm
+arg lento play --bypass
+arg lento play --channel
+arg lento play --count-in
+arg lento play --device
+arg lento play --downbeat
+arg lento play --eq
+arg lento play --eq-preset
+arg lento play --fade-in
+arg lento play --fade-out
+arg lento play --formant
+arg lento play --from --ss
+arg lento play --gain
+arg lento play --gap
+arg lento play --loop
+arg lento play --loop-count
+arg lento play --loudness
+arg lento play --no-formant
+arg lento play --no-tui
+arg lento play --normalize
+arg lento play --paused
+arg lento play --pitch -p
+arg lento play --playlist
+arg lento play --pre-roll
+arg lento play --preamp
+arg lento play --range
+arg lento play --rewind-on-stop
+arg lento play --snap
+arg lento play --speed -s
+arg lento play --start
+arg lento play --start-delay
+arg lento play --to
+arg lento play --trainer
+arg lento play --trainer-every
+arg lento play --trainer-start
+arg lento play --trainer-step
+arg lento play --trainer-target
+arg lento play <input>
+arg lento render --balance
+arg lento render --beats-per-bar
+arg lento render --beats-per-loop
+arg lento render --bitrate
+arg lento render --bits
+arg lento render --bpm
+arg lento render --bypass
+arg lento render --channel
+arg lento render --count-in
+arg lento render --dither
+arg lento render --downbeat
+arg lento render --dry-run
+arg lento render --eq
+arg lento render --eq-preset
+arg lento render --fade-in
+arg lento render --fade-out
+arg lento render --formant
+arg lento render --from --ss
+arg lento render --gain
+arg lento render --gap
+arg lento render --input-type
+arg lento render --loop
+arg lento render --loop-count
+arg lento render --loudness
+arg lento render --name-template
+arg lento render --no-formant
+arg lento render --normalize
+arg lento render --offline-stretch
+arg lento render --output -o
+arg lento render --overwrite -y
+arg lento render --pitch -p
+arg lento render --pre-roll
+arg lento render --preamp
+arg lento render --range
+arg lento render --rate
+arg lento render --repeat
+arg lento render --save
+arg lento render --snap
+arg lento render --speed -s
+arg lento render --split-markers
+arg lento render --stems
+arg lento render --stems-backend
+arg lento render --stems-model
+arg lento render --tags
+arg lento render --to
+arg lento render --trainer
+arg lento render --trainer-every
+arg lento render --trainer-start
+arg lento render --trainer-step
+arg lento render --trainer-target
+arg lento render --type -t
+arg lento render --vbr-quality
+arg lento render <input>
+arg lento session edit <file>
+arg lento session export <file>
+arg lento session import <file>
+arg lento session import <pack>
+arg lento session reset --all
+arg lento session reset --yes -y
+arg lento session reset <file>
+arg lento session set <file>
+arg lento session set <pairs>
+arg lento session show <file>
+arg lento stems download <model>
+arg lento stems list --backend
+arg lento stems list --model
+arg lento stems list <file>
+arg lento stems split --backend
+arg lento stems split --force
+arg lento stems split --model
+arg lento stems split <file>
+cmd lento
+cmd lento batch
+cmd lento info
+cmd lento play
+cmd lento render
+cmd lento render alias export
+cmd lento session
+cmd lento session edit
+cmd lento session export
+cmd lento session import
+cmd lento session reset
+cmd lento session set
+cmd lento session show
+cmd lento stems
+cmd lento stems download
+cmd lento stems list
+cmd lento stems models
+cmd lento stems split

@@ -2,6 +2,7 @@
 #![allow(clippy::unwrap_used)] // Tests panic on purpose.
 use lento_session::*;
 use std::{fs, path::PathBuf};
+mod v1_freeze;
 
 fn tmp(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("lento-sess-{}-{name}", std::process::id()));

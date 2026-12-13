@@ -1,0 +1,56 @@
+{
+  "format": "lento-session",
+  "version": 1,
+  "id": { "fast_id": "b3f0123456789abc", "content_hash": "00ff00ff00ff00ff", "size": 4194304 },
+  "media": { "last_path": "/music/song.flac", "title": "Song", "duration_s": 215.5, "sample_rate": 44100 },
+  "playback": {
+    "speed": 0.75, "pitch_semitones": -2, "cents": 15, "volume": 0.5,
+    "stretch_quality": "fine", "bypass": true, "balance": -0.25, "channel_mode": "swap",
+    "rewind_on_stop_s": 1.5, "formant": false
+  },
+  "eq": {
+    "bypass": true, "preamp_db": -3.0,
+    "bands": [ { "type": "peak", "freq": 1000.0, "gain_db": 4.5, "q": 1.25 } ]
+  },
+  "temp_loop": {
+    "id": "temp", "name": "Temp", "slot": 9, "a": 10.0, "b": 12.5, "pre_roll_s": 0.5,
+    "speed_override": 0.5, "enabled": true, "beat_timed": true, "pitch_semitones": 1, "cents": -5,
+    "eq": { "bypass": false, "preamp_db": 1.0, "bands": [ { "type": "lowshelf", "freq": 100.0, "gain_db": -2.0, "q": 0.75 } ] },
+    "trainer": { "enabled": true, "start_speed": 0.5, "end_speed": 1.0, "step": 0.0625, "repeats": 3 },
+    "trainer_reached": 0.75, "personal_best": 0.875
+  },
+  "loops": [
+    {
+      "id": "l1", "name": "Solo", "slot": 1, "a": 62.25, "b": 70.5, "pre_roll_s": 2.0,
+      "speed_override": 0.6, "enabled": true, "beat_timed": false, "pitch_semitones": 3, "cents": 10,
+      "eq": { "bypass": false, "preamp_db": 0.5, "bands": [] },
+      "trainer": { "enabled": false, "start_speed": 0.25, "end_speed": 0.75, "step": 0.125, "repeats": 2 },
+      "trainer_reached": 0.5, "personal_best": 0.625
+    }
+  ],
+  "active_loop": "l1",
+  "markers": [ { "id": "m1", "t": 33.25, "label": "Chorus", "color": "#ff8800" } ],
+  "tempo": { "bpm": 96.5, "downbeat_s": 0.25, "beats_per_bar": 3, "snap": true, "snap_unit": "beat" },
+  "practice": { "pre_roll_s": 1.0, "gap_s": 2.0, "count_in_beats": 4, "every_pass": true, "gap_unit": "beats", "gap_beats": 4.0 },
+  "trainer": { "enabled": true, "start_speed": 0.5, "end_speed": 1.0, "step": 0.0625, "repeats": 4 },
+  "position_s": 41.5,
+  "start_point_s": 5.5,
+  "notes": "practice the bridge",
+  "loop_owns_settings": true,
+  "playlist": {
+    "name": "Set list",
+    "tracks": [ { "path": "/music/a.flac", "key": "aaaa1111", "title": "A" }, { "path": "/music/b.flac", "key": null, "title": null } ],
+    "auto_advance": false, "loop_playlist": true
+  },
+  "stems": {
+    "model": "htdemucs",
+    "stems": [
+      { "name": "vocals", "gain_db": -6.5, "mute": true, "solo": false },
+      { "name": "drums", "gain_db": 3.0, "mute": false, "solo": true }
+    ],
+    "presets": [
+      { "name": "No vocals", "stems": [ { "name": "vocals", "gain_db": 0.0, "mute": true, "solo": false } ] }
+    ]
+  },
+  "updated": "2026-12-01T10:00:00Z"
+}
