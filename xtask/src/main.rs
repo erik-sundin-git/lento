@@ -291,7 +291,23 @@ fn check_parts(lint: bool, test: bool) -> Result<(), String> {
             .output()
             .is_ok()
         {
-            run(&["desktop-file-validate", "packaging/nix/lento-gui.desktop"])?;
+            run(&[
+                "desktop-file-validate",
+                "packaging/linux/io.github.erik_sundin_git.Lento.desktop",
+            ])?;
+        }
+        // Skipped when appstream is not in the shell.
+        if Command::new("appstreamcli")
+            .arg("--version")
+            .output()
+            .is_ok()
+        {
+            run(&[
+                "appstreamcli",
+                "validate",
+                "--no-net",
+                "packaging/linux/io.github.erik_sundin_git.Lento.metainfo.xml",
+            ])?;
         }
         names()?;
     }
@@ -839,5 +855,27 @@ mod tests {
         assert!(got.contains(&"extra detail"), "{got:?}");
         assert!(!got.contains(&"more noise"));
         assert!(!got.iter().any(|l| l.starts_with("note:")));
+    }
+
+    #[test]
+    fn metainfo_lists_every_changelog_release() {
+        let changelog = std::fs::read_to_string(super::root().join("CHANGELOG.md")).unwrap();
+        let metainfo = std::fs::read_to_string(
+            super::root().join("packaging/linux/io.github.erik_sundin_git.Lento.metainfo.xml"),
+        )
+        .unwrap();
+        let versions: Vec<&str> = changelog
+            .lines()
+            .filter_map(|l| l.strip_prefix("## "))
+            .filter_map(|l| l.split_whitespace().next())
+            .filter(|v| v.chars().next().is_some_and(|c| c.is_ascii_digit()))
+            .collect();
+        assert!(!versions.is_empty());
+        for v in versions {
+            assert!(
+                metainfo.contains(&format!("<release version=\"{v}\"")),
+                "metainfo.xml has no <release> for CHANGELOG.md {v}"
+            );
+        }
     }
 }
