@@ -547,19 +547,34 @@ fn mixer(ui: &mut egui::Ui, view: &mut View, engine: &Engine, t: &Tokens) {
                 let slider = egui::Slider::new(&mut g, GAIN_RANGE)
                     .show_value(false)
                     .step_by(1.0);
-                if ui.add(slider).changed() {
+                let slider = ui.add(slider);
+                let (name, gain_text) = (row.name.as_str(), row.gain.as_str());
+                slider.widget_info(|| {
+                    let mut i =
+                        egui::WidgetInfo::slider(true, f64::from(gain), format!("{name} fader"));
+                    i.current_text_value = Some(gain_text.to_string());
+                    i
+                });
+                if slider.changed() {
                     clicks.push(Click::Row(i, StemAction::Gain(g - gain)));
                 }
                 ui.label(&row.gain);
-                let toggle = |on: bool, s: &str| {
-                    egui::Button::new(s)
-                        .selected(on)
-                        .min_size(egui::Vec2::splat(MIN_CONTROL))
+                let toggle = |ui: &mut egui::Ui, on: bool, s: &str, verb: &str| {
+                    let r = ui.add(
+                        egui::Button::new(s)
+                            .selected(on)
+                            .min_size(egui::Vec2::splat(MIN_CONTROL)),
+                    );
+                    let label = format!("{verb} {}", row.name);
+                    r.widget_info(|| {
+                        egui::WidgetInfo::selected(egui::Role::Button, true, on, &label)
+                    });
+                    r.clicked()
                 };
-                if ui.add(toggle(row.mute, "M")).clicked() {
+                if toggle(ui, row.mute, "M", "Mute") {
                     clicks.push(Click::Row(i, StemAction::Mute));
                 }
-                if ui.add(toggle(row.solo, "S")).clicked() {
+                if toggle(ui, row.solo, "S", "Solo") {
                     clicks.push(Click::Row(i, StemAction::Solo));
                 }
             });

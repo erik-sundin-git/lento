@@ -44,7 +44,7 @@ fn stem_count(a: &App) -> usize {
 }
 
 /// An app on the Stems tab with `setup`, the song in `dir` opened and playing.
-fn scene(dir: &Path, setup: StemsSetup) -> Harness<'static, App> {
+pub(super) fn scene(dir: &Path, setup: StemsSetup) -> Harness<'static, App> {
     let song = wav(dir);
     let (engine, rx) = Engine::new(EngineConfig::default()).unwrap();
     let mut app = App::new(&egui::Context::default(), engine, rx, None, None);
@@ -68,7 +68,7 @@ fn scene(dir: &Path, setup: StemsSetup) -> Harness<'static, App> {
     h
 }
 
-fn fake(dir: &Path, n: usize) -> StemsSetup {
+pub(super) fn fake(dir: &Path, n: usize) -> StemsSetup {
     StemsSetup {
         cache: Some(Cache::at(dir.join("cache"))),
         backend: Backend::Fake(n),
@@ -83,7 +83,7 @@ fn click(h: &mut Harness<'static, App>, label: &str) {
     h.step();
 }
 
-fn split(h: &mut Harness<'static, App>) {
+pub(super) fn split(h: &mut Harness<'static, App>) {
     click(h, "Split stems");
     until(h, "the stems", |a| stem_count(a) > 0);
     h.step();
@@ -98,8 +98,8 @@ fn split_loads_the_stems_and_shows_one_row_each() {
         let _ = h.get_by_label("Split stems");
         split(&mut h);
         assert_eq!(stem_count(h.state()), n);
-        assert_eq!(h.get_all_by_label("M").count(), n);
-        assert_eq!(h.get_all_by_label("S").count(), n);
+        assert_eq!(h.get_all_by_label_contains("Mute ").count(), n);
+        assert_eq!(h.get_all_by_label_contains("Solo ").count(), n);
         let _ = h.get_by_label("Reset");
         assert!(h.query_by_label("Split stems").is_none());
     }
@@ -201,12 +201,12 @@ fn mixer_buttons_go_through_the_planner_into_the_session() {
     split(&mut h);
     let name = |a: &App, i: usize| a.view().aux.stems.as_ref().unwrap().names()[i].clone();
     let (n0, n1) = (name(h.state(), 0), name(h.state(), 1));
-    h.get_all_by_label("M").next().unwrap().click();
+    h.get_all_by_label_contains("Mute ").next().unwrap().click();
     h.step();
     h.step();
     let mix = |a: &App, n: &str| a.view().session.stems.get(n).cloned();
     assert!(mix(h.state(), &n0).unwrap().mute);
-    h.get_all_by_label("S").nth(1).unwrap().click();
+    h.get_all_by_label_contains("Solo ").nth(1).unwrap().click();
     h.step();
     h.step();
     assert!(mix(h.state(), &n1).unwrap().solo);
@@ -314,7 +314,7 @@ fn export_uses_the_current_stem_mix() {
     h.state_mut().set_shell(shell);
     h.step();
     for i in 0..2 {
-        h.get_all_by_label("M").nth(i).unwrap().click();
+        h.get_all_by_label_contains("Mute ").nth(i).unwrap().click();
         h.step();
         h.step();
     }
