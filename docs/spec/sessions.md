@@ -2,6 +2,8 @@
 
 The program remembers each song's practice state and restores it when the song is opened again, from the GUI or the CLI. The on-disk format (JSON layout, hash key, sharding, migrations) is defined in `docs/research/t3-a2-architecture.md` §3 and is not redefined here. Where that note uses the old working name in paths or field values, implementations use `lento` instead.
 
+**Frozen for 1.0.** Session format version 1 is frozen by `crates/session/tests/fixtures/session-v1-full.json` (checked by `crates/session/tests/v1_freeze/mod.rs`). Later changes are additive or go through a migration; removing or renaming a field is a breaking change.
+
 ## Storage and identity
 
 ### SPEC-SESS-001 [MVP] One session per song, keyed by content

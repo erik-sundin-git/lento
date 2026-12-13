@@ -2,6 +2,8 @@
 
 The CLI is a thin client of the shared engine: every flag maps to a setting defined elsewhere in this spec, so CLI and GUI results are identical. Value syntax (time, speed, pitch) is in [README.md](README.md) and [playback.md](playback.md).
 
+**Frozen for 1.0.** Subcommands, flags, aliases and positionals are frozen by `apps/cli/tests/cli/snapshots/cli-flags-v1.txt` (checked by `apps/cli/tests/cli/freeze.rs`). After 1.0 only additions are allowed; removing or renaming an entry is a breaking change.
+
 ## General
 
 ### SPEC-CLI-001 [MVP] Structure and help
