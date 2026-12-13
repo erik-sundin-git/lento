@@ -519,6 +519,13 @@ impl WaveView {
     /// the user scrolls or zooms and resumes on play ([`Viewport::on_play`]).
     pub fn show_detail(&mut self, ui: &mut egui::Ui, rect: Rect, t: &Tokens) -> egui::Response {
         let resp = ui.allocate_rect(rect, Sense::click_and_drag());
+        let dur = self.duration();
+        let pos = format!(
+            "{} of {}",
+            crate::transport::fmt_clock(self.playhead),
+            crate::transport::fmt_clock(dur)
+        );
+        resp.widget_info(|| time_info("Waveform", self.playhead, pos.clone()));
         self.viewport.set_width(rect.width());
         self.detail_rect = rect;
         self.detail_input(ui, rect);
@@ -582,8 +589,35 @@ impl WaveView {
             Stroke::new(2.0, t.text),
         );
         self.show_markers(ui, rect, t);
+        self.a11y_handles(ui, rect);
         resp
     }
+
+    /// Screen-reader nodes for the playhead and the loop's A and B handles (no loop: none).
+    /// They sense nothing, so mouse input is unchanged.
+    fn a11y_handles(&self, ui: &egui::Ui, rect: Rect) {
+        let vp = self.viewport;
+        let node = |name: &str, secs: f64| {
+            let x = (rect.left() + vp.x_at(secs)).clamp(rect.left(), rect.right());
+            let r = Rect::from_x_y_ranges(x - 6.0..=x + 6.0, rect.y_range()).intersect(rect);
+            let text = crate::transport::fmt_clock(secs);
+            let id = ui.scope_id().with(("a11y", name));
+            ui.interact(r, id, Sense::focusable_noninteractive())
+                .widget_info(|| time_info(name, secs, text.clone()));
+        };
+        node("Playhead", self.playhead);
+        if let Some((a, b)) = self.loop_ab {
+            node("Loop A", a);
+            node("Loop B", b);
+        }
+    }
+}
+
+/// A slider-like accessibility node whose value is read as `text`.
+fn time_info(name: &str, secs: f64, text: String) -> egui::WidgetInfo {
+    let mut i = egui::WidgetInfo::slider(true, secs, name);
+    i.current_text_value = Some(text);
+    i
 }
 
 /// A line plus a labelled tab. A hangs to the right of its line, B to the left: the
