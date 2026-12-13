@@ -16,8 +16,8 @@ _Updated 2026-12-13 (session 17)._ M4 done (`v0.2.0`). **M5 done (`v0.3.0`, 2026
 | 4 | Owner decisions pending | — | none (D1–D6 decided 2026-12-13, `M6.md`) |
 | 5 | M6-01 version 0.3.0 + CHANGELOG | main | done 2026-12-13 |
 | 6 | M6-02, 03, 06, 08 | main | merged 2026-12-13; batch check `m6b1` running on the vps |
-| 9 | M6-09a user guide | `agent/M6-09a-user-guide` | Sonnet agent running |
-| 10 | M6-09d architecture docs | `agent/M6-09d-architecture` | Sonnet agent running |
+| 9 | M6-09a user guide | — | **paused** (battery 7 %), no pages yet; restart from "M6-09a resume notes" in `M6.md` |
+| 10 | M6-09d architecture docs | `agent/M6-09d-architecture` | **paused** (battery); WIP on the branch, resume from it |
 | 11 | M6-09c CONTRIBUTING | — | waits for the CLA text (owner) |
 
 Follow-ups (M5.md): cancel ≤ ~0.7 s, htdemucs_ft RAM check, 97 s CPU/audio-min on vps; CLI: session-mix base for `render --stems` untested, `stems list` probes known models only, Ctrl-C paths untested.
