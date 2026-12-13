@@ -15,7 +15,10 @@ _Updated 2026-12-13 (session 17)._ M4 done (`v0.2.0`). **M5 done (`v0.3.0`, 2026
 | 2 | Audit gap fixes M5-18/19/20 + M5-17 | main | **all merged** 2026-12-10 (M5-18 real model verified on the vps at 44.1/48 kHz) |
 | 4 | Owner decisions pending | — | none (D1–D6 decided 2026-12-13, `M6.md`) |
 | 5 | M6-01 version 0.3.0 + CHANGELOG | main | done 2026-12-13 |
-| 6 | M6 wave 1 (M6-02, 03, 06, 08) | — | starting 2026-12-13 |
+| 6 | M6-02 M5 leftovers | `agent/M6-02-m5-leftovers` | Sonnet agent running (2026-12-13) |
+| 7 | M6-03 AppStream + desktop (app id) | `agent/M6-03-appstream` | Sonnet agent running |
+| 8 | M6-06 accessibility | `agent/M6-06-a11y` | Sonnet agent running |
+| 9 | M6-08 CLI/session freeze | `agent/M6-08-freeze` | Sonnet agent running; spec note needs owner OK |
 
 Follow-ups (M5.md): cancel ≤ ~0.7 s, htdemucs_ft RAM check, 97 s CPU/audio-min on vps; CLI: session-mix base for `render --stems` untested, `stems list` probes known models only, Ctrl-C paths untested.
 
