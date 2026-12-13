@@ -38,8 +38,9 @@
                   --prefix LD_LIBRARY_PATH : ${pkgs.lib.makeLibraryPath (runtimeLibsOf pkgs)} \
                   --set-default ORT_DYLIB_PATH ${pkgs.onnxruntime}/lib/libonnxruntime.so
               done
-              install -Dm644 packaging/nix/lento-gui.desktop $out/share/applications/lento-gui.desktop
-              install -Dm644 packaging/icons/lento.svg $out/share/icons/hicolor/scalable/apps/lento.svg
+              install -Dm644 packaging/linux/io.github.erik_sundin_git.Lento.desktop $out/share/applications/io.github.erik_sundin_git.Lento.desktop
+              install -Dm644 packaging/linux/io.github.erik_sundin_git.Lento.metainfo.xml $out/share/metainfo/io.github.erik_sundin_git.Lento.metainfo.xml
+              install -Dm644 packaging/icons/lento.svg $out/share/icons/hicolor/scalable/apps/io.github.erik_sundin_git.Lento.svg
               install -Dm644 LICENSE $out/share/licenses/lento/LICENSE
               cp -r packaging/licenses/. $out/share/licenses/lento/
             '';
@@ -103,7 +104,7 @@
               # set VK_DRIVER_FILES=$LAVAPIPE_ICD to use only it (ADR 0004).
               mesa
               # Release 0.1 packaging: dist tarball (patchelf) and .desktop validation.
-              desktop-file-utils patchelf
+              desktop-file-utils appstream patchelf
               # Faster dev/test builds: the mold linker and the nextest runner (owner, 2026-12-02).
               mold cargo-nextest
               # Compiler cache shared by every worktree: dependencies compile once (owner, 2026-12-02).

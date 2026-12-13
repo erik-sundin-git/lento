@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: CC0-1.0 -->
+<component type="desktop-application">
+  <id>io.github.erik_sundin_git.Lento</id>
+  <name>Lento</name>
+  <summary>Slow music down without changing its pitch</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <developer id="io.github.erik_sundin_git">
+    <name>Erik Sundin</name>
+  </developer>
+  <description>
+    <p>Lento is practice software for musicians. It slows audio down or speeds it up without changing the pitch, and shifts the pitch without changing the speed.</p>
+    <p>Features:</p>
+    <ul>
+      <li>Slow down or speed up without changing pitch, and pitch shifting</li>
+      <li>A-B loops and markers</li>
+      <li>Speed trainer that raises the tempo as you practise</li>
+      <li>Equalizer</li>
+      <li>Stem splitting and a stem mixer</li>
+      <li>Export of the processed audio</li>
+    </ul>
+    <p>Lento uses the network only to download the optional stem-splitting model; playback and everything else work offline.</p>
+  </description>
+  <launchable type="desktop-id">io.github.erik_sundin_git.Lento.desktop</launchable>
+  <provides>
+    <binary>lento-gui</binary>
+    <binary>lento</binary>
+  </provides>
+  <categories>
+    <category>AudioVideo</category>
+    <category>Audio</category>
+    <category>Player</category>
+    <category>Music</category>
+  </categories>
+  <url type="homepage">https://github.com/erik-sundin-git/lento</url>
+  <url type="bugtracker">https://github.com/erik-sundin-git/lento/issues</url>
+  <content_rating type="oars-1.1"/>
+  <!-- Screenshot images are left work: add them under packaging/linux/screenshots/. -->
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/erik-sundin-git/lento/main/packaging/linux/screenshots/main.png</image>
+    </screenshot>
+  </screenshots>
+  <releases>
+    <release version="0.3.0" date="2026-12-13"/>
+    <release version="0.2.0" date="2026-12-05"/>
+    <release version="0.1.0" date="2026-11-25"/>
+  </releases>
+</component>
