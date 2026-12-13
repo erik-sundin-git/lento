@@ -15,8 +15,7 @@ _Updated 2026-12-13 (session 17)._ M4 done (`v0.2.0`). **M5 done (`v0.3.0`, 2026
 | 2 | Audit gap fixes M5-18/19/20 + M5-17 | main | **all merged** 2026-12-10 (M5-18 real model verified on the vps at 44.1/48 kHz) |
 | 4 | Owner decisions pending | — | none (D1–D6 decided 2026-12-13, `M6.md`) |
 | 5 | M6-01 version 0.3.0 + CHANGELOG | main | done 2026-12-13 |
-| 8 | M6-06 accessibility | `agent/M6-06-a11y` | Sonnet agent running |
-| 6 | M6-02, 03, 08 | main | merged 2026-12-13; batch check pending (after M6-06) |
+| 6 | M6-02, 03, 06, 08 | main | merged 2026-12-13; batch check `m6b1` running on the vps |
 | 9 | M6-09a user guide | `agent/M6-09a-user-guide` | Sonnet agent running |
 | 10 | M6-09d architecture docs | `agent/M6-09d-architecture` | Sonnet agent running |
 | 11 | M6-09c CONTRIBUTING | — | waits for the CLA text (owner) |
