@@ -339,6 +339,21 @@ fn sigint_mid_split_exits_130_and_leaves_no_cache_entry() {
     );
     let l = f.run(&["stems", "list", &f.song, "--backend", "fake:3"]);
     assert_eq!(out(&l).trim(), "none", "{}", out(&l));
+    // No half-written cache folder either: nothing but (at most) empty folders is left.
+    fn files(d: &Path) -> usize {
+        std::fs::read_dir(d).map_or(0, |r| {
+            r.flatten()
+                .map(|e| {
+                    if e.path().is_dir() {
+                        files(&e.path())
+                    } else {
+                        1
+                    }
+                })
+                .sum()
+        })
+    }
+    assert_eq!(files(&f.dir.path().join("cache")), 0);
 }
 
 #[test]
@@ -414,4 +429,29 @@ fn render_stems_starts_from_the_sessions_saved_mix() {
     assert!((share(kept) - 2.0 / 3.0).abs() < 0.06, "{}", share(kept));
     let undone = go("undone.wav", &format!("{first}=0dB"));
     assert!((share(undone) - 1.0).abs() < 0.06, "{}", share(undone));
+}
+
+#[test]
+fn list_shows_stems_cached_under_an_unknown_model_dir() {
+    fn copy(a: &Path, b: &Path) {
+        std::fs::create_dir_all(b).unwrap();
+        for e in std::fs::read_dir(a).unwrap().flatten() {
+            std::fs::copy(e.path(), b.join(e.file_name())).unwrap();
+        }
+    }
+    let f = Fx::new();
+    assert_eq!(f.split("fake:3").status.code(), Some(0));
+    let root = f.dir.path().join("cache/lento/stems");
+    let id_dir = std::fs::read_dir(&root)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    copy(&id_dir.join("fake-3"), &id_dir.join("my-custom-model"));
+    let l = f.run(&["stems", "list", &f.song]);
+    assert!(out(&l).contains("fake-3: "), "{}", out(&l));
+    assert!(out(&l).contains("my-custom-model: "), "{}", out(&l));
+    let j = f.run(&["--json", "stems", "list", &f.song]);
+    assert!(out(&j).contains("my-custom-model"), "{}", out(&j));
 }

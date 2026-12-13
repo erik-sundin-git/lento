@@ -93,3 +93,23 @@ fn path_traversal_names_are_refused() {
     let key = StemKey::new("../x", "fake");
     assert!(cache.store(&key, &stems, &AtomicBool::new(false)).is_err());
 }
+
+#[test]
+fn models_lists_every_completed_model_dir_of_a_song() {
+    let dir = tempfile::tempdir().unwrap();
+    let stems = split(dir.path(), 2);
+    let cache = StemCache::at(dir.path().join("c"));
+    let no = AtomicBool::new(false);
+    cache
+        .store(&StemKey::new("abc", "zeta"), &stems, &no)
+        .unwrap();
+    cache
+        .store(&StemKey::new("abc", "alpha"), &stems, &no)
+        .unwrap();
+    cache
+        .store(&StemKey::new("other", "x"), &stems, &no)
+        .unwrap();
+    std::fs::create_dir_all(dir.path().join("c/abc/half")).unwrap();
+    assert_eq!(cache.models("abc"), ["alpha", "zeta"]);
+    assert!(cache.models("missing").is_empty());
+}
