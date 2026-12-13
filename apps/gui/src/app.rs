@@ -900,7 +900,7 @@ pub fn run(file: Option<PathBuf>) -> eframe::Result {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1280.0, 720.0])
             .with_title("Lento")
-            .with_app_id("lento-gui"), // matches lento-gui.desktop (Wayland app_id, X11 class)
+            .with_app_id("io.github.erik_sundin_git.Lento"), // = the .desktop id (Wayland app_id, X11 class)
         ..Default::default()
     };
     eframe::run_native(

@@ -8,5 +8,5 @@ Icon=io.github.erik_sundin_git.Lento
 Terminal=false
 Categories=AudioVideo;Audio;Player;Music;
 MimeType=audio/mpeg;audio/flac;audio/x-flac;audio/ogg;audio/x-wav;audio/mp4;audio/aac;audio/x-aiff;
-StartupWMClass=lento-gui
+StartupWMClass=io.github.erik_sundin_git.Lento
 Keywords=practice;loop;pitch;transcribe;
