@@ -92,7 +92,7 @@ fn ids_used_in_the_source_exist_in_english() {
             continue; // its unit tests use made-up ids on purpose
         }
         let text = std::fs::read_to_string(&f).unwrap();
-        for pat in ["tr(\"", "tr_args(\"", "title_id: \"", "tr!(\""] {
+        for pat in ["tr(\"", "tr_args(\"", "title_id: \"", "tr!(\"", "name_id: \""] {
             for (at, _) in text.match_indices(pat) {
                 let before = text[..at].chars().next_back();
                 if before.is_some_and(|c| c.is_alphanumeric() || c == '_') {
