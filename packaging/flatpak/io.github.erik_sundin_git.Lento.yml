@@ -40,8 +40,7 @@ modules:
   # the `static` feature of lento-dsp is not enabled by the apps.
   - name: rubberband
     buildsystem: meson
-    post-install:
-      - install -Dm644 COPYING /app/share/licenses/rubberband/COPYING
+    # The licence (COPYING) is recorded by flatpak-builder itself (/app/share/licenses).
     config-opts:
       - -Dfft=builtin
       - -Dresampler=builtin
