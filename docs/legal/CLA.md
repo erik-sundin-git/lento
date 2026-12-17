@@ -1,25 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
-<!--
-DRAFT for the owner to edit (M6-09c, 2026-12-17). Not legal advice: have a lawyer read it
-before the repository goes public. Placeholders are in [BRACKETS]. Notes for the owner are
-in HTML comments like this one and should be deleted before publishing.
-
-Design choices in this draft (change any of them):
-- A licence grant, not a copyright assignment: contributors keep their copyright. That is
-  enough for app-store builds and is friendlier to contributors than assignment.
-- The grant allows licensing contributions under other terms, including proprietary ones
-  (PLAN.md M8: paid mobile app; App Store terms conflict with the GPL).
-- In return, section 5 promises the contribution stays available under the GPL in the free
-  desktop edition (kept: owner 2026-12-17).
-- One text for individuals; a contributor who works for an employer confirms permission
-  (section 6.2). A separate entity CLA can come later if a company wants to contribute.
-- Signing: a CLA bot comment on the pull request (e.g. CLA Assistant). Choosing and installing
-  the bot is a CI/GitHub decision for the owner.
--->
-
 # Lento Contributor Licence Agreement
 
-Version 1.0, [DATE]
+Version 1.0, 2026-12-17
 
 Thank you for contributing to Lento. This agreement lets the maintainer accept your work and
 keep Lento's licensing options open. Please read it before you sign. You keep the copyright in
@@ -27,7 +9,7 @@ your contribution.
 
 ## 1. Who is who
 
-- **"Maintainer"** means [FULL LEGAL NAME], Sweden, the person who runs the Lento project, and
+- **"Maintainer"** means Erik Sundin, Sweden, the person who runs the Lento project, and
   anyone the Maintainer transfers the Lento project to under section 9.
 - **"You"** means the person who signs this agreement.
 - **"Contribution"** means any work You submit to the Maintainer for inclusion in Lento, for

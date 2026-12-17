@@ -41,7 +41,7 @@ lento render in.wav -o out.wav --speed 70%          # write a slowed copy
 - [Changelog](CHANGELOG.md)
 
 ## Contributing
-Contributions are welcome. A CONTRIBUTING.md is coming. Contributions need a signed contributor licence agreement (CLA) before they can be merged, so the project can also be offered through app stores.
+Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). Contributions need a signed [contributor licence agreement](docs/legal/CLA.md) (CLA) before they can be merged.
 
 ## Development
 ```sh
