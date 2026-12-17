@@ -767,3 +767,7 @@ cli-err-paused-terminal = --paused kräver en terminal att återuppta från
 cli-err-play-one-speed = play tar en --speed; en lista är till för render
 cli-err-play-flags = play tar --speed, --pitch, --bypass, --pre-roll, --gap, --count-in, --beats-per-loop, --loop @NAMN och --trainer-flaggorna; ställ in andra slingor med tangenterna
 cli-err-audio-output = ljudutgång: { $m }
+cli-warn-loudness-ignored = --loudness ignoreras med --normalize
+cli-play-session-saved = sessionen sparad
+cli-play-help = hjälp
+cli-play-unbound = ej tilldelad
