@@ -69,8 +69,8 @@ Threads in a running player (names are the `thread::Builder` names in the source
 |---|---|---|
 | UI / terminal loop | frontend | Reads `engine.snapshot()`, sends `Command`s, draws. Never blocks on the engine. |
 | `engine-control` | `Engine` (`crates/engine/src/lib.rs`) | State machine: owns commands, events, loads, loops, trainer. The `Playback` seam is called only here. |
-| `engine-dsp` | `crates/engine/src/audio/mod.rs` | Runs the `dsp::Chain` ahead of the callback. TODO(verify): exact hand-off to the callback. |
-| `engine-audio-worker` | `crates/engine/src/audio/worker.rs` | Off-real-time work for the audio side, such as building and warming spare stretchers. TODO(verify): full job list. |
+| `engine-dsp` | `crates/engine/src/audio/mod.rs` | Runs `Dsp::step` (source reader, stem mix, stretcher, `dsp::Chain`) and writes samples plus position marks into an `rtrb` ring (~50 ms) that the output callback reads; commands arrive on a `ToDsp` `rtrb` queue, parameters as atomics. See the diagram at the top of `crates/engine/src/audio/rt.rs`. |
+| `engine-audio-worker` | `crates/engine/src/audio/worker.rs` | Builds and warms up stretchers and chains off the real-time threads (R3 allocates in its first `process()` calls) and drops what the real-time threads hand back on the `Trash` queue. |
 | audio callback | cpal (via `AudioOutput`) | Copies finished frames to the device. `RenderFn` is `rt-critical`. |
 | `decode` | `lento-decode` | Background decode; publishes progress and peaks as it goes. |
 | `wave-fill` | `lento-control` | One per song: fills waveform columns from the pyramid or raw PCM. |
@@ -89,7 +89,7 @@ How they talk:
 Real-time rules (CLAUDE.md rule 3). Inside the audio callback and the DSP render thread:
 
 - no allocation, no locks, no syscalls, no logging, no panics;
-- talk to the rest of the program only through lock-free queues, triple buffers or atomics;
+- talk to the rest of the program only through lock-free queues (`rtrb`), atomics and seqlocks (the playback `Stamp`, the effect cells); replaced objects go back on a queue to be dropped elsewhere;
 - mark such functions `rt-critical` (doc comment) and keep them that way when you edit them;
 - tests wrap the callback in `assert_no_alloc` (see `crates/dsp/tests/dsp/chain.rs`, `eq.rs`, and `crates/audio-out/src/monitor.rs`).
 
