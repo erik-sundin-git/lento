@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Where an output file may go when its folder is read-only (M6-04 review): an export asks with
-//! a save dialog, a loop pack falls back to the session store. The decisions are pure; the one
+//! a save dialog, a loop pack and a batch ask too. The decisions are pure; the one
 //! probe that touches the disk is `is_writable`.
 
 use std::path::{Path, PathBuf};
@@ -32,17 +32,14 @@ pub fn export_needs_dialog(dir_writable: bool) -> bool {
     !dir_writable
 }
 
-/// Where a loop pack goes: `wanted` when its folder is writable, else the file name inside
-/// `fallback_dir` (the session store). The flag says the fallback was used.
-pub fn pack_target(
-    wanted: &Path,
-    dir_writable: bool,
-    fallback_dir: Option<&Path>,
-) -> (PathBuf, bool) {
-    match (dir_writable, fallback_dir, wanted.file_name()) {
-        (false, Some(dir), Some(name)) => (dir.join(name), true),
-        _ => (wanted.to_path_buf(), false),
-    }
+/// A batch whose existing folder takes no new files asks for another folder.
+pub fn batch_needs_folder(dir_exists: bool, dir_writable: bool) -> bool {
+    dir_exists && !dir_writable
+}
+
+/// A loop pack whose folder is not writable asks where to save (same rule as an export).
+pub fn pack_needs_dialog(dir_writable: bool) -> bool {
+    export_needs_dialog(dir_writable)
 }
 
 #[cfg(test)]
@@ -57,19 +54,30 @@ mod tests {
     }
 
     #[test]
-    fn pack_falls_back_to_the_store_only_when_not_writable() {
-        let want = Path::new("/ro/song.loops.json");
-        let store = Path::new("/data/sessions");
-        assert_eq!(
-            pack_target(want, true, Some(store)),
-            (want.to_path_buf(), false)
-        );
-        assert_eq!(
-            pack_target(want, false, Some(store)),
-            (PathBuf::from("/data/sessions/song.loops.json"), true)
-        );
-        // No store known: keep the wanted path and let the write report the error.
-        assert_eq!(pack_target(want, false, None), (want.to_path_buf(), false));
+    fn batch_and_pack_ask_only_for_an_unwritable_folder() {
+        assert!(batch_needs_folder(true, false));
+        assert!(!batch_needs_folder(true, true));
+        assert!(!batch_needs_folder(false, false));
+        assert!(pack_needs_dialog(false));
+        assert!(!pack_needs_dialog(true));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_only_folder_is_not_writable() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(d.path(), std::fs::Permissions::from_mode(0o555)).unwrap();
+        // Root ignores the mode bits: skip the assertion there.
+        let root = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(d.path().join("x"))
+            .is_ok();
+        if !root {
+            assert!(!is_writable(d.path()));
+        }
+        std::fs::set_permissions(d.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
     }
 
     #[test]

@@ -515,7 +515,6 @@ export-fmt-ogg = Ogg Vorbis
 export-fmt-opus = Opus
 export-fmt-mp3 = MP3
 export-folder-read-only = Mappen är skrivskyddad; välj var filen ska sparas.
-loops-pack-moved = Låtens mapp är skrivskyddad; sparade till { $path }
 
 # Messages built in the control layer (View::msg and friends, M6-07d)
 msg-the-trainer-needs-a-loop-set = övningen behöver en loop: sätt A och B först
@@ -656,6 +655,7 @@ msg-no-playlist = ingen spellista
 msg-last-track = sista spåret
 msg-first-track = första spåret
 export-batch-folder-read-only = Batchexporten stoppades: mappen { $dir } är inte skrivbar
+export-batch-pick-folder = Mappen { $dir } är inte skrivbar; välj en annan mapp.
 err-export-thread-stopped = exporttråden stoppades
 
 # CLI status lines (M6-07d)

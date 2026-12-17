@@ -61,6 +61,21 @@ pub struct ExportPanel {
     browse: Option<Receiver<crate::dialog::Picked>>,
     /// The folder is read-only: the save dialog is open for this request.
     ask: Option<(Receiver<crate::dialog::Picked>, ExportRequest)>,
+    /// The batch folder is read-only: the folder dialog is open for this batch.
+    batch_ask: Option<BatchAsk>,
+}
+
+/// A batch waiting for the user to pick a writable folder.
+#[derive(Debug)]
+struct BatchAsk {
+    rx: Receiver<crate::dialog::Picked>,
+    /// The folder that was not writable (the message if the user cancels).
+    refused: PathBuf,
+    o: ExportOpts,
+    settings: Settings,
+    tracks: Vec<PathBuf>,
+    store: Option<Store>,
+    open: Option<PathBuf>,
 }
 
 fn button(text: &str) -> egui::Button<'_> {
@@ -113,15 +128,40 @@ impl ExportPanel {
                 .map(Path::to_path_buf)
                 .unwrap_or_default()
         });
+        if crate::writable::batch_needs_folder(dir.is_dir(), crate::writable::is_writable(&dir)) {
+            let (tx, rx) = channel();
+            std::thread::spawn(move || {
+                let _ = tx.send(crate::dialog::pick_folder());
+            });
+            self.status = tr!("export-batch-pick-folder", "dir" => dir.display());
+            self.batch_ask = Some(BatchAsk {
+                rx,
+                refused: dir,
+                o,
+                settings,
+                tracks,
+                store,
+                open: open_live,
+            });
+            return;
+        }
+        self.launch_batch(o, settings, tracks, store, open_live, dir);
+    }
+
+    fn launch_batch(
+        &mut self,
+        o: ExportOpts,
+        settings: Settings,
+        tracks: Vec<PathBuf>,
+        store: Option<Store>,
+        open_live: Option<PathBuf>,
+        dir: PathBuf,
+    ) {
         let template = if o.template.contains("{n}") {
             o.template.clone()
         } else {
             format!("{{n}}-{}", o.template)
         };
-        if dir.is_dir() && !crate::writable::is_writable(&dir) {
-            // One clear status for the whole batch, not an error per file.
-            return self.status = tr!("export-batch-folder-read-only", "dir" => dir.display());
-        }
         let (format, total) = (o.format(), tracks.len());
         let (tx, rx) = channel();
         let cancel = Arc::new(AtomicBool::new(false));
@@ -188,6 +228,25 @@ impl ExportPanel {
     /// Takes in what the export thread reported; call once per frame.
     pub fn poll(&mut self) {
         self.poll_batch();
+        if let Some(a) = &self.batch_ask
+            && let Ok(r) = a.rx.try_recv()
+            && let Some(a) = self.batch_ask.take()
+        {
+            match r {
+                Ok(Some(dir)) if crate::writable::is_writable(&dir) => {
+                    self.launch_batch(a.o, a.settings, a.tracks, a.store, a.open, dir);
+                }
+                Ok(Some(dir)) => {
+                    self.status = tr!("export-batch-folder-read-only", "dir" => dir.display());
+                }
+                // Cancelled: the batch does not start, and says why.
+                Ok(None) => {
+                    self.status =
+                        tr!("export-batch-folder-read-only", "dir" => a.refused.display());
+                }
+                Err(e) => self.status = e,
+            }
+        }
         if let Some(rx) = &self.browse
             && let Ok(r) = rx.try_recv()
         {

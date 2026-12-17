@@ -515,7 +515,6 @@ export-fmt-ogg = Ogg Vorbis
 export-fmt-opus = Opus
 export-fmt-mp3 = MP3
 export-folder-read-only = The folder is read-only; choose where to save.
-loops-pack-moved = The song's folder is read-only; saved to { $path }
 
 # Messages built in the control layer (View::msg and friends, M6-07d)
 msg-the-trainer-needs-a-loop-set = the trainer needs a loop: set A and B first
@@ -656,6 +655,7 @@ msg-no-playlist = no playlist
 msg-last-track = last track
 msg-first-track = first track
 export-batch-folder-read-only = Batch export stopped: the folder { $dir } is not writable
+export-batch-pick-folder = The folder { $dir } is not writable; choose another folder.
 err-export-thread-stopped = the export thread stopped
 
 # CLI status lines (M6-07d)

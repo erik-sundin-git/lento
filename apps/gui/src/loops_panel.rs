@@ -23,6 +23,8 @@ pub struct LoopsPanel {
     pub path: String,
     /// The result of the last export or import.
     pub note: String,
+    /// The save dialog is open (the song's folder is read-only).
+    ask: Option<std::sync::mpsc::Receiver<crate::dialog::Picked>>,
 }
 
 /// A text field that keeps its own buffer while focused and returns the text when the user
@@ -212,6 +214,19 @@ impl LoopsPanel {
 
     /// Export and import of the loop pack, by path.
     fn pack_row(&mut self, ui: &mut egui::Ui, view: &mut View) {
+        if let Some(rx) = &self.ask
+            && let Ok(r) = rx.try_recv()
+        {
+            self.ask = None;
+            self.note = match r {
+                Ok(Some(p)) => view
+                    .export_loops_file(&p)
+                    .map_or_else(|e| e, |_| view.msg.clone()),
+                // Cancelled: nothing is exported and nothing is reported.
+                Ok(None) => String::new(),
+                Err(e) => e,
+            };
+        }
         ui.horizontal(|ui| {
             ui.label(tr!("loops-pack-file"));
             ui.add(
@@ -228,18 +243,27 @@ impl LoopsPanel {
                 self.path.trim().into()
             };
             if ui.add(b(tr!("loops-export-pack"))).clicked() {
-                // A read-only song folder: the pack goes to the session store instead.
-                let store = lento_config::Paths::system().map(|p| p.session_dir);
-                let ok = crate::writable::is_writable(crate::writable::parent_dir(&path));
-                let (path, moved) = crate::writable::pack_target(&path, ok, store.as_deref());
-                if moved {
-                    let _ = std::fs::create_dir_all(crate::writable::parent_dir(&path));
+                if crate::writable::pack_needs_dialog(crate::writable::is_writable(
+                    crate::writable::parent_dir(&path),
+                )) {
+                    // A read-only song folder: ask where to save, on a helper thread.
+                    let name = path
+                        .file_name()
+                        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    let ctx = ui.ctx().clone();
+                    std::thread::spawn(move || {
+                        let _ = tx.send(crate::dialog::pick_save_as(&name));
+                        ctx.request_repaint();
+                    });
+                    self.ask = Some(rx);
+                    self.note = tr!("export-folder-read-only");
+                } else {
+                    self.note = match view.export_loops_file(&path) {
+                        Err(e) => e,
+                        Ok(_) => view.msg.clone(),
+                    };
                 }
-                self.note = match view.export_loops_file(&path) {
-                    Err(e) => e,
-                    Ok(_) if moved => tr!("loops-pack-moved", "path" => path.display()),
-                    Ok(_) => view.msg.clone(),
-                };
             }
             if ui.add(b(tr!("loops-import-pack"))).clicked() {
                 self.note = match view.import_loops_file(&path) {
