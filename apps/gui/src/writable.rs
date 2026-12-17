@@ -3,7 +3,7 @@
 //! a save dialog, a loop pack and a batch ask too. The decisions are pure; the one
 //! probe that touches the disk is `is_writable`.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// Whether `dir` takes new files: it exists as a folder and a probe file could be created.
 pub fn is_writable(dir: &Path) -> bool {

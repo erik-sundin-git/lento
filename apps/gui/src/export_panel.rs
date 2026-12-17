@@ -15,7 +15,7 @@ use lento_render::background::{
     BatchJob, BatchResult, Request as ExportRequest, Running as ExportRun, Update, batch,
 };
 
-use lento_render::StemPcm;
+use lento_render::{Settings, StemPcm};
 use lento_session::Store;
 
 use crate::export_settings::{OptsExt, title_preview, track_settings};
