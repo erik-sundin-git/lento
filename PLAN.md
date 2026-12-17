@@ -132,6 +132,7 @@ Design and options: [`docs/research/stems.md`](docs/research/stems.md).
 - **More stems per song (owner, 2026-12-03; after 1.0):** split finer than the M5 four, first **lead vocals from backing vocals**, then more instrument parts where models allow. Likely a second pass over the vocals stem with a dedicated lead/backing model (e.g. a RoFormer karaoke model through the `audio-separator` backend), so the `StemSeparator` trait and the stem cache must allow more than four stems and nested splits. Model licences go through `docs/legal/MODELS.md` as in M5.
 - Ports to macOS (notarised DMG) and Windows (SignPath signing, MSI, winget).
 - A phone remote over the local network.
+- **Late M7 (owner, 2026-12-17):** screenshots (`packaging/linux/screenshots/main.png`, 1600x900) for the README and the AppStream metainfo; moved out of M6.
 
 ### M8: Mobile apps (paid, far off; keep the door open only)
 - Owner decision (2026-11-12): the desktop app stays free and GPL. A paid iOS/Android app (about 15–20 USD) may come much later.

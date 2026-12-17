@@ -25,7 +25,7 @@ _Updated 2026-12-17 (session 19: agents M6-13, M6-07f, M6-12 running; vps m6-04b
 | 15 | M6-07e CLI error texts | main | merged 2026-12-17 (review: merge); owner: sv wording of `cli-err-*`; needs batch check `m6b8` |
 | 16 | M6-04b onnxruntime from source (Flatpak) | `agent/M6-04b-onnxruntime-src` (pushed, wip 052acd0) | module written; vps `m6-04b-fp` running (worktree ../asdcp-wt/M6-04b, attempt 1/4); then Opus review |
 | 17 | M6-10 AUR | main | merged 2026-12-17; unproven on Arch: `makepkg`, `--printsrcinfo`, depends list (first release) |
-| 18 | M6-09b README | main | merged 2026-12-17; screenshot `packaging/linux/screenshots/main.png` still to take before rc1 |
+| 18 | M6-09b README | main | merged 2026-12-17; screenshot moved to late M7 (owner 2026-12-17); README image commented out |
 | 13 | M6-07a i18n plumbing (ADR 0010) | main | merged 2026-12-17; batch check `m6b2` running (vps) |
 | 11 | M6-09c CLA + CONTRIBUTING | main | merged 2026-12-17 (CLA 1.0, owner) |
 
@@ -37,7 +37,7 @@ Lessons session 14: vps jobs build from one fixed dir (`~/work`); sccache restar
 **Known flakes** (retried once by nextest, `.config/nextest.toml`): `export_playback` no-xrun (vps);
 render `progress_comes_at_least_once_a_second`; `snapshot_light` lavapipe crash; control `playhead_live`.
 
-**Next:** M6-04b vps build + Opus review; batch check m6b8 (after vps frees); Flatpak bench + GUI smoke; screenshot `main.png`; M6-12 AC audit + exit checklist; `cargo xtask release 1.0.0-rc1` (owner tags); M6-11 Flathub.
+**Next:** M6-04b vps build + Opus review; batch check m6b8 (after vps frees); Flatpak bench + GUI smoke; M6-12 AC audit + exit checklist; `cargo xtask release 1.0.0-rc1` (owner tags); M6-11 Flathub.
 
 **Session end checklist:** this table current · `main` pushed · worktrees: main + the 2 paused ·
 vps runs listed in `scripts/vps status` · battery checked.

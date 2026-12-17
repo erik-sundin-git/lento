@@ -17,7 +17,7 @@ It comes as a window program (`lento-gui`) and a command-line program (`lento`) 
 
 ## Screenshots
 <!-- screenshots: taken for M6-09b before rc1 -->
-![Main window](packaging/linux/screenshots/main.png)
+<!-- Screenshot (packaging/linux/screenshots/main.png) comes in late M7 (owner, 2026-12-17). -->
 
 ## Install
 - **Flathub** and **AUR**: coming with 1.0.
