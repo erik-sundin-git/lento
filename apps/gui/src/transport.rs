@@ -57,10 +57,16 @@ pub fn status_text(info: &StatusInfo, quality: Quality) -> String {
     let lat = info
         .latency_ms
         .map_or("--".to_string(), |l| format!("{l:.0} ms"));
-    format!(
-        "{} | {rate} | latency {lat} | quality {} | CPU --",
-        info.device,
-        quality.name()
+    let q = match quality {
+        Quality::Best => tr!("transport-quality-best"),
+        Quality::Fast => tr!("transport-quality-fast"),
+    };
+    tr!(
+        "transport-status",
+        "device" => &info.device,
+        "rate" => rate,
+        "latency" => lat,
+        "quality" => q
     )
 }
 
@@ -83,38 +89,38 @@ pub fn show_deck(ui: &mut egui::Ui, view: &mut View, engine: &Engine, t: &Tokens
     let counting = view.aux.pr.count_in > 0 || view.aux.pr.pre_roll > 0.0;
     let mut acts = Vec::new();
     ui.horizontal_centered(|ui| {
-        if deck_button(ui, "|<", "Go to start", false, t).clicked() {
+        if deck_button(ui, "|<", &tr!("transport-go-to-start"), false, t).clicked() {
             acts.push(Action::GoStart);
         }
-        if deck_button(ui, "<<", "Back 2 s", false, t).clicked() {
+        if deck_button(ui, "<<", &tr!("transport-back-2s"), false, t).clicked() {
             acts.push(Action::Seek(-SEEK_STEP));
         }
         let (text, label) = if playing {
-            ("||", "Pause")
+            ("||", tr!("transport-pause"))
         } else {
-            (">", "Play")
+            (">", tr!("transport-play"))
         };
-        if deck_button(ui, text, label, playing, t).clicked() {
+        if deck_button(ui, text, &label, playing, t).clicked() {
             acts.push(Action::TogglePlay);
         }
-        if deck_button(ui, ">>", "Forward 2 s", false, t).clicked() {
+        if deck_button(ui, ">>", &tr!("transport-forward-2s"), false, t).clicked() {
             acts.push(Action::Seek(SEEK_STEP));
         }
-        if deck_button(ui, ">|", "Go to end", false, t).clicked() {
+        if deck_button(ui, ">|", &tr!("transport-go-to-end"), false, t).clicked() {
             acts.push(Action::GoEnd);
         }
         ui.add_space(8.0);
         // SPEC-GUI-010 AC7: the same actions as `[` and `]`.
-        if deck_button(ui, "A", "Set A", false, t).clicked() {
+        if deck_button(ui, "A", &tr!("transport-set-a"), false, t).clicked() {
             acts.push(Action::SetA);
         }
-        if deck_button(ui, "B", "Set B", false, t).clicked() {
+        if deck_button(ui, "B", &tr!("transport-set-b"), false, t).clicked() {
             acts.push(Action::SetB);
         }
-        if deck_button(ui, "Loop", "Loop", view.looping, t).clicked() {
+        if deck_button(ui, "Loop", &tr!("transport-loop"), view.looping, t).clicked() {
             acts.push(Action::ToggleLoop);
         }
-        if deck_button(ui, "Count", "Count-in", counting, t).clicked() {
+        if deck_button(ui, "Count", &tr!("transport-count-in"), counting, t).clicked() {
             acts.push(Action::ToggleCount);
         }
         ui.add_space(16.0);

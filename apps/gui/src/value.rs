@@ -111,7 +111,7 @@ fn dial(ui: &mut egui::Ui, name: &str, unit: f64, is_default: bool, t: &Tokens) 
         egui::Vec2::splat(MIN_CONTROL),
         egui::Sense::click_and_drag(),
     );
-    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, true, format!("{name} dial")));
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, true, tr!("value-dial", "name" => name)));
     let (c, rad) = (rect.center(), MIN_CONTROL / 2.0 - 4.0);
     let at = |u: f64, k: f32| {
         let a = ((u - 0.5) * 270.0).to_radians() as f32;
@@ -142,10 +142,14 @@ pub fn field(ui: &mut egui::Ui, f: &Field, t: &Tokens) -> Vec<Gesture> {
     let mut out = Vec::new();
     let edit_id = ui.make_persistent_id((f.name, "edit"));
     let fresh_id = edit_id.with("fresh");
-    let step_btn = |ui: &mut egui::Ui, text: &str, dir: &str| {
+    let step_btn = |ui: &mut egui::Ui, text: &str, up: bool| {
         let b = egui::Button::new(text).min_size(egui::Vec2::splat(MIN_CONTROL));
         let r = ui.add(b);
-        let label = format!("{} {dir}", f.name);
+        let label = if up {
+            tr!("value-up", "name" => f.name)
+        } else {
+            tr!("value-down", "name" => f.name)
+        };
         r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.clone()));
         r
     };
@@ -172,7 +176,7 @@ pub fn field(ui: &mut egui::Ui, f: &Field, t: &Tokens) -> Vec<Gesture> {
                 }
             }
         }
-        if step_btn(ui, "-", "down").clicked() {
+        if step_btn(ui, "-", false).clicked() {
             out.push(Gesture::Step {
                 dir: -1,
                 fine: shift,
@@ -215,7 +219,7 @@ pub fn field(ui: &mut egui::Ui, f: &Field, t: &Tokens) -> Vec<Gesture> {
             });
         } else {
             let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
-            let label = format!("{} value", f.name);
+            let label = tr!("value-value", "name" => f.name);
             r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.clone()));
             let ring = if f.is_default {
                 egui::Stroke::new(1.0, t.border)
@@ -295,7 +299,7 @@ pub fn field(ui: &mut egui::Ui, f: &Field, t: &Tokens) -> Vec<Gesture> {
                 });
             }
         }
-        if step_btn(ui, "+", "up").clicked() {
+        if step_btn(ui, "+", true).clicked() {
             out.push(Gesture::Step {
                 dir: 1,
                 fine: shift,
@@ -323,11 +327,12 @@ fn speed_step_size(fine: bool) -> f64 {
 
 fn speed_field(ui: &mut egui::Ui, view: &mut View, engine: &Engine, t: &Tokens) {
     let cur = view.speed.percent();
+    let speed_name = tr!("value-speed");
     let f = Field {
-        name: "Speed",
+        name: &speed_name,
         text: format!("{cur:.1}%"),
         is_default: view.speed == Speed::NORMAL,
-        badge: "not 100%".into(),
+        badge: tr!("value-speed-badge"),
         dial: Some(speed_to_unit(cur)),
     };
     let mut acts = Vec::new();
@@ -371,16 +376,16 @@ fn speed_field(ui: &mut egui::Ui, view: &mut View, engine: &Engine, t: &Tokens) 
 fn pitch_field(ui: &mut egui::Ui, view: &mut View, engine: &Engine, t: &Tokens, cents: bool) {
     let cur = view.pitch;
     let (name, shown, step) = if cents {
-        ("Cents", format!("{:+} c", cur.cents()), 5)
+        (tr!("value-cents"), format!("{:+} c", cur.cents()), 5)
     } else {
-        ("Semitones", format!("{:+} st", cur.semitones()), 100)
+        (tr!("value-semitones"), format!("{:+} st", cur.semitones()), 100)
     };
     let part = if cents { cur.cents() } else { cur.semitones() };
     let f = Field {
-        name,
+        name: &name,
         text: shown,
         is_default: part == 0,
-        badge: "not 0".into(),
+        badge: tr!("value-pitch-badge"),
         dial: None,
     };
     let mut acts = Vec::new();
@@ -388,7 +393,7 @@ fn pitch_field(ui: &mut egui::Ui, view: &mut View, engine: &Engine, t: &Tokens, 
         match g {
             Gesture::Drag(px) => {
                 // 12 points per semitone, 3 per 5 cents.
-                let n = drag_steps(ui, name, px, if cents { 3.0 } else { 12.0 });
+                let n = drag_steps(ui, &name, px, if cents { 3.0 } else { 12.0 });
                 if n != 0 {
                     acts.push(Action::PitchStep(n * step));
                 }
@@ -412,11 +417,12 @@ fn pitch_field(ui: &mut egui::Ui, view: &mut View, engine: &Engine, t: &Tokens, 
 
 fn bpm_field(ui: &mut egui::Ui, view: &mut View, engine: &Engine, t: &Tokens) {
     let bpm = view.aux.grid.map(|g| g.bpm());
+    let bpm_name = tr!("value-bpm");
     let f = Field {
-        name: "BPM",
+        name: &bpm_name,
         text: bpm.map_or("--".into(), |b| format!("{b:.1}")),
         is_default: bpm.is_none(),
-        badge: "grid".into(),
+        badge: tr!("value-bpm-badge"),
         dial: None,
     };
     let mut cmds = Vec::new();
@@ -442,7 +448,7 @@ fn bpm_field(ui: &mut egui::Ui, view: &mut View, engine: &Engine, t: &Tokens) {
         }
     }
     if ui
-        .add(egui::Button::new("Tap").min_size(egui::Vec2::splat(MIN_CONTROL)))
+        .add(egui::Button::new(tr!("value-tap")).min_size(egui::Vec2::splat(MIN_CONTROL)))
         .clicked()
     {
         acts.push(Action::Tap);
