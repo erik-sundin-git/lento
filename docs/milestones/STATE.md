@@ -34,7 +34,7 @@ Lessons session 14: vps jobs build from one fixed dir (`~/work`); sccache restar
 **Known flakes** (retried once by nextest, `.config/nextest.toml`): `export_playback` no-xrun (vps);
 render `progress_comes_at_least_once_a_second`; `snapshot_light` lavapipe crash; control `playhead_live`.
 
-**Next:** M6-04b vps build + Opus review; M6-07e; Flatpak bench + GUI smoke; screenshot `main.png`; M6-12 AC audit + exit checklist; `cargo xtask release 1.0.0-rc1` (owner tags); M6-11 Flathub.
+**Next:** M6-04b vps build + Opus review; batch check m6b8 (after vps frees); Flatpak bench + GUI smoke; screenshot `main.png`; M6-12 AC audit + exit checklist; `cargo xtask release 1.0.0-rc1` (owner tags); M6-11 Flathub.
 
 **Session end checklist:** this table current · `main` pushed · worktrees: main + the 2 paused ·
 vps runs listed in `scripts/vps status` · battery checked.
