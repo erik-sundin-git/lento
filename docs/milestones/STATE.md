@@ -22,6 +22,8 @@ _Updated 2026-12-17 (session 19). vps rebooted ~2026-12-17 22:10 (runs lost); re
 | 20 | M6-13 GUI save-dialog fallback | main | merged 2026-12-18 (review fixes: no second dialog while one is pending; explicit read-only batch dir reported) |
 | 21 | M6-07f last 4 CLI strings | main | merged 2026-12-18 |
 | 22 | M6-12 AC audit + exit checklist | main | draft merged (`M6-ac-audit.md`); finalise after M6-04b + rc1 run; M6-14 first-run hint queued after M6-13 |
+| 23 | M6-14 first-run hint (SPEC-GUI-031) | `agent/M6-14-first-run-hint` | Sonnet agent running; one review pass |
+| 24 | lento-watch look + stale vps runs | `agent/watch-ui` | Opus agent running; orchestrator checks diff |
 | 15 | M6-07e CLI error texts | main | merged 2026-12-17 (review: merge); owner: sv wording of `cli-err-*`; needs batch check `m6b8` |
 | 16 | M6-04b onnxruntime from source (Flatpak) | `agent/M6-04b-onnxruntime-src` (pushed, wip 052acd0) | module written; vps `m6-04b-fp` running (worktree ../asdcp-wt/M6-04b, attempt 1/4); then Opus review |
 | 17 | M6-10 AUR | main | merged 2026-12-17; unproven on Arch: `makepkg`, `--printsrcinfo`, depends list (first release) |
