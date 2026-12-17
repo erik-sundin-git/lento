@@ -5,11 +5,11 @@
 # `cargo-sources.json` is generated: `cargo xtask flatpak-sources` (run after Cargo.lock changes).
 app-id: io.github.erik_sundin_git.Lento
 runtime: org.freedesktop.Platform
-runtime-version: '24.08'
+runtime-version: '26.08'
 sdk: org.freedesktop.Sdk
 sdk-extensions:
   - org.freedesktop.Sdk.Extension.rust-stable
-  - org.freedesktop.Sdk.Extension.llvm19 # libclang for bindgen (dsp)
+  - org.freedesktop.Sdk.Extension.llvm23 # libclang for bindgen (dsp)
 command: lento-gui
 
 finish-args:
@@ -28,12 +28,12 @@ finish-args:
   - --env=ORT_DYLIB_PATH=/app/lib/libonnxruntime.so
 
 build-options:
-  append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm19/bin
-  prepend-ld-library-path: /usr/lib/sdk/llvm19/lib
+  append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm23/bin
+  prepend-ld-library-path: /usr/lib/sdk/llvm23/lib
   env:
     CARGO_HOME: /run/build/lento/cargo
     CARGO_NET_OFFLINE: 'true'
-    LIBCLANG_PATH: /usr/lib/sdk/llvm19/lib
+    LIBCLANG_PATH: /usr/lib/sdk/llvm23/lib
 
 modules:
   # The dsp crate links Rubber Band through pkg-config (crates/dsp/build.rs). Shared build:
