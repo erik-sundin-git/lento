@@ -11,7 +11,7 @@ _Updated 2026-12-17 (session 18, agents running)._ M4 done (`v0.2.0`). **M5 done
 
 | # | Item | Where | Next step |
 |---|---|---|---|
-| 4 | Owner decisions pending | — | CLA text for M6-09c; CLAUDE.md test-layout line (`tests/<crate>/` vs real `crates/<crate>/tests/`) |
+| 4 | Owner decisions pending | — | CLA draft edit (M6-09c); CLAUDE.md test-layout line (`tests/<crate>/` vs real `crates/<crate>/tests/`) |
 | 5 | M6-01 version 0.3.0 + CHANGELOG | main | done 2026-12-13 |
 | 6 | batch checks | main | `m6b2` green (07a), `m6b3` red (audio-out `system_clock_smoke` flake, fixed b0169c4), `m6b4` **green** (05, 09e) |
 | 9 | M6-09a user guide | main | merged 2026-12-17 (docs/user/, 10 pages) |
@@ -23,7 +23,7 @@ _Updated 2026-12-17 (session 18, agents running)._ M4 done (`v0.2.0`). **M5 done
 | 17 | M6-10 AUR | main | merged 2026-12-17; unproven on Arch: `makepkg`, `--printsrcinfo`, depends list (first release) |
 | 18 | M6-09b README | main | merged 2026-12-17; screenshot `packaging/linux/screenshots/main.png` still to take before rc1 |
 | 13 | M6-07a i18n plumbing (ADR 0010) | main | merged 2026-12-17; batch check `m6b2` running (vps) |
-| 11 | M6-09c CONTRIBUTING | — | waits for the CLA text (owner) |
+| 11 | M6-09c CONTRIBUTING + CLA | `owner/M6-09c-cla-draft` | CLA draft `docs/legal/CLA.md` (c068def) waits for the owner's edit; then CONTRIBUTING |
 
 Follow-ups (M5.md): cancel ≤ ~0.7 s, htdemucs_ft RAM check, 97 s CPU/audio-min on vps; CLI: session-mix base for `render --stems` untested, `stems list` probes known models only, Ctrl-C paths untested.
 
