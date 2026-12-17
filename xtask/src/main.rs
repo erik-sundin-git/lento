@@ -8,6 +8,7 @@
 //! - `golden-update`: regenerate `crates/render/tests/golden/references.txt` (PR needs the
 //!   `golden-update` label).
 //! - `bench-check`: release-mode performance budgets (live CPU, render speed).
+//! - `man [out-dir]`: man pages from the CLI clap tree into `target/man/` (clap_mangen).
 //! - `dist`: release tarball, Corresponding Source tarball, SBOM and `SHA256SUMS` into `dist/`
 //!   (needs patchelf, cargo-cyclonedx, jq).
 //! - `release <version>`: validate CHANGELOG/metainfo, bump versions, commit; prints the tag
@@ -15,6 +16,7 @@
 //! - `fixtures`: encode the format fixture set into `target/fixtures/` (needs ffmpeg).
 
 mod changed;
+mod man;
 mod progress;
 mod release;
 
@@ -41,13 +43,14 @@ fn main() -> ExitCode {
         "golden-update" => golden_update(),
         "bench-check" => bench_check(),
         "dist" => dist(),
+        "man" => man::run(std::env::args().nth(2)),
         "release" => match std::env::args().nth(2) {
             Some(v) => release::release(&v),
             None => Err("usage: cargo xtask release <version>".into()),
         },
         _ => {
             eprintln!(
-                "usage: cargo xtask <check|names|fixtures|golden-update|bench-check|dist|release>"
+                "usage: cargo xtask <check|names|fixtures|golden-update|bench-check|man|dist|release>"
             );
             return ExitCode::from(2);
         }
@@ -704,6 +707,7 @@ fn dist() -> Result<(), String> {
     {
         copy(&f.path(), &bin.join("fonts").join(f.file_name()))?;
     }
+    man::generate(&bin.join("man/man1"))?;
     let bin_tar = out.join(format!("{name}.tar.gz"));
     tar_gz(&stage, &name, &bin_tar)?;
 

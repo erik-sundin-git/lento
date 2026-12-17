@@ -22,5 +22,7 @@ command-line program (`lento`) that share one engine.
 The window key table in [keys.md](keys.md) comes from the same source as the in-app help
 (press `?` in the window).
 
+Man pages for `lento` and each subcommand ship in the release tarball (`man -l man/man1/lento.1`).
+
 Lento is free software under the GPL-3.0-or-later. The only network use is the one-time
 download of the stem model, and only when you ask for it.
