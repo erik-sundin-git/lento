@@ -25,8 +25,8 @@ pub fn show(ui: &mut egui::Ui, files: &Files, i18n: &I18n) -> Option<Bound> {
                             Entry::Separator => {
                                 ui.separator();
                             }
-                            Entry::Item { label, to } => {
-                                let mut b = egui::Button::new(label);
+                            Entry::Item { id, to, .. } => {
+                                let mut b = egui::Button::new(i18n.tr(id));
                                 if let Some(keys) = shortcut(to) {
                                     b = b.shortcut_text(keys);
                                 }

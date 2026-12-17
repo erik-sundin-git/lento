@@ -8,7 +8,12 @@ use crate::gui_keys::{Bound, UiAction, gui_bindings, key_text};
 /// One row of a menu.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Entry {
-    Item { label: &'static str, to: Bound },
+    Item {
+        label: &'static str,
+        /// Fluent id of the label (`menu-item-open`, ...).
+        id: &'static str,
+        to: Bound,
+    },
     Separator,
 }
 
@@ -26,76 +31,76 @@ pub fn menus() -> Vec<Menu> {
     use Action as A;
     use Bound::{Act, Ui};
     use Entry::{Item, Separator as Sep};
-    let i = |label, to| Item { label, to };
+    let i = |label, id, to| Item { label, id, to };
     vec![
         Menu {
             title: "File",
             title_id: "menu-file",
             entries: vec![
-                i("Open...", Ui(UiAction::Open)),
-                i("Save session", Ui(UiAction::Save)),
-                i("Export...", Ui(UiAction::Export)),
+                i("Open...", "menu-item-open", Ui(UiAction::Open)),
+                i("Save session", "menu-item-save-session", Ui(UiAction::Save)),
+                i("Export...", "menu-item-export", Ui(UiAction::Export)),
                 Sep,
-                i("Settings...", Ui(UiAction::Settings)),
+                i("Settings...", "menu-item-settings", Ui(UiAction::Settings)),
             ],
         },
         Menu {
             title: "Edit",
             title_id: "menu-edit",
             entries: vec![
-                i("Set A", Act(A::SetA)),
-                i("Set B", Act(A::SetB)),
-                i("Clear loop", Act(A::ClearLoop)),
-                i("Save loop", Act(A::SaveLoop)),
+                i("Set A", "menu-item-set-a", Act(A::SetA)),
+                i("Set B", "menu-item-set-b", Act(A::SetB)),
+                i("Clear loop", "menu-item-clear-loop", Act(A::ClearLoop)),
+                i("Save loop", "menu-item-save-loop", Act(A::SaveLoop)),
                 Sep,
-                i("Add marker", Act(A::AddMarker)),
-                i("Previous marker", Act(A::PrevMarker)),
-                i("Next marker", Act(A::NextMarker)),
+                i("Add marker", "menu-item-add-marker", Act(A::AddMarker)),
+                i("Previous marker", "menu-item-previous-marker", Act(A::PrevMarker)),
+                i("Next marker", "menu-item-next-marker", Act(A::NextMarker)),
                 Sep,
-                i("Undo loop edit", Ui(UiAction::Undo)),
-                i("Redo loop edit", Ui(UiAction::Redo)),
+                i("Undo loop edit", "menu-item-undo-loop-edit", Ui(UiAction::Undo)),
+                i("Redo loop edit", "menu-item-redo-loop-edit", Ui(UiAction::Redo)),
             ],
         },
         Menu {
             title: "View",
             title_id: "menu-view",
             entries: vec![
-                i("Library sidebar", Ui(UiAction::ToggleSidebar)),
-                i("Drawer", Ui(UiAction::ToggleDrawer)),
-                i("Trainer strip", Ui(UiAction::ToggleTrainerStrip)),
+                i("Library sidebar", "menu-item-library-sidebar", Ui(UiAction::ToggleSidebar)),
+                i("Drawer", "menu-item-drawer", Ui(UiAction::ToggleDrawer)),
+                i("Trainer strip", "menu-item-trainer-strip", Ui(UiAction::ToggleTrainerStrip)),
                 Sep,
-                i("Zoom in", Ui(UiAction::ZoomIn)),
-                i("Zoom out", Ui(UiAction::ZoomOut)),
-                i("Zoom to song", Ui(UiAction::ZoomSong)),
-                i("Zoom to loop", Ui(UiAction::ZoomLoop)),
-                i("Follow playhead", Ui(UiAction::ToggleFollow)),
+                i("Zoom in", "menu-item-zoom-in", Ui(UiAction::ZoomIn)),
+                i("Zoom out", "menu-item-zoom-out", Ui(UiAction::ZoomOut)),
+                i("Zoom to song", "menu-item-zoom-to-song", Ui(UiAction::ZoomSong)),
+                i("Zoom to loop", "menu-item-zoom-to-loop", Ui(UiAction::ZoomLoop)),
+                i("Follow playhead", "menu-item-follow-playhead", Ui(UiAction::ToggleFollow)),
             ],
         },
         Menu {
             title: "Playback",
             title_id: "menu-playback",
             entries: vec![
-                i("Play / pause", Act(A::TogglePlay)),
-                i("Play from last start", Act(A::PlayFromLastStart)),
-                i("Play from loop A", Act(A::PlayFromLoopStart)),
+                i("Play / pause", "menu-item-play-pause", Act(A::TogglePlay)),
+                i("Play from last start", "menu-item-play-from-last-start", Act(A::PlayFromLastStart)),
+                i("Play from loop A", "menu-item-play-from-loop-a", Act(A::PlayFromLoopStart)),
                 Sep,
-                i("Go to start", Act(A::GoStart)),
-                i("Go to end", Act(A::GoEnd)),
-                i("Back 2 s", Act(A::Seek(-2.0))),
-                i("Forward 2 s", Act(A::Seek(2.0))),
+                i("Go to start", "menu-item-go-to-start", Act(A::GoStart)),
+                i("Go to end", "menu-item-go-to-end", Act(A::GoEnd)),
+                i("Back 2 s", "menu-item-back-2-s", Act(A::Seek(-2.0))),
+                i("Forward 2 s", "menu-item-forward-2-s", Act(A::Seek(2.0))),
                 Sep,
-                i("Loop on / off", Act(A::ToggleLoop)),
-                i("Count-in on / off", Act(A::ToggleCount)),
-                i("Trainer start / stop", Act(A::ToggleTrainer)),
+                i("Loop on / off", "menu-item-loop-on-off", Act(A::ToggleLoop)),
+                i("Count-in on / off", "menu-item-count-in-on-off", Act(A::ToggleCount)),
+                i("Trainer start / stop", "menu-item-trainer-start-stop", Act(A::ToggleTrainer)),
                 Sep,
-                i("Speed 100%", Act(A::SpeedReset)),
-                i("Reset pitch", Act(A::PitchReset)),
+                i("Speed 100%", "menu-item-speed-100", Act(A::SpeedReset)),
+                i("Reset pitch", "menu-item-reset-pitch", Act(A::PitchReset)),
             ],
         },
         Menu {
             title: "Help",
             title_id: "menu-help",
-            entries: vec![i("Keyboard shortcuts", Ui(UiAction::Help))],
+            entries: vec![i("Keyboard shortcuts", "menu-item-keyboard-shortcuts", Ui(UiAction::Help))],
         },
     ]
 }
@@ -133,7 +138,7 @@ mod tests {
             .into_iter()
             .flat_map(|m| m.entries)
             .filter_map(|e| match e {
-                Entry::Item { label, to } => Some((label, to)),
+                Entry::Item { label, to, .. } => Some((label, to)),
                 Entry::Separator => None,
             })
             .collect()
@@ -198,6 +203,16 @@ mod tests {
         let en = crate::i18n::I18n::new("en");
         for m in menus() {
             assert_eq!(en.tr(m.title_id), m.title);
+        }
+    }
+
+    #[test]
+    fn items_have_english_strings() {
+        let en = crate::i18n::I18n::new("en");
+        for e in menus().into_iter().flat_map(|m| m.entries) {
+            if let Entry::Item { label, id, .. } = e {
+                assert_eq!(en.tr(id), label);
+            }
         }
     }
 
