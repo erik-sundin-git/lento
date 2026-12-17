@@ -124,6 +124,7 @@ pub fn engine_warning(w: &EngineWarning) -> String {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
     use super::*;
 
     #[test]
