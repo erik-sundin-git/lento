@@ -19,7 +19,7 @@ Design choices in this draft (change any of them):
 
 # Lento Contributor Licence Agreement
 
-Version [1.0-draft], [DATE]
+Version 1.0, [DATE]
 
 Thank you for contributing to Lento. This agreement lets the maintainer accept your work and
 keep Lento's licensing options open. Please read it before you sign. You keep the copyright in
@@ -34,7 +34,7 @@ your contribution.
   example code, documentation, translations, artwork, test data or other material, through a
   pull request, a patch, an issue, or any other channel the project uses. It covers the
   Contribution as You submitted it and as You later change it in the same submission.
-- **"Lento"** means the software project published at [REPOSITORY URL] and any software the
+- **"Lento"** means the software project published at https://github.com/erik-sundin-git/lento and any software the
   Maintainer derives from it, including versions for other platforms.
 
 ## 2. Copyright licence
@@ -126,7 +126,7 @@ unenforceable part is applied as far as the law allows.
 You sign this agreement by posting this comment on Your first pull request, while signed in to
 the account that submits it:
 
-> I have read the Lento Contributor Licence Agreement [version] and I agree to it.
+> I have read the Lento Contributor Licence Agreement version 1.0 and I agree to it.
 
 The agreement then covers all Your Contributions to Lento, past and future, until You tell the
 Maintainer in writing that it no longer covers new Contributions. Contributions submitted before
