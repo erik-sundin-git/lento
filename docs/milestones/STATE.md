@@ -12,6 +12,7 @@ _Updated 2026-12-17 (session 18, agents running)._ M4 done (`v0.2.0`). **M5 done
 | # | Item | Where | Next step |
 |---|---|---|---|
 | 4 | Owner decisions pending | — | none (ADR 0010 wording, deny all-features, CLAUDE.md test layout approved 2026-12-17) |
+| 19 | Security review before public (D1) | — | done 2026-12-17: blocker `lush.mp3` (song, tracked since 9d1b0db) → history rewrite needs owner OK; owner choices: commit email, product names in CLAUDE.md/PLAN.md |
 | 5 | M6-01 version 0.3.0 + CHANGELOG | main | done 2026-12-13 |
 | 6 | batch checks | main | m6b2 green, m6b3 flake (fixed), m6b4 green, **m6b5 green** (07b) |
 | 9 | M6-09a user guide | main | merged 2026-12-17 (docs/user/, 10 pages) |
