@@ -16,7 +16,7 @@ _Updated 2026-12-17 (session 18, agents running)._ M4 done (`v0.2.0`). **M5 done
 | 6 | M6-02, 03, 06, 08 | main | merged 2026-12-13; batch check `m6b1` **green** (vps) |
 | 9 | M6-09a user guide | main | merged 2026-12-17 (docs/user/, 10 pages) |
 | 10 | M6-09d architecture docs | main | merged 2026-12-17 |
-| 12 | M6-05 release tooling (ADR 0009) | `agent/M6-05-release-tooling` | reviewed (fix 9e04703: rc versions); **waits for owner OK** (release.yml = CI) |
+| 12 | M6-05 release tooling (ADR 0009) | main | merged 2026-12-17 (owner OK on release.yml); needs a batch check after m6b2 (`m6b3`) |
 | 13 | M6-07a i18n plumbing (ADR 0010) | main | merged 2026-12-17; batch check `m6b2` running (vps) |
 | 11 | M6-09c CONTRIBUTING | — | waits for the CLA text (owner) |
 
