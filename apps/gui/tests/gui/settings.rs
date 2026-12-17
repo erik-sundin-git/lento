@@ -26,7 +26,7 @@ fn harness(name: &str, theme: ThemeChoice) -> (Harness<'static, App>, PathBuf) {
         config: Some(path.clone()),
         ..Overrides::default()
     };
-    let config = load_with(&flags, None, |k| {
+    let mut config = load_with(&flags, None, |k| {
         (k == "LENTO_SESSION_DIR").then(|| "/tmp/s".to_owned())
     })
     .unwrap()
@@ -34,6 +34,7 @@ fn harness(name: &str, theme: ThemeChoice) -> (Harness<'static, App>, PathBuf) {
     let (engine, rx) = Engine::new(EngineConfig::default()).expect("null engine");
     let ctx = egui::Context::default();
     let mut app = App::new(&ctx, engine, rx, Some("No audio device".into()), None);
+    config.gui.language = Some("en".into());
     app.apply_config(&config, Some(path.clone()));
     app.set_theme(theme);
     app.open_settings();

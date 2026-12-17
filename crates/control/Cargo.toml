@@ -13,6 +13,8 @@ lento-engine = { path = "../engine" }
 lento-session = { path = "../session" }
 lento-stems = { path = "../stems", default-features = false }
 lento-types = { path = "../types" }
+fluent-bundle = "0.16.0"
+unic-langid = "0.9.6"
 
 [features]
 default = ["onnx"]

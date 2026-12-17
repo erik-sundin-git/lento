@@ -14,7 +14,10 @@ pub enum Entry {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Menu {
+    /// English title (tests); the GUI translates `title_id`.
     pub title: &'static str,
+    /// Fluent id of the title (`menu-file`, ...).
+    pub title_id: &'static str,
     pub entries: Vec<Entry>,
 }
 
@@ -27,6 +30,7 @@ pub fn menus() -> Vec<Menu> {
     vec![
         Menu {
             title: "File",
+            title_id: "menu-file",
             entries: vec![
                 i("Open...", Ui(UiAction::Open)),
                 i("Save session", Ui(UiAction::Save)),
@@ -37,6 +41,7 @@ pub fn menus() -> Vec<Menu> {
         },
         Menu {
             title: "Edit",
+            title_id: "menu-edit",
             entries: vec![
                 i("Set A", Act(A::SetA)),
                 i("Set B", Act(A::SetB)),
@@ -53,6 +58,7 @@ pub fn menus() -> Vec<Menu> {
         },
         Menu {
             title: "View",
+            title_id: "menu-view",
             entries: vec![
                 i("Library sidebar", Ui(UiAction::ToggleSidebar)),
                 i("Drawer", Ui(UiAction::ToggleDrawer)),
@@ -67,6 +73,7 @@ pub fn menus() -> Vec<Menu> {
         },
         Menu {
             title: "Playback",
+            title_id: "menu-playback",
             entries: vec![
                 i("Play / pause", Act(A::TogglePlay)),
                 i("Play from last start", Act(A::PlayFromLastStart)),
@@ -87,6 +94,7 @@ pub fn menus() -> Vec<Menu> {
         },
         Menu {
             title: "Help",
+            title_id: "menu-help",
             entries: vec![i("Keyboard shortcuts", Ui(UiAction::Help))],
         },
     ]
@@ -183,6 +191,14 @@ mod tests {
         assert!(enabled(&v, Bound::Act(Action::TogglePlay)));
         assert!(enabled(&v, Bound::Ui(UiAction::Save)));
         assert!(!enabled(&v, Bound::Act(Action::ClearLoop)));
+    }
+
+    #[test]
+    fn titles_have_english_strings() {
+        let en = crate::i18n::I18n::new("en");
+        for m in menus() {
+            assert_eq!(en.tr(m.title_id), m.title);
+        }
     }
 
     #[test]

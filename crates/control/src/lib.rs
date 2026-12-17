@@ -10,6 +10,7 @@ pub mod drawer;
 pub mod export;
 pub mod export_track;
 pub mod gui_keys;
+pub mod i18n;
 pub mod key;
 pub mod loop_edit;
 pub mod loopkeys;

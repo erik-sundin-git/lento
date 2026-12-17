@@ -125,6 +125,9 @@ pub struct Gui {
     pub drawer_tab: Option<String>,
     /// `trainer_strip`: `shown` or `hidden` (M4-30). Unset means shown.
     pub trainer_strip: Option<String>,
+    /// `language`: `auto` (default, from the locale environment), `en` or `sv` (ADR 0010).
+    /// `None` means `auto`.
+    pub language: Option<String>,
 }
 
 /// The `[practice]` section: defaults for new songs.
