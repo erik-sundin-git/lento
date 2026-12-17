@@ -27,9 +27,7 @@ enum Outcome {
 
 pub fn run(g: &Global, b: &BatchArgs, cfg: &lento_config::Config) -> Result<Exit, CliError> {
     if g.session.is_some() {
-        return Err(CliError::Usage(
-            "--session names one session: batch uses each file's own".into(),
-        ));
+        return Err(CliError::Usage(tr!("cli-err-batch-session")));
     }
     render::check_flags(&RenderArgs::from(b), cfg)?;
     let inputs = expand_all(&b.inputs)?;
@@ -199,10 +197,9 @@ fn check_names(b: &BatchArgs, inputs: &[PathBuf]) -> Result<(), CliError> {
     for p in inputs {
         let stem = p.file_stem().map(|s| s.to_string_lossy().to_lowercase());
         if !seen.insert(stem) {
-            return Err(CliError::Usage(format!(
-                "{} has the same name as another input: add {{n}} to --name-template",
-                p.display()
-            )));
+            return Err(CliError::Usage(
+                tr!("cli-err-batch-dup-name", "path" => p.display()),
+            ));
         }
     }
     Ok(())
@@ -230,16 +227,16 @@ fn expand(arg: &str) -> Result<Vec<PathBuf>, CliError> {
     );
     let Some(pat) = pat.filter(|p| wild(p)) else {
         if wild(arg) {
-            return Err(CliError::Usage(format!(
-                "{arg:?}: wildcards work in the file name only, not in directories"
-            )));
+            return Err(CliError::Usage(
+                tr!("cli-err-wildcard-dir", "arg" => format!("{arg:?}")),
+            ));
         }
         return Ok(vec![path.to_path_buf()]);
     };
     if dir.is_some_and(|d| wild(&d.to_string_lossy())) {
-        return Err(CliError::Usage(format!(
-            "{arg:?}: wildcards work in the file name only, not in directories"
-        )));
+        return Err(CliError::Usage(
+            tr!("cli-err-wildcard-dir", "arg" => format!("{arg:?}")),
+        ));
     }
     let pat: Vec<char> = pat.chars().collect();
     let read = std::fs::read_dir(dir.unwrap_or(Path::new(".")))
@@ -254,7 +251,9 @@ fn expand(arg: &str) -> Result<Vec<PathBuf>, CliError> {
         .map(|e| dir.map_or_else(|| PathBuf::from(e.file_name()), |d| d.join(e.file_name())))
         .collect();
     if found.is_empty() {
-        return Err(CliError::Usage(format!("{arg:?} matches no files")));
+        return Err(CliError::Usage(
+            tr!("cli-err-no-match", "arg" => format!("{arg:?}")),
+        ));
     }
     found.sort();
     Ok(found)

@@ -28,10 +28,11 @@ pub fn run(g: &Global, cfg: &lento_config::Config, c: &SessionCmd) -> Result<Exi
 fn open(g: &Global, cfg: &lento_config::Config, file: &Path) -> Result<SessionCtx, CliError> {
     if !file.is_file() {
         lento_engine::probe(file)?; // exit 3 with the usual message
-        return Err(CliError::Other(format!("{} is not a file", file.display())));
+        return Err(CliError::Other(
+            tr!("cli-err-not-a-file", "path" => file.display()),
+        ));
     }
-    sess::open(g, cfg, file)?
-        .ok_or_else(|| CliError::Usage("session commands cannot be used with --no-session".into()))
+    sess::open(g, cfg, file)?.ok_or_else(|| CliError::Usage(tr!("cli-err-session-no-session")))
 }
 
 fn show(g: &Global, cfg: &lento_config::Config, file: &Path) -> Result<Exit, CliError> {
@@ -53,8 +54,9 @@ fn show(g: &Global, cfg: &lento_config::Config, file: &Path) -> Result<Exit, Cli
 }
 
 fn num<T: FromStr>(key: &str, v: &str) -> Result<T, CliError> {
-    v.parse()
-        .map_err(|_| CliError::Usage(format!("bad value {v:?} for {key}")))
+    v.parse().map_err(|_| {
+        CliError::Usage(tr!("cli-err-bad-value", "v" => format!("{v:?}"), "key" => key))
+    })
 }
 
 fn set(
@@ -71,7 +73,7 @@ fn set(
     let mut clear_loop = false;
     for pair in pairs {
         let (k, v) = pair.split_once('=').ok_or_else(|| {
-            CliError::Usage(format!("expected key=value, got {pair:?} (e.g. speed=70%)"))
+            CliError::Usage(tr!("cli-err-expected-key-value", "pair" => format!("{pair:?}")))
         })?;
         let usage = |e: lento_types::ParseError| CliError::Usage(e.to_string());
         match k.replace('_', "-").as_str() {
@@ -88,7 +90,7 @@ fn set(
             }
             "quality" => {
                 let q = Quality::ALL.into_iter().find(|q| q.name() == v);
-                let q = q.ok_or_else(|| CliError::Usage("quality is best or fast".into()))?;
+                let q = q.ok_or_else(|| CliError::Usage(tr!("cli-err-quality-values")))?;
                 s.playback.stretch_quality = Some(q.name().into());
             }
             "bypass" => s.playback.bypass = num("bypass", v)?,
@@ -106,27 +108,22 @@ fn set(
                     "beat" => SnapArg::Beat,
                     "bar" => SnapArg::Bar,
                     "off" => SnapArg::Off,
-                    _ => return Err(CliError::Usage("snap is beat, bar or off".into())),
+                    _ => return Err(CliError::Usage(tr!("cli-err-snap-values"))),
                 });
             }
             _ => {
-                return Err(CliError::Usage(format!(
-                    "unknown session key {k:?}; known: speed, pitch, quality, bypass, loop, \
-                     pre-roll, gap, count-in, beats-per-loop, bpm, downbeat, beats-per-bar, snap"
-                )));
+                return Err(CliError::Usage(
+                    tr!("cli-err-unknown-session-key", "k" => format!("{k:?}")),
+                ));
             }
         }
     }
     let known = info.duration_secs().or(s.media.duration_s);
     if known.is_none() && (p.loop_.is_some() || p.downbeat.is_some()) {
-        return Err(CliError::Usage(
-            "the song length is unknown, so loop and downbeat cannot be checked".into(),
-        ));
+        return Err(CliError::Usage(tr!("cli-err-length-unknown")));
     }
     if clear_loop && p.loop_.is_some() {
-        return Err(CliError::Usage(
-            "loop=none contradicts another loop=".into(),
-        ));
+        return Err(CliError::Usage(tr!("cli-err-loop-none")));
     }
     let duration = Time::from_secs(known.unwrap_or(0.0));
     let pr = practice::resolve(&p, Some(&s), duration, &mut warnings)?;
@@ -174,9 +171,9 @@ fn import(
     }
     .map_err(|e| CliError::Other(format!("{}: {e}", pack.display())))?;
     let mut s = c.session.clone();
-    let (loops, markers) = s
-        .import_loops_json(&text)
-        .map_err(|e| CliError::Other(format!("{} is not a loop pack: {e}", pack.display())))?;
+    let (loops, markers) = s.import_loops_json(&text).map_err(|e| {
+        CliError::Other(tr!("cli-err-not-loop-pack", "path" => pack.display(), "e" => e))
+    })?;
     let info = lento_engine::probe(file)?;
     s.media.title = info.title.clone().or(s.media.title);
     s.media.duration_s = info.duration_secs().or(s.media.duration_s);
@@ -230,9 +227,7 @@ fn reset(
 fn confirm(question: &str) -> Result<bool, CliError> {
     use std::io::{BufRead, IsTerminal, Write};
     if !std::io::stdin().is_terminal() {
-        return Err(CliError::Usage(
-            "refusing to delete the session without a terminal to confirm; pass -y".into(),
-        ));
+        return Err(CliError::Usage(tr!("cli-err-confirm-terminal")));
     }
     eprint!("{question} [y/N] ");
     let _ = std::io::stderr().flush();
@@ -250,7 +245,7 @@ fn edit(g: &Global, cfg: &lento_config::Config, file: &Path) -> Result<Exit, Cli
     let editor = ["VISUAL", "EDITOR"]
         .iter()
         .find_map(|k| std::env::var(k).ok().filter(|v| !v.trim().is_empty()))
-        .ok_or_else(|| CliError::Other("set $EDITOR (or $VISUAL) to edit a session".into()))?;
+        .ok_or_else(|| CliError::Other(tr!("cli-err-no-editor")))?;
     let c = open(g, cfg, file)?;
     let before =
         serde_json::to_string_pretty(&c.session).map_err(|e| CliError::Other(e.to_string()))?;
@@ -264,16 +259,18 @@ fn edit(g: &Global, cfg: &lento_config::Config, file: &Path) -> Result<Exit, Cli
     let after = std::fs::read_to_string(&tmp);
     let _ = std::fs::remove_file(&tmp);
     if !status.is_ok_and(|s| s.success()) {
-        return Err(CliError::Other(format!("the editor {editor:?} failed")));
+        return Err(CliError::Other(
+            tr!("cli-err-editor-failed", "editor" => format!("{editor:?}")),
+        ));
     }
     let after = after.map_err(|e| CliError::Other(e.to_string()))?;
     let s: Session = serde_json::from_str(&after)
-        .map_err(|e| CliError::Other(format!("the edited session is not valid JSON: {e}")))?;
+        .map_err(|e| CliError::Other(tr!("cli-err-edited-not-json", "e" => e)))?;
     if s.format != lento_session::FORMAT {
-        return Err(CliError::Other(format!(
-            "the edited session has format {:?}, not {:?}",
-            s.format,
-            lento_session::FORMAT
+        return Err(CliError::Other(tr!(
+            "cli-err-edited-format",
+            "got" => format!("{:?}", s.format),
+            "want" => format!("{:?}", lento_session::FORMAT)
         )));
     }
     if after.trim() == before.trim() {

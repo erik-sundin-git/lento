@@ -415,3 +415,38 @@ fn play_checks_the_effect_flags_before_opening_a_device() {
         assert_eq!(code(&o), 2, "{extra:?}: {}", err(&o));
     }
 }
+
+/// M6-07e AC3: a fixed usage message is translated when the Swedish locale is active.
+#[test]
+fn usage_error_renders_in_swedish() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("in.wav");
+    wav(&input, 1, 440.0, None);
+    let out = dir.path().join("o.wav");
+    let args = [
+        "render",
+        input.to_str().unwrap(),
+        "-o",
+        out.to_str().unwrap(),
+        "--repeat",
+        "2",
+        "--loop-count",
+        "3",
+    ];
+    let run = |lang: &str| {
+        Command::new(env!("CARGO_BIN_EXE_lento"))
+            .args(args)
+            .env_clear()
+            .env("HOME", dir.path())
+            .env("XDG_CONFIG_HOME", dir.path().join("config"))
+            .env("XDG_DATA_HOME", dir.path().join("data"))
+            .env("LANG", lang)
+            .output()
+            .unwrap()
+    };
+    let (en, sv) = (run("C"), run("sv_SE.UTF-8"));
+    assert_eq!(code(&en), 2);
+    assert!(err(&en).contains("--repeat and --loop-count are the same: give one"));
+    assert_eq!(code(&sv), 2);
+    assert!(err(&sv).contains("--repeat och --loop-count betyder samma sak: ange en av dem"));
+}
