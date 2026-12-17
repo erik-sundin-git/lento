@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: CC-BY-4.0 -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!--
 DRAFT for the owner to edit (M6-09c, 2026-12-17). Not legal advice: have a lawyer read it
 before the repository goes public. Placeholders are in [BRACKETS]. Notes for the owner are
@@ -10,8 +10,7 @@ Design choices in this draft (change any of them):
 - The grant allows licensing contributions under other terms, including proprietary ones
   (PLAN.md M8: paid mobile app; App Store terms conflict with the GPL).
 - In return, section 5 promises the contribution stays available under the GPL in the free
-  desktop edition. This "fairness" clause is optional, but it makes the CLA much easier to
-  accept for open-source contributors. Delete it if you do not want to make that promise.
+  desktop edition (kept: owner 2026-12-17).
 - One text for individuals; a contributor who works for an employer confirms permission
   (section 6.2). A separate entity CLA can come later if a company wants to contribute.
 - Signing: a CLA bot comment on the pull request (e.g. CLA Assistant). Choosing and installing
@@ -28,7 +27,7 @@ your contribution.
 
 ## 1. Who is who
 
-- **"Maintainer"** means [FULL LEGAL NAME], [COUNTRY], the person who runs the Lento project, and
+- **"Maintainer"** means [FULL LEGAL NAME], Sweden, the person who runs the Lento project, and
   anyone the Maintainer transfers the Lento project to under section 9.
 - **"You"** means the person who signs this agreement.
 - **"Contribution"** means any work You submit to the Maintainer for inclusion in Lento, for
@@ -69,7 +68,6 @@ licences.
 
 ## 5. The free edition stays free
 
-<!-- Optional fairness clause; see the note at the top. -->
 The Maintainer promises that, as long as the Maintainer publishes a desktop edition of Lento,
 every Contribution accepted into it stays available as source code under the GNU General Public
 License version 3 or any later version (GPL-3.0-or-later) in that edition. This promise does not
@@ -119,8 +117,7 @@ promise in section 5 binds whoever receives the transfer.
 
 ## 10. Applicable law
 
-<!-- Pick the owner's jurisdiction. -->
-This agreement is governed by the laws of [COUNTRY], without regard to its conflict-of-law
+This agreement is governed by the laws of Sweden, without regard to its conflict-of-law
 rules. If a court finds part of this agreement unenforceable, the rest stays in force, and the
 unenforceable part is applied as far as the law allows.
 
