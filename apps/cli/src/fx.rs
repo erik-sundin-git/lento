@@ -175,7 +175,7 @@ pub fn resolve(p: &Processing, cfg: &Config, warn: &mut Vec<String>) -> Result<E
         }
         e.loudness_lufs = Some(db);
         if e.normalize_dbfs.is_some() {
-            warn.push("--loudness is ignored with --normalize".into());
+            warn.push(tr!("cli-warn-loudness-ignored"));
         }
     }
     Ok(e)

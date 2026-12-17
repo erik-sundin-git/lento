@@ -767,3 +767,7 @@ cli-err-paused-terminal = --paused needs a terminal to resume from
 cli-err-play-one-speed = play takes one --speed; a list is for render
 cli-err-play-flags = play takes --speed, --pitch, --bypass, --pre-roll, --gap, --count-in, --beats-per-loop, --loop @NAME and the --trainer flags; set other loops with the keys
 cli-err-audio-output = audio output: { $m }
+cli-warn-loudness-ignored = --loudness is ignored with --normalize
+cli-play-session-saved = session saved
+cli-play-help = help
+cli-play-unbound = unbound

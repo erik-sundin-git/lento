@@ -186,7 +186,7 @@ pub fn run_loop(
             if p.quit {
                 return Ok(w);
             }
-            view.msg = w.unwrap_or_else(|| "session saved".into());
+            view.msg = w.unwrap_or_else(|| tr!("cli-play-session-saved"));
         }
     }
 }
@@ -204,14 +204,14 @@ fn handle_key(engine: &Engine, view: &mut View, key: KeyEvent) -> (lento_control
             }
             _ => a.help = false, // any other key closes the help
         }
-        return (p, "help".into());
+        return (p, tr!("cli-play-help"));
     }
     let what = if view.aux.prompt.is_some() {
         p.commands = prompt_key(view, key);
         "prompt".into()
     } else {
         let Some(action) = from_key_in(view, key) else {
-            return (p, "unbound".into());
+            return (p, tr!("cli-play-unbound"));
         };
         view.msg.clear();
         p = plan(view, action);
