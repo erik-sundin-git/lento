@@ -467,11 +467,12 @@ mod tests {
         let t0 = std::time::Instant::now();
         s.play().expect("play");
         std::thread::sleep(Duration::from_millis(105));
-        drop(s);
         // One 10 ms period per callback, against the time that really passed: a loaded
-        // machine oversleeps, and the driver catches up.
-        let periods = t0.elapsed().as_secs_f64() / 0.010;
+        // machine oversleeps, and the driver catches up. Count and time are read together,
+        // before `drop`: stopping the driver can stall on a loaded vps (m6b3: 11 in 20.7).
         let n = f64::from(calls.load(Ordering::Relaxed));
+        let periods = t0.elapsed().as_secs_f64() / 0.010;
+        drop(s);
         assert!(
             n > 0.0 && (n - periods).abs() <= 4.0,
             "got {n} in {periods:.1} periods"
