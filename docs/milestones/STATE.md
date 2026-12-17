@@ -20,7 +20,7 @@ _Updated 2026-12-17 (session 18, agents running)._ M4 done (`v0.2.0`). **M5 done
 | 14 | M6-09e man pages | main | merged 2026-12-17 (`xtask man`, 49 pages; in dist tarball); covered by batch check `m6b4` |
 | 15 | M6-07c rest of translations + export save-dialog fallback | `agent/M6-07c-i18n-rest` | Sonnet agent running (session 18); M6-07b merged, check `m6b5` |
 | 16 | M6-04 Flatpak | main | merged; build `m6-04fp2` failed (24.08 rustc 1.89 < 1.95) → runtime 26.08 + llvm23 (bdbc521), rebuild `m6-04fp3` queued |
-| 17 | M6-10 AUR PKGBUILD | `agent/M6-10-aur` | Sonnet agent running (session 18) |
+| 17 | M6-10 AUR | main | merged 2026-12-17; unproven on Arch: `makepkg`, `--printsrcinfo`, depends list (first release) |
 | 18 | M6-09b README | main | merged 2026-12-17; screenshot `packaging/linux/screenshots/main.png` still to take before rc1 |
 | 13 | M6-07a i18n plumbing (ADR 0010) | main | merged 2026-12-17; batch check `m6b2` running (vps) |
 | 11 | M6-09c CONTRIBUTING | — | waits for the CLA text (owner) |
