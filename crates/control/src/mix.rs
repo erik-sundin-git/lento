@@ -166,6 +166,23 @@ pub const MODES: [ChannelMode; 6] = [
 ];
 
 /// The name shown for a mode.
+/// "on" or "off" in the current language.
+pub(crate) fn onoff(on: bool) -> String {
+    if on { tr!("msg-on") } else { tr!("msg-off") }
+}
+
+/// `mode_name` in the current language.
+pub fn mode_label(m: ChannelMode) -> String {
+    match m {
+        ChannelMode::Stereo => tr!("mode-stereo"),
+        ChannelMode::Left => tr!("mode-left"),
+        ChannelMode::Right => tr!("mode-right"),
+        ChannelMode::Mono => tr!("mode-mono"),
+        ChannelMode::Swap => tr!("mode-swap"),
+        ChannelMode::Invert => tr!("mode-invert"),
+    }
+}
+
 pub fn mode_name(m: ChannelMode) -> &'static str {
     match m {
         ChannelMode::Stereo => "stereo",
@@ -291,9 +308,9 @@ impl View {
         };
         self.aux.dirty = true;
         self.msg = if db.is_finite() {
-            format!("volume {db:+.1} dB")
+            tr!("msg-volume", "db" => format!("{db:+.1}"))
         } else {
-            "volume muted".into()
+            tr!("msg-volume-muted")
         };
         vec![Command::SetVolume(db)]
     }
@@ -317,21 +334,21 @@ impl View {
         };
         self.session.playback.balance = f64::from(b);
         self.aux.dirty = true;
-        self.msg = format!("balance {b:+.0}");
+        self.msg = tr!("msg-balance", "b" => format!("{b:+.0}"));
         vec![Command::SetBalance(b)]
     }
 
     fn put_mode(&mut self, m: ChannelMode) -> Vec<Command> {
         self.session.playback.channel_mode = session_mode(m);
         self.aux.dirty = true;
-        self.msg = format!("channels: {}", mode_name(m));
+        self.msg = tr!("msg-channels", "mode" => mode_label(m));
         vec![Command::SetChannelMode(m)]
     }
 
     fn slot(&mut self, n: u8) -> Option<usize> {
         let i = usize::from(n).checked_sub(1).filter(|i| *i < USER_SLOTS);
         if i.is_none() {
-            self.msg = format!("no preset slot {n}");
+            self.msg = tr!("msg-no-preset-slot", "n" => n);
         }
         i
     }
@@ -339,7 +356,7 @@ impl View {
     fn eq_band(&mut self, band: u8, db: f32, relative: bool) -> Vec<Command> {
         let mut e = self.eq();
         let Some(cur) = e.bands.get_mut(usize::from(band)) else {
-            self.msg = format!("no EQ band {band}");
+            self.msg = tr!("msg-no-eq-band", "n" => band);
             return vec![];
         };
         let db =
@@ -369,19 +386,19 @@ impl View {
                 let mut e = e;
                 e.bypass = !e.bypass;
                 self.put_eq(&e);
-                self.msg = format!("EQ {}", if e.bypass { "off" } else { "on" });
+                self.msg = tr!("msg-eq-state", "s" => onoff(!e.bypass));
                 vec![Command::SetEqBypass(e.bypass)]
             }
             M::ToggleBypass => {
                 let b = !self.session.playback.bypass;
                 self.session.playback.bypass = b;
                 self.aux.dirty = true;
-                self.msg = format!("processing bypass {}", if b { "on" } else { "off" });
+                self.msg = tr!("msg-bypass-state", "s" => onoff(b));
                 vec![Command::SetBypass(b)]
             }
             M::Preset(i) => match EQ_PRESETS.get(usize::from(i)) {
                 Some(p) => {
-                    self.msg = format!("EQ preset: {}", p.name);
+                    self.msg = tr!("msg-eq-preset", "name" => p.name);
                     self.put_bands(p.bands, p.preamp_db)
                 }
                 None => vec![],
@@ -389,12 +406,12 @@ impl View {
             M::RecallPreset(n) => {
                 match self.slot(n).and_then(|i| self.aux.mix.presets[i].clone()) {
                     Some(p) => {
-                        self.msg = format!("EQ preset {n}: {}", p.name);
+                        self.msg = tr!("msg-eq-preset-n", "n" => n, "name" => p.name);
                         self.put_bands(p.bands, p.preamp_db)
                     }
                     None => {
                         if usize::from(n) <= USER_SLOTS {
-                            self.msg = format!("EQ preset {n} is empty");
+                            self.msg = tr!("msg-eq-preset-empty", "n" => n);
                         }
                         vec![]
                     }
@@ -408,7 +425,7 @@ impl View {
                         preamp_db: e.preamp_db,
                     });
                     self.aux.mix.stored.push(n);
-                    self.msg = format!("EQ stored in preset {n}");
+                    self.msg = tr!("msg-eq-stored", "n" => n);
                 }
                 vec![]
             }
@@ -425,20 +442,20 @@ impl View {
             M::ToggleMono => {
                 self.aux.mix.mono = !self.aux.mix.mono;
                 let on = self.aux.mix.mono;
-                self.msg = format!("mono processing {}", if on { "on" } else { "off" });
+                self.msg = tr!("msg-mono-state", "s" => onoff(on));
                 vec![Command::SetMonoProcessing(on)]
             }
             M::ToggleFormant => {
                 let on = !self.session.playback.formant;
                 self.session.playback.formant = on;
                 self.aux.dirty = true;
-                self.msg = format!("formant preservation {}", if on { "on" } else { "off" });
+                self.msg = tr!("msg-formant-state", "s" => onoff(on));
                 vec![Command::SetFormant(on)]
             }
             M::ToggleLimiter => {
                 self.aux.mix.limiter = !self.aux.mix.limiter;
                 let on = self.aux.mix.limiter;
-                self.msg = format!("limiter {}", if on { "on" } else { "off" });
+                self.msg = tr!("msg-limiter-state", "s" => onoff(on));
                 vec![Command::SetLimiter(on)]
             }
             M::Volume(db) => self.put_volume(db),
@@ -457,7 +474,7 @@ impl View {
                 self.aux.dirty = true;
                 (self.speed, self.pitch) = (Speed::NORMAL, Pitch::ZERO);
                 self.aux.pending_params += 2;
-                self.msg = "song settings reset".into();
+                self.msg = tr!("msg-song-settings-reset");
                 let mut v = vec![
                     Command::SetSpeed(1.0),
                     Command::SetPitch {
@@ -476,7 +493,7 @@ impl View {
                 };
                 self.speed = Speed::from_percent(target).value;
                 self.aux.pending_params += 1;
-                self.msg = format!("speed {:.0}%", self.speed.percent());
+                self.msg = tr!("msg-speed", "pct" => format!("{:.0}", self.speed.percent()));
                 vec![Command::SetSpeed(self.speed.ratio())]
             }
             M::PitchToggle => {
@@ -487,7 +504,7 @@ impl View {
                 } else if self.aux.mix.last_pitch != 0 {
                     self.aux.mix.last_pitch
                 } else {
-                    self.msg = "no earlier pitch to go back to".into();
+                    self.msg = tr!("msg-no-earlier-pitch-to-go-back");
                     return vec![];
                 };
                 self.pitch = Pitch::from_cents(to).value;

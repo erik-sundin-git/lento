@@ -110,7 +110,7 @@ impl View {
     /// song like any loop; the active loop's live region follows.
     pub fn set_loop_times(&mut self, id: &str, a: f64, b: f64) -> Vec<Command> {
         if !(a.is_finite() && b.is_finite()) {
-            self.msg = "type a time as 83.5 or 1:23.5".into();
+            self.msg = tr!("msg-type-a-time-as-83-5");
             return vec![];
         }
         let r = LoopRegion::new(Time::from_secs(a), Time::from_secs(b), self.dur()).value;
@@ -136,14 +136,14 @@ impl View {
                 .map(|m| m.t)
         };
         let (Some(p), Some(q)) = (t(first), t(second)) else {
-            self.msg = "marker not found".into();
+            self.msg = tr!("msg-marker-not-found");
             return vec![];
         };
         if (p - q).abs() < f64::EPSILON {
-            self.msg = "pick two different markers".into();
+            self.msg = tr!("msg-pick-two-different-markers");
             return vec![];
         }
-        self.msg = "loop between markers".into();
+        self.msg = tr!("msg-loop-between-markers");
         vec![self.set_region(p.min(q), p.max(q)), Command::PlayFromA]
     }
 
@@ -158,7 +158,7 @@ impl View {
         match next {
             Some(n) => self.loop_between_markers(id, &n),
             None => {
-                self.msg = "no marker after this one".into();
+                self.msg = tr!("msg-no-marker-after-this-one");
                 vec![]
             }
         }
@@ -168,7 +168,7 @@ impl View {
     pub fn export_loops_file(&mut self, path: &Path) -> Result<(), String> {
         std::fs::write(path, self.session.export_loops_json())
             .map_err(|e| format!("not exported: {e}"))?;
-        self.msg = format!("exported to {}", path.display());
+        self.msg = tr!("msg-exported-to", "path" => path.display());
         Ok(())
     }
 
@@ -178,7 +178,7 @@ impl View {
         let (l, m) =
             (self.session.import_loops_json(&text)).map_err(|e| format!("not imported: {e}"))?;
         self.aux.dirty = true;
-        self.msg = format!("imported {l} loops, {m} markers");
+        self.msg = tr!("msg-imported", "loops" => l, "markers" => m);
         Ok((l, m))
     }
 }

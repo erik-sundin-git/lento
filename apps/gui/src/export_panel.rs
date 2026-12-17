@@ -118,6 +118,10 @@ impl ExportPanel {
         } else {
             format!("{{n}}-{}", o.template)
         };
+        if dir.is_dir() && !crate::writable::is_writable(&dir) {
+            // One clear status for the whole batch, not an error per file.
+            return self.status = tr!("export-batch-folder-read-only", "dir" => dir.display());
+        }
         let (format, total) = (o.format(), tracks.len());
         let (tx, rx) = channel();
         let cancel = Arc::new(AtomicBool::new(false));
@@ -222,7 +226,10 @@ impl ExportPanel {
                 }
                 Update::Done(p) => self.status = tr!("export-exported", "path" => p.display()),
                 Update::Cancelled => self.status = tr!("export-cancelled"),
-                Update::Failed(e) => self.status = tr!("export-failed", "error" => e),
+                Update::Failed(e) => {
+                    self.status =
+                        tr!("export-failed", "error" => crate::errtext::export_failure(&e));
+                }
             }
         }
         if run.finished() {
@@ -542,6 +549,38 @@ fn file_name(p: &Path) -> String {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+
+    #[test]
+    fn a_batch_into_a_read_only_folder_reports_the_folder_once() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let out = d.path().join("out");
+        std::fs::create_dir(&out).unwrap();
+        std::fs::set_permissions(&out, std::fs::Permissions::from_mode(0o555)).unwrap();
+        if crate::writable::is_writable(&out) {
+            return; // running as root: permissions do not stop us
+        }
+        let v = lento_control::new_view(
+            lento_session::Session::default(),
+            lento_control::Speed::NORMAL,
+            lento_control::Pitch::default(),
+        );
+        let mut p = ExportPanel::default();
+        p.opts.dir = Some(out.clone());
+        p.start_batch(
+            &v,
+            vec![d.path().join("a.wav"), d.path().join("b.wav")],
+            None,
+            None,
+        );
+        assert!(!p.running());
+        assert!(
+            p.status.contains(&out.display().to_string()),
+            "{}",
+            p.status
+        );
+        std::fs::set_permissions(&out, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
 
     #[test]
     fn a_batch_names_files_with_the_track_number() {

@@ -148,7 +148,7 @@ pub(crate) fn render(
     let pr = practice::resolve(p, session, duration, &mut warnings)?;
     if g.quiet == 0 {
         for w in &warnings {
-            eprintln!("lento: warning: {w}");
+            eprintln!("{}", tr!("cli-warning", "w" => w));
         }
     }
     if let Some(l) = &pr.loop_ {
@@ -159,10 +159,7 @@ pub(crate) fn render(
         x.beat_secs = pr.beat_secs();
         x.pre_roll = pr.pre_roll_s;
         if pr.count_in > 8 && g.quiet == 0 {
-            eprintln!(
-                "lento: warning: count-in {} clamped to 8 beats",
-                pr.count_in
-            );
+            eprintln!("{}", tr!("cli-count-clamped", "n" => pr.count_in));
         }
         x.count_in = pr.count_in.min(8) as u8;
         x.pre_roll_every_pass = pr.every_pass;
@@ -177,9 +174,7 @@ pub(crate) fn render(
             && (x.count_in > 0 || matches!(x.gap, Some(GapLen::Beats(_))))
             && g.quiet == 0
         {
-            eprintln!(
-                "lento: warning: the count-in and gaps in beats need a tempo: give --bpm or --beats-per-loop"
-            );
+            eprintln!("{}", tr!("cli-count-needs-tempo"));
         }
         // A recalled loop brings its stored speed unless --speed was given.
         if let (Some(sp), None) = (l.speed, &p.speed) {
@@ -261,7 +256,10 @@ pub(crate) fn render(
                     last = (i, pct as i64);
                     events.progress(&file, pct);
                     if human {
-                        eprint!("\rrendering part {} {pct:5.1}%", i + 1);
+                        eprint!(
+                            "\r{}",
+                            tr!("cli-rendering-part", "part" => i + 1, "pct" => format!("{pct:5.1}"))
+                        );
                     }
                 }
             },
@@ -344,7 +342,7 @@ pub(crate) fn render(
                 last = pct as i64;
                 events.progress(&file, pct);
                 if human {
-                    eprint!("\rrendering {pct:5.1}%");
+                    eprint!("\r{}", tr!("cli-rendering", "pct" => format!("{pct:5.1}")));
                 }
             }
         })?;
@@ -457,7 +455,7 @@ fn resolve_range(
     let resolve = |t: &TimeRef| {
         let c = t.resolve(ctx).map_err(|e| CliError::Usage(e.to_string()))?;
         if let (true, Some(w)) = (warn, &c.warning) {
-            eprintln!("lento: warning: {w}");
+            eprintln!("{}", tr!("cli-warning", "w" => w));
         }
         Ok::<_, CliError>(c.value)
     };

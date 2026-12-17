@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! `lento` command-line interface (SPEC-CLI-*). Thin client of the shared engine.
 
+#[macro_use]
+mod i18n;
 mod args;
 mod batch;
 mod exit;
 mod fx;
-#[macro_use]
-mod i18n;
 mod info;
 mod play;
 mod practice;
@@ -45,7 +45,7 @@ fn main() -> ExitCode {
     match run(&cli, no_color) {
         Ok(code) => code.into(),
         Err(e) => {
-            eprintln!("lento: {e}");
+            eprintln!("{}", tr!("cli-error", "e" => e));
             e.exit().into()
         }
     }
@@ -76,7 +76,7 @@ fn run(cli: &Cli, no_color: bool) -> Result<Exit, CliError> {
     if cli.global.quiet == 0 {
         let config_warnings = loaded.warnings.iter().map(ToString::to_string);
         for w in clamp_warnings.into_iter().chain(config_warnings) {
-            eprintln!("lento: warning: {w}");
+            eprintln!("{}", tr!("cli-warning", "w" => w));
         }
     }
     match &cli.command {
@@ -100,7 +100,7 @@ fn run_info(
         match info::read(f, sess::open(g, cfg, f).ok().flatten().as_ref()) {
             Ok(i) => entries.push(Ok(i)),
             Err(e) => {
-                eprintln!("lento: {e}");
+                eprintln!("{}", tr!("cli-error", "e" => e));
                 entries.push(Err((f, e.to_string())));
                 if first_err.is_none() {
                     first_err = Some(e);

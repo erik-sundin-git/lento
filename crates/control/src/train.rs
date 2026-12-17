@@ -308,7 +308,7 @@ impl View {
     pub fn practice_prompt(&mut self, text: &str) -> Vec<Command> {
         let t: Vec<&str> = text.split_whitespace().collect();
         if t.is_empty() || !t.len().is_multiple_of(2) {
-            self.msg = "type: pre 2  gap 1b  count 4  beats 8  every on".into();
+            self.msg = tr!("msg-type-pre-2-gap-1b-count");
             return vec![];
         }
         for kv in t.chunks(2) {
@@ -333,15 +333,16 @@ impl View {
         self.aux.dirty = true;
         let p = &self.aux.pr;
         self.msg = if p.count_in == 0 && p.pre_roll == 0.0 {
-            "count-in and pre-roll off (C: back on)".into()
+            tr!("msg-count-off")
         } else {
-            format!(
-                "count-in {}, pre-roll {:.1}s on (a: play from A)",
-                p.count_in, p.pre_roll
+            tr!(
+                "msg-count-on",
+                "count" => p.count_in,
+                "pre" => format!("{:.1}", p.pre_roll)
             )
         };
         if self.aux.pr.count_in > 0 && self.engine_grid().is_none() {
-            self.msg += "  (count-in needs a tempo: P, or c: beats 8)";
+            self.msg += &format!("  {}", tr!("msg-count-needs-tempo"));
         }
         self.practice_commands()
     }
@@ -371,24 +372,23 @@ impl View {
         match p.progress.filter(|p| p.running) {
             Some(t) => {
                 let filled = (t.progress.clamp(0.0, 1.0) * 10.0).round() as usize;
-                format!(
-                    "trainer {:.1}%  pass {}/{}  [{}{}] {:.0}%",
-                    t.speed.percent(),
-                    t.pass_in_step,
-                    t.settings.every.clamp(1, 99),
-                    "#".repeat(filled),
-                    "-".repeat(10 - filled),
-                    t.progress * 100.0
+                tr!(
+                    "trainer-running",
+                    "speed" => format!("{:.1}", t.speed.percent()),
+                    "pass" => t.pass_in_step,
+                    "every" => t.settings.every.clamp(1, 99),
+                    "bar" => format!("{}{}", "#".repeat(filled), "-".repeat(10 - filled)),
+                    "pct" => format!("{:.0}", t.progress * 100.0)
                 )
             }
             None => {
                 let t = &p.trainer;
-                format!(
-                    "trainer off: {:.0} to {:.0}%, +{} every {} (T starts)",
-                    t.start.percent(),
-                    t.target.percent(),
-                    t.step,
-                    t.every
+                tr!(
+                    "trainer-off",
+                    "start" => format!("{:.0}", t.start.percent()),
+                    "target" => format!("{:.0}", t.target.percent()),
+                    "step" => t.step,
+                    "every" => t.every
                 )
             }
         }
@@ -396,20 +396,19 @@ impl View {
 
     /// The text of the `t` prompt: `START TARGET STEP EVERY` (leading values; `%` allowed).
     pub fn trainer_prompt(&mut self, text: &str) {
-        const USAGE: &str = "type: START TARGET STEP EVERY, e.g. 60 100 5 2";
         let mut t = self.aux.pr.trainer;
         let mut vals: Vec<f64> = Vec::new();
         for w in text.split_whitespace().take(4) {
             match w.trim_end_matches('%').parse::<f64>() {
                 Ok(v) if v.is_finite() && v > 0.0 => vals.push(v),
                 _ => {
-                    self.msg = USAGE.into();
+                    self.msg = tr!("msg-trainer-usage");
                     return;
                 }
             }
         }
         if vals.is_empty() {
-            self.msg = USAGE.into();
+            self.msg = tr!("msg-trainer-usage");
             return;
         }
         t.start = Speed::from_percent(vals[0]).value;
@@ -430,16 +429,21 @@ impl View {
     pub fn practice_text(&self) -> String {
         let p = &self.aux.pr;
         let gap = match p.gap {
-            _ if p.gap_loop => "= loop".to_owned(),
+            _ if p.gap_loop => tr!("practice-gap-loop"),
             Gap::Secs(s) => format!("{s:.1}s"),
             Gap::Beats(n) => format!("{n:.1}b"),
         };
-        let mut s = format!("pre {:.1}s  gap {gap}  count {}", p.pre_roll, p.count_in);
+        let mut s = tr!(
+            "practice-text",
+            "pre" => format!("{:.1}", p.pre_roll),
+            "gap" => gap,
+            "count" => p.count_in
+        );
         if p.every_pass {
-            s += "  every pass";
+            s += &format!("  {}", tr!("practice-every-pass"));
         }
         if let Some(n) = p.beats_per_loop {
-            s += &format!("  {n} beats/loop");
+            s += &format!("  {}", tr!("practice-beats-loop", "n" => n));
         }
         s
     }

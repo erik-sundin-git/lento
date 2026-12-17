@@ -37,7 +37,7 @@ fn open(g: &Global, cfg: &lento_config::Config, file: &Path) -> Result<SessionCt
 fn show(g: &Global, cfg: &lento_config::Config, file: &Path) -> Result<Exit, CliError> {
     let c = open(g, cfg, file)?;
     for w in &c.warnings {
-        eprintln!("lento: warning: {w}");
+        eprintln!("{}", tr!("cli-warning", "w" => w));
     }
     let text = if g.json {
         serde_json::to_string_pretty(&doc(&c.session, c.existed))
@@ -139,7 +139,7 @@ fn set(
     s.media.sample_rate = Some(info.sample_rate);
     if g.quiet == 0 {
         for w in c.warnings.iter().chain(&warnings) {
-            eprintln!("lento: warning: {w}");
+            eprintln!("{}", tr!("cli-warning", "w" => w));
         }
     }
     sess::save(&c, &s)?;
@@ -183,12 +183,17 @@ fn import(
     s.media.sample_rate = Some(info.sample_rate);
     sess::save(&c, &s)?;
     if g.quiet == 0 {
-        let plural = |n: usize, w: &str| format!("{n} {w}{}", if n == 1 { "" } else { "s" });
-        eprintln!(
-            "lento: imported {} and {}",
-            plural(loops, "loop"),
-            plural(markers, "marker")
-        );
+        let l = if loops == 1 {
+            tr!("cli-loop-one")
+        } else {
+            tr!("cli-loop-many", "n" => loops)
+        };
+        let m = if markers == 1 {
+            tr!("cli-marker-one")
+        } else {
+            tr!("cli-marker-many", "n" => markers)
+        };
+        eprintln!("{}", tr!("cli-imported", "loops" => l, "markers" => m));
     }
     Ok(Exit::Success)
 }
@@ -205,7 +210,7 @@ fn reset(
     let c = open(g, cfg, file)?;
     if !c.existed {
         if g.quiet == 0 {
-            eprintln!("lento: no session stored");
+            eprintln!("{}", tr!("cli-no-session"));
         }
         return Ok(Exit::Success);
     }
@@ -273,7 +278,7 @@ fn edit(g: &Global, cfg: &lento_config::Config, file: &Path) -> Result<Exit, Cli
     }
     if after.trim() == before.trim() {
         if g.quiet == 0 {
-            eprintln!("lento: session unchanged");
+            eprintln!("{}", tr!("cli-session-unchanged"));
         }
         return Ok(Exit::Success);
     }

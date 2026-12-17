@@ -39,8 +39,8 @@ impl View {
         };
         if !name.is_empty() {
             match self.session.rename_loop(&id, name) {
-                Ok(_) => self.msg = format!("saved \"{name}\""),
-                Err(e) => self.msg = format!("saved, not renamed: {e}"),
+                Ok(_) => self.msg = tr!("msg-saved-loop", "name" => name),
+                Err(e) => self.msg = tr!("msg-saved-not-renamed", "e" => e),
             }
         }
         // Slots 1-9 are full: the loop is saved but has no button (rename or delete it in the
@@ -51,14 +51,14 @@ impl View {
             .iter()
             .any(|l| l.id == id && l.slot.is_none())
         {
-            self.msg = "saved, but slots 1-9 are full: it has no button".into();
+            self.msg = tr!("msg-saved-but-slots-1-9-are");
         }
     }
 
     /// Replaces a saved loop's A, B and speed with the current loop's.
     pub fn overwrite_loop(&mut self, id: &str) {
         let Some(r) = self.region else {
-            self.msg = "no loop to save: set A and B first".into();
+            self.msg = tr!("msg-no-loop-to-save-set-a");
             return;
         };
         let (speed, beat_timed) = (self.speed.ratio(), self.snap_grid().is_some());
@@ -67,7 +67,7 @@ impl View {
         };
         (l.a, l.b, l.speed_override, l.beat_timed) =
             (r.a().secs(), r.b().secs(), Some(speed), beat_timed);
-        self.msg = format!("loop \"{}\" replaced", l.name);
+        self.msg = tr!("msg-loop-replaced", "name" => l.name);
         self.session.active_loop = Some(id.to_owned());
         self.aux.dirty = true;
     }
@@ -76,9 +76,9 @@ impl View {
     pub fn rename_loop_id(&mut self, id: &str, name: &str) {
         let name = name.trim();
         self.msg = match self.session.rename_loop(id, name) {
-            Ok(true) => format!("loop renamed \"{name}\""),
+            Ok(true) => tr!("msg-loop-renamed", "name" => name),
             Ok(false) => return,
-            Err(e) => format!("loop not renamed: {e}"),
+            Err(e) => tr!("msg-loop-not-renamed-why", "e" => e),
         };
         self.aux.dirty = true;
     }
@@ -93,7 +93,7 @@ impl View {
             .map(|l| l.name.clone());
         if self.session.delete_loop(id) {
             // The terminal player's wording.
-            self.msg = format!("deleted loop \"{}\"", name.unwrap_or_default());
+            self.msg = tr!("msg-deleted-loop", "name" => name.unwrap_or_default());
             self.aux.dirty = true;
         }
     }

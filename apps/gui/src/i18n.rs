@@ -17,6 +17,7 @@ fn current() -> Arc<I18n> {
 
 /// Makes `i18n` the translation `tr!` uses.
 pub fn set(i18n: Arc<I18n>) {
+    lento_control::i18n::set_current(i18n.clone());
     match CURRENT.write() {
         Ok(mut g) => *g = i18n,
         Err(e) => *e.into_inner() = i18n,

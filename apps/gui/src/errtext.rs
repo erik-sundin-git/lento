@@ -107,6 +107,15 @@ pub fn render_error(e: &RenderError) -> String {
     }
 }
 
+/// The text of a failed background export (`Update::Failed(String)`): known texts are
+/// translated, anything else keeps its English wording.
+pub fn export_failure(text: &str) -> String {
+    match text {
+        "the export thread stopped" => tr!("err-export-thread-stopped"),
+        other => other.to_owned(),
+    }
+}
+
 /// An engine warning for the status line.
 pub fn engine_warning(w: &EngineWarning) -> String {
     match w {

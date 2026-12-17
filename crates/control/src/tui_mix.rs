@@ -7,7 +7,7 @@
 
 use crate::actions::Action;
 use crate::actions::View;
-use crate::mix::{MODES, MixAction as M, mode_name};
+use crate::mix::{MODES, MixAction as M, mode_label};
 
 /// The plain-key mix bindings, as rows for the tests and the help.
 pub fn tui_mix(c: char) -> Option<M> {
@@ -56,23 +56,29 @@ pub fn status_text(v: &View) -> String {
     let e = v.eq();
     let flat = e.bands.iter().all(|b| *b == 0.0) && e.preamp_db == 0.0;
     let eq = match (e.bypass, flat) {
-        (true, _) => "eq off",
-        (false, true) => "eq flat",
-        (false, false) => "eq on",
+        (true, _) => tr!("mixstat-eq-off"),
+        (false, true) => tr!("mixstat-eq-flat"),
+        (false, false) => tr!("mixstat-eq-on"),
     };
-    let mut s = format!("{eq}  {}", mode_name(v.channel_mode()));
+    let mut s = format!("{eq}  {}", mode_label(v.channel_mode()));
     let bal = v.balance();
     if bal != 0.0 {
-        s.push_str(&format!("  bal {bal:+.0}"));
+        s.push_str(&format!(
+            "  {}",
+            tr!("mixstat-bal", "b" => format!("{bal:+.0}"))
+        ));
     }
     let vol = v.volume_db();
     if vol.is_finite() {
-        s.push_str(&format!("  vol {vol:+.1} dB"));
+        s.push_str(&format!(
+            "  {}",
+            tr!("mixstat-vol", "db" => format!("{vol:+.1}"))
+        ));
     } else {
-        s.push_str("  vol muted");
+        s.push_str(&format!("  {}", tr!("mixstat-vol-muted")));
     }
     if v.session.playback.bypass {
-        s.push_str("  BYPASS");
+        s.push_str(&format!("  {}", tr!("mixstat-bypass")));
     }
     s
 }

@@ -17,7 +17,7 @@ impl View {
     /// ends stop it (SPEC-LOOP-004 AC2).
     pub fn shift_loop(&mut self, forward: bool) -> Vec<Command> {
         let Some(len) = self.region.map(|r| r.len_secs()) else {
-            self.msg = "no loop".into();
+            self.msg = tr!("msg-no-loop");
             return vec![];
         };
         self.move_loop(&format!("{}s", if forward { len } else { -len }))
@@ -26,7 +26,7 @@ impl View {
     /// A to the song's start, B stays (SPEC-LOOP-004 AC4).
     pub fn reset_loop_start(&mut self) -> Vec<Command> {
         let Some(r) = self.region else {
-            self.msg = "no loop".into();
+            self.msg = tr!("msg-no-loop");
             return vec![];
         };
         vec![self.set_region(0.0, r.b().secs())]
@@ -37,7 +37,7 @@ impl View {
         match self.region {
             Some(r) if self.duration > 0.0 => vec![self.set_region(r.a().secs(), self.duration)],
             _ => {
-                self.msg = "no loop".into();
+                self.msg = tr!("msg-no-loop");
                 vec![]
             }
         }

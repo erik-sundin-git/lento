@@ -94,7 +94,7 @@ fn split(g: &Global, a: &StemsSplitArgs) -> Result<Exit, CliError> {
         .flatten();
     let stems = if let Some(s) = hit {
         if g.quiet == 0 {
-            eprintln!("lento: stems already cached (--force splits again)");
+            eprintln!("{}", tr!("cli-stems-cached"));
         }
         s
     } else {
@@ -117,7 +117,10 @@ fn split(g: &Global, a: &StemsSplitArgs) -> Result<Exit, CliError> {
             }
             if human && last.elapsed() >= TICK {
                 last = Instant::now();
-                eprint!("\rsplitting {:5.1}%", job.progress() * 100.0);
+                eprint!(
+                    "\r{}",
+                    tr!("cli-splitting", "pct" => format!("{:5.1}", job.progress() * 100.0))
+                );
             }
             std::thread::sleep(Duration::from_millis(25));
         }
@@ -130,7 +133,7 @@ fn split(g: &Global, a: &StemsSplitArgs) -> Result<Exit, CliError> {
         }
         let (stems, warning) = done.map_err(CliError::Other)?;
         if let (Some(w), 0) = (warning, g.quiet) {
-            eprintln!("lento: warning: {w}");
+            eprintln!("{}", tr!("cli-warning", "w" => w));
         }
         stems
     };
@@ -256,7 +259,7 @@ fn download_in(g: &Global, a: &StemsDownloadArgs, store: st::Models) -> Result<E
     };
     if let Some(p) = st::model_path(&store, id) {
         if g.quiet == 0 {
-            eprintln!("lento: model {id} is already downloaded");
+            eprintln!("{}", tr!("cli-model-downloaded", "id" => id));
         }
         return print(&p);
     }
@@ -270,9 +273,8 @@ fn download_in(g: &Global, a: &StemsDownloadArgs, store: st::Models) -> Result<E
         };
     if g.quiet == 0 {
         eprintln!(
-            "lento: downloading {id} ({} MB, {})",
-            mb(info.size),
-            info.licence
+            "{}",
+            tr!("cli-downloading", "id" => id, "mb" => mb(info.size), "licence" => info.licence)
         );
     }
     let job = st::ModelDownload::start(store, id).map_err(CliError::Other)?;
@@ -286,7 +288,10 @@ fn download_in(g: &Global, a: &StemsDownloadArgs, store: st::Models) -> Result<E
         }
         if human && last.elapsed() >= TICK {
             last = Instant::now();
-            eprint!("\rdownloading {:5.1}%", job.progress() * 100.0);
+            eprint!(
+                "\r{}",
+                tr!("cli-download-pct", "pct" => format!("{:5.1}", job.progress() * 100.0))
+            );
         }
         std::thread::sleep(Duration::from_millis(25));
     }

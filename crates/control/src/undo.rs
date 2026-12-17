@@ -69,7 +69,7 @@ impl Undo {
     /// Steps back; the commands to send.
     pub fn undo(&mut self, v: &mut View) -> Vec<Command> {
         let Some(prev) = self.past.pop_back() else {
-            v.msg = "nothing to undo".into();
+            v.msg = tr!("msg-nothing-to-undo");
             return vec![];
         };
         self.future.push(self.last);
@@ -79,7 +79,7 @@ impl Undo {
     /// Steps forward again.
     pub fn redo(&mut self, v: &mut View) -> Vec<Command> {
         let Some(next) = self.future.pop() else {
-            v.msg = "nothing to redo".into();
+            v.msg = tr!("msg-nothing-to-redo");
             return vec![];
         };
         self.past.push_back(self.last);

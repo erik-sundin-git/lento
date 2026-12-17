@@ -68,6 +68,50 @@ fn bundle(code: &str, source: &str) -> Bundle {
     b
 }
 
+static CURRENT: std::sync::LazyLock<std::sync::RwLock<std::sync::Arc<I18n>>> =
+    std::sync::LazyLock::new(|| std::sync::RwLock::new(std::sync::Arc::new(I18n::default())));
+
+thread_local! {
+    static SCOPED: std::cell::RefCell<Option<std::sync::Arc<I18n>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Makes `i18n` the translation the messages built inside control (`View::msg` and friends)
+/// use. The frontends call this next to their own `set`. Unset, it is English.
+pub fn set_current(i18n: std::sync::Arc<I18n>) {
+    match CURRENT.write() {
+        Ok(mut g) => *g = i18n,
+        Err(e) => *e.into_inner() = i18n,
+    }
+}
+
+/// Runs `f` with `i18n` as this thread's translation (tests; no effect on other threads).
+pub fn with_scoped<R>(i18n: std::sync::Arc<I18n>, f: impl FnOnce() -> R) -> R {
+    let old = SCOPED.with(|s| s.replace(Some(i18n)));
+    let r = f();
+    SCOPED.with(|s| *s.borrow_mut() = old);
+    r
+}
+
+fn current() -> std::sync::Arc<I18n> {
+    SCOPED.with(|s| s.borrow().clone()).unwrap_or_else(|| {
+        CURRENT
+            .read()
+            .map_or_else(|e| e.into_inner().clone(), |g| g.clone())
+    })
+}
+
+#[doc(hidden)]
+pub fn now(id: &str) -> String {
+    current().tr(id)
+}
+
+#[doc(hidden)]
+pub fn now_args(id: &str, args: &[(&str, String)]) -> String {
+    let a: Vec<(&str, &str)> = args.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    current().tr_args(id, &a)
+}
+
 /// Translations for one locale, with English as the fallback.
 pub struct I18n {
     primary: Option<Bundle>,
@@ -169,5 +213,18 @@ mod tests {
             fallback: bundle("en", "hello = Hi { $name }!\n"),
         };
         assert_eq!(i.tr_args("hello", &[("name", "Ann")]), "Hi Ann!");
+    }
+}
+
+#[cfg(test)]
+mod scoped_tests {
+    use super::*;
+    use std::sync::Arc;
+
+    #[test]
+    fn scoped_locale_translates_control_messages() {
+        let sv = with_scoped(Arc::new(I18n::new("sv")), || now("msg-marker-added"));
+        assert_eq!(sv, "markör tillagd");
+        assert_eq!(now("msg-marker-added"), "marker added");
     }
 }

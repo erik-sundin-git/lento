@@ -135,7 +135,7 @@ impl Driver {
     /// on and it lies on the ramp.
     pub fn start(&mut self, v: &mut View) -> Vec<Command> {
         if v.region.is_none() {
-            v.msg = "the trainer needs a loop: set A and B first".into();
+            v.msg = tr!("msg-the-trainer-needs-a-loop-set");
             return vec![];
         }
         let mut s = v.aux.pr.trainer;
@@ -146,7 +146,7 @@ impl Driver {
             );
             if r > lo && r < hi {
                 s.start = Speed::from_ratio(r).value;
-                v.msg = format!("resuming at {:.0} %", s.start.percent());
+                v.msg = tr!("msg-trainer-resuming", "pct" => format!("{:.0}", s.start.percent()));
             }
         }
         store_in_loop(v, &s);
@@ -197,9 +197,9 @@ impl Driver {
         match self.gate.as_mut() {
             Some(g) => {
                 g.confirmed = true;
-                v.msg = "clean pass".into();
+                v.msg = tr!("msg-clean-pass");
             }
-            None => v.msg = "the manual gate is off or not running".into(),
+            None => v.msg = tr!("msg-the-manual-gate-is-off-or"),
         }
     }
 
@@ -261,7 +261,7 @@ impl Driver {
             && v.speed.tenths() != g.tenths
         {
             self.gate = None;
-            v.msg = "trainer stopped: speed changed by hand".into();
+            v.msg = tr!("msg-trainer-stopped-speed-changed-by-hand");
         }
         let gate = self.gate.map(|g| Speed::from_tenths(g.tenths).value);
         if let Some(sp) = run.map(|r| r.0).or(gate) {
@@ -284,7 +284,7 @@ impl Driver {
         if self.opts.chime {
             self.chimes += 1;
         }
-        v.msg = format!("trainer reached {:.0} %", v.aux.pr.trainer.target.percent());
+        v.msg = tr!("msg-trainer-reached", "pct" => format!("{:.0}", v.aux.pr.trainer.target.percent()));
         match self.opts.at_target {
             AtTarget::Keep => vec![],
             AtTarget::Stop => self.stop(),
