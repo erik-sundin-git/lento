@@ -90,6 +90,8 @@
               self.packages.${pkgs.system}.lento-watch
               # Rust toolchain
               rustc cargo clippy rustfmt rust-analyzer cargo-deny cargo-cyclonedx
+              # Flatpak packaging (`cargo xtask flatpak-sources`, M6-04).
+              flatpak-builder flatpak-builder-tools
               # Native build
               pkg-config clang llvmPackages.libclang cmake
               # Audio / DSP

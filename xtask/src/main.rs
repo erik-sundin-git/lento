@@ -9,6 +9,8 @@
 //!   `golden-update` label).
 //! - `bench-check`: release-mode performance budgets (live CPU, render speed).
 //! - `man [out-dir]`: man pages from the CLI clap tree into `target/man/` (clap_mangen).
+//! - `flatpak-sources`: regenerate `packaging/flatpak/cargo-sources.json` from `Cargo.lock`
+//!   (needs flatpak-builder-tools).
 //! - `dist`: release tarball, Corresponding Source tarball, SBOM and `SHA256SUMS` into `dist/`
 //!   (needs patchelf, cargo-cyclonedx, jq).
 //! - `release <version>`: validate CHANGELOG/metainfo, bump versions, commit; prints the tag
@@ -16,6 +18,7 @@
 //! - `fixtures`: encode the format fixture set into `target/fixtures/` (needs ffmpeg).
 
 mod changed;
+mod flatpak;
 mod man;
 mod progress;
 mod release;
@@ -44,13 +47,14 @@ fn main() -> ExitCode {
         "bench-check" => bench_check(),
         "dist" => dist(),
         "man" => man::run(std::env::args().nth(2)),
+        "flatpak-sources" => flatpak::sources(),
         "release" => match std::env::args().nth(2) {
             Some(v) => release::release(&v),
             None => Err("usage: cargo xtask release <version>".into()),
         },
         _ => {
             eprintln!(
-                "usage: cargo xtask <check|names|fixtures|golden-update|bench-check|man|dist|release>"
+                "usage: cargo xtask <check|names|fixtures|golden-update|bench-check|man|flatpak-sources|dist|release>"
             );
             return ExitCode::from(2);
         }

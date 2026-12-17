@@ -1,0 +1,90 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Flatpak manifest (M6-04). Build:
+#   flatpak-builder --user --install-deps-from=flathub --force-clean build-dir \
+#     packaging/flatpak/io.github.erik_sundin_git.Lento.yml
+# `cargo-sources.json` is generated: `cargo xtask flatpak-sources` (run after Cargo.lock changes).
+app-id: io.github.erik_sundin_git.Lento
+runtime: org.freedesktop.Platform
+runtime-version: '24.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+  - org.freedesktop.Sdk.Extension.llvm19 # libclang for bindgen (dsp)
+command: lento-gui
+
+finish-args:
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  - --socket=pulseaudio
+  - --share=ipc
+  # Network: only for the optional stem-separation model download (owner decision D3).
+  - --share=network
+  # No home or host filesystem access: files come through the xdg-desktop-portal file chooser
+  # (rfd with the `xdg-portal` feature).
+  - --env=ORT_DYLIB_PATH=/app/lib/libonnxruntime.so
+
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm19/bin
+  prepend-ld-library-path: /usr/lib/sdk/llvm19/lib
+  env:
+    CARGO_HOME: /run/build/lento/cargo
+    CARGO_NET_OFFLINE: 'true'
+    LIBCLANG_PATH: /usr/lib/sdk/llvm19/lib
+    PKG_CONFIG_PATH: /app/lib/pkgconfig
+
+modules:
+  # The dsp crate links Rubber Band through pkg-config (crates/dsp/build.rs). Shared build:
+  # the `static` feature of lento-dsp is not enabled by the apps.
+  - name: rubberband
+    buildsystem: meson
+    config-opts:
+      - -Dfft=builtin
+      - -Dresampler=builtin
+      - -Dcmdline=disabled
+      - -Dladspa=disabled
+      - -Dlv2=disabled
+      - -Dvamp=disabled
+      - -Djni=disabled
+      - -Dtests=disabled
+    sources:
+      - type: archive
+        url: https://breakfastquay.com/files/releases/rubberband-4.0.0.tar.bz2
+        sha256: af050313ee63bc18b35b2e064e5dce05b276aaf6d1aa2b8a82ced1fe2f8028e9
+
+  # `ort` loads libonnxruntime with dlopen (crates/stems/src/onnx.rs: $ORT_DYLIB_PATH, else
+  # libonnxruntime.so from the loader path); both resolve to /app/lib. Upstream MIT release
+  # binary (building onnxruntime from source takes hours); the version of the ADR 0008 runs.
+  - name: onnxruntime
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 lib/libonnxruntime.so.1.27.1 /app/lib/libonnxruntime.so.1.27.1
+      - ln -s libonnxruntime.so.1.27.1 /app/lib/libonnxruntime.so.1
+      - ln -s libonnxruntime.so.1 /app/lib/libonnxruntime.so
+      - install -Dm755 lib/libonnxruntime_providers_shared.so /app/lib/libonnxruntime_providers_shared.so
+      - install -Dm644 LICENSE /app/share/licenses/onnxruntime/LICENSE
+    sources:
+      - type: archive
+        url: https://github.com/microsoft/onnxruntime/releases/download/v1.27.1/onnxruntime-linux-x64-1.27.1.tgz
+        sha256: 25b1ef1fea1acd210d63f8f24dc870ad6e077795ce1f54876252c6d3803c15af
+        strip-components: 1
+
+  - name: lento
+    buildsystem: simple
+    build-commands:
+      - cargo --offline build --release -p lento-gui -p lento-cli --features lento-cli/mp3
+      - install -Dm755 target/release/lento-gui /app/bin/lento-gui
+      - install -Dm755 target/release/lento /app/bin/lento
+      - install -Dm644 packaging/linux/io.github.erik_sundin_git.Lento.desktop /app/share/applications/io.github.erik_sundin_git.Lento.desktop
+      - install -Dm644 packaging/linux/io.github.erik_sundin_git.Lento.metainfo.xml /app/share/metainfo/io.github.erik_sundin_git.Lento.metainfo.xml
+      - install -Dm644 packaging/icons/lento.svg /app/share/icons/hicolor/scalable/apps/io.github.erik_sundin_git.Lento.svg
+      - install -Dm644 LICENSE /app/share/licenses/lento/LICENSE
+    sources:
+      - type: dir
+        path: ../..
+        skip:
+          - target
+          - .git
+          - .direnv
+          - .claude
+      - cargo-sources.json
