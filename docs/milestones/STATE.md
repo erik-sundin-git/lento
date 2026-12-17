@@ -21,7 +21,7 @@ _Updated 2026-12-17 (session 19: agents M6-13, M6-07f, M6-12 running; vps m6-04b
 | 14 | M6-09e man pages | main | merged 2026-12-17 (`xtask man`, 49 pages; in dist tarball); covered by batch check `m6b4` |
 | 20 | M6-13 GUI save-dialog fallback (unwritable song dir: export, loop pack, batch) | `agent/M6-13-save-fallback` | Sonnet agent running; one review pass |
 | 21 | M6-07f last 4 CLI strings (play msg, loudness warning) | `agent/M6-07f-cli-strings` | Haiku agent running; orchestrator checks diff |
-| 22 | M6-12 AC audit + exit checklist (draft) | `agent/M6-12-ac-audit` | Sonnet agent running; docs-only |
+| 22 | M6-12 AC audit + exit checklist | main | draft merged (`M6-ac-audit.md`); finalise after M6-04b + rc1 run; M6-14 first-run hint queued after M6-13 |
 | 15 | M6-07e CLI error texts | main | merged 2026-12-17 (review: merge); owner: sv wording of `cli-err-*`; needs batch check `m6b8` |
 | 16 | M6-04b onnxruntime from source (Flatpak) | `agent/M6-04b-onnxruntime-src` (pushed, wip 052acd0) | module written; vps `m6-04b-fp` running (worktree ../asdcp-wt/M6-04b, attempt 1/4); then Opus review |
 | 17 | M6-10 AUR | main | merged 2026-12-17; unproven on Arch: `makepkg`, `--printsrcinfo`, depends list (first release) |

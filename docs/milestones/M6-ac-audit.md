@@ -10,7 +10,7 @@
 | M6-01 | 0.3.0 in Cargo.toml and flake; CHANGELOG 0.2.0 and 0.3.0 | `CHANGELOG.md`; xtask `tests::metainfo_lists_every_changelog_release` | met |
 | M6-02 | M5 leftovers: Ctrl-C paths, `stems list` shows cached dirs, `mix_stems` cancel, session-mix base | merge `aa4234b`; `apps/cli/tests/cli/cli.rs::sigint_cancels_with_130_and_leaves_no_files`, `stems.rs::sigint_mid_split_exits_130_and_leaves_no_cache_entry`; `crates/render/src/stems.rs::mix_stems_cancellable` | met |
 | M6-03 | metainfo, .desktop, icon, validators in `xtask check` | merge `5083116`; `packaging/linux/*.metainfo.xml`, `*.desktop`, `packaging/icons/lento.svg`; `xtask/src/main.rs` runs `desktop-file-validate` and `appstreamcli` (skipped if the tools are not in the shell) | met |
-| M6-03 | Screenshots in the metainfo | `packaging/linux/screenshots/` holds only `README.txt`; `main.png` is not taken | **open** |
+| M6-03 | Screenshots in the metainfo | `packaging/linux/screenshots/` holds only `README.txt`; `main.png` is not taken | deferred: late M7 (owner 2026-12-17) |
 | M6-04 | Flatpak manifest, `cargo-sources.json`, `xtask flatpak-sources`, `--socket=pulseaudio`, network for model download only | merge `c8cbac9` (Opus review fixed); `packaging/flatpak/` | partly |
 | M6-04 | Flatpak builds offline from manifest + `cargo-sources.json` (exit criterion) | a full `flatpak-builder` run is not proven (M6.md, M6-04 notes); vps run `m6-04b-fp` running | **open** |
 | M6-04b | onnxruntime 1.27.1 built from source (Flathub wants no prebuilt binary); `lento stems list` works in the sandbox; aarch64 unverified | branch `agent/M6-04b-onnxruntime-src` (wip `052acd0`, not merged; vps `m6-04b-fp` attempt 1/4); Opus review pending | **open** |
@@ -29,7 +29,7 @@
 | M6-07 | Leftovers: untranslated play-screen strings (`session saved`, `help`, `unbound`), `--loudness is ignored` warning | M6.md follow-ups (session 19) | partly |
 | M6-08 | CLI flag inventory test; session v1 golden; unknown fields kept; spec marks frozen | merge `0e613fd`; `apps/cli/tests/cli/freeze.rs::cli_flags_match_frozen_v1_inventory`; `crates/session/tests/store.rs::{unknown_fields_round_trip, legacy_session_format_opens_and_resaves_as_lento}`; spec notes (owner OK) | met |
 | M6-09a | User guide `docs/user/` (install, first song, loops, trainer, EQ, stems, export, keys, config) | merge `065c85d`; 10 pages | met |
-| M6-09b | README for the public repo | merge `7898e28`; screenshot missing (see M6-03) | partly |
+| M6-09b | README for the public repo | merge `7898e28`; screenshot deferred to late M7 (owner); image commented out | met |
 | M6-09c | CONTRIBUTING + CLA | merge `92f891f`; `docs/legal/CLA.md` 1.0 (owner approved); CLA bot skipped (owner) | met |
 | M6-09d | `docs/dev/architecture.md` | merge `20c7982` | met |
 | M6-09e | Man pages from clap in xtask, in the dist tarball | merge `1621c48`; `xtask man` (49 pages) | met |
@@ -42,17 +42,17 @@
 | Exit | Releases carry tarballs, checksums, Corresponding Source, SBOM | `release.yml`, ADR 0009; unproven (first run) | **open** |
 | Exit | Owner exit test on real hardware before `v1.0.0` | checklist below | **owner** |
 
-**Counts (rows):** met 15, partly 7, open 8, owner 4. Open: screenshot, Flatpak offline build, M6-04b, first release run, AUR on Arch, M6-11, 1.0 on Flathub, release assets.
+**Counts (rows):** met 15, partly 7, open 8, owner 4. Deferred: screenshot (late M7). Open: Flatpak offline build, M6-04b, first release run, AUR on Arch, M6-11, 1.0 on Flathub, release assets.
 
 **Needs the owner:** (1) first-run hint: build or DEFER; (2) check the Swedish `cli-err-*`; (3) ADR 0010 wording `ui.language` -> `gui.language`; (4) if M6-04b fails 4 attempts: ship the Flatpak without built-in stems (D3 alternative) or keep the prebuilt binary and skip Flathub for now.
 
 ## Exit test for the owner (gate for `1.0.0-rc1`; `v1.0.0` after rc1 and Flathub)
 
-Run on real hardware. Tick each line; write findings into `M6-exit-test.md` as change requests (as in `M4-exit-test.md`). Start after M6-04b is merged, the screenshot is in, and the final batch check is green.
+Run on real hardware. Tick each line; write findings into `M6-exit-test.md` as change requests (as in `M4-exit-test.md`). Start after M6-04b is merged, and the final batch check is green.
 
 **Pre-flight (leader)**
 - [ ] `cargo xtask check` green on main (vps); CI green; `STATE.md` current.
-- [ ] `packaging/linux/screenshots/main.png` taken (GUI with a song, loop, waveform) and referenced by the metainfo and the README; `appstreamcli validate` passes.
+- [ ] `appstreamcli validate` passes (screenshot deferred to late M7).
 - [ ] `cargo xtask release 1.0.0-rc1` ran (first real run); the release has CLI/GUI tarballs, `SHA256SUMS`, source tarball and SBOM.
 
 **1. Tarball install**
@@ -89,7 +89,7 @@ Run on real hardware. Tick each line; write findings into `M6-exit-test.md` as c
 
 **6. Docs and metadata**
 - [ ] `man lento` and `man lento-render` open (from the tarball or `xtask man` output on `MANPATH`); text matches `--help`.
-- [ ] README renders on GitHub with the screenshot visible; the install section matches what exists (Flathub only after M6-11).
+- [ ] README renders on GitHub; the install section matches what exists (Flathub only after M6-11).
 - [ ] `docs/user/` pages open; the key tables match `?` in the GUI and in `lento play`.
 
 **7. AUR and Nix (if time)**
