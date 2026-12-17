@@ -5,7 +5,7 @@ One row per open branch or run. The orchestrator edits a row on every state chan
 session (after a usage limit, a reboot or a break) resumes from this table alone. Milestone goals,
 owner decisions and design notes: `M5.md`. Closed work: `M5-archive.md` / `M4-archive.md`.
 
-_Updated 2026-12-17 (session 19). **Owner: no hard work on the host for now** (builds/tests only on the vps, queued one at a time)._ M4 done (`v0.2.0`). **M5 done (`v0.3.0`, 2026-12-13).** Milestone **M6** (packaging + 1.0): `M6.md` (draft).
+_Updated 2026-12-17 (session 19). vps rebooted ~2026-12-17 22:10 (runs lost); re-queued `m6-04b-fp2`, then `m6b8b`. Host builds allowed again (owner 2026-12-18)._ M4 done (`v0.2.0`). **M5 done (`v0.3.0`, 2026-12-13).** Milestone **M6** (packaging + 1.0): `M6.md` (draft).
 
 **Session 15 (2026-12-09/10):** merged M5-05, 07, 08a/b/c, 11, 12, 15, 16 (all reviewed; owner approved the M5-07 API, SPEC-CLI-023, retry entry). Batch checks m5b2, m5b3 green; m5b4/m5b5 red on the control cancel test (fake separator: whole-song copy, then `vec![v; n]` memcpy of 212 MB per stem; both fixed on main) + engine neutral flake. Owner: merge on a `merge` verdict without asking.
 
@@ -19,8 +19,8 @@ _Updated 2026-12-17 (session 19). **Owner: no hard work on the host for now** (b
 | 10 | M6-09d architecture docs | main | merged 2026-12-17 |
 | 12 | M6-05 release tooling (ADR 0009) | main | merged 2026-12-17 (owner OK on release.yml); needs a batch check after m6b2 (`m6b3`) |
 | 14 | M6-09e man pages | main | merged 2026-12-17 (`xtask man`, 49 pages; in dist tarball); covered by batch check `m6b4` |
-| 20 | M6-13 GUI save-dialog fallback (unwritable song dir: export, loop pack, batch) | `agent/M6-13-save-fallback` (c5c9efb, local, never compiled) | vps `m6-13-chk` queued; fix compile errors, then one review pass |
-| 21 | M6-07f last 4 CLI strings (play msg, loudness warning) | `agent/M6-07f-cli-strings` (c72e926, local) | vps `m6-07f-chk` queued; orchestrator checks diff |
+| 20 | M6-13 GUI save-dialog fallback (unwritable song dir: export, loop pack, batch) | `agent/M6-13-save-fallback` (4fe8efd, local) | green on host (gui 215/215, clippy); Sonnet review running |
+| 21 | M6-07f last 4 CLI strings | main | merged 2026-12-18 |
 | 22 | M6-12 AC audit + exit checklist | main | draft merged (`M6-ac-audit.md`); finalise after M6-04b + rc1 run; M6-14 first-run hint queued after M6-13 |
 | 15 | M6-07e CLI error texts | main | merged 2026-12-17 (review: merge); owner: sv wording of `cli-err-*`; needs batch check `m6b8` |
 | 16 | M6-04b onnxruntime from source (Flatpak) | `agent/M6-04b-onnxruntime-src` (pushed, wip 052acd0) | module written; vps `m6-04b-fp` running (worktree ../asdcp-wt/M6-04b, attempt 1/4); then Opus review |
