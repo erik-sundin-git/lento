@@ -756,6 +756,7 @@ cli-err-bad-stems-entry = bad --stems entry '{ $part }': use NAME=LEVEL
 cli-err-unknown-stem = unknown stem '{ $name }': the stems are { $names }
 cli-err-no-cached-stems = no cached stems for { $path }: run `lento stems split { $path }` first
 cli-err-terminal = terminal: { $e }
+cli-err-not-loop-pack = { $path } is not a loop pack: { $e }
 cli-err-session = session: { $e }
 cli-err-interrupted = interrupted
 cli-err-load-timeout = load timed out

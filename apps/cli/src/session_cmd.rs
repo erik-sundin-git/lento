@@ -171,9 +171,9 @@ fn import(
     }
     .map_err(|e| CliError::Other(format!("{}: {e}", pack.display())))?;
     let mut s = c.session.clone();
-    let (loops, markers) = s
-        .import_loops_json(&text)
-        .map_err(|e| CliError::Other(format!("{} is not a loop pack: {e}", pack.display())))?;
+    let (loops, markers) = s.import_loops_json(&text).map_err(|e| {
+        CliError::Other(tr!("cli-err-not-loop-pack", "path" => pack.display(), "e" => e))
+    })?;
     let info = lento_engine::probe(file)?;
     s.media.title = info.title.clone().or(s.media.title);
     s.media.duration_s = info.duration_secs().or(s.media.duration_s);

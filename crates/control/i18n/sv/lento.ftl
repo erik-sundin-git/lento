@@ -756,6 +756,7 @@ cli-err-bad-stems-entry = ogiltig --stems-post '{ $part }': använd NAMN=NIVÅ
 cli-err-unknown-stem = okänd stam '{ $name }': stammarna är { $names }
 cli-err-no-cached-stems = inga cachade stammar för { $path }: kör `lento stems split { $path }` först
 cli-err-terminal = terminal: { $e }
+cli-err-not-loop-pack = { $path } är inte ett looppaket: { $e }
 cli-err-session = session: { $e }
 cli-err-interrupted = avbruten
 cli-err-load-timeout = tidsgränsen för inläsning överskreds
