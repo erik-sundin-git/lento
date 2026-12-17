@@ -12,15 +12,15 @@ _Updated 2026-12-17 (session 18, agents running)._ M4 done (`v0.2.0`). **M5 done
 | # | Item | Where | Next step |
 |---|---|---|---|
 | 4 | Owner decisions pending | — | none (ADR 0010 wording, deny all-features, CLAUDE.md test layout approved 2026-12-17) |
-| 19 | Security review before public (D1) | — | done 2026-12-17: blocker `lush.mp3` (song, tracked since 9d1b0db) → history rewrite needs owner OK; owner choices: commit email, product names in CLAUDE.md/PLAN.md |
+| 19 | Security review before public (D1) | main | `lush.mp3` removed from all history 2026-12-17 (filter-repo, force-push main + tags; backup mirror `~/dev/lento-backup-before-lush-removal.git`). Commit hashes after 2026-11-25 in older docs are stale. Open owner choices: commit email, product names in CLAUDE.md/PLAN.md |
 | 5 | M6-01 version 0.3.0 + CHANGELOG | main | done 2026-12-13 |
 | 6 | batch checks | main | m6b2 green, m6b3 flake (fixed), m6b4 green, **m6b5 green** (07b) |
 | 9 | M6-09a user guide | main | merged 2026-12-17 (docs/user/, 10 pages) |
 | 10 | M6-09d architecture docs | main | merged 2026-12-17 |
 | 12 | M6-05 release tooling (ADR 0009) | main | merged 2026-12-17 (owner OK on release.yml); needs a batch check after m6b2 (`m6b3`) |
 | 14 | M6-09e man pages | main | merged 2026-12-17 (`xtask man`, 49 pages; in dist tarball); covered by batch check `m6b4` |
-| 15 | M6-07d last translations | `agent/M6-07d-i18n-last` | Sonnet agent running (session 18); M6-07c merged, check `m6b6` queued |
-| 16 | M6-04 Flatpak | main | merged; fp2 rustc too old → 26.08; fp3 rubberband post-install → removed (14b4e68); `m6-04fp4` running |
+| 15 | M6-07d last translations | `agent/M6-07d-i18n-last` (local only, OLD history) | agent running; do NOT push; rebase onto new main (`git rebase --onto main <old base>`) |
+| 16 | M6-04 Flatpak | main | **builds** (`m6-04fp4`, runtime 26.08): `lento 0.3.0` runs in the sandbox. Next: onnxruntime from source (Flathub), bench in sandbox, GUI smoke |
 | 17 | M6-10 AUR | main | merged 2026-12-17; unproven on Arch: `makepkg`, `--printsrcinfo`, depends list (first release) |
 | 18 | M6-09b README | main | merged 2026-12-17; screenshot `packaging/linux/screenshots/main.png` still to take before rc1 |
 | 13 | M6-07a i18n plumbing (ADR 0010) | main | merged 2026-12-17; batch check `m6b2` running (vps) |
