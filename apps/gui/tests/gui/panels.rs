@@ -256,6 +256,8 @@ fn panel_state_is_restored_from_config_and_saved() {
     })
     .unwrap()
     .config;
+    let mut c = c;
+    c.gui.language = Some("en".into());
     app.apply_config(&c, Some(path.clone()));
     assert_eq!(
         app.shell(),

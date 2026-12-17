@@ -2,6 +2,7 @@
 //! The menu bar (SPEC-GUI-001 `[v1]`). The entries, their keys and when they apply come from
 //! `control::menu`; a click returns the `Bound` to run, as a key press would.
 
+use lento_control::i18n::I18n;
 use lento_control::menu::{Entry, enabled, menus, shortcut};
 use lento_control::{Bound, UiAction};
 
@@ -11,14 +12,14 @@ use crate::files::Files;
 const BAR_HEIGHT: f32 = 32.0;
 
 /// Draws the bar. Returns the entry clicked this frame.
-pub fn show(ui: &mut egui::Ui, files: &Files) -> Option<Bound> {
+pub fn show(ui: &mut egui::Ui, files: &Files, i18n: &I18n) -> Option<Bound> {
     let view = files.view();
     let mut chosen = None;
     egui::Panel::top("menubar").show(ui, |ui| {
         ui.spacing_mut().interact_size.y = BAR_HEIGHT;
         egui::MenuBar::new().ui(ui, |ui| {
             for menu in menus() {
-                ui.menu_button(menu.title, |ui| {
+                ui.menu_button(i18n.tr(menu.title_id), |ui| {
                     for entry in menu.entries {
                         match entry {
                             Entry::Separator => {

@@ -46,6 +46,7 @@ fn apply(config: &mut Config, root: &Table, warnings: &mut Vec<Warning>) {
                 "drawer",
                 "drawer_tab",
                 "trainer_strip",
+                "language",
             ],
             "practice" => &["crossfade_ms", "nudge_ms", "pre_roll", "count_in"],
             "playback" => &["rewind_on_stop"],
@@ -130,6 +131,7 @@ fn set(
             config.gui.playhead_offset_ms = Some(c);
         }
         "theme" => config.gui.theme = Some(text),
+        "language" => config.gui.language = Some(text),
         "sidebar" => config.gui.sidebar = Some(text),
         "drawer" => config.gui.drawer = Some(text),
         "drawer_tab" => config.gui.drawer_tab = Some(text),

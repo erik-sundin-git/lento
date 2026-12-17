@@ -66,3 +66,29 @@ fn eq_presets_round_trip() {
     assert_eq!(c.config.eq_preset("rock").unwrap().bands[9], 10.0);
     assert!(c.config.eq_preset("4").is_none());
 }
+
+#[test]
+fn gui_language_defaults_to_auto_and_round_trips() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("language");
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let p = dir.join("config.toml");
+    let load = |p: &PathBuf| {
+        let flags = Overrides {
+            config: Some(p.clone()),
+            ..Overrides::default()
+        };
+        load_with(&flags, None, |k| {
+            (k == "LENTO_SESSION_DIR").then(|| "/tmp/s".to_owned())
+        })
+        .unwrap()
+    };
+    fs::write(&p, "# empty\n").unwrap();
+    // Unset means `auto`.
+    assert_eq!(load(&p).config.gui.language, None);
+    let e = Edit::new("gui", "language", EditValue::Str("sv".into()));
+    write_edits(&p, &[e]).unwrap();
+    let loaded = load(&p);
+    assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+    assert_eq!(loaded.config.gui.language.as_deref(), Some("sv"));
+}
