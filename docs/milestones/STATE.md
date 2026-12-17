@@ -14,9 +14,9 @@ _Updated 2026-12-17 (session 18, agents running)._ M4 done (`v0.2.0`). **M5 done
 | 4 | Owner decisions pending | — | CLA text for M6-09c; CLAUDE.md test-layout line (`tests/<crate>/` vs real `crates/<crate>/tests/`) |
 | 5 | M6-01 version 0.3.0 + CHANGELOG | main | done 2026-12-13 |
 | 6 | M6-02, 03, 06, 08 | main | merged 2026-12-13; batch check `m6b1` **green** (vps) |
-| 9 | M6-09a user guide (pages only) | `agent/M6-09a-user-guide` | Sonnet agent running (session 18); man pages split to M6-09e after M6-05 (xtask collision) |
+| 9 | M6-09a user guide | main | merged 2026-12-17 (docs/user/, 10 pages) |
 | 10 | M6-09d architecture docs | main | merged 2026-12-17 |
-| 12 | M6-05 release tooling (ADR 0009) | `agent/M6-05-release-tooling` | Sonnet agent running (session 18); release.yml = CI: owner OK at merge |
+| 12 | M6-05 release tooling (ADR 0009) | `agent/M6-05-release-tooling` | reviewed (fix 9e04703: rc versions); **waits for owner OK** (release.yml = CI) |
 | 13 | M6-07a i18n plumbing (ADR 0010) | `agent/M6-07a-i18n` | Sonnet agent running (session 18); key `gui.language` |
 | 11 | M6-09c CONTRIBUTING | — | waits for the CLA text (owner) |
 
