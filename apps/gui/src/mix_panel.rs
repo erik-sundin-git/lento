@@ -4,9 +4,9 @@
 //! terminal and this panel share one path. Preamp, balance and volume use the shared value
 //! control (`value::field`: steps, typed entry, double-click reset).
 
-use lento_control::mix::{MODES, MixAction, mode_name};
+use lento_control::mix::{MODES, MixAction};
 use lento_control::{Action, View};
-use lento_engine::{CLIP_INDICATOR_DB, EQ_BAND_HZ, EQ_BANDS, EQ_PRESETS, Engine};
+use lento_engine::{CLIP_INDICATOR_DB, ChannelMode, EQ_BAND_HZ, EQ_BANDS, EQ_PRESETS, Engine};
 
 use crate::theme::{MIN_CONTROL, Tokens};
 use crate::transport::dispatch;
@@ -56,6 +56,30 @@ pub fn show_with(ui: &mut egui::Ui, view: &mut View, engine: &Engine, t: &Tokens
     }
 }
 
+/// The built-in preset's name in the current language; unknown names stay as they are.
+fn preset_name(name: &str) -> String {
+    match name {
+        "Flat" => tr!("mix-preset-flat"),
+        "Bass boost" => tr!("mix-preset-bass-boost"),
+        "Bass cut" => tr!("mix-preset-bass-cut"),
+        "Guitar presence" => tr!("mix-preset-guitar-presence"),
+        "Vocal cut" => tr!("mix-preset-vocal-cut"),
+        "Bass focus" => tr!("mix-preset-bass-focus"),
+        other => other.to_owned(),
+    }
+}
+
+fn mode_label(m: ChannelMode) -> String {
+    match m {
+        ChannelMode::Stereo => tr!("mix-mode-stereo"),
+        ChannelMode::Left => tr!("mix-mode-left"),
+        ChannelMode::Right => tr!("mix-mode-right"),
+        ChannelMode::Mono => tr!("mix-mode-mono"),
+        ChannelMode::Swap => tr!("mix-mode-swap"),
+        ChannelMode::Invert => tr!("mix-mode-invert"),
+    }
+}
+
 fn toggle(ui: &mut egui::Ui, on: bool, label: &str, t: &Tokens) -> bool {
     let mut b =
         egui::Button::new(egui::RichText::new(label).color(if on { t.on_accent } else { t.text }))
@@ -70,19 +94,19 @@ fn toggle(ui: &mut egui::Ui, on: bool, label: &str, t: &Tokens) -> bool {
 
 fn top_row(ui: &mut egui::Ui, view: &View, t: &Tokens, acts: &mut Vec<MixAction>) {
     ui.horizontal_wrapped(|ui| {
-        if toggle(ui, !view.eq().bypass, "EQ on", t) {
+        if toggle(ui, !view.eq().bypass, &tr!("mix-eq-on"), t) {
             acts.push(MixAction::ToggleEq);
         }
-        if toggle(ui, view.session.playback.bypass, "Bypass all", t) {
+        if toggle(ui, view.session.playback.bypass, &tr!("mix-bypass-all"), t) {
             acts.push(MixAction::ToggleBypass);
         }
-        if toggle(ui, view.session.playback.formant, "Formant preservation", t) {
+        if toggle(ui, view.session.playback.formant, &tr!("mix-formant"), t) {
             acts.push(MixAction::ToggleFormant);
         }
-        let menu = ui.add(egui::Button::new("Presets").min_size(egui::Vec2::splat(MIN_CONTROL)));
+        let menu = ui.add(egui::Button::new(tr!("mix-presets")).min_size(egui::Vec2::splat(MIN_CONTROL)));
         egui::Popup::menu(&menu).show(|ui| {
             for (i, p) in EQ_PRESETS.iter().enumerate() {
-                if ui.button(p.name).clicked() {
+                if ui.button(preset_name(p.name)).clicked() {
                     acts.push(MixAction::Preset(i as u8));
                     ui.close();
                 }
@@ -91,14 +115,16 @@ fn top_row(ui: &mut egui::Ui, view: &View, t: &Tokens, acts: &mut Vec<MixAction>
             for n in 1..=lento_control::mix::USER_SLOTS as u8 {
                 let slot = &view.aux.mix.presets[usize::from(n) - 1];
                 ui.horizontal(|ui| {
-                    let name = slot.as_ref().map_or("empty", |p| p.name.as_str());
+                    let name = slot
+                        .as_ref()
+                        .map_or_else(|| tr!("mix-slot-empty"), |p| p.name.clone());
                     let r =
-                        ui.add_enabled(slot.is_some(), egui::Button::new(format!("{n}: {name}")));
+                        ui.add_enabled(slot.is_some(), egui::Button::new(tr!("mix-slot-recall", "n" => n, "name" => name)));
                     if r.clicked() {
                         acts.push(MixAction::RecallPreset(n));
                         ui.close();
                     }
-                    if ui.button(format!("Store {n}")).clicked() {
+                    if ui.button(tr!("mix-slot-store", "n" => n)).clicked() {
                         acts.push(MixAction::StorePreset(n));
                         ui.close();
                     }
@@ -106,7 +132,7 @@ fn top_row(ui: &mut egui::Ui, view: &View, t: &Tokens, acts: &mut Vec<MixAction>
             }
         });
         if ui
-            .add(egui::Button::new("Auto preamp").min_size(egui::Vec2::splat(MIN_CONTROL)))
+            .add(egui::Button::new(tr!("mix-auto-preamp")).min_size(egui::Vec2::splat(MIN_CONTROL)))
             .clicked()
         {
             acts.push(MixAction::AutoPreamp);
@@ -140,7 +166,7 @@ fn bands(ui: &mut egui::Ui, view: &View, acts: &mut Vec<MixAction>) {
                         egui::WidgetInfo::labeled(
                             egui::Role::Label,
                             true,
-                            format!("{name} gain {}", db_text(eq.bands[i])),
+                            tr!("mix-band-gain", "name" => name, "value" => db_text(eq.bands[i])),
                         )
                     });
                     if r.double_clicked() {
@@ -186,7 +212,7 @@ fn value_row(
                 Gesture::Reset => acts.push(reset),
                 Gesture::Typed(s) => match parse_number(&s) {
                     Some(x) => acts.push(typed(x)),
-                    None => view.msg = format!("not a number: {s}"),
+                    None => view.msg = tr!("mix-not-a-number", "text" => s),
                 },
                 Gesture::Drag(_) => {}
             }
@@ -211,7 +237,7 @@ fn values(ui: &mut egui::Ui, view: &mut View, t: &Tokens, acts: &mut Vec<MixActi
     let eq = view.eq();
     value_row(
         ui,
-        "Preamp",
+        &tr!("mix-preamp"),
         format!("{:+.1} dB", eq.preamp_db),
         eq.preamp_db == 0.0,
         t,
@@ -224,11 +250,11 @@ fn values(ui: &mut egui::Ui, view: &mut View, t: &Tokens, acts: &mut Vec<MixActi
     let bal = view.balance();
     value_row(
         ui,
-        "Balance",
+        &tr!("mix-balance"),
         match bal as i32 {
-            0 => "centre".into(),
-            b if b < 0 => format!("L {}", -b),
-            b => format!("R {b}"),
+            0 => tr!("mix-centre"),
+            b if b < 0 => tr!("mix-left", "n" => -b),
+            b => tr!("mix-right", "n" => b),
         },
         bal == 0.0,
         t,
@@ -241,11 +267,11 @@ fn values(ui: &mut egui::Ui, view: &mut View, t: &Tokens, acts: &mut Vec<MixActi
     let vol = view.volume_db();
     value_row(
         ui,
-        "Volume",
+        &tr!("mix-volume"),
         if vol.is_finite() {
             format!("{vol:+.1} dB")
         } else {
-            "mute".into()
+            tr!("mix-mute")
         },
         vol == 0.0,
         t,
@@ -258,27 +284,27 @@ fn values(ui: &mut egui::Ui, view: &mut View, t: &Tokens, acts: &mut Vec<MixActi
 }
 
 fn channels(ui: &mut egui::Ui, view: &View, t: &Tokens, acts: &mut Vec<MixAction>) {
-    ui.label("Channels");
+    ui.label(tr!("mix-channels"));
     ui.horizontal_wrapped(|ui| {
         for m in MODES {
-            if toggle(ui, view.channel_mode() == m, mode_name(m), t) {
+            if toggle(ui, view.channel_mode() == m, &mode_label(m), t) {
                 acts.push(MixAction::SetChannelMode(m));
             }
         }
     });
-    if toggle(ui, view.aux.mix.mono, "Mono processing", t) {
+    if toggle(ui, view.aux.mix.mono, &tr!("mix-mono-processing"), t) {
         acts.push(MixAction::ToggleMono);
     }
 }
 
 fn limiter(ui: &mut egui::Ui, view: &View, t: &Tokens, gr_db: f32, acts: &mut Vec<MixAction>) {
     ui.horizontal(|ui| {
-        if toggle(ui, view.aux.mix.limiter, "Limiter", t) {
+        if toggle(ui, view.aux.mix.limiter, &tr!("mix-limiter"), t) {
             acts.push(MixAction::ToggleLimiter);
         }
         let gr = gr_db.max(0.0);
         let (rect, r) = ui.allocate_exact_size(egui::vec2(120.0, 16.0), egui::Sense::hover());
-        let text = format!("Gain reduction {gr:.1} dB");
+        let text = tr!("mix-gain-reduction", "value" => format!("{gr:.1}"));
         r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ProgressIndicator, true, &text));
         let p = ui.painter();
         p.rect_stroke(
@@ -296,8 +322,12 @@ fn limiter(ui: &mut egui::Ui, view: &View, t: &Tokens, gr_db: f32, acts: &mut Ve
         ui.weak(format!("{gr:.1} dB"));
         let clip = gr > CLIP_INDICATOR_DB;
         let (rect, r) = ui.allocate_exact_size(egui::Vec2::splat(16.0), egui::Sense::hover());
-        let label = if clip { "Clip: on" } else { "Clip: off" };
-        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, label));
+        let label = if clip {
+            tr!("mix-clip-on")
+        } else {
+            tr!("mix-clip-off")
+        };
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &label));
         let color = if clip {
             egui::Color32::from_rgb(0xe0, 0x30, 0x30)
         } else {
