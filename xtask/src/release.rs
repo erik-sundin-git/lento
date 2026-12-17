@@ -138,6 +138,18 @@ pub fn bump_flake(text: &str, version: &str) -> Result<String, String> {
     Ok(join_lines(out, text))
 }
 
+/// `x.y.z` with an optional pre-release suffix (`1.0.0-rc1`).
+fn is_version(v: &str) -> bool {
+    let (core, pre) = v.split_once('-').unwrap_or((v, "x"));
+    let parts: Vec<&str> = core.split('.').collect();
+    parts.len() == 3
+        && parts
+            .iter()
+            .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+        && !pre.is_empty()
+        && pre.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.')
+}
+
 fn join_lines(lines: Vec<String>, original: &str) -> String {
     let mut s = lines.join("\n");
     if original.ends_with('\n') {
@@ -148,8 +160,8 @@ fn join_lines(lines: Vec<String>, original: &str) -> String {
 
 /// `cargo xtask release <version>`: validate, bump, commit, print the tag command.
 pub fn release(version: &str) -> Result<(), String> {
-    if version.is_empty() || !version.chars().all(|c| c.is_ascii_digit() || c == '.') {
-        return Err(format!("`{version}` is not a plain x.y.z version"));
+    if !is_version(version) {
+        return Err(format!("`{version}` is not an x.y.z[-pre] version"));
     }
     let root = root();
     if !capture(&["git", "status", "--porcelain"])?
@@ -187,6 +199,15 @@ pub fn release(version: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn release_accepts_pre_release_versions() {
+        assert!(is_version("1.0.0"));
+        assert!(is_version("1.0.0-rc1"));
+        assert!(!is_version("1.0"));
+        assert!(!is_version("1.0.0-"));
+        assert!(!is_version("v1.0.0"));
+    }
 
     #[test]
     fn checksums_are_sorted_and_cover_all() {
