@@ -638,7 +638,12 @@ pub fn plan(v: &mut View, action: Action) -> Plan {
         }
         Action::Track(fwd) => {
             if let Some(m) = v.aux.nav.step(fwd) {
-                v.msg = m.into();
+                v.msg = match m {
+                    "no playlist" => tr!("msg-no-playlist"),
+                    "last track" => tr!("msg-last-track"),
+                    "first track" => tr!("msg-first-track"),
+                    other => other.into(),
+                };
             }
             vec![]
         }

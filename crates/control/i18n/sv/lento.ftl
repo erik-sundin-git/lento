@@ -652,3 +652,6 @@ mixstat-bal = bal { $b }
 mixstat-vol = vol { $db } dB
 mixstat-vol-muted = vol av
 mixstat-bypass = BYPASS
+msg-no-playlist = ingen spellista
+msg-last-track = sista spåret
+msg-first-track = första spåret

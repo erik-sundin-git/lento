@@ -215,3 +215,16 @@ mod tests {
         assert_eq!(i.tr_args("hello", &[("name", "Ann")]), "Hi Ann!");
     }
 }
+
+#[cfg(test)]
+mod scoped_tests {
+    use super::*;
+    use std::sync::Arc;
+
+    #[test]
+    fn scoped_locale_translates_control_messages() {
+        let sv = with_scoped(Arc::new(I18n::new("sv")), || now("msg-marker-added"));
+        assert_eq!(sv, "markör tillagd");
+        assert_eq!(now("msg-marker-added"), "marker added");
+    }
+}
