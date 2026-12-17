@@ -17,6 +17,8 @@ _Updated 2026-12-17 (session 18, agents running)._ M4 done (`v0.2.0`). **M5 done
 | 9 | M6-09a user guide | main | merged 2026-12-17 (docs/user/, 10 pages) |
 | 10 | M6-09d architecture docs | main | merged 2026-12-17 |
 | 12 | M6-05 release tooling (ADR 0009) | main | merged 2026-12-17 (owner OK on release.yml); needs a batch check after m6b2 (`m6b3`) |
+| 14 | M6-09e man pages | `agent/M6-09e-man-pages` | Sonnet agent running (session 18) |
+| 15 | M6-07b GUI strings → Fluent | `agent/M6-07b-gui-strings` | Sonnet agent running (session 18); alone on apps/gui |
 | 13 | M6-07a i18n plumbing (ADR 0010) | main | merged 2026-12-17; batch check `m6b2` running (vps) |
 | 11 | M6-09c CONTRIBUTING | — | waits for the CLA text (owner) |
 
@@ -28,7 +30,7 @@ Lessons session 14: vps jobs build from one fixed dir (`~/work`); sccache restar
 **Known flakes** (retried once by nextest, `.config/nextest.toml`): `export_playback` no-xrun (vps);
 render `progress_comes_at_least_once_a_second`; `snapshot_light` lavapipe crash; control `playhead_live`.
 
-**Next:** review/merge M6-05, 07a, 09a; then M6-09e man pages (xtask), M6-04 Flatpak after M6-05 merges (both touch xtask/flake), M6-07b after M6-07a, M6-09b README needs screenshots.
+**Next:** batch checks m6b2/m6b3 (vps); review M6-09e, 07b; then M6-04 Flatpak after M6-05 merges (both touch xtask/flake), M6-07b after M6-07a, M6-09b README needs screenshots.
 
 **Session end checklist:** this table current · `main` pushed · worktrees: main + the 2 paused ·
 vps runs listed in `scripts/vps status` · battery checked.
