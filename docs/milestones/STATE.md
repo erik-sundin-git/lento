@@ -19,6 +19,9 @@ _Updated 2026-12-17 (session 18, agents running)._ M4 done (`v0.2.0`). **M5 done
 | 12 | M6-05 release tooling (ADR 0009) | main | merged 2026-12-17 (owner OK on release.yml); needs a batch check after m6b2 (`m6b3`) |
 | 14 | M6-09e man pages | main | merged 2026-12-17 (`xtask man`, 49 pages; in dist tarball); covered by batch check `m6b4` |
 | 15 | M6-07b GUI strings → Fluent | `agent/M6-07b-gui-strings` | Sonnet agent running (session 18); alone on apps/gui |
+| 16 | M6-04 Flatpak | `agent/M6-04-flatpak` | Sonnet agent running (session 18); Opus review after |
+| 17 | M6-10 AUR PKGBUILD | `agent/M6-10-aur` | Sonnet agent running (session 18) |
+| 18 | M6-09b README (screenshots later) | `agent/M6-09b-readme` | Sonnet agent running (session 18) |
 | 13 | M6-07a i18n plumbing (ADR 0010) | main | merged 2026-12-17; batch check `m6b2` running (vps) |
 | 11 | M6-09c CONTRIBUTING | — | waits for the CLA text (owner) |
 
