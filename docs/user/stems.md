@@ -14,7 +14,8 @@ It is stored in `$XDG_DATA_HOME/lento/models/` (usually `~/.local/share/lento/mo
 ## Split a song
 - Window: open a song, then in the stems tab press **Split stems**. A progress bar shows the
   work; **Cancel** stops it.
-- Terminal: `lento stems split song.flac` (`--force` splits again even when cached).
+- Terminal: `lento stems split song.flac` (`--force` splits again even when cached;
+  `--model <name>` picks another model than the default `htdemucs`, see `lento stems models`).
 
 Splitting takes a while; the result is cached in `$XDG_CACHE_HOME/lento/stems/`
 (usually `~/.cache/lento/stems/`), so the next time it is instant. `lento stems list song.flac`
