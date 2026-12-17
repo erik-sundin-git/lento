@@ -18,7 +18,7 @@ about 500 string literals; the terminal player has its status line, prompts and 
   `tr(id)`, `tr_args(id, args)`; a `tr!` macro in each frontend is allowed as sugar.
 - **Files:** `crates/control/i18n/<locale>/lento.ftl`, embedded with `include_str!` (no runtime
   file lookup, works in the Flatpak and on mobile later).
-- **Locale choice:** `config.toml` `ui.language` (`auto` default), else `LC_ALL`, `LC_MESSAGES`,
+- **Locale choice:** `config.toml` `gui.language` (`auto` default; the config has a `[gui]` section, no `[ui]`; owner 2026-12-17), else `LC_ALL`, `LC_MESSAGES`,
   `LANG`; unknown locale → English. Fallback per message: a missing Swedish id uses English.
 - **Scope for 1.0:** GUI text, terminal-player text (status, prompts, help), and user-facing CLI
   messages (errors, progress). **Not translated:** `--help` text and man pages (English only for
@@ -29,7 +29,7 @@ about 500 string literals; the terminal player has its status line, prompts and 
 ## Consequences
 
 - Two small pure-Rust dependencies; no native code; `deny.toml` unchanged (licences already allowed).
-- Snapshot tests keep running in English (`ui.language = "en"` in the test config).
+- Snapshot tests keep running in English (`gui.language = "en"` in the test config, or no locale set).
 - String moves touch most of `apps/gui/src`: M6-07b runs alone on the GUI (M6.md collision rule).
 
 ## Evidence

@@ -1,6 +1,12 @@
 # cargo-deny: licence policy. Every dependency must be GPL-3.0-or-later compatible.
 # Adding a licence to this list needs human approval (CLAUDE.md, Dependencies rule).
 
+# Check every feature: release builds (Flatpak, AUR, Nix) turn on optional ones such as `mp3`,
+# so their crates and licence exceptions must be checked too (owner, 2026-12-17). The two LAME
+# crates use the deprecated id `LGPL-3.0`: cargo deny warns `parse-error`, which is expected.
+[graph]
+all-features = true
+
 [licenses]
 allow = [
     "MIT",
