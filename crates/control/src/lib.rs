@@ -5,6 +5,17 @@
 //! Actions, the view state, the planner (`plan`: action -> engine commands), the loop-key
 //! rules, the key help, the practice helpers and the waveform source. No UI toolkit here.
 
+/// `tr!("id")` or `tr!("id", "name" => value, ...)`: a message in the current locale
+/// (`i18n::set_current`; English when unset). Values are shown with `Display`.
+macro_rules! tr {
+    ($id:literal) => {
+        $crate::i18n::now($id)
+    };
+    ($id:literal, $($k:literal => $v:expr),+ $(,)?) => {
+        $crate::i18n::now_args($id, &[$(($k, ($v).to_string())),+])
+    };
+}
+
 pub mod actions;
 pub mod drawer;
 pub mod export;

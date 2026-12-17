@@ -21,13 +21,13 @@ pub enum Sel {
 }
 
 impl Sel {
-    pub fn name(self) -> &'static str {
+    pub fn name(self) -> String {
         match self {
-            Sel::None => "none (arrows seek)",
-            Sel::A => "A",
-            Sel::B => "B",
-            Sel::Whole => "whole loop",
-            Sel::Downbeat => "downbeat",
+            Sel::None => tr!("sel-none"),
+            Sel::A => "A".into(),
+            Sel::B => "B".into(),
+            Sel::Whole => tr!("sel-whole"),
+            Sel::Downbeat => tr!("sel-downbeat"),
         }
     }
 }
@@ -50,7 +50,7 @@ impl View {
             Sel::A => Sel::B,
             Sel::B => Sel::Whole,
         };
-        self.msg = format!("selected: {}", self.aux.sel.name());
+        self.msg = tr!("msg-selected", "sel" => self.aux.sel.name());
     }
 
     /// Moves the selection by `delta` seconds (a snap unit per press with snapping on, for
@@ -63,11 +63,11 @@ impl View {
                 return vec![];
             };
             g.downbeat = Time::from_secs((g.downbeat.secs() + d).max(0.0));
-            self.msg = format!("downbeat at {:.3} s", g.downbeat.secs());
+            self.msg = tr!("msg-downbeat-secs", "s" => format!("{:.3}", g.downbeat.secs()));
             return vec![self.set_grid(g)];
         }
         let Some(r) = self.region else {
-            self.msg = "no loop to nudge".into();
+            self.msg = tr!("msg-no-loop-to-nudge");
             return vec![];
         };
         let dur = self.dur();
@@ -87,7 +87,7 @@ impl View {
     /// neighbour in SPEC-LOOP-003: doubling stops at the song end).
     pub fn scale_loop(&mut self, factor: f64) -> Vec<Command> {
         let Some(r) = self.region else {
-            self.msg = "no loop".into();
+            self.msg = tr!("msg-no-loop");
             return vec![];
         };
         let (a, len) = (r.a().secs(), r.len_secs());
@@ -98,7 +98,7 @@ impl View {
     /// earlier. The length stays; the song's ends stop it. Beats and bars need a tempo.
     pub fn move_loop(&mut self, text: &str) -> Vec<Command> {
         let Some(r) = self.region else {
-            self.msg = "no loop to move".into();
+            self.msg = tr!("msg-no-loop-to-move");
             return vec![];
         };
         let t = text.trim().to_ascii_lowercase();
@@ -110,7 +110,7 @@ impl View {
             .map_err(|_| ())
             .and_then(|n| if n.is_finite() { Ok(n) } else { Err(()) })
         else {
-            self.msg = "type: 8, -2, 1bar or 1.5s".into();
+            self.msg = tr!("msg-type-8-2-1bar-or-1");
             return vec![];
         };
         let grid = self.engine_grid();
@@ -119,16 +119,16 @@ impl View {
             ("" | "b" | "beat" | "beats", Some(g)) => (n * g.beat_len(), "beats"),
             ("bar" | "bars", Some(g)) => (n * g.beat_len() * f64::from(g.beats_per_bar()), "bars"),
             ("" | "b" | "beat" | "beats" | "bar" | "bars", None) => {
-                self.msg = "no tempo: P types a BPM, or move by seconds (1.5s)".into();
+                self.msg = tr!("msg-no-tempo-p-types-a-bpm");
                 return vec![];
             }
             _ => {
-                self.msg = format!("unknown unit {unit:?}: beats, bar or s");
+                self.msg = tr!("msg-unknown-unit", "unit" => format!("{unit:?}"));
                 return vec![];
             }
         };
         let m = r.nudge_whole(d, self.dur());
-        self.msg = format!("loop moved {n:+} {what}");
+        self.msg = tr!("msg-loop-moved", "n" => format!("{n:+}"), "what" => what);
         let mut cmds = vec![self.set_region(m.a().secs(), m.b().secs())];
         if self.pos < m.a().secs() || self.pos >= m.b().secs() {
             cmds.push(if self.state == lento_engine::PlayState::Playing {
@@ -145,9 +145,9 @@ impl View {
         let (Some((g, _)), Ok(n)) = (self.aux.grid.map(|g| (g, ())), text.trim().parse::<u32>())
         else {
             self.msg = if self.aux.grid.is_none() {
-                "no tempo grid: P types a BPM".into()
+                tr!("msg-no-tempo-grid-p")
             } else {
-                "bad number of beats (1-64)".into()
+                tr!("msg-bad-beats")
             };
             return vec![];
         };
@@ -159,18 +159,18 @@ impl View {
         let c = g.loop_from(Time::from_secs(a), n, SnapUnit::Beat, self.dur());
         self.msg = c
             .warning
-            .map_or_else(|| format!("loop {n} beats"), |w| w.to_string());
+            .map_or_else(|| tr!("msg-loop-beats", "n" => n), |w| w.to_string());
         vec![self.set_region(c.value.a().secs(), c.value.b().secs())]
     }
 
     /// Halves or doubles the BPM (SPEC-LOOP-030 AC3).
     pub fn scale_bpm(&mut self, double: bool) -> Vec<Command> {
         let Some(g) = self.aux.grid else {
-            self.msg = "no tempo: tap (p) or type (P) a BPM first".into();
+            self.msg = tr!("msg-no-tempo-tap-p-or-type");
             return vec![];
         };
         let c = if double { g.doubled() } else { g.halved() };
-        self.msg = format!("tempo {:.2} bpm", c.value.bpm());
+        self.msg = tr!("msg-tempo", "bpm" => format!("{:.2}", c.value.bpm()));
         vec![self.set_grid(c.value)]
     }
 
@@ -183,13 +183,13 @@ impl View {
             self.aux.sel
         };
         self.session.clear_tempo_grid();
-        self.msg = "tempo cleared".into();
+        self.msg = tr!("msg-tempo-cleared");
     }
 
     /// Saves the loop with the speed in effect (SPEC-LOOP-020 AC1, AC4).
     pub fn save_loop_key(&mut self) {
         let Some(r) = self.region else {
-            self.msg = "no loop to save: set A and B first".into();
+            self.msg = tr!("msg-no-loop-to-save-set-a");
             return;
         };
         let beat_timed = self.snap_grid().is_some();
@@ -204,11 +204,10 @@ impl View {
         );
         self.session.active_loop = Some(id.clone());
         if let Some(l) = self.session.loops.iter().find(|l| l.id == id) {
-            self.msg = format!(
-                "saved \"{}\"{}",
-                l.name,
-                l.slot.map_or(String::new(), |s| format!(" in slot {s}"))
-            );
+            self.msg = match l.slot {
+                Some(s) => tr!("msg-saved-loop-slot", "name" => l.name, "slot" => s),
+                None => tr!("msg-saved-loop", "name" => l.name),
+            };
         }
     }
 
@@ -228,7 +227,7 @@ impl View {
                 pos: r.region.value.a(),
             }
         });
-        self.msg = format!("loop \"{name}\"");
+        self.msg = tr!("msg-loop-named", "name" => name);
         c
     }
 
@@ -249,7 +248,7 @@ impl View {
                 self.recalled(r, &name)
             }
             None => {
-                self.msg = format!("no loop in slot {slot}");
+                self.msg = tr!("msg-no-loop-in-slot", "slot" => slot);
                 vec![]
             }
         }
@@ -264,7 +263,7 @@ impl View {
                 self.recalled(r, &name)
             }
             None => {
-                self.msg = "no saved loops (Ctrl+L or S saves one)".into();
+                self.msg = tr!("msg-no-saved-loops-ctrl-l-or");
                 vec![]
             }
         }
@@ -279,7 +278,7 @@ impl View {
             .find(|l| l.name == name)
             .map(|l| l.id.clone())
         else {
-            self.msg = format!("no saved loop named \"{name}\"");
+            self.msg = tr!("msg-no-loop-named", "name" => name);
             return vec![];
         };
         self.recall_loop_by(&id, name)
@@ -314,16 +313,16 @@ impl View {
                     buf: name,
                 });
             }
-            None => self.msg = "no saved loop is active (1-9 recalls one)".into(),
+            None => self.msg = tr!("msg-no-saved-loop-is-active-1"),
         }
     }
 
     pub fn rename_loop_commit(&mut self, name: &str) {
         let (id, name) = (self.aux.marker_target.take(), name.trim());
         self.msg = match id.map(|id| self.session.rename_loop(&id, name)) {
-            Some(Ok(true)) => format!("loop renamed \"{name}\""),
-            Some(Err(e)) => format!("loop not renamed: {e}"),
-            _ => "loop not renamed".into(),
+            Some(Ok(true)) => tr!("msg-loop-renamed", "name" => name),
+            Some(Err(e)) => tr!("msg-loop-not-renamed-why", "e" => e),
+            _ => tr!("msg-loop-not-renamed"),
         };
     }
 
@@ -332,7 +331,7 @@ impl View {
         self.msg = match self.active_loop() {
             Some((id, name)) => {
                 self.session.delete_loop(&id);
-                format!("deleted loop \"{name}\"")
+                tr!("msg-deleted-loop", "name" => name)
             }
             None => "no saved loop is active (1-9 recalls one)".into(),
         };
@@ -352,7 +351,7 @@ impl View {
             Some((id, label)) => {
                 self.session.delete_marker(&id);
                 self.aux.dirty = true;
-                format!("deleted marker \"{label}\"")
+                tr!("msg-deleted-marker", "label" => label)
             }
             None => "no marker".into(),
         };
@@ -372,7 +371,7 @@ impl View {
                     },
                 });
             }
-            None => self.msg = "no marker".into(),
+            None => self.msg = tr!("msg-no-marker"),
         }
     }
 
@@ -381,9 +380,9 @@ impl View {
         self.msg = match id {
             Some(id) if !name.is_empty() && self.session.rename_marker(&id, name) => {
                 self.aux.dirty = true;
-                format!("marker renamed \"{name}\"")
+                tr!("msg-marker-renamed", "name" => name)
             }
-            _ => "marker not renamed".into(),
+            _ => tr!("msg-marker-not-renamed"),
         };
     }
 
@@ -391,9 +390,9 @@ impl View {
         self.msg = match self.aux.marker_target.take() {
             Some(id) if self.session.move_marker(&id, t, self.duration) => {
                 self.aux.dirty = true;
-                format!("marker moved to {}", crate::fmt_time(t))
+                tr!("msg-marker-moved", "t" => crate::fmt_time(t))
             }
-            _ => "marker not moved".into(),
+            _ => tr!("msg-marker-not-moved"),
         };
     }
 
@@ -423,7 +422,7 @@ impl View {
         if let Some(label) = self.marker_label(id) {
             self.session.delete_marker(id);
             self.aux.dirty = true;
-            self.msg = format!("deleted marker \"{label}\"");
+            self.msg = tr!("msg-deleted-marker", "label" => label);
         }
     }
 }

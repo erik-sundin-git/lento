@@ -312,7 +312,7 @@ impl View {
             });
             if t >= r.b().secs() {
                 (self.a, self.b, self.region, self.looping) = (Some(t), None, None, false);
-                self.msg = "new loop: A set, set B with ]".into();
+                self.msg = tr!("msg-new-loop-a-set-set-b");
                 return vec![Command::SetLoop(None)];
             }
         }
@@ -349,10 +349,10 @@ impl View {
             Some(o) if is_a => vec![self.set_region(t, o)],
             Some(o) => vec![self.set_region(o, t)],
             None => {
-                self.msg = format!(
-                    "{} set; set {} to start the loop",
-                    if is_a { "A" } else { "B" },
-                    if is_a { "B" } else { "A" }
+                self.msg = tr!(
+                    "msg-point-set",
+                    "set" => if is_a { "A" } else { "B" },
+                    "other" => if is_a { "B" } else { "A" }
                 );
                 vec![]
             }
@@ -439,7 +439,7 @@ impl View {
                 pos: Time::from_secs(t),
             }],
             None => {
-                self.msg = "no such marker".into();
+                self.msg = tr!("msg-no-such-marker");
                 vec![]
             }
         }
@@ -473,7 +473,7 @@ pub fn plan(v: &mut View, action: Action) -> Plan {
         Action::Seek(d) => seek(v.pos + d),
         Action::NudgeFine(s) if v.aux.sel != crate::loopkeys::Sel::None => v.nudge(s, 0.001),
         Action::NudgeFine(_) => {
-            v.msg = "Tab selects what to nudge".into();
+            v.msg = tr!("msg-tab-selects-what-to-nudge");
             vec![]
         }
         Action::SaveLoop => {
@@ -517,7 +517,7 @@ pub fn plan(v: &mut View, action: Action) -> Plan {
             vec![Command::SetLooping(v.looping)]
         }
         Action::ToggleLoop => {
-            v.msg = "no loop: set A and B first".into();
+            v.msg = tr!("msg-no-loop-set-a-and-b");
             vec![]
         }
         Action::ClearLoop => {
@@ -529,7 +529,7 @@ pub fn plan(v: &mut View, action: Action) -> Plan {
         Action::AddMarker => {
             v.session.add_marker(v.pos, v.duration, None);
             v.aux.dirty = true;
-            v.msg = "marker added".into();
+            v.msg = tr!("msg-marker-added");
             vec![]
         }
         Action::PrevMarker => v.marker_seek(v.session.prev_marker(v.pos)),
@@ -538,7 +538,7 @@ pub fn plan(v: &mut View, action: Action) -> Plan {
         Action::SpeedStep(d) => {
             v.speed = Speed::from_percent(v.speed.percent() + d).value;
             v.aux.pending_params += 1;
-            v.msg = format!("speed {:.0}% ({d:+})", v.speed.percent());
+            v.msg = tr!("msg-speed-step", "pct" => format!("{:.0}", v.speed.percent()), "d" => format!("{d:+}"));
             vec![Command::SetSpeed(v.speed.ratio())]
         }
         Action::SpeedReset => {
@@ -570,7 +570,7 @@ pub fn plan(v: &mut View, action: Action) -> Plan {
         }
         Action::ToggleTrainer if v.aux.pr.running() => vec![Command::StopTrainer],
         Action::ToggleTrainer if v.region.is_none() => {
-            v.msg = "trainer needs a loop: set A and B first".into();
+            v.msg = tr!("msg-trainer-needs-a-loop-set-a-2");
             vec![]
         }
         Action::ToggleTrainer => {
@@ -584,7 +584,7 @@ pub fn plan(v: &mut View, action: Action) -> Plan {
             vec![]
         }
         Action::Tap if v.state != PlayState::Playing => {
-            v.msg = "tap tempo while playing".into();
+            v.msg = tr!("msg-tap-tempo-while-playing");
             vec![]
         }
         Action::Tap => {
@@ -594,7 +594,7 @@ pub fn plan(v: &mut View, action: Action) -> Plan {
             match tap_tempo(&v.aux.taps, v.speed) {
                 Some(bpm) => {
                     let g = v.grid_with_bpm(bpm);
-                    v.msg = format!("tempo {:.2} bpm", g.bpm());
+                    v.msg = tr!("msg-tempo", "bpm" => format!("{:.2}", g.bpm()));
                     vec![v.set_grid(g)]
                 }
                 None => {
@@ -605,7 +605,7 @@ pub fn plan(v: &mut View, action: Action) -> Plan {
                         .take_while(|w| w[1] - w[0] <= 2.0)
                         .count()
                         + 1;
-                    v.msg = format!("tap {n} (4 needed)");
+                    v.msg = tr!("msg-tap", "n" => n);
                     vec![]
                 }
             }
@@ -613,16 +613,16 @@ pub fn plan(v: &mut View, action: Action) -> Plan {
         Action::SetDownbeat => match v.aux.grid {
             Some(mut g) => {
                 g.downbeat = Time::from_secs(v.pos);
-                v.msg = format!("downbeat at {}", crate::fmt_time(v.pos));
+                v.msg = tr!("msg-downbeat-at", "t" => crate::fmt_time(v.pos));
                 vec![v.set_grid(g)]
             }
             None => {
-                v.msg = "no tempo: tap (t) or type (T) a BPM first".into();
+                v.msg = tr!("msg-no-tempo-tap-t-or-type");
                 vec![]
             }
         },
         Action::ToggleSnap if v.aux.grid.is_none() => {
-            v.msg = "no tempo grid: snapping is off".into();
+            v.msg = tr!("msg-no-tempo-grid-snapping-is-off");
             vec![]
         }
         Action::ToggleSnap => {
@@ -632,7 +632,7 @@ pub fn plan(v: &mut View, action: Action) -> Plan {
                 (true, _) => v.aux.snap_on = false,
                 (false, _) => (v.aux.snap_on, v.aux.unit) = (true, SnapUnit::Beat),
             }
-            v.msg = format!("snap: {}", snap_text(v));
+            v.msg = tr!("msg-snap", "mode" => snap_label(v));
             v.store_grid();
             vec![]
         }
@@ -657,6 +657,15 @@ pub fn snap_text(v: &View) -> &'static str {
         (false, _) => "off",
         (true, SnapUnit::Bar) => "bar",
         (true, _) => "beat",
+    }
+}
+
+/// `snap_text` in the current language.
+fn snap_label(v: &View) -> String {
+    match snap_text(v) {
+        "off" => tr!("msg-snap-off"),
+        "bar" => tr!("msg-snap-bar"),
+        _ => tr!("msg-snap-beat"),
     }
 }
 
@@ -697,11 +706,11 @@ pub fn commit(v: &mut View, p: Prompt) -> Vec<Command> {
         return match p.buf.trim().parse::<f64>() {
             Ok(b) if b.is_finite() && b > 0.0 => {
                 let g = v.grid_with_bpm(b);
-                v.msg = format!("tempo {:.2} bpm", g.bpm());
+                v.msg = tr!("msg-tempo", "bpm" => format!("{:.2}", g.bpm()));
                 vec![v.set_grid(g)]
             }
             _ => {
-                v.msg = "bad BPM".into();
+                v.msg = tr!("msg-bad-bpm");
                 vec![]
             }
         };
@@ -710,14 +719,14 @@ pub fn commit(v: &mut View, p: Prompt) -> Vec<Command> {
         let name = p.buf.trim();
         v.session
             .add_marker(v.pos, v.duration, (!name.is_empty()).then_some(name));
-        v.msg = "marker added".into();
+        v.msg = tr!("msg-marker-added");
         return vec![];
     }
     let t = match typed_time(v, &p.buf) {
         Ok(t) => t,
         Err(e) => {
             v.aux.marker_target = None;
-            v.msg = format!("bad time: {e}");
+            v.msg = tr!("msg-bad-time", "e" => e);
             return vec![];
         }
     };

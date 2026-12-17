@@ -159,12 +159,12 @@ pub fn apply(ev: Event, view: &mut View) {
             ..
         }) => {
             view.aux.stems = None;
-            view.msg = "stems could not be loaded".into();
+            view.msg = tr!("msg-stems-could-not-be-loaded");
         }
         Event::Warning(EngineWarning::Rejected { .. }) => {}
-        Event::Warning(w) => view.msg = format!("{w:?}"),
+        Event::Warning(w) => view.msg = format!("{w:?}"), // engine debug text, English
         Event::SongEnded => view.aux.nav.on_song_ended(),
-        Event::DeviceLost => view.msg = "audio device lost".into(),
+        Event::DeviceLost => view.msg = tr!("msg-audio-device-lost"),
         _ => {}
     }
 }
@@ -226,7 +226,7 @@ pub fn load_stems(
 pub fn restore(engine: &Engine, view: &mut View, init: &Init) {
     let r = view.session.restore(view.duration);
     if !r.warnings.is_empty() {
-        view.msg = format!("session: {}", r.warnings.join("; "));
+        view.msg = tr!("msg-session-warnings", "w" => r.warnings.join("; "));
     }
     if let Some(c) = view.load_grid() {
         engine.send(c);
@@ -277,7 +277,7 @@ pub fn restore(engine: &Engine, view: &mut View, init: &Init) {
             view.looping = true;
             engine.send(Command::StartTrainer(view.aux.pr.trainer));
         } else {
-            view.msg = "--trainer needs a loop: set A and B first".into();
+            view.msg = tr!("msg-trainer-needs-a-loop-set-a");
         }
     }
     let start = init.start.unwrap_or(r.position_s);
@@ -339,7 +339,7 @@ pub fn autosave_tick(view: &mut View, auto: &mut Autosave, sctx: Option<&Session
             Ok(()) => auto.saved(),
             Err(e) => {
                 auto.failed(view.aux.clock);
-                view.msg = format!("session not saved: {e}");
+                view.msg = tr!("msg-session-not-saved", "e" => e);
             }
         }
     }

@@ -12,6 +12,7 @@ use lento_types::StemLevel;
 use lento_types::{Pitch, Speed};
 
 use crate::actions::View;
+use crate::mix::onoff;
 
 /// What the mixer can do (the `Action::Stem` payload).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -53,7 +54,7 @@ pub struct Mixer {
 /// The gain as shown: the bottom of the range is silence.
 pub fn gain_text(db: f32) -> String {
     if db <= GAIN_MIN_DB {
-        "off".into()
+        tr!("msg-off")
     } else if db.abs() < 0.5 {
         "0 dB".into()
     } else {
@@ -138,7 +139,7 @@ impl Mixer {
     pub fn apply(&mut self, mix: &mut StemMix, a: StemAction) -> (Vec<Command>, String) {
         let n = self.names.len();
         if n == 0 {
-            return (vec![], "no stems".into());
+            return (vec![], tr!("msg-no-stems"));
         }
         self.sel = self.sel.min(n - 1);
         let i = self.sel;
@@ -146,8 +147,7 @@ impl Mixer {
         match a {
             StemAction::ToggleMode => {
                 self.active = !self.active;
-                let t = if self.active { "on" } else { "off" };
-                (vec![], format!("stem mixer {t}"))
+                (vec![], tr!("msg-stem-mixer", "s" => onoff(self.active)))
             }
             StemAction::Next | StemAction::Prev => {
                 self.sel = if a == StemAction::Next {
@@ -155,29 +155,46 @@ impl Mixer {
                 } else {
                     (i + n - 1) % n
                 };
-                (vec![], format!("stem {}", self.names[self.sel]))
+                (vec![], tr!("msg-stem-sel", "name" => self.names[self.sel]))
             }
             StemAction::Gain(d) => {
                 let g = (self.gain(mix, i) + d).clamp(GAIN_MIN_DB, GAIN_MAX_DB);
                 mix.set_gain(&name, g);
-                (self.set_cmd(mix, i), format!("{name} {}", gain_text(g)))
+                (
+                    self.set_cmd(mix, i),
+                    tr!("msg-stem-gain", "name" => name, "gain" => gain_text(g)),
+                )
             }
             StemAction::Mute => {
                 let m = !mix.get(&name).is_some_and(|s| s.mute);
                 mix.set_mute(&name, m);
-                let t = if m { "muted" } else { "unmuted" };
-                (self.set_cmd(mix, i), format!("{name} {t}"))
+                let t = if m {
+                    tr!("msg-stem-muted")
+                } else {
+                    tr!("msg-stem-unmuted")
+                };
+                (
+                    self.set_cmd(mix, i),
+                    tr!("msg-stem-gain", "name" => name, "gain" => t),
+                )
             }
             StemAction::Solo => {
                 let s = !mix.get(&name).is_some_and(|s| s.solo);
                 mix.set_solo(&name, s);
-                let t = if s { "solo" } else { "solo off" };
-                (self.set_cmd(mix, i), format!("{name} {t}"))
+                let t = if s {
+                    tr!("msg-stem-solo")
+                } else {
+                    tr!("msg-stem-solo-off")
+                };
+                (
+                    self.set_cmd(mix, i),
+                    tr!("msg-stem-gain", "name" => name, "gain" => t),
+                )
             }
             StemAction::Reset => {
                 apply_preset(mix, &StemPreset::default());
                 let c = vec![Command::SetStemMix(self.levels(mix))];
-                (c, "stem mix reset".into())
+                (c, tr!("msg-stem-reset"))
             }
             StemAction::Preset(k) => {
                 let p = self.presets(mix);
@@ -185,9 +202,9 @@ impl Mixer {
                     Some(p) => {
                         apply_preset(mix, p);
                         let c = vec![Command::SetStemMix(self.levels(mix))];
-                        (c, format!("stem preset {}", p.name))
+                        (c, tr!("msg-stem-preset", "name" => p.name))
                     }
-                    None => (vec![], format!("no stem preset {k}")),
+                    None => (vec![], tr!("msg-no-stem-preset", "n" => k)),
                 }
             }
         }
@@ -198,7 +215,7 @@ impl View {
     /// Runs a mixer action on the loaded stems; the mix is stored in the session.
     pub fn stem_plan(&mut self, a: StemAction) -> Vec<Command> {
         let Some(m) = self.aux.stems.as_mut() else {
-            self.msg = "no stems for this song".into();
+            self.msg = tr!("msg-no-stems-for-this-song");
             return vec![];
         };
         let (cmds, msg) = m.apply(&mut self.session.stems, a);
