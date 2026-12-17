@@ -227,7 +227,8 @@ impl ExportPanel {
                 Update::Done(p) => self.status = tr!("export-exported", "path" => p.display()),
                 Update::Cancelled => self.status = tr!("export-cancelled"),
                 Update::Failed(e) => {
-                    self.status = tr!("export-failed", "error" => crate::errtext::export_failure(&e));
+                    self.status =
+                        tr!("export-failed", "error" => crate::errtext::export_failure(&e));
                 }
             }
         }
@@ -566,9 +567,18 @@ mod tests {
         );
         let mut p = ExportPanel::default();
         p.opts.dir = Some(out.clone());
-        p.start_batch(&v, vec![d.path().join("a.wav"), d.path().join("b.wav")], None, None);
+        p.start_batch(
+            &v,
+            vec![d.path().join("a.wav"), d.path().join("b.wav")],
+            None,
+            None,
+        );
         assert!(!p.running());
-        assert!(p.status.contains(&out.display().to_string()), "{}", p.status);
+        assert!(
+            p.status.contains(&out.display().to_string()),
+            "{}",
+            p.status
+        );
         std::fs::set_permissions(&out, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
 

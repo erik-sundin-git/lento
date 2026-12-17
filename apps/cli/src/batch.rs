@@ -37,7 +37,7 @@ pub fn run(g: &Global, b: &BatchArgs, cfg: &lento_config::Config) -> Result<Exit
     std::fs::create_dir_all(&b.out_dir).map_err(|e| CliError::Output(e.to_string()))?;
     crate::signal::install();
     if g.quiet == 0 {
-        eprintln!("[0/{}] starting", inputs.len());
+        eprintln!("{}", tr!("cli-batch-starting", "total" => inputs.len()));
     }
 
     let jobs = b
@@ -128,13 +128,12 @@ fn one(
 fn line(input: &Path, o: &Outcome) -> String {
     let name = input.display();
     match o {
-        Outcome::Done(p) => format!(
-            "{name}: ok ({} file{})",
-            p.len(),
-            if p.len() == 1 { "" } else { "s" }
-        ),
-        Outcome::Failed { message, .. } => format!("{name}: FAILED: {message}"),
-        Outcome::Cancelled => format!("{name}: cancelled"),
+        Outcome::Done(p) if p.len() == 1 => tr!("cli-batch-ok-one", "name" => name),
+        Outcome::Done(p) => tr!("cli-batch-ok", "name" => name, "n" => p.len()),
+        Outcome::Failed { message, .. } => {
+            tr!("cli-batch-failed", "name" => name, "message" => message)
+        }
+        Outcome::Cancelled => tr!("cli-batch-cancelled", "name" => name),
     }
 }
 
@@ -161,18 +160,21 @@ fn summary(g: &Global, inputs: &[PathBuf], outcomes: &[Outcome]) -> Result<Exit,
         crate::write_stdout(&(doc.to_string() + "\n"))?;
     }
     if g.quiet == 0 || failed > 0 {
+        let extra = if cancelled > 0 {
+            tr!("cli-batch-extra-cancelled", "n" => cancelled)
+        } else {
+            String::new()
+        };
         eprintln!(
-            "lento: batch: {ok} of {} done, {failed} failed{}",
-            inputs.len(),
-            if cancelled > 0 {
-                format!(", {cancelled} cancelled")
-            } else {
-                String::new()
-            }
+            "{}",
+            tr!("cli-batch-summary", "ok" => ok, "total" => inputs.len(), "failed" => failed, "extra" => extra)
         );
         for (i, o) in inputs.iter().zip(outcomes) {
             if let Outcome::Failed { message, .. } = o {
-                eprintln!("lento:   {}: {message}", i.display());
+                eprintln!(
+                    "{}",
+                    tr!("cli-batch-fail-line", "name" => i.display(), "message" => message)
+                );
             }
         }
     }
