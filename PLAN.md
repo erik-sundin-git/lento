@@ -1,7 +1,7 @@
 # Plan: open-source music slow-downer (GUI + CLI)
 
 Name: **Lento** (owner, 2026-11-25; the code still says `lento` until the rename issue M4-R, see `docs/milestones/M4.md`).
-A clean-room, GPL-3.0-or-later alternative to Roni Music's Amazing Slow Downer. It is Linux first and portable to macOS and Windows later.
+A clean-room, GPL-3.0-or-later alternative to a commercial music slow-downer. It is Linux first and portable to macOS and Windows later.
 
 This plan combines 15 research drafts written by 5 agent teams. The drafts are in [`docs/research/`](docs/research/) and contain the details, numbers and sources. Where drafts disagreed, the resolution is recorded in §2.
 
@@ -42,7 +42,7 @@ This plan combines 15 research drafts written by 5 agent teams. The drafts are i
 Each milestone ends with something that can be demoed. Issues are sized at one PR of **about 400 changed lines or fewer**, each with tests for its acceptance criteria (see §5).
 
 ### Phase 0: Decisions and groundwork (human plus 1–2 agents, a few days)
-1. **Name:** ~~decide now~~ the placeholder `lento` stays until before 1.0. Candidates for later: Woodshed (`shed`), Lentando, Ritardo, Tardigrade (`tardi`), Earmill. **Never use "ASD", "Amazing Slow Downer", "Roni" or "clone".**
+1. **Name:** ~~decide now~~ the placeholder `lento` stays until before 1.0. Candidates for later: Woodshed (`shed`), Lentando, Ritardo, Tardigrade (`tardi`), Earmill. **Never use the names in `docs/legal/forbidden-names.txt`, or "clone".**
 2. **Legal checks:** ✅ the owner reviewed the EULA (no issues). The licence is GPL-3.0-or-later.
 3. **Write the clean-room spec:** a spec-writer (a human, or an agent with no repo access) turns `t1-a1-feature-inventory.md` and black-box use of the trial into `docs/spec/*.md`, each with a `Sources:` footer. Coding agents read only `docs/spec/`.
 4. **Ranges:** ✅ speed is 20–200%, pitch is ±12 semitones plus ±50 cents, and the EQ has 10 bands.

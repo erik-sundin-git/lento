@@ -60,8 +60,19 @@ fn version_works_and_export_is_an_alias() {
 fn help_has_no_vendor_names() {
     let text =
         out(&run(&["render", "--help"])).to_lowercase() + &out(&run(&["--help"])).to_lowercase();
-    for bad in ["amazing slow", "roni", "clone"] {
-        assert!(!text.contains(bad));
+    // The names live in docs/legal/forbidden-names.txt (CLAUDE.md rule 2).
+    let list = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../docs/legal/forbidden-names.txt"),
+    )
+    .unwrap();
+    let names = list
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(|l| l.strip_prefix("word:").unwrap_or(l).trim().to_lowercase());
+    for bad in names.chain(std::iter::once("clone".to_string())) {
+        assert!(!text.contains(&bad), "{bad}");
     }
 }
 

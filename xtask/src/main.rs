@@ -789,27 +789,46 @@ fn fixtures() -> Result<(), String> {
 const NAME_ALLOWED: &[&str] = &[
     "docs/legal",
     "docs/research",
-    "PLAN.md",
-    "CLAUDE.md",
-    "xtask/src/main.rs",
     "target",
     ".git",
     ".claude",
     ".direnv",
 ];
 
-/// Trademarks of the original product. Matched case-insensitively.
-const FORBIDDEN: &[&str] = &[
-    "amazing slow downer",
-    "amazinglentoer",
-    "ronimusic",
-    "roni music",
-];
+/// The forbidden names (CLAUDE.md rule 2) live in this file, so the names appear nowhere else.
+const FORBIDDEN_FILE: &str = "docs/legal/forbidden-names.txt";
+
+/// Parsed `docs/legal/forbidden-names.txt`: substrings (lowercase) and whole words.
+#[derive(Debug, Default, PartialEq)]
+struct Forbidden {
+    substrings: Vec<String>,
+    words: Vec<String>,
+}
+
+fn parse_forbidden(text: &str) -> Forbidden {
+    let mut f = Forbidden::default();
+    for line in text.lines().map(str::trim) {
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        match line.strip_prefix("word:") {
+            Some(w) => f.words.push(w.trim().to_owned()),
+            None => f.substrings.push(line.to_lowercase()),
+        }
+    }
+    f
+}
 
 fn names() -> Result<(), String> {
     let root = root();
+    let text = std::fs::read_to_string(root.join(FORBIDDEN_FILE))
+        .map_err(|e| format!("{FORBIDDEN_FILE}: {e}"))?;
+    let forbidden = parse_forbidden(&text);
+    if forbidden.substrings.is_empty() {
+        return Err(format!("{FORBIDDEN_FILE} lists no names"));
+    }
     let mut hits = Vec::new();
-    walk(&root, &root, &mut hits);
+    walk(&root, &root, &forbidden, &mut hits);
     if hits.is_empty() {
         eprintln!("names: ok");
         Ok(())
@@ -824,7 +843,7 @@ fn names() -> Result<(), String> {
     }
 }
 
-fn walk(root: &Path, dir: &Path, hits: &mut Vec<String>) {
+fn walk(root: &Path, dir: &Path, forbidden: &Forbidden, hits: &mut Vec<String>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
@@ -846,7 +865,7 @@ fn walk(root: &Path, dir: &Path, hits: &mut Vec<String>) {
             if entry.file_name() == "target" {
                 continue;
             }
-            walk(root, &path, hits);
+            walk(root, &path, forbidden, hits);
             continue;
         }
         let Ok(text) = std::fs::read_to_string(&path) else {
@@ -854,13 +873,20 @@ fn walk(root: &Path, dir: &Path, hits: &mut Vec<String>) {
         };
         for (n, line) in text.lines().enumerate() {
             let lower = line.to_lowercase();
-            let bad_word = FORBIDDEN.iter().any(|f| lower.contains(f));
-            // "ASD" as a standalone word, or "asd"/"clone" inside a package name.
+            let bad_word = forbidden
+                .substrings
+                .iter()
+                .any(|f| lower.contains(f.as_str()));
+            // A listed word standing alone, or that word (lowercased) or "clone" inside a package name.
             let bad_abbrev = line
                 .split(|c: char| !c.is_ascii_alphanumeric())
-                .any(|w| w == "ASD");
+                .any(|w| forbidden.words.iter().any(|f| f == w));
             let bad_pkg = lower.trim_start().starts_with("name =")
-                && (lower.contains("asd") || lower.contains("clone"));
+                && (lower.contains("clone")
+                    || forbidden
+                        .words
+                        .iter()
+                        .any(|w| lower.contains(&w.to_lowercase())));
             if bad_word || bad_abbrev || bad_pkg {
                 hits.push(format!("{rel}:{}: {}", n + 1, line.trim()));
             }
@@ -871,6 +897,16 @@ fn walk(root: &Path, dir: &Path, hits: &mut Vec<String>) {
 #[cfg(test)]
 mod tests {
     use super::failure_lines;
+
+    #[test]
+    fn forbidden_names_file_parses_substrings_and_words() {
+        let f = super::parse_forbidden("# c\n\nFoo Bar\nword: XY\n");
+        assert_eq!(f.substrings, vec!["foo bar".to_string()]);
+        assert_eq!(f.words, vec!["XY".to_string()]);
+        let real = std::fs::read_to_string(super::root().join(super::FORBIDDEN_FILE)).unwrap();
+        let real = super::parse_forbidden(&real);
+        assert!(!real.substrings.is_empty() && !real.words.is_empty());
+    }
 
     #[test]
     fn panic_message_is_kept() {

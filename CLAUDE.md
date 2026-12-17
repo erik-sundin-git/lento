@@ -47,7 +47,7 @@ Commands:
    - Never download, disassemble or decompile the original software.
    - Never copy its UI art, icons or text, and never get around its trial limits.
    - Tick the provenance checkbox on every PR.
-2. **Trademarks.** Never put "Amazing Slow Downer", "ASD", "Roni Music" or "clone" in code, crate or package names, the UI, or the docs. The only exception is `docs/legal/` and `docs/research/`. CI greps for these names.
+2. **Trademarks.** Never put the commercial product's or its vendor's names (listed in `docs/legal/forbidden-names.txt`, the only place outside `docs/research/` that spells them out) or "clone" in code, crate or package names, the UI, or the docs, including this file and `PLAN.md`. The only exception is `docs/legal/` and `docs/research/`. CI greps for these names.
 3. **Real-time safety.** Inside the audio callback and the DSP render thread:
    - no allocation, no locks, no syscalls, no logging, no panics
    - talk to the rest of the program only through lock-free queues, triple buffers or atomics

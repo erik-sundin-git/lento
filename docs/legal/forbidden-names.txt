@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Names of the commercial product this project is an independent alternative to, and of its
+# vendor (CLAUDE.md rule 2). They may appear only in docs/legal/ and docs/research/.
+# `cargo xtask names` (CI) and the CLI help test read this file.
+#
+# One entry per line. A plain line is matched case-insensitively as a substring.
+# `word: X` is matched case-sensitively as a whole word, and also, lowercased, inside a
+# package `name = ...` line.
+amazing slow downer
+amazingslowdowner
+ronimusic
+roni music
+word: ASD
