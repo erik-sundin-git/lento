@@ -9,3 +9,8 @@ publish = false
 [dependencies]
 # Fixture recipes and generation; without the allocation check (no global allocator).
 lento-testkit = { path = "../crates/testkit", default-features = false }
+# `cargo xtask man`: the clap tree of the CLI (args.rs is included by path) rendered to man pages.
+# Never a dependency of a shipped binary.
+clap = { version = "4", features = ["derive"] }
+clap_mangen = "0.2"
+lento-types = { path = "../crates/types" }
