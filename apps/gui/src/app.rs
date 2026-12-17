@@ -44,7 +44,7 @@ pub struct App {
     files: Files,
     settings: Settings,
     /// UI strings; English until `apply_config` resolves `gui.language` (ADR 0010).
-    i18n: lento_control::i18n::I18n,
+    i18n: std::rc::Rc<lento_control::i18n::I18n>,
     slots: Slots,
     loops: crate::loops_panel::LoopsPanel,
     /// Loop undo and the audition after a nudge (M4-16b).
@@ -126,7 +126,7 @@ impl App {
             status_from_key: false,
             files,
             settings: Settings::default(),
-            i18n: lento_control::i18n::I18n::default(),
+            i18n: std::rc::Rc::default(),
             slots: Slots::default(),
             loops: Default::default(),
             undo: Default::default(),
@@ -204,9 +204,10 @@ impl App {
     /// are saved to `path` from then on.
     pub fn apply_config(&mut self, c: &lento_config::Config, path: Option<PathBuf>) {
         self.settings.load(c);
-        self.i18n = lento_control::i18n::I18n::new(lento_control::i18n::resolve_locale_env(
-            c.gui.language.as_deref(),
+        self.i18n = std::rc::Rc::new(lento_control::i18n::I18n::new(
+            lento_control::i18n::resolve_locale_env(c.gui.language.as_deref()),
         ));
+        crate::i18n::set(self.i18n.clone());
         // An unknown value keeps the default.
         let open = |v: &Option<String>, d: bool| match v.as_deref() {
             Some("open") => true,

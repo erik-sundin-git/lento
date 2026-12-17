@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! `lento-gui`: a thin egui layer over the engine. No planner or action logic lives here.
 
+#[macro_use]
+mod i18n;
 mod app;
 mod dialog;
 mod drawer;
