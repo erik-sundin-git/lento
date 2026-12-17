@@ -117,7 +117,7 @@ fn is_arrow(k: egui::Key) -> bool {
 /// The `?` overlay. Returns false when it asks to close (Esc or the button).
 pub fn help_window(ctx: &egui::Context) -> bool {
     let mut open = true;
-    egui::Window::new("Keyboard shortcuts")
+    egui::Window::new(tr!("menu-item-keyboard-shortcuts"))
         .open(&mut open)
         .collapsible(false)
         .resizable(false)

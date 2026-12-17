@@ -204,7 +204,7 @@ impl Files {
                     Ok(o) => Msg::Opened(path, o),
                     // A broken store must not stop the song: play without a session.
                     Err(e) => {
-                        let _ = tx.send(Msg::Status(format!("sessions unavailable: {e}")));
+                        let _ = tx.send(Msg::Status(tr!("files-sessions-unavailable", "error" => e)));
                         Msg::Opened(path, None)
                     }
                 },
@@ -271,7 +271,7 @@ impl Files {
                         || p.display().to_string(),
                         |n| n.to_string_lossy().into_owned(),
                     );
-                    self.status = Some(format!("Cannot open {name}: {why}"));
+                    self.status = Some(tr!("files-cannot-open", "name" => name, "why" => why));
                     self.view.aux.nav.failed(&p);
                 }
                 Msg::Opened(p, Some(Opened::Relink { yes, no })) => {
@@ -288,12 +288,12 @@ impl Files {
                 Msg::Playlist(m) => crate::playlists::done(self, m),
                 Msg::Saved { manual } => {
                     if manual {
-                        self.status = Some("Session saved".into());
+                        self.status = Some(tr!("files-session-saved"));
                     }
                 }
                 Msg::SaveFailed(e) => {
                     self.auto.failed(self.t0.elapsed().as_secs_f64());
-                    self.status = Some(format!("session not saved: {e}"));
+                    self.status = Some(tr!("files-session-not-saved", "error" => e));
                 }
             }
         }
@@ -400,7 +400,7 @@ impl Files {
             let _ = w.send(Job::Switch(ctx.map(Box::new)));
         }
         if let Some(w) = warnings.filter(|w| !w.is_empty()) {
-            self.status = Some(format!("session: {w}"));
+            self.status = Some(tr!("files-session-warning", "warning" => w));
         }
         self.song_loaded = true;
         self.view.duration = engine.snapshot().duration.map_or(0.0, |d| d.secs());
@@ -427,7 +427,7 @@ impl Files {
     fn queue_save(&mut self, _engine: &Engine, manual: bool) {
         if !self.has_session {
             if manual {
-                self.status = Some("Sessions are off".into());
+                self.status = Some(tr!("files-sessions-off"));
             }
             return;
         }
@@ -450,19 +450,17 @@ impl Files {
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
         let mut answer = None;
-        egui::Window::new("Is this the same song?")
+        egui::Window::new(tr!("dialog-relink-title"))
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
             .show(ctx, |ui| {
-                ui.label(format!(
-                    "{name} changed since its settings were saved. Use the saved speed, loops and markers?"
-                ));
+                ui.label(tr!("dialog-relink-text", "name" => name));
                 ui.horizontal(|ui| {
-                    if ui.button("Yes").clicked() {
+                    if ui.button(tr!("dialog-yes")).clicked() {
                         answer = Some(true);
                     }
-                    if ui.button("No").clicked() {
+                    if ui.button(tr!("dialog-no")).clicked() {
                         answer = Some(false);
                     }
                 });
@@ -478,7 +476,7 @@ impl Files {
     /// The File > Open Recent submenu; a click opens the file. Disabled while the list is empty.
     pub fn recent_menu(&self, ui: &mut egui::Ui) {
         ui.add_enabled_ui(!self.recent.is_empty(), |ui| {
-            ui.menu_button("Open Recent", |ui| self.recent_items(ui));
+            ui.menu_button(tr!("files-open-recent"), |ui| self.recent_items(ui));
         });
     }
 

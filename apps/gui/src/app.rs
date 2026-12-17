@@ -112,11 +112,10 @@ impl App {
             wave: WaveView::default(),
             info: StatusInfo {
                 device: if no_device {
-                    "no audio device"
+                    tr!("transport-device-none")
                 } else {
-                    "default output"
-                }
-                .into(),
+                    tr!("transport-device-default")
+                },
                 ..StatusInfo::default()
             },
             head: PlayheadEstimator::new(Instant::now()),
@@ -398,7 +397,7 @@ impl App {
                 }
                 Event::Warning(w) => self.status = format!("{w:?}"),
                 Event::Error(e) => self.status = e.to_string(),
-                Event::DeviceLost => self.status = "Audio device lost".into(),
+                Event::DeviceLost => self.status = tr!("app-device-lost"),
                 _ => {}
             }
         }
@@ -424,7 +423,7 @@ impl App {
         }
         egui::Panel::top("header").show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.heading(self.title.as_deref().unwrap_or("No song"));
+                ui.heading(self.title.clone().unwrap_or_else(|| tr!("app-no-song")));
                 ui.separator();
                 self.slots.show(ui, &mut self.files.view, &self.engine);
             });
@@ -550,7 +549,7 @@ impl App {
         self.settings.persist(&changes);
         self.save_presets();
         if let Some(e) = self.settings.take_error() {
-            self.status = format!("settings not saved: {e}");
+            self.status = tr!("app-settings-not-saved", "error" => e);
         }
         self.slots.prompts(&ctx, &mut self.files.view);
         self.marker_prompt(&ctx);
@@ -827,7 +826,7 @@ impl App {
                 self.renaming = None;
                 return;
             }
-            match crate::slots::name_prompt(ctx, "Rename marker", text) {
+            match crate::slots::name_prompt(ctx, &tr!("app-rename-marker"), text) {
                 Some(true) => {
                     self.files.view.rename_marker_id(id, text);
                     self.renaming = None;
@@ -915,6 +914,13 @@ pub fn run(file: Option<PathBuf>) -> eframe::Result {
         opts,
         Box::new(move |cc| {
             let cfg = EngineConfig::default();
+            // Blocking, but before the first frame; the language is needed for the messages below.
+            let loaded = lento_config::load(&lento_config::Overrides::default()).ok();
+            crate::i18n::set(Arc::new(lento_control::i18n::I18n::new(
+                lento_control::i18n::resolve_locale_env(
+                    loaded.as_ref().and_then(|l| l.config.gui.language.as_deref()),
+                ),
+            )));
             let (engine, rx, startup) = match Engine::live(cfg.clone(), None) {
                 Ok((e, r)) => (e, r, None),
                 Err(err) => {
@@ -922,13 +928,11 @@ pub fn run(file: Option<PathBuf>) -> eframe::Result {
                     (
                         e,
                         r,
-                        Some(format!("No audio device ({err}); playing silently")),
+                        Some(tr!("app-no-device", "error" => err)),
                     )
                 }
             };
             let mut app = App::new(&cc.egui_ctx, engine, rx, startup, None);
-            // Blocking, but before the first frame.
-            let loaded = lento_config::load(&lento_config::Overrides::default()).ok();
             if let Some(l) = &loaded {
                 let path = l.config.source.clone();
                 let path = path.or_else(|| lento_config::Paths::system().map(|p| p.config_file));

@@ -493,17 +493,17 @@ impl WaveView {
                 Sense::click(),
             );
             r.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::Role::Button, true, format!("marker {}", m.label))
+                egui::WidgetInfo::labeled(egui::Role::Button, true, tr!("transport-marker-a11y", "label" => m.label))
             });
             if r.double_clicked() {
                 out = Some(Gesture::MarkerRename(m.id.clone()));
             }
             r.context_menu(|ui| {
-                if ui.button("Rename").clicked() {
+                if ui.button(tr!("loops-rename")).clicked() {
                     out = Some(Gesture::MarkerRename(m.id.clone()));
                     ui.close();
                 }
-                if ui.button("Delete marker").clicked() {
+                if ui.button(tr!("loops-marker-delete")).clicked() {
                     out = Some(Gesture::MarkerDelete(m.id.clone()));
                     ui.close();
                 }
@@ -525,7 +525,7 @@ impl WaveView {
             crate::transport::fmt_clock(self.playhead),
             crate::transport::fmt_clock(dur)
         );
-        resp.widget_info(|| time_info("Waveform", self.playhead, pos.clone()));
+        resp.widget_info(|| time_info(&tr!("transport-waveform"), self.playhead, pos.clone()));
         self.viewport.set_width(rect.width());
         self.detail_rect = rect;
         self.detail_input(ui, rect);
@@ -605,10 +605,10 @@ impl WaveView {
             ui.interact(r, id, Sense::focusable_noninteractive())
                 .widget_info(|| time_info(name, secs, text.clone()));
         };
-        node("Playhead", self.playhead);
+        node(&tr!("transport-playhead"), self.playhead);
         if let Some((a, b)) = self.loop_ab {
-            node("Loop A", a);
-            node("Loop B", b);
+            node(&tr!("transport-loop-a"), a);
+            node(&tr!("transport-loop-b"), b);
         }
     }
 }
