@@ -171,7 +171,7 @@ impl Settings {
     pub fn show(&mut self, ctx: &egui::Context) -> Vec<Change> {
         let mut out = Vec::new();
         let mut open = self.open;
-        egui::Window::new("Settings")
+        egui::Window::new(tr!("settings-title"))
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
@@ -181,67 +181,73 @@ impl Settings {
     }
 
     fn body(&mut self, ui: &mut egui::Ui, out: &mut Vec<Change>) {
-        ui.heading("Appearance");
+        ui.heading(tr!("settings-appearance"));
         ui.horizontal(|ui| {
-            ui.label("Theme");
+            ui.label(tr!("settings-theme"));
             for (t, name) in [
-                (ThemeChoice::System, "System"),
-                (ThemeChoice::Dark, "Dark"),
-                (ThemeChoice::Light, "Light"),
-                (ThemeChoice::HighContrast, "High contrast"),
+                (ThemeChoice::System, tr!("settings-theme-system")),
+                (ThemeChoice::Dark, tr!("settings-theme-dark")),
+                (ThemeChoice::Light, tr!("settings-theme-light")),
+                (
+                    ThemeChoice::HighContrast,
+                    tr!("settings-theme-high-contrast"),
+                ),
             ] {
-                if ui.selectable_label(self.theme == t, name).clicked() && self.theme != t {
+                if ui.selectable_label(self.theme == t, &name).clicked() && self.theme != t {
                     self.theme = t;
                     out.push(Change::Theme(t));
                 }
             }
         });
         let mut s = self.scale;
-        let r = ui.add(egui::Slider::new(&mut s, 0.75..=2.0).text("UI scale"));
+        let r = ui.add(egui::Slider::new(&mut s, 0.75..=2.0).text(tr!("settings-ui-scale")));
         if done(&r) {
             self.scale = clamp_scale(s);
             out.push(Change::Scale(self.scale));
         }
         ui.separator();
-        ui.heading("Playback");
+        ui.heading(tr!("settings-playback"));
         ui.horizontal(|ui| {
-            ui.label("Quality");
-            for (q, name) in [(Quality::Best, "Best"), (Quality::Fast, "Fast")] {
-                if ui.selectable_label(self.quality == q, name).clicked() && self.quality != q {
+            ui.label(tr!("settings-quality"));
+            for (q, name) in [
+                (Quality::Best, tr!("settings-quality-best")),
+                (Quality::Fast, tr!("settings-quality-fast")),
+            ] {
+                if ui.selectable_label(self.quality == q, &name).clicked() && self.quality != q {
                     self.quality = q;
                     out.push(Change::Quality(q));
                 }
             }
         });
         let mut v = self.crossfade_ms;
-        if done(&ui.add(egui::Slider::new(&mut v, 5.0..=20.0).text("Loop crossfade (ms)"))) {
+        if done(&ui.add(egui::Slider::new(&mut v, 5.0..=20.0).text(tr!("settings-crossfade")))) {
             self.crossfade_ms = v;
             out.push(Change::CrossfadeMs(v));
         }
         let mut v = self.nudge_ms;
-        if done(&ui.add(egui::Slider::new(&mut v, 1..=100).text("Nudge step (ms)"))) {
+        if done(&ui.add(egui::Slider::new(&mut v, 1..=100).text(tr!("settings-nudge")))) {
             self.nudge_ms = v;
             out.push(Change::NudgeMs(v));
         }
         let mut v = self.pre_roll;
-        if done(&ui.add(egui::Slider::new(&mut v, 0.0..=10.0).text("Pre-roll (s)"))) {
+        if done(&ui.add(egui::Slider::new(&mut v, 0.0..=10.0).text(tr!("settings-pre-roll")))) {
             self.pre_roll = v;
             out.push(Change::PreRoll(v));
         }
         let mut v = self.count_in;
-        if done(&ui.add(egui::Slider::new(&mut v, 0..=8).text("Count-in (beats)"))) {
+        if done(&ui.add(egui::Slider::new(&mut v, 0..=8).text(tr!("settings-count-in")))) {
             self.count_in = v;
             out.push(Change::CountIn(v));
         }
         let mut v = self.rewind;
-        if done(&ui.add(egui::Slider::new(&mut v, 0.0..=10.0).text("Rewind on stop (s)"))) {
+        if done(&ui.add(egui::Slider::new(&mut v, 0.0..=10.0).text(tr!("settings-rewind")))) {
             self.rewind = v;
             out.push(Change::RewindOnStop(v));
         }
         ui.separator();
-        ui.heading("Output");
+        ui.heading(tr!("settings-output"));
         ui.horizontal(|ui| {
-            let label = ui.label("Device");
+            let label = ui.label(tr!("settings-device"));
             let r = ui.text_edit_singleline(&mut self.device);
             let r = r.labelled_by(label.id);
             if r.lost_focus() {
@@ -249,18 +255,21 @@ impl Settings {
                 out.push(Change::Device((!d.is_empty()).then(|| d.to_owned())));
             }
         });
-        ui.weak("Empty: the system default. A new device applies after a restart.");
-        ui.weak("Buffer size: not available yet.");
+        ui.weak(tr!("settings-device-hint"));
+        ui.weak(tr!("settings-buffer-hint"));
         ui.horizontal(|ui| {
-            ui.label(format!("Playhead offset: {} ms", self.offset_ms));
-            for (label, d) in [("Offset -5 ms", -5), ("Offset +5 ms", 5)] {
-                if ui.button(label).clicked() {
+            ui.label(tr!("settings-offset", "ms" => self.offset_ms));
+            for (label, d) in [
+                (tr!("settings-offset-minus"), -5),
+                (tr!("settings-offset-plus"), 5),
+            ] {
+                if ui.button(&label).clicked() {
                     self.offset_ms = (self.offset_ms + d).clamp(-500, 500);
                     out.push(Change::OffsetMs(self.offset_ms));
                 }
             }
         });
-        ui.weak("Positive: the sound arrives late, so the playhead is drawn earlier.");
+        ui.weak(tr!("settings-offset-hint"));
     }
 }
 

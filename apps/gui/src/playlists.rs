@@ -29,7 +29,11 @@ fn import(files: &Files, p: PathBuf) {
     files.spawn_list(move || {
         Some(match Playlist::load_m3u(&p) {
             Ok(l) => PlMsg::Loaded(l, p),
-            Err(e) => PlMsg::Status(format!("Cannot read {}: {e}", p.display())),
+            Err(e) => PlMsg::Status(tr!(
+                "playlist-cannot-read",
+                "path" => p.display(),
+                "error" => e
+            )),
         })
     });
 }
@@ -67,7 +71,7 @@ pub fn done(files: &mut Files, m: PlMsg) {
         PlMsg::Saved(p) => {
             files.view.aux.nav.file = Some(p);
             files.view.aux.nav.dirty = false;
-            files.set_status("Playlist saved".into());
+            files.set_status(tr!("playlist-saved"));
         }
         PlMsg::Status(s) => files.set_status(s),
     }
@@ -87,7 +91,11 @@ fn save(files: &Files, file: Option<PathBuf>) {
         };
         Some(match list.save_m3u(&file) {
             Ok(()) => PlMsg::Saved(file),
-            Err(e) => PlMsg::Status(format!("Cannot save {}: {e}", file.display())),
+            Err(e) => PlMsg::Status(tr!(
+                "playlist-cannot-save",
+                "path" => file.display(),
+                "error" => e
+            )),
         })
     });
 }
@@ -107,10 +115,14 @@ fn pick(files: &Files, import_it: bool) {
     }
     files.spawn_list(
         move || match crate::dialog::pick_one(&crate::dialog::PLAYLIST) {
-            Ok(Some(p)) if !is_m3u(&p) => Some(PlMsg::Status("Not a .m3u or .m3u8 file".into())),
+            Ok(Some(p)) if !is_m3u(&p) => Some(PlMsg::Status(tr!("playlist-not-m3u"))),
             Ok(Some(p)) => Some(match Playlist::load_m3u(&p) {
                 Ok(l) => PlMsg::Loaded(l, p),
-                Err(e) => PlMsg::Status(format!("Cannot read {}: {e}", p.display())),
+                Err(e) => PlMsg::Status(tr!(
+                    "playlist-cannot-read",
+                    "path" => p.display(),
+                    "error" => e
+                )),
             }),
             Ok(None) => None,
             Err(e) => Some(PlMsg::Status(e)),
@@ -127,34 +139,38 @@ fn name_of(p: &str) -> String {
 /// The "Playlists" section of the sidebar.
 pub fn show(ui: &mut egui::Ui, files: &mut Files) {
     let focus_id = egui::Id::NULL.with("playlist_row_focus");
-    ui.strong("Playlists");
+    ui.strong(tr!("playlist-heading"));
     let w = ui.available_width();
     ui.horizontal_wrapped(|ui| {
         let b = |ui: &mut egui::Ui, t: &str| {
             ui.add(egui::Button::new(t).min_size(egui::vec2((w - 8.0) / 2.0, MIN_CONTROL)))
         };
-        if b(ui, "Add song…").clicked() {
+        if b(ui, &tr!("playlist-add-song")).clicked() {
             pick(files, false);
         }
-        if b(ui, "Open playlist…").clicked() {
+        if b(ui, &tr!("playlist-open-playlist")).clicked() {
             pick(files, true);
         }
         let nav = &files.view.aux.nav;
         let (file, has) = (nav.file.clone(), nav.active());
-        if ui.add_enabled_ui(has, |ui| b(ui, "Save")).inner.clicked() {
+        if ui
+            .add_enabled_ui(has, |ui| b(ui, &tr!("playlist-save")))
+            .inner
+            .clicked()
+        {
             save(files, file);
         }
         if ui
-            .add_enabled_ui(has, |ui| b(ui, "Export…"))
+            .add_enabled_ui(has, |ui| b(ui, &tr!("playlist-export")))
             .inner
             .clicked()
         {
             save(files, None);
         }
         if ui
-            .add_enabled_ui(has, |ui| b(ui, "Batch export…"))
+            .add_enabled_ui(has, |ui| b(ui, &tr!("playlist-batch-export")))
             .inner
-            .on_hover_text("Export every track with the current speed, pitch and EQ")
+            .on_hover_text(tr!("playlist-batch-export-tip"))
             .clicked()
         {
             files.batch_request = true;
@@ -163,13 +179,13 @@ pub fn show(ui: &mut egui::Ui, files: &mut Files) {
     let nav = &mut files.view.aux.nav;
     let mut changed = false;
     changed |= ui
-        .checkbox(&mut nav.list.auto_advance, "Play the next track")
+        .checkbox(&mut nav.list.auto_advance, tr!("playlist-auto-advance"))
         .changed();
     changed |= ui
-        .checkbox(&mut nav.list.loop_playlist, "Loop the playlist")
+        .checkbox(&mut nav.list.loop_playlist, tr!("playlist-loop"))
         .changed();
     if !nav.active() {
-        ui.weak("No tracks yet: Add song, or drop files here");
+        ui.weak(tr!("playlist-empty"));
     }
     let refocus: Option<usize> = ui.ctx().data_mut(|d| d.remove_temp(focus_id.with("re")));
     let row_w = ui.available_width();
@@ -188,7 +204,7 @@ pub fn show(ui: &mut egui::Ui, files: &mut Files) {
                 .truncate()
                 .min_size(egui::vec2(row_w - MIN_CONTROL - 8.0, MIN_CONTROL));
             let r = ui.add_enabled(!t.missing, b).on_hover_text(if t.missing {
-                format!("{} (file not found)", t.path)
+                tr!("playlist-not-found", "path" => t.path)
             } else {
                 t.path.clone()
             });
@@ -202,11 +218,7 @@ pub fn show(ui: &mut egui::Ui, files: &mut Files) {
                 play = Some(i);
             }
             let x = egui::Button::new("x").min_size(egui::vec2(MIN_CONTROL, MIN_CONTROL));
-            if ui
-                .add(x)
-                .on_hover_text("Remove from the playlist")
-                .clicked()
-            {
+            if ui.add(x).on_hover_text(tr!("playlist-remove")).clicked() {
                 remove = Some(i);
             }
         });

@@ -43,8 +43,11 @@ impl Slots {
     pub fn show(&mut self, ui: &mut egui::Ui, view: &mut View, engine: &Engine) {
         let mut acts = Vec::new();
         let save = ui
-            .add_enabled(view.region.is_some(), egui::Button::new("Save loop"))
-            .on_disabled_hover_text("set a loop first");
+            .add_enabled(
+                view.region.is_some(),
+                egui::Button::new(tr!("loops-save-loop")),
+            )
+            .on_disabled_hover_text(tr!("loops-set-loop-first"));
         if save.clicked() {
             self.begin_save(view);
         }
@@ -65,19 +68,22 @@ impl Slots {
             }
             if let Some((id, name)) = full {
                 r.context_menu(|ui| {
-                    if ui.button("Rename").clicked() {
+                    if ui.button(tr!("loops-rename")).clicked() {
                         self.renaming = Some((id.clone(), name.clone()));
                         ui.close();
                     }
                     if ui
-                        .add_enabled(view.region.is_some(), egui::Button::new("Overwrite"))
-                        .on_disabled_hover_text("set a loop first")
+                        .add_enabled(
+                            view.region.is_some(),
+                            egui::Button::new(tr!("loops-overwrite")),
+                        )
+                        .on_disabled_hover_text(tr!("loops-set-loop-first"))
                         .clicked()
                     {
                         view.overwrite_loop(&id);
                         ui.close();
                     }
-                    if ui.button("Delete").clicked() {
+                    if ui.button(tr!("loops-delete")).clicked() {
                         view.delete_loop_id(&id);
                         ui.close();
                     }
@@ -92,7 +98,7 @@ impl Slots {
     /// The name prompts, as small windows.
     pub fn prompts(&mut self, ctx: &egui::Context, view: &mut View) {
         if let Some(text) = &mut self.saving {
-            match name_prompt(ctx, "Save loop", text) {
+            match name_prompt(ctx, &tr!("loops-save-loop"), text) {
                 Some(true) => {
                     let name = std::mem::take(text);
                     view.save_loop_named(&name);
@@ -103,7 +109,7 @@ impl Slots {
             }
         }
         if let Some((id, text)) = &mut self.renaming {
-            match name_prompt(ctx, "Rename loop", text) {
+            match name_prompt(ctx, &tr!("loops-rename-loop"), text) {
                 Some(true) => {
                     view.rename_loop_id(id, text);
                     self.renaming = None;
@@ -129,10 +135,10 @@ pub(crate) fn name_prompt(ctx: &egui::Context, title: &str, text: &mut String) -
             }
             let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             ui.horizontal(|ui| {
-                if ui.button("OK").clicked() || enter {
+                if ui.button(tr!("dialog-ok")).clicked() || enter {
                     out = Some(true);
                 }
-                if ui.button("Cancel").clicked() {
+                if ui.button(tr!("dialog-cancel")).clicked() {
                     out = Some(false);
                 }
             });

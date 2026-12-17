@@ -70,7 +70,7 @@ fn content(ui: &mut egui::Ui, shell: &mut Shell, p: &mut Panels) {
                 ui.spacing_mut().item_spacing.x = 2.0;
                 ui.spacing_mut().button_padding.x = 5.0;
                 for t in Tab::ALL {
-                    let b = egui::Button::new(t.label())
+                    let b = egui::Button::new(tab_label(t))
                         .selected(shell.tab == t)
                         .min_size(egui::Vec2::splat(MIN_CONTROL));
                     let r = ui.add(b);
@@ -89,6 +89,16 @@ fn content(ui: &mut egui::Ui, shell: &mut Shell, p: &mut Panels) {
         .max_height(ui.available_height().max(0.0))
         .auto_shrink([false, false])
         .show(ui, |ui| body(ui, shell.tab, p));
+}
+
+fn tab_label(t: Tab) -> String {
+    match t {
+        Tab::Loops => tr!("drawer-tab-loops"),
+        Tab::Eq => tr!("drawer-tab-eq"),
+        Tab::Trainer => tr!("drawer-tab-trainer"),
+        Tab::Export => tr!("drawer-tab-export"),
+        Tab::Stems => tr!("drawer-tab-stems"),
+    }
 }
 
 /// One tab's content. Empty until its panel lands.

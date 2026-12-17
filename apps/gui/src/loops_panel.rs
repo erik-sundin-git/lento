@@ -71,10 +71,10 @@ impl LoopsPanel {
         ui.separator();
         self.pack_row(ui, view);
         ui.separator();
-        ui.strong("Loops");
+        ui.strong(tr!("loops-heading"));
         let rows = view.loop_rows();
         if rows.is_empty() {
-            ui.weak("No saved loops: set A and B, then Save loop.");
+            ui.weak(tr!("loops-none"));
         }
         for r in rows {
             ui.push_id(&r.id, |ui| {
@@ -84,26 +84,39 @@ impl LoopsPanel {
                         ui.make_persistent_id("name"),
                         &r.name,
                         130.0,
-                        "Loop name",
+                        &tr!("loops-name-hint"),
                     ) {
                         view.rename_loop_id(&r.id, &n);
                     }
-                    let recall = egui::Button::new("Recall")
+                    let recall = egui::Button::new(tr!("loops-recall"))
                         .selected(r.active)
                         .min_size(egui::Vec2::splat(MIN_CONTROL));
                     if ui.add(recall).clicked() {
                         let c = view.recall_loop_id(&r.id);
                         send_all(view, engine, c);
                     }
-                    let del = egui::Button::new("Delete").min_size(egui::Vec2::splat(MIN_CONTROL));
+                    let del = egui::Button::new(tr!("loops-delete"))
+                        .min_size(egui::Vec2::splat(MIN_CONTROL));
                     if ui.add(del).clicked() {
                         view.delete_loop_id(&r.id);
                     }
                 });
                 ui.horizontal(|ui| {
                     let (a, b) = (fmt_time(r.a), fmt_time(r.b));
-                    let na = commit_field(ui, ui.make_persistent_id("a"), &a, 80.0, "Loop A");
-                    let nb = commit_field(ui, ui.make_persistent_id("b"), &b, 80.0, "Loop B");
+                    let na = commit_field(
+                        ui,
+                        ui.make_persistent_id("a"),
+                        &a,
+                        80.0,
+                        &tr!("loops-a-hint"),
+                    );
+                    let nb = commit_field(
+                        ui,
+                        ui.make_persistent_id("b"),
+                        &b,
+                        80.0,
+                        &tr!("loops-b-hint"),
+                    );
                     if na.is_some() || nb.is_some() {
                         let c = view.set_loop_text(&r.id, &na.unwrap_or(a), &nb.unwrap_or(b));
                         send_all(view, engine, c);
@@ -113,13 +126,13 @@ impl LoopsPanel {
             });
             ui.separator();
         }
-        ui.strong("Markers");
+        ui.strong(tr!("loops-markers-heading"));
         let rows = view.marker_rows();
         if rows.is_empty() {
-            ui.weak("No markers: press M to add one at the playhead.");
+            ui.weak(tr!("loops-no-markers"));
         }
         if self.picked.is_some() {
-            ui.colored_label(t.accent, "Shift-click a second marker to loop between them");
+            ui.colored_label(t.accent, tr!("loops-pick-second"));
         }
         for m in rows {
             ui.push_id(&m.id, |ui| {
@@ -128,9 +141,7 @@ impl LoopsPanel {
                     let num = egui::Button::new(format!("#{}", m.number))
                         .selected(picked)
                         .min_size(egui::Vec2::splat(MIN_CONTROL));
-                    let r = ui
-                        .add(num)
-                        .on_hover_text("click seeks; Shift-click picks two markers for a loop");
+                    let r = ui.add(num).on_hover_text(tr!("loops-marker-tip"));
                     if r.clicked() {
                         if ui.input(|i| i.modifiers.shift) {
                             self.pick(view, engine, &m.id);
@@ -144,14 +155,18 @@ impl LoopsPanel {
                         ui.make_persistent_id("label"),
                         &m.label,
                         110.0,
-                        "Marker name",
+                        &tr!("loops-marker-name-hint"),
                     ) {
                         view.rename_marker_id(&m.id, &n);
                     }
                     let text = fmt_time(m.t);
-                    if let Some(n) =
-                        commit_field(ui, ui.make_persistent_id("t"), &text, 80.0, "Marker time")
-                    {
+                    if let Some(n) = commit_field(
+                        ui,
+                        ui.make_persistent_id("t"),
+                        &text,
+                        80.0,
+                        &tr!("loops-marker-time-hint"),
+                    ) {
                         match view.parse_time(&n) {
                             Ok(t) => view.move_marker_id(&m.id, t),
                             Err(e) => view.msg = e,
@@ -161,7 +176,7 @@ impl LoopsPanel {
                 ui.horizontal(|ui| {
                     if ui
                         .add(
-                            egui::Button::new("Loop to next")
+                            egui::Button::new(tr!("loops-loop-to-next"))
                                 .min_size(egui::vec2(0.0, MIN_CONTROL)),
                         )
                         .clicked()
@@ -170,7 +185,10 @@ impl LoopsPanel {
                         send_all(view, engine, c);
                     }
                     if ui
-                        .add(egui::Button::new("Delete").min_size(egui::vec2(0.0, MIN_CONTROL)))
+                        .add(
+                            egui::Button::new(tr!("loops-delete"))
+                                .min_size(egui::vec2(0.0, MIN_CONTROL)),
+                        )
                         .clicked()
                     {
                         view.delete_marker_id(&m.id);
@@ -195,7 +213,7 @@ impl LoopsPanel {
     /// Export and import of the loop pack, by path.
     fn pack_row(&mut self, ui: &mut egui::Ui, view: &mut View) {
         ui.horizontal(|ui| {
-            ui.label("Pack file");
+            ui.label(tr!("loops-pack-file"));
             ui.add(
                 egui::TextEdit::singleline(&mut self.path)
                     .hint_text(default_pack(view).display().to_string())
@@ -203,19 +221,19 @@ impl LoopsPanel {
             );
         });
         ui.horizontal(|ui| {
-            let b = |t| egui::Button::new(t).min_size(egui::Vec2::splat(MIN_CONTROL));
+            let b = |t: String| egui::Button::new(t).min_size(egui::Vec2::splat(MIN_CONTROL));
             let path = if self.path.trim().is_empty() {
                 default_pack(view)
             } else {
                 self.path.trim().into()
             };
-            if ui.add(b("Export pack")).clicked() {
+            if ui.add(b(tr!("loops-export-pack"))).clicked() {
                 self.note = view
                     .export_loops_file(&path)
                     .err()
                     .unwrap_or_else(|| view.msg.clone());
             }
-            if ui.add(b("Import pack")).clicked() {
+            if ui.add(b(tr!("loops-import-pack"))).clicked() {
                 self.note = match view.import_loops_file(&path) {
                     Ok(_) => view.msg.clone(),
                     Err(e) => e,
@@ -233,28 +251,28 @@ impl LoopsPanel {
 fn tools(ui: &mut egui::Ui, view: &mut View, engine: &Engine, undo: &mut Undo) {
     let looped = view.region.is_some();
     ui.horizontal_wrapped(|ui| {
-        let b = |ui: &mut egui::Ui, text: &str, on: bool| {
+        let b = |ui: &mut egui::Ui, text: String, on: bool| {
             ui.add_enabled(
                 on,
                 egui::Button::new(text).min_size(egui::Vec2::splat(MIN_CONTROL)),
             )
             .clicked()
         };
-        let cmds = if b(ui, "Halve", looped) {
+        let cmds = if b(ui, tr!("loops-halve"), looped) {
             view.scale_loop(0.5)
-        } else if b(ui, "Double", looped) {
+        } else if b(ui, tr!("loops-double"), looped) {
             view.scale_loop(2.0)
-        } else if b(ui, "Shift <", looped) {
+        } else if b(ui, tr!("loops-shift-back"), looped) {
             view.shift_loop(false)
-        } else if b(ui, "Shift >", looped) {
+        } else if b(ui, tr!("loops-shift-forward"), looped) {
             view.shift_loop(true)
-        } else if b(ui, "A to start", looped) {
+        } else if b(ui, tr!("loops-a-to-start"), looped) {
             view.reset_loop_start()
-        } else if b(ui, "B to end", looped) {
+        } else if b(ui, tr!("loops-b-to-end"), looped) {
             view.reset_loop_end()
-        } else if b(ui, "Undo", undo.can_undo()) {
+        } else if b(ui, tr!("loops-undo"), undo.can_undo()) {
             undo.undo(view)
-        } else if b(ui, "Redo", undo.can_redo()) {
+        } else if b(ui, tr!("loops-redo"), undo.can_redo()) {
             undo.redo(view)
         } else {
             vec![]
@@ -276,10 +294,10 @@ fn default_pack(view: &View) -> std::path::PathBuf {
 pub fn progress_text(reached: Option<f64>, best: Option<f64>) -> String {
     let mut v = Vec::new();
     if let Some(r) = reached {
-        v.push(format!("reached {}", percent_text(r)));
+        v.push(tr!("loops-reached", "value" => percent_text(r)));
     }
     if let Some(b) = best {
-        v.push(format!("best {}", percent_text(b)));
+        v.push(tr!("loops-best", "value" => percent_text(b)));
     }
     v.join(", ")
 }

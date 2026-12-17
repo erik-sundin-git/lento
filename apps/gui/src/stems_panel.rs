@@ -67,7 +67,7 @@ impl Download {
             for i in 1..=f.steps {
                 std::thread::sleep(std::time::Duration::from_millis(f.step_ms));
                 if c.load(Ordering::Relaxed) {
-                    return Err("The model download was cancelled.".into());
+                    return Err(tr!("stems-download-cancelled"));
                 }
                 p.store((i as f32 / f.steps as f32).to_bits(), Ordering::Relaxed);
             }
@@ -99,7 +99,7 @@ impl Download {
             Self::Real(d) => d.finish().map(|_| ()),
             Self::Fake { handle, .. } => handle
                 .join()
-                .unwrap_or_else(|_| Err("The model download stopped unexpectedly.".into())),
+                .unwrap_or_else(|_| Err(tr!("stems-download-stopped"))),
         }
     }
 }
@@ -324,7 +324,7 @@ impl StemsPanel {
                 Ok(Ok(Started::Ready(l))) => self.ready(view, engine, l),
                 Ok(Err(e)) => self.fail(e),
                 Err(TryRecvError::Empty) => self.job = Job::Starting(rx),
-                Err(TryRecvError::Disconnected) => self.fail("Stem splitting stopped.".into()),
+                Err(TryRecvError::Disconnected) => self.fail(tr!("stems-split-stopped")),
             },
             Job::Splitting(s) if s.is_finished() => {
                 let (tx, rx) = mpsc::channel();
@@ -335,7 +335,7 @@ impl StemsPanel {
                     });
                 match spawned {
                     Ok(_) => self.job = Job::Loading(rx),
-                    Err(e) => self.fail(format!("Stem splitting could not finish: {e}")),
+                    Err(e) => self.fail(tr!("stems-split-finish-failed", "error" => e)),
                 }
             }
             Job::Loading(rx) => match rx.try_recv() {
@@ -343,12 +343,12 @@ impl StemsPanel {
                 Ok(Ok(None)) => {}
                 Ok(Err(e)) => self.fail(e),
                 Err(TryRecvError::Empty) => self.job = Job::Loading(rx),
-                Err(TryRecvError::Disconnected) => self.fail("Stem splitting stopped.".into()),
+                Err(TryRecvError::Disconnected) => self.fail(tr!("stems-split-stopped")),
             },
             Job::Downloading(d) if d.is_finished() => match d.finish() {
                 Ok(()) => {
                     // The user asked for a split: go on with it.
-                    self.status = Some("Stem model downloaded".into());
+                    self.status = Some(tr!("stems-model-downloaded"));
                     let then = setup.fake_download.as_ref().map(|f| StemsSetup {
                         backend: f.then.clone(),
                         ..setup.clone()
@@ -371,24 +371,24 @@ impl StemsPanel {
         self.pcm = Some(l.tracks.pcm().clone());
         lento_control::session::load_stems(engine, view, l.tracks, l.names, &l.model);
         view.aux.dirty = true;
-        self.status = Some(l.warning.unwrap_or_else(|| "Stems ready".into()));
+        self.status = Some(l.warning.unwrap_or_else(|| tr!("stems-ready")));
     }
 
     /// Starts a split of the open song on a worker thread.
     fn split(&mut self, engine: &Engine, song: Option<PathBuf>, setup: &StemsSetup) {
         let (Some(file), Some(pcm), Some(cache)) = (song, engine.song_pcm(), setup.cache.clone())
         else {
-            return self.fail("There is no song or stem cache to split into.".into());
+            return self.fail(tr!("stems-no-song"));
         };
         if !pcm.is_complete() {
-            return self.fail("The song is still decoding; split it when that is done.".into());
+            return self.fail(tr!("stems-still-decoding"));
         }
         let (backend, models) = (setup.backend.clone(), setup.models.clone());
         self.key = engine.snapshot().song;
         let (tx, rx) = mpsc::channel();
         let run = move || -> Result<Started, String> {
             let id = lento_session::fast_id(&file)
-                .map_err(|e| format!("The song cannot be read: {e}"))?;
+                .map_err(|e| tr!("stems-cannot-read", "error" => e))?;
             match stems::open_in(&cache, &id, &backend, pcm, models.as_ref())? {
                 Opened::Splitting(s) => Ok(Started::Split(s)),
                 Opened::Cached(s) => Ok(Started::Ready(Loaded {
@@ -411,7 +411,7 @@ impl StemsPanel {
             });
         match spawned {
             Ok(_) => self.job = Job::Starting(rx),
-            Err(e) => self.fail(format!("Stem splitting could not start: {e}")),
+            Err(e) => self.fail(tr!("stems-split-start-failed", "error" => e)),
         }
     }
 
@@ -425,7 +425,7 @@ impl StemsPanel {
         };
         let started = setup
             .models()
-            .ok_or_else(|| "There is no data directory for the stem models.".to_owned())
+            .ok_or_else(|| tr!("stems-no-data-dir"))
             .and_then(|m| ModelDownload::start(m, id));
         match started {
             Ok(d) => self.job = Job::Downloading(Download::Real(d)),
@@ -447,46 +447,52 @@ impl StemsPanel {
             return mixer(ui, view, engine, t);
         }
         let Some(song) = song else {
-            ui.weak("Open a song to split it into stems.");
+            ui.weak(tr!("stems-open-song"));
             return;
         };
         match &self.job {
             Job::Idle => {
-                if button(ui, "Split stems") {
+                if button(ui, &tr!("stems-split")) {
                     self.split(engine, Some(song.into()), setup);
                 }
             }
             Job::Starting(_) | Job::Loading(_) => {
                 ui.add(
                     egui::ProgressBar::new(1.0)
-                        .text("Preparing stems")
+                        .text(tr!("stems-preparing"))
                         .animate(true),
                 );
-                if button(ui, "Cancel") {
+                if button(ui, &tr!("stems-cancel")) {
                     self.reset();
                 }
             }
             Job::Splitting(s) => {
                 let p = s.progress();
-                ui.add(egui::ProgressBar::new(p).text(format!("Splitting {:.0}%", p * 100.0)));
-                if button(ui, "Cancel") {
+                ui.add(
+                    egui::ProgressBar::new(p)
+                        .text(tr!("stems-splitting", "percent" => format!("{:.0}", p * 100.0))),
+                );
+                if button(ui, &tr!("stems-cancel")) {
                     self.reset();
                 }
             }
             Job::Downloading(d) => {
                 let p = d.progress();
-                ui.add(egui::ProgressBar::new(p).text(format!("Downloading {:.0}%", p * 100.0)));
-                if button(ui, "Cancel") {
+                ui.add(
+                    egui::ProgressBar::new(p)
+                        .text(tr!("stems-downloading", "percent" => format!("{:.0}", p * 100.0))),
+                );
+                if button(ui, &tr!("stems-cancel")) {
                     self.job = Job::Idle; // dropping the handle cancels
                 }
             }
             Job::Failed(e) => {
                 ui.colored_label(ui.visuals().error_fg_color, e.as_str());
                 if let Some(mb) = setup.missing_model() {
-                    if button(ui, &format!("Download model ({mb} MB)")) {
+                    if button(ui, &tr!("stems-download-model", "mb" => mb)) {
                         self.download(setup);
                     }
-                } else if button(ui, "Split stems") {
+                } else if button(ui, &tr!("stems-split")) {
                     self.split(engine, Some(song.into()), setup);
                 }
             }
@@ -550,8 +556,11 @@ fn mixer(ui: &mut egui::Ui, view: &mut View, engine: &Engine, t: &Tokens) {
                 let slider = ui.add(slider);
                 let (name, gain_text) = (row.name.as_str(), row.gain.as_str());
                 slider.widget_info(|| {
-                    let mut i =
-                        egui::WidgetInfo::slider(true, f64::from(gain), format!("{name} fader"));
+                    let mut i = egui::WidgetInfo::slider(
+                        true,
+                        f64::from(gain),
+                        tr!("stems-fader", "name" => name),
+                    );
                     i.current_text_value = Some(gain_text.to_string());
                     i
                 });
@@ -559,29 +568,28 @@ fn mixer(ui: &mut egui::Ui, view: &mut View, engine: &Engine, t: &Tokens) {
                     clicks.push(Click::Row(i, StemAction::Gain(g - gain)));
                 }
                 ui.label(&row.gain);
-                let toggle = |ui: &mut egui::Ui, on: bool, s: &str, verb: &str| {
+                let toggle = |ui: &mut egui::Ui, on: bool, s: &str, label: String| {
                     let r = ui.add(
                         egui::Button::new(s)
                             .selected(on)
                             .min_size(egui::Vec2::splat(MIN_CONTROL)),
                     );
-                    let label = format!("{verb} {}", row.name);
                     r.widget_info(|| {
                         egui::WidgetInfo::selected(egui::Role::Button, true, on, &label)
                     });
                     r.clicked()
                 };
-                if toggle(ui, row.mute, "M", "Mute") {
+                if toggle(ui, row.mute, "M", tr!("stems-mute", "name" => row.name)) {
                     clicks.push(Click::Row(i, StemAction::Mute));
                 }
-                if toggle(ui, row.solo, "S", "Solo") {
+                if toggle(ui, row.solo, "S", tr!("stems-solo", "name" => row.name)) {
                     clicks.push(Click::Row(i, StemAction::Solo));
                 }
             });
         });
     }
     ui.horizontal_wrapped(|ui| {
-        if button(ui, "Reset") {
+        if button(ui, &tr!("stems-reset")) {
             clicks.push(Click::All(StemAction::Reset));
         }
         for (n, name) in presets.iter().enumerate() {

@@ -64,27 +64,27 @@ pub fn show(
         .exact_size(MIN_TARGET + 16.0)
         .show(ui, |ui| {
             ui.horizontal_centered(|ui| {
-                if button(ui, "|<", "Go to start", false, t) {
+                if button(ui, "|<", &tr!("transport-go-to-start"), false, t) {
                     acts.push(Action::GoStart);
                 }
-                if button(ui, "<<", "Back 2 s", false, t) {
+                if button(ui, "<<", &tr!("transport-back-2s"), false, t) {
                     acts.push(Action::Seek(-SEEK_STEP));
                 }
                 let (text, label) = if playing {
-                    ("||", "Pause")
+                    ("||", tr!("transport-pause"))
                 } else {
-                    (">", "Play")
+                    (">", tr!("transport-play"))
                 };
-                if button(ui, text, label, playing, t) {
+                if button(ui, text, &label, playing, t) {
                     acts.push(Action::TogglePlay);
                 }
-                if button(ui, ">>", "Forward 2 s", false, t) {
+                if button(ui, ">>", &tr!("transport-forward-2s"), false, t) {
                     acts.push(Action::Seek(SEEK_STEP));
                 }
-                if button(ui, ">|", "Go to end", false, t) {
+                if button(ui, ">|", &tr!("transport-go-to-end"), false, t) {
                     acts.push(Action::GoEnd);
                 }
-                if button(ui, "Loop", "Loop", view.looping, t) {
+                if button(ui, "Loop", &tr!("transport-loop"), view.looping, t) {
                     acts.push(Action::ToggleLoop);
                 }
             });

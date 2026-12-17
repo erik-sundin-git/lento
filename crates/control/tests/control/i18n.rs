@@ -88,22 +88,34 @@ fn ids_used_in_the_source_exist_in_english() {
     let en = messages(EN_FTL);
     let mut seen = 0;
     for f in files {
-        if f.ends_with("control/src/i18n.rs") {
+        if f.ends_with("control/src/i18n.rs") || f.ends_with("gui/src/i18n.rs") {
             continue; // its unit tests use made-up ids on purpose
         }
         let text = std::fs::read_to_string(&f).unwrap();
-        for pat in ["tr(\"", "tr_args(\"", "title_id: \""] {
+        for pat in ["tr(", "tr_args(", "title_id: ", "tr!(", "name_id: "] {
             for (at, _) in text.match_indices(pat) {
                 let before = text[..at].chars().next_back();
                 if before.is_some_and(|c| c.is_alphanumeric() || c == '_') {
-                    continue; // `str("`, `ctr("`: not a translation call
+                    continue; // `str("`, `ctr("`, `title_id: `: not a translation call
                 }
-                let rest = &text[at + pat.len()..];
+                // rustfmt may put the id on the next line; a non-literal argument is skipped.
+                let rest = text[at + pat.len()..].trim_start();
+                let Some(rest) = rest.strip_prefix('"') else {
+                    continue;
+                };
                 let id = &rest[..rest.find('"').unwrap()];
                 seen += 1;
                 assert!(en.contains_key(id), "{}: unknown id {id}", f.display());
             }
         }
+    }
+    // Menu items name their id as a plain literal next to the label.
+    let menu = std::fs::read_to_string(root.join("crates/control/src/menu.rs")).unwrap();
+    for (at, _) in menu.match_indices("\"menu-item-") {
+        let rest = &menu[at + 1..];
+        let id = &rest[..rest.find('"').unwrap()];
+        seen += 1;
+        assert!(en.contains_key(id), "menu.rs: unknown id {id}");
     }
     assert!(seen >= 5, "found only {seen} ids; is the scan broken?");
 }

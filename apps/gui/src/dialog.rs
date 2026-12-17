@@ -9,18 +9,24 @@ use std::process::Command;
 /// `Ok(None)` = cancelled; `Err` = no dialog could be shown (text for the status line).
 pub type Picked = Result<Option<PathBuf>, String>;
 
-const NO_DIALOG: &str = "No file dialog: install xdg-desktop-portal (with libdbus), zenity or \
-                         kdialog. Drop a file on the window instead.";
+fn tr(id: &str) -> String {
+    crate::i18n::tr(id)
+}
+
+fn no_dialog() -> String {
+    tr!("dialog-no-dialog")
+}
 
 /// A named file-type choice in the dialog; an "All files" choice is always added.
 pub struct Filter {
-    pub name: &'static str,
+    /// Fluent id of the filter's name.
+    pub name_id: &'static str,
     pub exts: &'static [&'static str],
 }
 
 /// Audio files the decoder opens (Symphonia's formats; others may still open via "All files").
 pub const AUDIO: Filter = Filter {
-    name: "Audio files",
+    name_id: "dialog-audio-files",
     exts: &[
         // What lento-decode's Symphonia features open (crates/decode/Cargo.toml), video
         // containers included for their audio track (S17).
@@ -31,7 +37,7 @@ pub const AUDIO: Filter = Filter {
 
 /// Playlist files.
 pub const PLAYLIST: Filter = Filter {
-    name: "Playlists",
+    name_id: "dialog-playlists",
     exts: &["m3u", "m3u8"],
 };
 
@@ -58,8 +64,8 @@ fn zenity_filters(f: &Filter) -> Vec<String> {
         .map(|e| format!("*.{e} *.{}", e.to_uppercase()))
         .collect();
     vec![
-        format!("--file-filter={} | {}", f.name, globs.join(" ")),
-        "--file-filter=All files | *".into(),
+        format!("--file-filter={} | {}", tr(f.name_id), globs.join(" ")),
+        format!("--file-filter={} | *", tr!("dialog-all-files")),
     ]
 }
 
@@ -70,26 +76,34 @@ fn kdialog_filter(f: &Filter) -> String {
         .iter()
         .map(|e| format!("*.{e} *.{}", e.to_uppercase()))
         .collect();
-    format!("{}|{}\n*|All files", globs.join(" "), f.name)
+    format!(
+        "{}|{}\n*|{}",
+        globs.join(" "),
+        tr(f.name_id),
+        tr!("dialog-all-files")
+    )
 }
 
 fn pick_many_with(filter: &Filter, multi: bool) -> Result<Vec<PathBuf>, String> {
     let env: Vec<_> = std::env::vars().collect();
     if !cfg!(target_os = "linux") || portal_usable(&env, Path::new("/")) {
         let d = rfd::FileDialog::new()
-            .add_filter(filter.name, filter.exts)
-            .add_filter("All files", &["*"]);
+            .add_filter(tr(filter.name_id), filter.exts)
+            .add_filter(tr!("dialog-all-files"), &["*"]);
         return Ok(if multi {
             d.pick_files().unwrap_or_default()
         } else {
             d.pick_file().into_iter().collect()
         });
     }
-    let mut zen: Vec<String> = vec!["--file-selection".into(), "--title=Open".into()];
+    let mut zen: Vec<String> = vec![
+        "--file-selection".into(),
+        format!("--title={}", tr!("dialog-open")),
+    ];
     zen.extend(zenity_filters(filter));
     let mut kde: Vec<String> = vec!["--getopenfilename".into(), ".".into()];
     kde.push(kdialog_filter(filter));
-    kde.extend(["--title".into(), "Open".into()]);
+    kde.extend(["--title".into(), tr!("dialog-open")]);
     if multi {
         // Zenity separates by `|` by default; a newline cannot be in a path we care about.
         zen.extend(["--multiple".into(), "--separator=\n".into()]);
@@ -104,7 +118,7 @@ fn pick_many_with(filter: &Filter, multi: bool) -> Result<Vec<PathBuf>, String> 
             Ok(r) => return r,
         }
     }
-    Err(NO_DIALOG.into())
+    Err(no_dialog())
 }
 
 /// The same dialog to choose where to save (a playlist, M4-20).
@@ -118,8 +132,13 @@ pub fn pick_folder() -> Picked {
     if !cfg!(target_os = "linux") || portal_usable(&env, Path::new("/")) {
         return Ok(rfd::FileDialog::new().pick_folder());
     }
-    let zen = ["--file-selection", "--directory", "--title=Folder"];
-    let kde = ["--getexistingdirectory", ".", "--title", "Folder"];
+    let title = tr!("dialog-folder");
+    let zen = [
+        "--file-selection",
+        "--directory",
+        &format!("--title={title}"),
+    ];
+    let kde = ["--getexistingdirectory", ".", "--title", &title];
     for (prog, args) in [("zenity", &zen[..]), ("kdialog", &kde[..])] {
         match run(prog, args) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -127,7 +146,7 @@ pub fn pick_folder() -> Picked {
             Ok(r) => return r,
         }
     }
-    Err(NO_DIALOG.into())
+    Err(no_dialog())
 }
 
 fn pick(save: bool) -> Picked {
@@ -136,12 +155,13 @@ fn pick(save: bool) -> Picked {
     // Only Linux needs the portal check; elsewhere rfd uses the native dialog.
     if !cfg!(target_os = "linux") || portal_usable(&env, Path::new("/")) {
         return Ok(rfd::FileDialog::new()
-            .add_filter("Playlist", &["m3u8", "m3u"])
+            .add_filter(tr!("dialog-playlist"), &["m3u8", "m3u"])
             .set_file_name("playlist.m3u8")
             .save_file());
     }
     let zen = ["--file-selection", "--save", "--confirm-overwrite"];
-    let kde = ["--getsavefilename", ".", "--title", "Save"];
+    let title = tr!("dialog-save");
+    let kde = ["--getsavefilename", ".", "--title", &title];
     for (prog, args) in [("zenity", &zen[..]), ("kdialog", &kde[..])] {
         match run(prog, args) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -149,7 +169,7 @@ fn pick(save: bool) -> Picked {
             Ok(r) => return r,
         }
     }
-    Err(NO_DIALOG.into())
+    Err(no_dialog())
 }
 
 fn run(prog: &str, args: &[&str]) -> std::io::Result<Picked> {
@@ -166,7 +186,7 @@ fn run_many(prog: &str, args: &[&str]) -> std::io::Result<Result<Vec<PathBuf>, S
             .map(PathBuf::from)
             .collect()),
         Some(1) => Ok(Vec::new()), // both tools: 1 = cancelled
-        c => Err(format!("{prog} failed ({c:?})")),
+        c => Err(tr!("dialog-failed", "prog" => prog, "code" => format!("{c:?}"))),
     })
 }
 
