@@ -38,11 +38,13 @@ pub fn show(
     driver: &mut TrainerDriver,
 ) {
     let running = driver.running(view);
-    let mut b = egui::Button::new(egui::RichText::new(tr!("trainer-button")).color(if running {
-        t.on_accent
-    } else {
-        t.text
-    }))
+    let mut b = egui::Button::new(
+        egui::RichText::new(tr!("trainer-button")).color(if running {
+            t.on_accent
+        } else {
+            t.text
+        }),
+    )
     .min_size(egui::Vec2::splat(MIN_CONTROL));
     if running {
         b = b.fill(t.accent);

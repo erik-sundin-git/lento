@@ -35,7 +35,10 @@ pub fn row(ui: &mut egui::Ui, view: &mut View, engine: &Engine) {
         {
             edits.push(("gap", gap.to_string()));
         }
-        if ui.checkbox(&mut gap_loop, tr!("loops-gap-is-loop-length")).changed() {
+        if ui
+            .checkbox(&mut gap_loop, tr!("loops-gap-is-loop-length"))
+            .changed()
+        {
             let v = if gap_loop {
                 "loop".into()
             } else {

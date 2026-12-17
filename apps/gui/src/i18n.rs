@@ -10,7 +10,9 @@ static CURRENT: LazyLock<RwLock<Arc<I18n>>> =
     LazyLock::new(|| RwLock::new(Arc::new(I18n::default())));
 
 fn current() -> Arc<I18n> {
-    CURRENT.read().map_or_else(|e| e.into_inner().clone(), |g| g.clone())
+    CURRENT
+        .read()
+        .map_or_else(|e| e.into_inner().clone(), |g| g.clone())
 }
 
 /// Makes `i18n` the translation `tr!` uses.

@@ -95,15 +95,28 @@ impl LoopsPanel {
                         let c = view.recall_loop_id(&r.id);
                         send_all(view, engine, c);
                     }
-                    let del = egui::Button::new(tr!("loops-delete")).min_size(egui::Vec2::splat(MIN_CONTROL));
+                    let del = egui::Button::new(tr!("loops-delete"))
+                        .min_size(egui::Vec2::splat(MIN_CONTROL));
                     if ui.add(del).clicked() {
                         view.delete_loop_id(&r.id);
                     }
                 });
                 ui.horizontal(|ui| {
                     let (a, b) = (fmt_time(r.a), fmt_time(r.b));
-                    let na = commit_field(ui, ui.make_persistent_id("a"), &a, 80.0, &tr!("loops-a-hint"));
-                    let nb = commit_field(ui, ui.make_persistent_id("b"), &b, 80.0, &tr!("loops-b-hint"));
+                    let na = commit_field(
+                        ui,
+                        ui.make_persistent_id("a"),
+                        &a,
+                        80.0,
+                        &tr!("loops-a-hint"),
+                    );
+                    let nb = commit_field(
+                        ui,
+                        ui.make_persistent_id("b"),
+                        &b,
+                        80.0,
+                        &tr!("loops-b-hint"),
+                    );
                     if na.is_some() || nb.is_some() {
                         let c = view.set_loop_text(&r.id, &na.unwrap_or(a), &nb.unwrap_or(b));
                         send_all(view, engine, c);
@@ -128,9 +141,7 @@ impl LoopsPanel {
                     let num = egui::Button::new(format!("#{}", m.number))
                         .selected(picked)
                         .min_size(egui::Vec2::splat(MIN_CONTROL));
-                    let r = ui
-                        .add(num)
-                        .on_hover_text(tr!("loops-marker-tip"));
+                    let r = ui.add(num).on_hover_text(tr!("loops-marker-tip"));
                     if r.clicked() {
                         if ui.input(|i| i.modifiers.shift) {
                             self.pick(view, engine, &m.id);
@@ -149,9 +160,13 @@ impl LoopsPanel {
                         view.rename_marker_id(&m.id, &n);
                     }
                     let text = fmt_time(m.t);
-                    if let Some(n) =
-                        commit_field(ui, ui.make_persistent_id("t"), &text, 80.0, &tr!("loops-marker-time-hint"))
-                    {
+                    if let Some(n) = commit_field(
+                        ui,
+                        ui.make_persistent_id("t"),
+                        &text,
+                        80.0,
+                        &tr!("loops-marker-time-hint"),
+                    ) {
                         match view.parse_time(&n) {
                             Ok(t) => view.move_marker_id(&m.id, t),
                             Err(e) => view.msg = e,
@@ -170,7 +185,10 @@ impl LoopsPanel {
                         send_all(view, engine, c);
                     }
                     if ui
-                        .add(egui::Button::new(tr!("loops-delete")).min_size(egui::vec2(0.0, MIN_CONTROL)))
+                        .add(
+                            egui::Button::new(tr!("loops-delete"))
+                                .min_size(egui::vec2(0.0, MIN_CONTROL)),
+                        )
                         .clicked()
                     {
                         view.delete_marker_id(&m.id);

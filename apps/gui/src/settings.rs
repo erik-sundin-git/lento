@@ -188,7 +188,10 @@ impl Settings {
                 (ThemeChoice::System, tr!("settings-theme-system")),
                 (ThemeChoice::Dark, tr!("settings-theme-dark")),
                 (ThemeChoice::Light, tr!("settings-theme-light")),
-                (ThemeChoice::HighContrast, tr!("settings-theme-high-contrast")),
+                (
+                    ThemeChoice::HighContrast,
+                    tr!("settings-theme-high-contrast"),
+                ),
             ] {
                 if ui.selectable_label(self.theme == t, &name).clicked() && self.theme != t {
                     self.theme = t;

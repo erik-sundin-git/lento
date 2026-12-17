@@ -111,7 +111,9 @@ fn dial(ui: &mut egui::Ui, name: &str, unit: f64, is_default: bool, t: &Tokens) 
         egui::Vec2::splat(MIN_CONTROL),
         egui::Sense::click_and_drag(),
     );
-    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, true, tr!("value-dial", "name" => name)));
+    r.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::Role::Slider, true, tr!("value-dial", "name" => name))
+    });
     let (c, rad) = (rect.center(), MIN_CONTROL / 2.0 - 4.0);
     let at = |u: f64, k: f32| {
         let a = ((u - 0.5) * 270.0).to_radians() as f32;
@@ -378,7 +380,11 @@ fn pitch_field(ui: &mut egui::Ui, view: &mut View, engine: &Engine, t: &Tokens, 
     let (name, shown, step) = if cents {
         (tr!("value-cents"), format!("{:+} c", cur.cents()), 5)
     } else {
-        (tr!("value-semitones"), format!("{:+} st", cur.semitones()), 100)
+        (
+            tr!("value-semitones"),
+            format!("{:+} st", cur.semitones()),
+            100,
+        )
     };
     let part = if cents { cur.cents() } else { cur.semitones() };
     let f = Field {

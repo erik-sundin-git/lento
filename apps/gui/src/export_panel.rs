@@ -383,7 +383,10 @@ impl ExportPanel {
             .on_hover_text(tr!("export-apply-volume-tip"));
         ui.horizontal_wrapped(|ui| {
             ui.label(tr!("export-sample-rate"));
-            if ui.selectable_label(o.rate.is_none(), tr!("export-rate-songs")).clicked() {
+            if ui
+                .selectable_label(o.rate.is_none(), tr!("export-rate-songs"))
+                .clicked()
+            {
                 o.rate = None;
             }
             for r in lento_control::EXPORT_RATES {
@@ -411,7 +414,10 @@ impl ExportPanel {
                 .hint_text(tr!("export-folder-hint"))
                 .desired_width(room);
             ui.add(hint);
-            if ui.add_enabled(!busy, button(&tr!("export-browse"))).clicked() {
+            if ui
+                .add_enabled(!busy, button(&tr!("export-browse")))
+                .clicked()
+            {
                 let (tx, rx) = channel();
                 let ctx = ui.ctx().clone();
                 std::thread::spawn(move || {

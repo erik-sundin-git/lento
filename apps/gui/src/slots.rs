@@ -43,7 +43,10 @@ impl Slots {
     pub fn show(&mut self, ui: &mut egui::Ui, view: &mut View, engine: &Engine) {
         let mut acts = Vec::new();
         let save = ui
-            .add_enabled(view.region.is_some(), egui::Button::new(tr!("loops-save-loop")))
+            .add_enabled(
+                view.region.is_some(),
+                egui::Button::new(tr!("loops-save-loop")),
+            )
             .on_disabled_hover_text(tr!("loops-set-loop-first"));
         if save.clicked() {
             self.begin_save(view);
@@ -70,7 +73,10 @@ impl Slots {
                         ui.close();
                     }
                     if ui
-                        .add_enabled(view.region.is_some(), egui::Button::new(tr!("loops-overwrite")))
+                        .add_enabled(
+                            view.region.is_some(),
+                            egui::Button::new(tr!("loops-overwrite")),
+                        )
                         .on_disabled_hover_text(tr!("loops-set-loop-first"))
                         .clicked()
                     {

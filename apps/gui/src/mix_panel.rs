@@ -103,7 +103,8 @@ fn top_row(ui: &mut egui::Ui, view: &View, t: &Tokens, acts: &mut Vec<MixAction>
         if toggle(ui, view.session.playback.formant, &tr!("mix-formant"), t) {
             acts.push(MixAction::ToggleFormant);
         }
-        let menu = ui.add(egui::Button::new(tr!("mix-presets")).min_size(egui::Vec2::splat(MIN_CONTROL)));
+        let menu =
+            ui.add(egui::Button::new(tr!("mix-presets")).min_size(egui::Vec2::splat(MIN_CONTROL)));
         egui::Popup::menu(&menu).show(|ui| {
             for (i, p) in EQ_PRESETS.iter().enumerate() {
                 if ui.button(preset_name(p.name)).clicked() {
@@ -118,8 +119,10 @@ fn top_row(ui: &mut egui::Ui, view: &View, t: &Tokens, acts: &mut Vec<MixAction>
                     let name = slot
                         .as_ref()
                         .map_or_else(|| tr!("mix-slot-empty"), |p| p.name.clone());
-                    let r =
-                        ui.add_enabled(slot.is_some(), egui::Button::new(tr!("mix-slot-recall", "n" => n, "name" => name)));
+                    let r = ui.add_enabled(
+                        slot.is_some(),
+                        egui::Button::new(tr!("mix-slot-recall", "n" => n, "name" => name)),
+                    );
                     if r.clicked() {
                         acts.push(MixAction::RecallPreset(n));
                         ui.close();

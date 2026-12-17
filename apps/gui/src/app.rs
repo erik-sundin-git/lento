@@ -918,18 +918,16 @@ pub fn run(file: Option<PathBuf>) -> eframe::Result {
             let loaded = lento_config::load(&lento_config::Overrides::default()).ok();
             crate::i18n::set(Arc::new(lento_control::i18n::I18n::new(
                 lento_control::i18n::resolve_locale_env(
-                    loaded.as_ref().and_then(|l| l.config.gui.language.as_deref()),
+                    loaded
+                        .as_ref()
+                        .and_then(|l| l.config.gui.language.as_deref()),
                 ),
             )));
             let (engine, rx, startup) = match Engine::live(cfg.clone(), None) {
                 Ok((e, r)) => (e, r, None),
                 Err(err) => {
                     let (e, r) = Engine::new(cfg)?;
-                    (
-                        e,
-                        r,
-                        Some(tr!("app-no-device", "error" => err)),
-                    )
+                    (e, r, Some(tr!("app-no-device", "error" => err)))
                 }
             };
             let mut app = App::new(&cc.egui_ctx, engine, rx, startup, None);

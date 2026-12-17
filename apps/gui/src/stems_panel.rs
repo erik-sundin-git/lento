@@ -468,14 +468,20 @@ impl StemsPanel {
             }
             Job::Splitting(s) => {
                 let p = s.progress();
-                ui.add(egui::ProgressBar::new(p).text(tr!("stems-splitting", "percent" => format!("{:.0}", p * 100.0))));
+                ui.add(
+                    egui::ProgressBar::new(p)
+                        .text(tr!("stems-splitting", "percent" => format!("{:.0}", p * 100.0))),
+                );
                 if button(ui, &tr!("stems-cancel")) {
                     self.reset();
                 }
             }
             Job::Downloading(d) => {
                 let p = d.progress();
-                ui.add(egui::ProgressBar::new(p).text(tr!("stems-downloading", "percent" => format!("{:.0}", p * 100.0))));
+                ui.add(
+                    egui::ProgressBar::new(p)
+                        .text(tr!("stems-downloading", "percent" => format!("{:.0}", p * 100.0))),
+                );
                 if button(ui, &tr!("stems-cancel")) {
                     self.job = Job::Idle; // dropping the handle cancels
                 }
@@ -550,8 +556,11 @@ fn mixer(ui: &mut egui::Ui, view: &mut View, engine: &Engine, t: &Tokens) {
                 let slider = ui.add(slider);
                 let (name, gain_text) = (row.name.as_str(), row.gain.as_str());
                 slider.widget_info(|| {
-                    let mut i =
-                        egui::WidgetInfo::slider(true, f64::from(gain), tr!("stems-fader", "name" => name));
+                    let mut i = egui::WidgetInfo::slider(
+                        true,
+                        f64::from(gain),
+                        tr!("stems-fader", "name" => name),
+                    );
                     i.current_text_value = Some(gain_text.to_string());
                     i
                 });

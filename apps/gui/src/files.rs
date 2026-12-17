@@ -204,7 +204,8 @@ impl Files {
                     Ok(o) => Msg::Opened(path, o),
                     // A broken store must not stop the song: play without a session.
                     Err(e) => {
-                        let _ = tx.send(Msg::Status(tr!("files-sessions-unavailable", "error" => e)));
+                        let _ =
+                            tx.send(Msg::Status(tr!("files-sessions-unavailable", "error" => e)));
                         Msg::Opened(path, None)
                     }
                 },

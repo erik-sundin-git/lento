@@ -493,7 +493,11 @@ impl WaveView {
                 Sense::click(),
             );
             r.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::Role::Button, true, tr!("transport-marker-a11y", "label" => m.label))
+                egui::WidgetInfo::labeled(
+                    egui::Role::Button,
+                    true,
+                    tr!("transport-marker-a11y", "label" => m.label),
+                )
             });
             if r.double_clicked() {
                 out = Some(Gesture::MarkerRename(m.id.clone()));

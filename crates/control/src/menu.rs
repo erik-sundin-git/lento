@@ -54,26 +54,58 @@ pub fn menus() -> Vec<Menu> {
                 i("Save loop", "menu-item-save-loop", Act(A::SaveLoop)),
                 Sep,
                 i("Add marker", "menu-item-add-marker", Act(A::AddMarker)),
-                i("Previous marker", "menu-item-previous-marker", Act(A::PrevMarker)),
+                i(
+                    "Previous marker",
+                    "menu-item-previous-marker",
+                    Act(A::PrevMarker),
+                ),
                 i("Next marker", "menu-item-next-marker", Act(A::NextMarker)),
                 Sep,
-                i("Undo loop edit", "menu-item-undo-loop-edit", Ui(UiAction::Undo)),
-                i("Redo loop edit", "menu-item-redo-loop-edit", Ui(UiAction::Redo)),
+                i(
+                    "Undo loop edit",
+                    "menu-item-undo-loop-edit",
+                    Ui(UiAction::Undo),
+                ),
+                i(
+                    "Redo loop edit",
+                    "menu-item-redo-loop-edit",
+                    Ui(UiAction::Redo),
+                ),
             ],
         },
         Menu {
             title: "View",
             title_id: "menu-view",
             entries: vec![
-                i("Library sidebar", "menu-item-library-sidebar", Ui(UiAction::ToggleSidebar)),
+                i(
+                    "Library sidebar",
+                    "menu-item-library-sidebar",
+                    Ui(UiAction::ToggleSidebar),
+                ),
                 i("Drawer", "menu-item-drawer", Ui(UiAction::ToggleDrawer)),
-                i("Trainer strip", "menu-item-trainer-strip", Ui(UiAction::ToggleTrainerStrip)),
+                i(
+                    "Trainer strip",
+                    "menu-item-trainer-strip",
+                    Ui(UiAction::ToggleTrainerStrip),
+                ),
                 Sep,
                 i("Zoom in", "menu-item-zoom-in", Ui(UiAction::ZoomIn)),
                 i("Zoom out", "menu-item-zoom-out", Ui(UiAction::ZoomOut)),
-                i("Zoom to song", "menu-item-zoom-to-song", Ui(UiAction::ZoomSong)),
-                i("Zoom to loop", "menu-item-zoom-to-loop", Ui(UiAction::ZoomLoop)),
-                i("Follow playhead", "menu-item-follow-playhead", Ui(UiAction::ToggleFollow)),
+                i(
+                    "Zoom to song",
+                    "menu-item-zoom-to-song",
+                    Ui(UiAction::ZoomSong),
+                ),
+                i(
+                    "Zoom to loop",
+                    "menu-item-zoom-to-loop",
+                    Ui(UiAction::ZoomLoop),
+                ),
+                i(
+                    "Follow playhead",
+                    "menu-item-follow-playhead",
+                    Ui(UiAction::ToggleFollow),
+                ),
             ],
         },
         Menu {
@@ -81,8 +113,16 @@ pub fn menus() -> Vec<Menu> {
             title_id: "menu-playback",
             entries: vec![
                 i("Play / pause", "menu-item-play-pause", Act(A::TogglePlay)),
-                i("Play from last start", "menu-item-play-from-last-start", Act(A::PlayFromLastStart)),
-                i("Play from loop A", "menu-item-play-from-loop-a", Act(A::PlayFromLoopStart)),
+                i(
+                    "Play from last start",
+                    "menu-item-play-from-last-start",
+                    Act(A::PlayFromLastStart),
+                ),
+                i(
+                    "Play from loop A",
+                    "menu-item-play-from-loop-a",
+                    Act(A::PlayFromLoopStart),
+                ),
                 Sep,
                 i("Go to start", "menu-item-go-to-start", Act(A::GoStart)),
                 i("Go to end", "menu-item-go-to-end", Act(A::GoEnd)),
@@ -90,8 +130,16 @@ pub fn menus() -> Vec<Menu> {
                 i("Forward 2 s", "menu-item-forward-2-s", Act(A::Seek(2.0))),
                 Sep,
                 i("Loop on / off", "menu-item-loop-on-off", Act(A::ToggleLoop)),
-                i("Count-in on / off", "menu-item-count-in-on-off", Act(A::ToggleCount)),
-                i("Trainer start / stop", "menu-item-trainer-start-stop", Act(A::ToggleTrainer)),
+                i(
+                    "Count-in on / off",
+                    "menu-item-count-in-on-off",
+                    Act(A::ToggleCount),
+                ),
+                i(
+                    "Trainer start / stop",
+                    "menu-item-trainer-start-stop",
+                    Act(A::ToggleTrainer),
+                ),
                 Sep,
                 i("Speed 100%", "menu-item-speed-100", Act(A::SpeedReset)),
                 i("Reset pitch", "menu-item-reset-pitch", Act(A::PitchReset)),
@@ -100,7 +148,11 @@ pub fn menus() -> Vec<Menu> {
         Menu {
             title: "Help",
             title_id: "menu-help",
-            entries: vec![i("Keyboard shortcuts", "menu-item-keyboard-shortcuts", Ui(UiAction::Help))],
+            entries: vec![i(
+                "Keyboard shortcuts",
+                "menu-item-keyboard-shortcuts",
+                Ui(UiAction::Help),
+            )],
         },
     ]
 }

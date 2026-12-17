@@ -119,10 +119,10 @@ fn pick(files: &Files, import_it: bool) {
             Ok(Some(p)) => Some(match Playlist::load_m3u(&p) {
                 Ok(l) => PlMsg::Loaded(l, p),
                 Err(e) => PlMsg::Status(tr!(
-                "playlist-cannot-read",
-                "path" => p.display(),
-                "error" => e
-            )),
+                    "playlist-cannot-read",
+                    "path" => p.display(),
+                    "error" => e
+                )),
             }),
             Ok(None) => None,
             Err(e) => Some(PlMsg::Status(e)),
@@ -153,7 +153,11 @@ pub fn show(ui: &mut egui::Ui, files: &mut Files) {
         }
         let nav = &files.view.aux.nav;
         let (file, has) = (nav.file.clone(), nav.active());
-        if ui.add_enabled_ui(has, |ui| b(ui, &tr!("playlist-save"))).inner.clicked() {
+        if ui
+            .add_enabled_ui(has, |ui| b(ui, &tr!("playlist-save")))
+            .inner
+            .clicked()
+        {
             save(files, file);
         }
         if ui
@@ -214,11 +218,7 @@ pub fn show(ui: &mut egui::Ui, files: &mut Files) {
                 play = Some(i);
             }
             let x = egui::Button::new("x").min_size(egui::vec2(MIN_CONTROL, MIN_CONTROL));
-            if ui
-                .add(x)
-                .on_hover_text(tr!("playlist-remove"))
-                .clicked()
-            {
+            if ui.add(x).on_hover_text(tr!("playlist-remove")).clicked() {
                 remove = Some(i);
             }
         });
