@@ -62,25 +62,17 @@ pub(crate) fn render(
     let p = &r.processing;
     let (speeds, _) = crate::settings::speed_list(p)?;
     if speeds.len() > 1 && (to_stdout || r.split_markers) {
-        return Err(CliError::Usage(
-            "several speeds need files: not with -o - or --split-markers".into(),
-        ));
+        return Err(CliError::Usage(tr!("cli-err-speeds-need-files")));
     }
     if r.repeat.is_some() && p.loop_count.is_some() {
-        return Err(CliError::Usage(
-            "--repeat and --loop-count are the same: give one".into(),
-        ));
+        return Err(CliError::Usage(tr!("cli-err-repeat-loop-count")));
     }
     if speeds.len() > 1 && r.output.as_deref().is_some_and(|o| !o.is_dir()) {
-        return Err(CliError::Usage(
-            "several speeds need -o DIR (or no -o), one file per speed".into(),
-        ));
+        return Err(CliError::Usage(tr!("cli-err-speeds-need-dir")));
     }
     let repeat = r.repeat.or(p.loop_count);
     if r.trainer && repeat.is_some() {
-        return Err(CliError::Usage(
-            "--trainer sets the passes itself: drop --repeat / --loop-count".into(),
-        ));
+        return Err(CliError::Usage(tr!("cli-err-trainer-repeat")));
     }
     if r.split_markers
         && (p.loop_.is_some()
@@ -91,15 +83,11 @@ pub(crate) fn render(
             || r.trainer
             || r.dry_run)
     {
-        return Err(CliError::Usage(
-            "--split-markers cannot be combined with --loop, --range, --from, --to, --repeat, --trainer or --dry-run".into(),
-        ));
+        return Err(CliError::Usage(tr!("cli-err-split-combined")));
     }
     let range_flags = range_refs(p)?;
     if p.loop_.is_some() && (range_flags.0.is_some() || range_flags.1.is_some()) {
-        return Err(CliError::Usage(
-            "--loop cannot be combined with --range, --from or --to".into(),
-        ));
+        return Err(CliError::Usage(tr!("cli-err-loop-range")));
     }
     let dither = parse_dither(r.dither.as_deref().or(cfg.render.dither.as_deref()))?;
     // A split writes into a directory that may not exist yet.
@@ -182,9 +170,7 @@ pub(crate) fn render(
         }
         settings.loop_export = Some(x);
     } else if repeat.is_some() || r.trainer {
-        return Err(CliError::Usage(
-            "--repeat, --loop-count and --trainer need --loop".into(),
-        ));
+        return Err(CliError::Usage(tr!("cli-err-repeat-needs-loop")));
     }
     let pcm = match &r.stems {
         Some(spec) => crate::stems_cmd::mixed_song(
@@ -221,9 +207,7 @@ pub(crate) fn render(
             })
             .collect();
         if markers.is_empty() {
-            return Err(CliError::Usage(
-                "--split-markers needs markers in the session (see `lento session markers`)".into(),
-            ));
+            return Err(CliError::Usage(tr!("cli-err-split-no-markers")));
         }
         let dir = r.output.clone().unwrap_or_else(|| PathBuf::from("."));
         std::fs::create_dir_all(&dir).map_err(|e| CliError::Output(e.to_string()))?;
@@ -405,12 +389,11 @@ fn save_session(
 
 /// Flags that are parsed but cannot do anything yet are refused, never ignored.
 fn reject_unsupported(r: &RenderArgs) -> Result<(), CliError> {
-    let no = |what: &str| CliError::Usage(format!("{what} is not supported yet"));
     if r.rate.is_some() {
-        return Err(no("--rate (resampling)"));
+        return Err(CliError::Usage(tr!("cli-err-unsupported-rate")));
     }
     if r.input_type.is_some() || r.input == Path::new("-") {
-        return Err(no("reading the input from stdin or --input-type"));
+        return Err(CliError::Usage(tr!("cli-err-unsupported-stdin")));
     }
     Ok(())
 }
@@ -440,11 +423,7 @@ pub(crate) fn split_range(s: &str) -> Result<(&str, &str), CliError> {
     s.match_indices('-')
         .map(|(i, _)| (s[..i].trim(), s[i + 1..].trim()))
         .find(|(a, b)| plain(a) && plain(b))
-        .ok_or_else(|| {
-            CliError::Usage(format!(
-                "bad range {s:?}: use A-B with plain times, or A..B"
-            ))
-        })
+        .ok_or_else(|| CliError::Usage(tr!("cli-err-bad-range", "s" => format!("{s:?}"))))
 }
 
 fn resolve_range(
@@ -469,9 +448,11 @@ fn resolve_range(
     let duration = ctx.duration;
     let start = from.unwrap_or(Time::ZERO);
     if to.unwrap_or(duration).secs() <= start.secs() {
-        return Err(CliError::Usage(format!(
-            "the range is empty (start {start}, end {}, song length {duration})",
-            to.unwrap_or(duration)
+        return Err(CliError::Usage(tr!(
+            "cli-err-range-empty",
+            "start" => start,
+            "end" => to.unwrap_or(duration),
+            "duration" => duration
         )));
     }
     Ok(Some((start, to)))
@@ -481,9 +462,9 @@ fn parse_dither(s: Option<&str>) -> Result<Dither, CliError> {
     match s {
         None | Some("tpdf") => Ok(Dither::Tpdf),
         Some("none") => Ok(Dither::None),
-        Some(o) => Err(CliError::Usage(format!(
-            "unknown dither {o:?}: use tpdf or none"
-        ))),
+        Some(o) => Err(CliError::Usage(
+            tr!("cli-err-bad-dither", "o" => format!("{o:?}")),
+        )),
     }
 }
 
@@ -493,7 +474,7 @@ fn parse_kbps(s: &str) -> Result<u16, CliError> {
     t.strip_suffix('k')
         .unwrap_or(&t)
         .parse()
-        .map_err(|_| CliError::Usage(format!("bad --bitrate {s:?}: use kbit/s, e.g. 128k")))
+        .map_err(|_| CliError::Usage(tr!("cli-err-bad-bitrate", "s" => format!("{s:?}"))))
 }
 
 /// The output format from `-t`, else the output extension, with the sample format
@@ -504,7 +485,7 @@ fn pick_format(
     to_stdout: bool,
     out_is_dir: bool,
 ) -> Result<Format, CliError> {
-    let usage = |s: &str| CliError::Usage(s.into());
+    let usage = |s: String| CliError::Usage(s);
     let kind = match (r.kind, r.output.as_deref()) {
         (Some(k), _) => k,
         (None, Some(o)) if !to_stdout && !out_is_dir => match Format::from_path(o)? {
@@ -518,36 +499,32 @@ fn pick_format(
     };
     let lossy = !matches!(kind, OutType::Wav | OutType::Flac);
     if lossy && r.bits.is_some() {
-        return Err(usage("--bits is for wav and flac output"));
+        return Err(usage(tr!("cli-err-bits-wav-flac")));
     }
     if !lossy && (r.bitrate.is_some() || r.vbr_quality.is_some()) {
-        return Err(usage(
-            "--bitrate and --vbr-quality are for ogg, opus and mp3 output",
-        ));
+        return Err(usage(tr!("cli-err-bitrate-lossy")));
     }
     let kbps = r.bitrate.as_deref().map(parse_kbps).transpose()?;
     match kind {
         OutType::Ogg => match (kbps, r.vbr_quality) {
-            (Some(_), _) => Err(usage("ogg is quality based: use --vbr-quality 0-10")),
-            (_, q) if q.is_some_and(|q| q > 10) => Err(usage("--vbr-quality for ogg: 0-10")),
+            (Some(_), _) => Err(usage(tr!("cli-err-ogg-quality-based"))),
+            (_, q) if q.is_some_and(|q| q > 10) => Err(usage(tr!("cli-err-ogg-vbr-range"))),
             (_, q) => Ok(Format::Ogg {
                 quality: q.unwrap_or(Format::DEFAULT_OGG_QUALITY),
             }),
         },
         OutType::Opus => match kbps.unwrap_or(Format::DEFAULT_OPUS_KBPS) {
-            _ if r.vbr_quality.is_some() => Err(usage("opus takes --bitrate, not --vbr-quality")),
+            _ if r.vbr_quality.is_some() => Err(usage(tr!("cli-err-opus-vbr"))),
             k @ 32..=256 => Ok(Format::Opus { kbps: k }),
-            _ => Err(usage("--bitrate for opus: 32k to 256k")),
+            _ => Err(usage(tr!("cli-err-opus-bitrate-range"))),
         },
         OutType::Mp3 => match (kbps, r.vbr_quality) {
-            (Some(_), Some(_)) => Err(usage("give --bitrate (CBR) or --vbr-quality, not both")),
+            (Some(_), Some(_)) => Err(usage(tr!("cli-err-mp3-both"))),
             (Some(k @ (128 | 160 | 192 | 224 | 256 | 320)), None) => {
                 Ok(Format::Mp3(Mp3Mode::Cbr(k)))
             }
-            (Some(_), None) => Err(usage(
-                "--bitrate for mp3: 128k, 160k, 192k, 224k, 256k or 320k",
-            )),
-            (None, q) if q.is_some_and(|q| q > 9) => Err(usage("--vbr-quality for mp3: 0-9")),
+            (Some(_), None) => Err(usage(tr!("cli-err-mp3-bitrate"))),
+            (None, q) if q.is_some_and(|q| q > 9) => Err(usage(tr!("cli-err-mp3-vbr-range"))),
             (None, q) => Ok(Format::Mp3(Mp3Mode::Vbr(q.unwrap_or(2)))),
         },
         OutType::Wav | OutType::Flac => {
@@ -564,10 +541,10 @@ fn pick_format(
                 (false, "32f") => Ok(Format::Wav32f),
                 (true, "16") => Ok(Format::Flac16),
                 (true, "24") => Ok(Format::Flac24),
-                (true, "32f") => Err(usage("FLAC cannot hold 32-bit float; use --bits 16 or 24")),
-                (_, b) => Err(CliError::Usage(format!(
-                    "unknown sample format {b:?}: use 16, 24 or 32f"
-                ))),
+                (true, "32f") => Err(usage(tr!("cli-err-flac-32f"))),
+                (_, b) => Err(CliError::Usage(
+                    tr!("cli-err-bad-bits", "b" => format!("{b:?}")),
+                )),
             }
         }
     }
@@ -576,9 +553,7 @@ fn pick_format(
 /// SPEC-CLI-010 AC3: audio on `-o -` never goes to a terminal.
 fn refuse_terminal(to_stdout: bool, stdout_is_terminal: bool) -> Result<(), CliError> {
     if to_stdout && stdout_is_terminal {
-        return Err(CliError::Usage(
-            "refusing to write audio to a terminal; redirect stdout or use -o FILE".into(),
-        ));
+        return Err(CliError::Usage(tr!("cli-err-audio-to-terminal")));
     }
     Ok(())
 }

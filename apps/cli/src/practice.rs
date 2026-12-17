@@ -91,7 +91,7 @@ pub fn resolve(
     let loop_ = match &p.loop_ {
         Some(v) => Some(resolve_loop(v, p, s, &ctx, grid.as_ref(), warnings)?),
         None if p.beats_per_loop.is_some() => {
-            return Err(usage("--beats-per-loop needs --loop A (the loop start)"));
+            return Err(usage(tr!("cli-err-bpl-needs-loop")));
         }
         None => None,
     };
@@ -135,9 +135,7 @@ fn resolve_grid(
             || p.beats_per_bar.is_some()
             || p.snap.is_some_and(|s| s != SnapArg::Off)
         {
-            return Err(usage(
-                "--downbeat, --beats-per-bar and --snap need a tempo: give --bpm",
-            ));
+            return Err(usage(tr!("cli-err-grid-needs-bpm")));
         }
         return Ok(None);
     };
@@ -181,7 +179,8 @@ fn resolve_loop(
         && let Some(l) = s.loops.iter().find(|l| l.name == name)
     {
         let r = s.clone().recall_loop(&l.id, dur.secs());
-        let r = r.ok_or_else(|| usage(format!("cannot recall the loop {name:?}")))?;
+        let r =
+            r.ok_or_else(|| usage(tr!("cli-err-recall-loop", "name" => format!("{name:?}"))))?;
         warnings.extend(r.region.warning.map(|w| w.to_string()));
         return Ok(LoopSel {
             region: r.region.value,
@@ -214,11 +213,13 @@ fn resolve_loop(
         }
         Err(e) => {
             let Some(n) = p.beats_per_loop else {
-                return Err(usage(format!(
-                    "bad --loop {v:?}: {e}; for a single start time add --beats-per-loop N"
+                return Err(usage(tr!(
+                    "cli-err-bad-loop",
+                    "v" => format!("{v:?}"),
+                    "e" => e
                 )));
             };
-            let g = grid.ok_or_else(|| usage("--beats-per-loop needs a tempo: give --bpm"))?;
+            let g = grid.ok_or_else(|| usage(tr!("cli-err-bpl-needs-bpm")))?;
             let a = time(v, ctx, warnings)?;
             Ok(sel(
                 g.grid.loop_from(a, n, SnapUnit::Beat, dur),

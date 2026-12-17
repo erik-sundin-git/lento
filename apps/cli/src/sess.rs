@@ -15,7 +15,7 @@ use crate::exit::CliError;
 use crate::practice::{Practice, unit_name};
 
 fn other(e: impl std::fmt::Display) -> CliError {
-    CliError::Other(format!("session: {e}"))
+    CliError::Other(tr!("cli-err-session", "e" => e))
 }
 
 fn is_key(v: &str) -> bool {

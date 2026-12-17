@@ -60,7 +60,7 @@ impl Keys for TermKeys {
             std::thread::sleep(timeout);
             return Ok(None);
         }
-        let io = |e: std::io::Error| CliError::Other(format!("terminal: {e}"));
+        let io = |e: std::io::Error| CliError::Other(tr!("cli-err-terminal", "e" => e));
         if !event::poll(timeout).map_err(io)? {
             return Ok(None);
         }
@@ -250,7 +250,7 @@ fn wait_loaded(events: Events) -> Result<(), CliError> {
     let deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline {
         if INTERRUPTED.load(Ordering::Relaxed) {
-            return Err(CliError::Other("interrupted".into()));
+            return Err(CliError::Other(tr!("cli-err-interrupted")));
         }
         match events(TICK) {
             Some(Event::Loaded { .. }) => return Ok(()),
@@ -260,7 +260,7 @@ fn wait_loaded(events: Events) -> Result<(), CliError> {
             _ => {}
         }
     }
-    Err(CliError::Other("load timed out".into()))
+    Err(CliError::Other(tr!("cli-err-load-timeout")))
 }
 
 /// The song's cached stems, if it has any (default cache, any known backend).
@@ -311,7 +311,7 @@ pub fn run(g: &Global, a: &PlayArgs, cfg: &Config) -> Result<Exit, CliError> {
             nav.take_request().unwrap_or_default()
         }
         (None, None) => {
-            return Err(CliError::Usage("the playlist has no playable track".into()));
+            return Err(CliError::Usage(tr!("cli-err-playlist-empty")));
         }
     };
     let (mut slot, mut first) = (None, true);
@@ -386,7 +386,7 @@ fn play_track(
         *slot = Some((engine, Box::new(events)));
     }
     let Some((engine, events)) = slot.as_mut() else {
-        return Err(CliError::Other("no engine".into()));
+        return Err(CliError::Other(tr!("cli-err-no-engine")));
     };
     let (engine, events) = (&*engine, &mut **events);
     for c in crate::fx::commands(&effects, a.processing.loop_count) {
@@ -460,7 +460,9 @@ fn play_track(
     if let Some(n) = &loop_name
         && !view.session.loops.iter().any(|l| &l.name == n)
     {
-        return Err(CliError::Usage(format!("no saved loop named {n:?}")));
+        return Err(CliError::Usage(
+            tr!("cli-err-no-saved-loop", "n" => format!("{n:?}")),
+        ));
     }
     let init = Init {
         path: input.to_path_buf(),
@@ -491,9 +493,7 @@ fn play_track(
     crate::signal::install();
     let interactive = std::io::stdin().is_terminal();
     if a.no_tui && a.paused && !interactive {
-        return Err(CliError::Usage(
-            "--paused needs a terminal to resume from".into(),
-        ));
+        return Err(CliError::Usage(tr!("cli-err-paused-terminal")));
     }
     let mut keys = TermKeys {
         interactive,
@@ -563,9 +563,7 @@ fn flags_to_view(view: &mut View, p: &crate::args::Processing, e: &lento_render:
 fn reject_unsupported(a: &PlayArgs) -> Result<(), CliError> {
     let p = &a.processing;
     if p.speed.as_deref().is_some_and(|s| s.contains(',')) {
-        return Err(CliError::Usage(
-            "play takes one --speed; a list is for render".into(),
-        ));
+        return Err(CliError::Usage(tr!("cli-err-play-one-speed")));
     }
     let set = [
         p.range.is_some(),
@@ -578,9 +576,7 @@ fn reject_unsupported(a: &PlayArgs) -> Result<(), CliError> {
         p.snap.is_some(),
     ];
     if set.contains(&true) {
-        return Err(CliError::Usage(
-            "play takes --speed, --pitch, --bypass, --pre-roll, --gap, --count-in, --beats-per-loop, --loop @NAME and the --trainer flags; set other loops with the keys".into(),
-        ));
+        return Err(CliError::Usage(tr!("cli-err-play-flags")));
     }
     Ok(())
 }
@@ -603,7 +599,7 @@ fn wrap(
 /// A failed live start: a missing or failing output device is exit 6.
 pub fn device_error(e: EngineError) -> CliError {
     match e {
-        EngineError::Output(m) => CliError::Device(format!("audio output: {m}")),
+        EngineError::Output(m) => CliError::Device(tr!("cli-err-audio-output", "m" => m)),
         e => CliError::Other(e.to_string()),
     }
 }

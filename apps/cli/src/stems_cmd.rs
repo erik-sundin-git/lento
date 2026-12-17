@@ -43,13 +43,17 @@ pub fn parse_backend(name: Option<&str>, model: Option<&str>) -> Result<Backend,
                     it.next().and_then(|m| m.parse::<u64>().ok()),
                 ) {
                     (Some(n), Some(ms)) if n > 0 => Backend::FakeSlow(n, ms),
-                    _ => return Err(CliError::Usage(format!("bad stem backend '{other}'"))),
+                    _ => {
+                        return Err(CliError::Usage(
+                            tr!("cli-err-bad-stem-backend", "other" => other),
+                        ));
+                    }
                 }
             }
             _ => {
-                return Err(CliError::Usage(format!(
-                    "unknown stem backend '{other}': use builtin, demucs or audio-separator"
-                )));
+                return Err(CliError::Usage(
+                    tr!("cli-err-unknown-stem-backend", "other" => other),
+                ));
             }
         },
     })
@@ -62,13 +66,13 @@ pub fn candidates() -> Vec<Backend> {
 }
 
 fn cache() -> Result<st::Cache, CliError> {
-    st::default_cache()
-        .ok_or_else(|| CliError::Other("There is no cache directory for the stems.".into()))
+    st::default_cache().ok_or_else(|| CliError::Other(tr!("cli-err-no-stem-cache")))
 }
 
 fn fast_id(file: &Path) -> Result<String, CliError> {
-    lento_session::fast_id(file)
-        .map_err(|e| CliError::Usage(format!("cannot read {}: {e}", file.display())))
+    lento_session::fast_id(file).map_err(|e| {
+        CliError::Usage(tr!("cli-err-cannot-read", "path" => file.display(), "e" => e))
+    })
 }
 
 /// Decodes the whole file, polling for Ctrl-C.
@@ -186,8 +190,7 @@ fn list(g: &Global, a: &StemsListArgs) -> Result<Exit, CliError> {
 }
 
 fn store() -> Result<st::Models, CliError> {
-    st::Models::default_location()
-        .ok_or_else(|| CliError::Other("There is no data directory for the stem models.".into()))
+    st::Models::default_location().ok_or_else(|| CliError::Other(tr!("cli-err-no-model-dir")))
 }
 
 fn mb(bytes: u64) -> u64 {
@@ -239,9 +242,10 @@ fn download(g: &Global, a: &StemsDownloadArgs) -> Result<Exit, CliError> {
 fn download_in(g: &Global, a: &StemsDownloadArgs, store: st::Models) -> Result<Exit, CliError> {
     let id = a.model.as_deref().unwrap_or(st::DEFAULT_MODEL_ID);
     let info = st::MODELS.iter().find(|m| m.id == id).ok_or_else(|| {
-        CliError::Usage(format!(
-            "unknown stem model '{id}': use one of {}",
-            st::MODELS
+        CliError::Usage(tr!(
+            "cli-err-unknown-stem-model",
+            "id" => id,
+            "models" => st::MODELS
                 .iter()
                 .map(|m| m.id)
                 .collect::<Vec<_>>()
@@ -335,17 +339,17 @@ pub fn apply_spec(
     mut levels: Vec<StemLevel>,
 ) -> Result<Vec<StemLevel>, CliError> {
     for part in spec.split(',').map(str::trim).filter(|p| !p.is_empty()) {
-        let (name, value) = part.split_once('=').ok_or_else(|| {
-            CliError::Usage(format!("bad --stems entry '{part}': use NAME=LEVEL"))
-        })?;
+        let (name, value) = part
+            .split_once('=')
+            .ok_or_else(|| CliError::Usage(tr!("cli-err-bad-stems-entry", "part" => part)))?;
         let i = names
             .iter()
             .position(|n| n.eq_ignore_ascii_case(name.trim()))
             .ok_or_else(|| {
-                CliError::Usage(format!(
-                    "unknown stem '{}': the stems are {}",
-                    name.trim(),
-                    names.join(", ")
+                CliError::Usage(tr!(
+                    "cli-err-unknown-stem",
+                    "name" => name.trim(),
+                    "names" => names.join(", ")
                 ))
             })?;
         let l = &mut levels[i];
@@ -376,12 +380,7 @@ pub fn mixed_song(
         Some(_) => st::cached(&cache, &id, &parse_backend(backend, model)?),
         None => candidates().iter().find_map(|b| st::cached(&cache, &id, b)),
     }
-    .ok_or_else(|| {
-        CliError::Usage(format!(
-            "no cached stems for {0}: run `lento stems split {0}` first",
-            file.display()
-        ))
-    })?;
+    .ok_or_else(|| CliError::Usage(tr!("cli-err-no-cached-stems", "path" => file.display())))?;
     let names = stems.names();
     let base = names
         .iter()

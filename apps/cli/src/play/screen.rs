@@ -27,7 +27,7 @@ pub trait Screen {
 }
 
 fn term_err(e: impl std::fmt::Display) -> CliError {
-    CliError::Other(format!("terminal: {e}"))
+    CliError::Other(tr!("cli-err-terminal", "e" => e))
 }
 
 fn state_name(s: PlayState) -> String {

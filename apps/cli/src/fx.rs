@@ -36,16 +36,16 @@ fn parse_hz(s: &str) -> Result<f64, CliError> {
     let (num, mul) = t.strip_suffix('k').map_or((t, 1.0), |n| (n, 1000.0));
     match num.trim().parse::<f64>() {
         Ok(v) if v.is_finite() && v > 0.0 => Ok(v * mul),
-        _ => Err(usage(format!("bad EQ frequency {s:?} (examples: 60, 1k)"))),
+        _ => Err(usage(tr!("cli-err-bad-eq-freq", "s" => format!("{s:?}")))),
     }
 }
 
-fn parse_db(s: &str, what: &str) -> Result<f32, CliError> {
+fn parse_db(s: &str) -> Result<f32, CliError> {
     let t = s.trim().to_ascii_lowercase();
     let t = t.strip_suffix("db").unwrap_or(&t).trim().to_owned();
     match t.parse::<f32>() {
         Ok(v) if v.is_finite() => Ok(v),
-        _ => Err(usage(format!("bad {what} {s:?} (a number of dB)"))),
+        _ => Err(usage(tr!("cli-err-bad-eq-gain", "s" => format!("{s:?}")))),
     }
 }
 
@@ -64,12 +64,10 @@ fn apply_eq(
     warn: &mut Vec<String>,
 ) -> Result<(), CliError> {
     for part in spec.split(',').filter(|p| !p.trim().is_empty()) {
-        let (f, g) = part.split_once(':').ok_or_else(|| {
-            usage(format!(
-                "bad --eq entry {part:?}: use FREQ:GAIN, e.g. 60:+3"
-            ))
-        })?;
-        let db = parse_db(g, "EQ gain")?;
+        let (f, g) = part
+            .split_once(':')
+            .ok_or_else(|| usage(tr!("cli-err-bad-eq-entry", "part" => format!("{part:?}"))))?;
+        let db = parse_db(g)?;
         let clamped = db.clamp(-BAND_DB, BAND_DB);
         if clamped != db {
             warn.push(format!("EQ gain {db} dB clamped to {clamped} dB"));
@@ -87,18 +85,20 @@ fn preset(name: &str, cfg: &Config) -> Result<([f32; EQ_BANDS], f32), CliError> 
         .iter()
         .find(|(k, _)| k.eq_ignore_ascii_case(name));
     if let Some((key, t)) = user {
-        let bad = |why: &str| usage(format!("config preset {key:?}: {why}"));
+        let bad = |msg: String| usage(msg);
+        let key = format!("{key:?}");
         let list = t
             .get("bands")
             .and_then(|v| v.as_array())
-            .ok_or_else(|| bad("needs `bands = [ten numbers]`"))?;
+            .ok_or_else(|| bad(tr!("cli-err-preset-bands-missing", "key" => &key)))?;
         if list.len() != EQ_BANDS {
-            return Err(bad("needs exactly ten bands"));
+            return Err(bad(tr!("cli-err-preset-bands-count", "key" => &key)));
         }
         let mut bands = [0.0f32; EQ_BANDS];
         for (b, v) in bands.iter_mut().zip(list) {
             let n = v.as_float().or_else(|| v.as_integer().map(|i| i as f64));
-            *b = (n.ok_or_else(|| bad("bands must be numbers"))? as f32).clamp(-BAND_DB, BAND_DB);
+            *b = (n.ok_or_else(|| bad(tr!("cli-err-preset-bands-numbers", "key" => &key)))? as f32)
+                .clamp(-BAND_DB, BAND_DB);
         }
         let pre = t
             .get("preamp")
@@ -110,9 +110,10 @@ fn preset(name: &str, cfg: &Config) -> Result<([f32; EQ_BANDS], f32), CliError> 
         .map(|p| (p.bands, p.preamp_db))
         .ok_or_else(|| {
             let keys: Vec<_> = lento_engine::EQ_PRESETS.iter().map(|p| p.key).collect();
-            usage(format!(
-                "unknown EQ preset {name:?}: built in are {}; your own go in [eq.presets.NAME] of the config",
-                keys.join(", ")
+            usage(tr!(
+                "cli-err-unknown-eq-preset",
+                "name" => format!("{name:?}"),
+                "keys" => keys.join(", ")
             ))
         })
 }
@@ -123,8 +124,11 @@ fn parse_fade(s: &str, flag: &str) -> Result<f64, CliError> {
     let t = t.strip_suffix('s').unwrap_or(t);
     match t.parse::<f64>() {
         Ok(v) if v.is_finite() && (0.0..=MAX_FADE_SECS).contains(&v) => Ok(v),
-        _ => Err(usage(format!(
-            "bad {flag} {s:?}: a length in seconds, 0 to {MAX_FADE_SECS}"
+        _ => Err(usage(tr!(
+            "cli-err-bad-fade",
+            "flag" => flag,
+            "s" => format!("{s:?}"),
+            "max" => MAX_FADE_SECS
         ))),
     }
 }
@@ -161,13 +165,13 @@ pub fn resolve(p: &Processing, cfg: &Config, warn: &mut Vec<String>) -> Result<E
     }
     if let Some(db) = p.normalize {
         if !(-60.0..=0.0).contains(&db) {
-            return Err(usage(format!("--normalize {db}: use -60 to 0 dBFS")));
+            return Err(usage(tr!("cli-err-normalize", "db" => db)));
         }
         e.normalize_dbfs = Some(db);
     }
     if let Some(db) = p.loudness {
         if !(-40.0..=-5.0).contains(&db) {
-            return Err(usage(format!("--loudness {db}: use -40 to -5 LUFS")));
+            return Err(usage(tr!("cli-err-loudness", "db" => db)));
         }
         e.loudness_lufs = Some(db);
         if e.normalize_dbfs.is_some() {
