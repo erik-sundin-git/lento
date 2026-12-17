@@ -60,8 +60,8 @@ mod tests {
         }
         for a in &args {
             assert!(
-                !a.starts_with("--filesystem"),
-                "no filesystem access (files come through the portal): {a}"
+                !a.starts_with("--filesystem") || a == "--filesystem=xdg-music",
+                "only the music folder (other files come through the portal): {a}"
             );
         }
     }

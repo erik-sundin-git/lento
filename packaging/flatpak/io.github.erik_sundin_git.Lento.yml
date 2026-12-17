@@ -20,8 +20,11 @@ finish-args:
   - --share=ipc
   # Network: only for the optional stem-separation model download (owner decision D3).
   - --share=network
-  # No home or host filesystem access: files come through the xdg-desktop-portal file chooser
-  # (rfd with the `xdg-portal` feature).
+  # Music folder read-write: export writes next to the song by default, loops are saved as
+  # `<song>.loops.json` beside it, M3U playlists resolve relative entries, and the CLI reads
+  # paths given on the command line. Files elsewhere come through the portal file chooser
+  # (rfd `xdg-portal`). No home or host access.
+  - --filesystem=xdg-music
   - --env=ORT_DYLIB_PATH=/app/lib/libonnxruntime.so
 
 build-options:
@@ -31,13 +34,14 @@ build-options:
     CARGO_HOME: /run/build/lento/cargo
     CARGO_NET_OFFLINE: 'true'
     LIBCLANG_PATH: /usr/lib/sdk/llvm19/lib
-    PKG_CONFIG_PATH: /app/lib/pkgconfig
 
 modules:
   # The dsp crate links Rubber Band through pkg-config (crates/dsp/build.rs). Shared build:
   # the `static` feature of lento-dsp is not enabled by the apps.
   - name: rubberband
     buildsystem: meson
+    post-install:
+      - install -Dm644 COPYING /app/share/licenses/rubberband/COPYING
     config-opts:
       - -Dfft=builtin
       - -Dresampler=builtin
@@ -55,7 +59,10 @@ modules:
   # `ort` loads libonnxruntime with dlopen (crates/stems/src/onnx.rs: $ORT_DYLIB_PATH, else
   # libonnxruntime.so from the loader path); both resolve to /app/lib. Upstream MIT release
   # binary (building onnxruntime from source takes hours); the version of the ADR 0008 runs.
+  # Flathub wants dependencies built from source: replace this prebuilt before the Flathub
+  # submission (M6-11), or ship without built-in stems (D3 alternative).
   - name: onnxruntime
+    only-arches: [x86_64]
     buildsystem: simple
     build-commands:
       - install -Dm755 lib/libonnxruntime.so.1.27.1 /app/lib/libonnxruntime.so.1.27.1
@@ -72,7 +79,7 @@ modules:
   - name: lento
     buildsystem: simple
     build-commands:
-      - cargo --offline build --release -p lento-gui -p lento-cli --features lento-cli/mp3
+      - cargo --offline build --release -p lento-gui -p lento-cli --features lento-cli/mp3,lento-gui/mp3
       - install -Dm755 target/release/lento-gui /app/bin/lento-gui
       - install -Dm755 target/release/lento /app/bin/lento
       - install -Dm644 packaging/linux/io.github.erik_sundin_git.Lento.desktop /app/share/applications/io.github.erik_sundin_git.Lento.desktop
