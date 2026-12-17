@@ -48,13 +48,17 @@ fn main() -> ExitCode {
         "dist" => dist(),
         "man" => man::run(std::env::args().nth(2)),
         "flatpak-sources" => flatpak::sources(),
+        "aur-sums" => match std::env::args().nth(2) {
+            Some(p) => release::aur_sums(&p),
+            None => Err("usage: cargo xtask aur-sums <SHA256SUMS>".into()),
+        },
         "release" => match std::env::args().nth(2) {
             Some(v) => release::release(&v),
             None => Err("usage: cargo xtask release <version>".into()),
         },
         _ => {
             eprintln!(
-                "usage: cargo xtask <check|names|fixtures|golden-update|bench-check|man|flatpak-sources|dist|release>"
+                "usage: cargo xtask <check|names|fixtures|golden-update|bench-check|man|flatpak-sources|dist|release|aur-sums>"
             );
             return ExitCode::from(2);
         }
