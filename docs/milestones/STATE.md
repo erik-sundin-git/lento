@@ -19,8 +19,8 @@ _Updated 2026-12-17 (session 18, agents running)._ M4 done (`v0.2.0`). **M5 done
 | 10 | M6-09d architecture docs | main | merged 2026-12-17 |
 | 12 | M6-05 release tooling (ADR 0009) | main | merged 2026-12-17 (owner OK on release.yml); needs a batch check after m6b2 (`m6b3`) |
 | 14 | M6-09e man pages | main | merged 2026-12-17 (`xtask man`, 49 pages; in dist tarball); covered by batch check `m6b4` |
-| 15 | M6-07d last translations | `agent/M6-07d-i18n-last` (local, rebased on new main) | full check `m6b7` on vps running (covers trademark move too); left: `CliError` Display, lower-crate `String` errors |
-| 16 | M6-04 Flatpak | main | **builds** (`m6-04fp4`, runtime 26.08): `lento 0.3.0` runs in the sandbox. Next: onnxruntime from source (Flathub), bench in sandbox, GUI smoke |
+| 15 | M6-07e CLI error texts | `agent/M6-07e-cli-errors` (local) | Sonnet agent running; M6-07d merged (m6b7 green) |
+| 16 | M6-04b onnxruntime from source (Flatpak) | `agent/M6-04b-onnxruntime-src` (local) | Sonnet agent running, vps builds `m6-04b-fp*`; Opus review after |
 | 17 | M6-10 AUR | main | merged 2026-12-17; unproven on Arch: `makepkg`, `--printsrcinfo`, depends list (first release) |
 | 18 | M6-09b README | main | merged 2026-12-17; screenshot `packaging/linux/screenshots/main.png` still to take before rc1 |
 | 13 | M6-07a i18n plumbing (ADR 0010) | main | merged 2026-12-17; batch check `m6b2` running (vps) |
