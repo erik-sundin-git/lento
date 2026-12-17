@@ -7,12 +7,17 @@ Lento runs on Linux first. macOS and Windows come later.
 A Flatpak on Flathub is planned for the 1.0 release. It is not published yet.
 
 ## Release tarball
-Each release has a tarball with the `lento` and `lento-gui` binaries and a desktop entry.
-1. Download it from the releases page of the project repository.
+Each release on the project's releases page carries:
+- `lento-<version>-linux-x86_64.tar.gz`: the `lento` and `lento-gui` binaries, licence and
+  third-party notices;
+- `lento-<version>-src.tar.gz`: the full source with all vendored crates, as the GPL requires;
+- `lento-<version>.cdx.json`: a software bill of materials;
+- `SHA256SUMS`: checksums of the files above.
+
+1. Download the binary tarball and `SHA256SUMS`, then check it:
+   `sha256sum --ignore-missing -c SHA256SUMS`.
 2. Unpack it and run `lento-gui` (window) or `lento` (terminal). Put them on your `PATH` if
    you like.
-
-Each release also ships the full source as a tarball, as the GPL requires.
 
 ## Nix flake
 From a checkout of the repository:
