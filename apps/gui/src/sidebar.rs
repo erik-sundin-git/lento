@@ -17,9 +17,9 @@ pub fn show(ui: &mut egui::Ui, files: &mut Files) {
         .show(ui, |ui| {
             crate::playlists::note_rect(files, ui.max_rect());
             egui::ScrollArea::vertical().show(ui, |ui| {
-                ui.strong("Recent files");
+                ui.strong(tr!("playlist-recent-files"));
                 if files.recent().is_empty() {
-                    ui.weak("No recent songs");
+                    ui.weak(tr!("playlist-no-recent"));
                 }
                 for r in files.recent() {
                     let name = r.title.clone().unwrap_or_else(|| {
@@ -39,8 +39,8 @@ pub fn show(ui: &mut egui::Ui, files: &mut Files) {
                     }
                 }
                 ui.add_space(8.0);
-                ui.strong("Folders");
-                ui.weak("No folders yet");
+                ui.strong(tr!("playlist-folders"));
+                ui.weak(tr!("playlist-no-folders"));
                 ui.add_space(8.0);
                 crate::playlists::show(ui, files);
             });

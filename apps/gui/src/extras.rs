@@ -26,7 +26,7 @@ pub fn row(ui: &mut egui::Ui, view: &mut View, engine: &Engine) {
     let mut edits: Vec<(&str, String)> = Vec::new();
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().interact_size.y = MIN_CONTROL;
-        let label = ui.label("Gap (s)");
+        let label = ui.label(tr!("loops-gap"));
         let dv = egui::DragValue::new(&mut gap).range(0.0..=60.0).speed(0.1);
         if ui
             .add_enabled(!gap_loop, dv)
@@ -35,7 +35,7 @@ pub fn row(ui: &mut egui::Ui, view: &mut View, engine: &Engine) {
         {
             edits.push(("gap", gap.to_string()));
         }
-        if ui.checkbox(&mut gap_loop, "= loop length").changed() {
+        if ui.checkbox(&mut gap_loop, tr!("loops-gap-is-loop-length")).changed() {
             let v = if gap_loop {
                 "loop".into()
             } else {
@@ -43,14 +43,14 @@ pub fn row(ui: &mut egui::Ui, view: &mut View, engine: &Engine) {
             };
             edits.push(("gap", v));
         }
-        let label = ui.label("Start delay (s)");
+        let label = ui.label(tr!("loops-start-delay"));
         let dv = egui::DragValue::new(&mut delay)
             .range(0.0..=30.0)
             .speed(0.1);
         if ui.add(dv).labelled_by(label.id).changed() {
             edits.push(("delay", delay.to_string()));
         }
-        let label = ui.label("Loop count (0: endless)");
+        let label = ui.label(tr!("loops-loop-count"));
         let dv = egui::DragValue::new(&mut passes).range(0..=999);
         if ui.add(dv).labelled_by(label.id).changed() {
             edits.push(("passes", passes.to_string()));
