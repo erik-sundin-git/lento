@@ -6,6 +6,7 @@ mod i18n;
 mod app;
 mod dialog;
 mod drawer;
+mod errtext;
 mod export_panel;
 mod export_settings;
 mod extras;
@@ -26,6 +27,7 @@ mod trainer_panel;
 pub mod transport;
 pub mod value;
 pub mod waveform;
+mod writable;
 
 pub use app::{App, run};
 pub use files::Files;

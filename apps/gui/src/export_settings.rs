@@ -85,7 +85,7 @@ impl OptsExt for ExportOpts {
     /// The output file name for `song` (the template expanded, SPEC-EXP-031 AC1).
     fn file_name(&self, s: &Settings, song: &Path) -> Result<String, String> {
         let f = NameFields::for_settings(&stem(song), self.format().extension(), s, 1);
-        expand_name(&self.template, &f).map_err(|e| e.to_string())
+        expand_name(&self.template, &f).map_err(|e| crate::errtext::render_error(&e))
     }
 
     /// The full output path.

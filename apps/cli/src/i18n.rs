@@ -17,9 +17,9 @@ fn current() -> Arc<I18n> {
 
 /// Picks the locale from `config` (`gui.language`) or the environment and makes it current.
 pub fn init(language: Option<&str>) {
-    set(Arc::new(I18n::new(lento_control::i18n::resolve_locale_env(
-        language,
-    ))));
+    set(Arc::new(I18n::new(
+        lento_control::i18n::resolve_locale_env(language),
+    )));
 }
 
 /// Makes `i18n` the translation `tr!` uses.

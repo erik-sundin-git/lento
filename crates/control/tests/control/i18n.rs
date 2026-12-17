@@ -90,7 +90,8 @@ fn ids_used_in_the_source_exist_in_english() {
     for f in files {
         if f.ends_with("control/src/i18n.rs")
             || f.ends_with("gui/src/i18n.rs")
-            || f.ends_with("cli/src/i18n.rs") {
+            || f.ends_with("cli/src/i18n.rs")
+        {
             continue; // its unit tests use made-up ids on purpose
         }
         let text = std::fs::read_to_string(&f).unwrap();

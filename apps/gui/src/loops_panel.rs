@@ -228,10 +228,18 @@ impl LoopsPanel {
                 self.path.trim().into()
             };
             if ui.add(b(tr!("loops-export-pack"))).clicked() {
-                self.note = view
-                    .export_loops_file(&path)
-                    .err()
-                    .unwrap_or_else(|| view.msg.clone());
+                // A read-only song folder: the pack goes to the session store instead.
+                let store = lento_config::Paths::system().map(|p| p.session_dir);
+                let ok = crate::writable::is_writable(crate::writable::parent_dir(&path));
+                let (path, moved) = crate::writable::pack_target(&path, ok, store.as_deref());
+                if moved {
+                    let _ = std::fs::create_dir_all(crate::writable::parent_dir(&path));
+                }
+                self.note = match view.export_loops_file(&path) {
+                    Err(e) => e,
+                    Ok(_) if moved => tr!("loops-pack-moved", "path" => path.display()),
+                    Ok(_) => view.msg.clone(),
+                };
             }
             if ui.add(b(tr!("loops-import-pack"))).clicked() {
                 self.note = match view.import_loops_file(&path) {

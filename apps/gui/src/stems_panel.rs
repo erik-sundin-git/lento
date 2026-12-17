@@ -529,7 +529,11 @@ fn mixer(ui: &mut egui::Ui, view: &mut View, engine: &Engine, t: &Tokens) {
     };
     let mix = &view.session.stems;
     let rows = m.rows(mix);
-    let presets: Vec<String> = m.presets(mix).into_iter().map(|p| p.name).collect();
+    let presets: Vec<String> = m
+        .presets(mix)
+        .into_iter()
+        .map(|p| crate::errtext::stem_preset(&p.name))
+        .collect();
     let (sel, len) = (m.sel, rows.len());
     let mut clicks = Vec::new();
     for (i, row) in rows.iter().enumerate() {
@@ -546,7 +550,10 @@ fn mixer(ui: &mut egui::Ui, view: &mut View, engine: &Engine, t: &Tokens) {
         };
         egui::Frame::new().fill(fill).show(ui, |ui| {
             ui.horizontal(|ui| {
-                if ui.selectable_label(row.selected, &row.name).clicked() {
+                if ui
+                    .selectable_label(row.selected, crate::errtext::stem_name(&row.name))
+                    .clicked()
+                {
                     clicks.push(Click::Select(i));
                 }
                 let mut g = gain;
@@ -554,12 +561,12 @@ fn mixer(ui: &mut egui::Ui, view: &mut View, engine: &Engine, t: &Tokens) {
                     .show_value(false)
                     .step_by(1.0);
                 let slider = ui.add(slider);
-                let (name, gain_text) = (row.name.as_str(), row.gain.as_str());
+                let (name, gain_text) = (crate::errtext::stem_name(&row.name), row.gain.as_str());
                 slider.widget_info(|| {
                     let mut i = egui::WidgetInfo::slider(
                         true,
                         f64::from(gain),
-                        tr!("stems-fader", "name" => name),
+                        tr!("stems-fader", "name" => &name),
                     );
                     i.current_text_value = Some(gain_text.to_string());
                     i
@@ -579,10 +586,20 @@ fn mixer(ui: &mut egui::Ui, view: &mut View, engine: &Engine, t: &Tokens) {
                     });
                     r.clicked()
                 };
-                if toggle(ui, row.mute, "M", tr!("stems-mute", "name" => row.name)) {
+                if toggle(
+                    ui,
+                    row.mute,
+                    "M",
+                    tr!("stems-mute", "name" => crate::errtext::stem_name(&row.name)),
+                ) {
                     clicks.push(Click::Row(i, StemAction::Mute));
                 }
-                if toggle(ui, row.solo, "S", tr!("stems-solo", "name" => row.name)) {
+                if toggle(
+                    ui,
+                    row.solo,
+                    "S",
+                    tr!("stems-solo", "name" => crate::errtext::stem_name(&row.name)),
+                ) {
                     clicks.push(Click::Row(i, StemAction::Solo));
                 }
             });

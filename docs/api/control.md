@@ -28,7 +28,7 @@ Moved from `apps/cli/src/play/` in M3-03a (no behaviour change):
 - `actions`: `Action` (the action set), `PromptKind`/`Prompt` (the one-line prompt), `View`
   (what the player knows between ticks) with `Aux` (bookkeeping and UI modes), `plan(&mut View, Action) -> Plan`
   (`Plan { commands, save, quit }`, pure: no I/O), `commit(&mut View, Prompt) -> Vec<Command>`
-  (a finished prompt line), `snap_text`, and `HELP` (`&[(group, &[(key, text)])]`, the key help table).
+  (a finished prompt line), `snap_text`, and `HELP` (`&[(group_id, &[(key, text_id)])]`, the key help table; `tui-group-…` and `tui-help-…` Fluent ids, shown through `tr`).
 - `loopkeys`: `Sel` (what the arrows nudge) and the `View` methods for A/B, nudges, halve/double, markers and named loops; by id (for the window): `marker_label`, `rename_marker_id`, `move_marker_id`, `delete_marker_id` (all set `aux.dirty`, as `AddMarker` now does)
   (`save_loop_key`, `recall_slot_key`, `step_loop_key`, `recall_named`, `rename_loop_key`, `delete_loop_key`).
 - `train`: `Pr` (trainer settings and progress, count-in, pre-roll, gap), `Gap`, `Flags` (incl. `--trainer*`), `trainer_text`/`trainer_prompt`, `check_span`, and the `View` practice methods.
@@ -115,10 +115,10 @@ v.follow_playhead(t)       // keeps t at 1/3 of the width when follow is active
 
 ## GUI key map
 
-`gui_keys.rs` (M3-09, SPEC-GUI-020 `[MVP]`, SPEC-INPUT-011). One table, `gui_bindings() -> Vec<Binding{key, to: Bound, group, keys, what}>`, feeds lookup and help.
+`gui_keys.rs` (M3-09, SPEC-GUI-020 `[MVP]`, SPEC-INPUT-011). One table, `gui_bindings() -> Vec<Binding{key, to: Bound, group, keys, what}>`, feeds lookup and help; `group` and `what` are Fluent ids (`keys-group-…`, `keys-…`), empty `what` hides the row.
 
 - `gui_map(Key) -> Option<Action>`: player actions (play, seek, loop, markers, speed/pitch, `Ctrl+L`, `1`-`9`, `0`, `T`, `C`, pedals PgUp/PgDn). `gui_ui(Key) -> Option<UiAction>`: window things that are not `Action`s (`Open`, `Save`, `Settings`, `ZoomLoop`, `ZoomSong`, `ZoomIn`/`ZoomOut` (`Ctrl+=` / `Ctrl+-`, about the playhead), `ToggleFollow`, `Help`).
-- `gui_help() -> Vec<(group, Vec<(keys, what)>)>` for the `?` overlay. Letters are lower case; Shift is part of the key (`Shift+-` is -1 point), except for `?`.
+- `gui_help() -> Vec<(group_id, Vec<(keys, what_id)>)>` (the GUI translates the ids) for the `?` overlay. Letters are lower case; Shift is part of the key (`Shift+-` is -1 point), except for `?`.
 - GUI adapter: `apps/gui/src/keys.rs` (egui to `Key`, `Key::Plus` is shifted `=`, AltGr symbols are plain). `Ctrl+,` calls `App::open_settings()` (M3-11). `Aux::nudge_step` (seconds, default 0.01) is the plain-arrow nudge of a selected loop edge; the GUI sets it from the settings (Shift stays 100 ms, Ctrl 1 ms). `View::recall_loop_id(id)` recalls a saved loop by id.
 - `B`/`E` are mapped since M4-12 (`Action::Mix`, see "EQ & Mix").
 - Focus (`apps/gui/src/keys.rs::take`): only a focused text field blocks shortcuts; a focused button or value field keeps its plain arrows. Taken keys cancel egui's Tab/arrow focus move; Tab also drops focus. `+` is read as Shift+`=` (US layout); on layouts with a separate `+` key it steps ±1, not ±5.

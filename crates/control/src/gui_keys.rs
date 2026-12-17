@@ -242,7 +242,14 @@ pub fn gui_bindings() -> Vec<Binding> {
         "keys-set-a-b-at-the-playhead",
     );
     add(l, c(']'), NONE, Act(A::SetB), None, "");
-    add(l, c('l'), NONE, Act(A::ToggleLoop), None, "keys-loop-on-off");
+    add(
+        l,
+        c('l'),
+        NONE,
+        Act(A::ToggleLoop),
+        None,
+        "keys-loop-on-off",
+    );
     add(
         l,
         Code::Tab,
@@ -267,7 +274,14 @@ pub fn gui_bindings() -> Vec<Binding> {
         );
     }
     add(l, c('0'), NONE, Act(A::ClearLoop), None, "keys-clear-loop");
-    add(l, c('l'), CTRL, Act(A::SaveLoop), None, "keys-save-the-loop");
+    add(
+        l,
+        c('l'),
+        CTRL,
+        Act(A::SaveLoop),
+        None,
+        "keys-save-the-loop",
+    );
     add(
         l,
         c('c'),
@@ -348,7 +362,14 @@ pub fn gui_bindings() -> Vec<Binding> {
         "keys-pitch-5-5-cents",
     );
     add(s, Code::Up, SHIFT, Act(A::PitchStep(5)), None, "");
-    add(s, Code::Up, CTRL, Act(A::PitchReset), None, "keys-reset-pitch");
+    add(
+        s,
+        Code::Up,
+        CTRL,
+        Act(A::PitchReset),
+        None,
+        "keys-reset-pitch",
+    );
     let w = "keys-group-window";
     add(
         w,
@@ -384,8 +405,22 @@ pub fn gui_bindings() -> Vec<Binding> {
         "keys-follow-playhead-on-off",
     );
     add(w, c('o'), CTRL, Ui(UiAction::Open), None, "keys-open-file");
-    add(w, c('s'), CTRL, Ui(UiAction::Save), None, "keys-save-session");
-    add(w, c(','), CTRL, Ui(UiAction::Settings), None, "keys-settings");
+    add(
+        w,
+        c('s'),
+        CTRL,
+        Ui(UiAction::Save),
+        None,
+        "keys-save-session",
+    );
+    add(
+        w,
+        c(','),
+        CTRL,
+        Ui(UiAction::Settings),
+        None,
+        "keys-settings",
+    );
     add(
         w,
         c('b'),
@@ -419,7 +454,14 @@ pub fn gui_bindings() -> Vec<Binding> {
         "keys-next-previous-playlist-track",
     );
     add(w, c('p'), CTRL, Act(A::Track(false)), None, "");
-    add(w, c('z'), CTRL, Ui(UiAction::Undo), None, "keys-undo-loop-edit");
+    add(
+        w,
+        c('z'),
+        CTRL,
+        Ui(UiAction::Undo),
+        None,
+        "keys-undo-loop-edit",
+    );
     add(
         w,
         c('z'),
@@ -440,7 +482,14 @@ pub fn gui_bindings() -> Vec<Binding> {
         None,
         "keys-trainer-confirm-a-clean-pass",
     );
-    add(w, c('e'), CTRL, Ui(UiAction::Export), None, "keys-export-panel");
+    add(
+        w,
+        c('e'),
+        CTRL,
+        Ui(UiAction::Export),
+        None,
+        "keys-export-panel",
+    );
     add(w, c('?'), NONE, Ui(UiAction::Help), None, "keys-this-help");
     add(
         w,

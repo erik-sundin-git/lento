@@ -59,6 +59,8 @@ pub struct ExportPanel {
     folder: String,
     /// The Browse dialog is open on a helper thread (it blocks until it closes).
     browse: Option<Receiver<crate::dialog::Picked>>,
+    /// The folder is read-only: the save dialog is open for this request.
+    ask: Option<(Receiver<crate::dialog::Picked>, ExportRequest)>,
 }
 
 fn button(text: &str) -> egui::Button<'_> {
@@ -192,6 +194,21 @@ impl ExportPanel {
                 Err(e) => self.status = e,
             }
         }
+        if let Some((rx, _)) = &self.ask
+            && let Ok(r) = rx.try_recv()
+            && let Some((_, mut req)) = self.ask.take()
+        {
+            match r {
+                Ok(Some(p)) => {
+                    // The dialog already confirmed replacing an existing file.
+                    req.out = p;
+                    req.overwrite = true;
+                    self.launch(req);
+                }
+                Ok(None) => self.status.clear(),
+                Err(e) => self.status = e,
+            }
+        }
         let Some(run) = self.run.as_mut() else { return };
         for u in run.poll() {
             match u {
@@ -242,13 +259,30 @@ impl ExportPanel {
                 if let (Some(pcm), Some(m)) = (stems, view.aux.stems.as_ref()) {
                     req.stems = Some((pcm.clone(), m.levels(&view.session.stems)));
                 }
-                if req.needs_confirm() {
+                let dir = crate::writable::parent_dir(&req.out);
+                if crate::writable::export_needs_dialog(crate::writable::is_writable(dir)) {
+                    self.ask_where(req);
+                } else if req.needs_confirm() {
                     self.confirm = Some(req);
                 } else {
                     self.launch(req);
                 }
             }
         }
+    }
+
+    /// The folder takes no new files: ask where to save, on a helper thread.
+    fn ask_where(&mut self, req: ExportRequest) {
+        let name = req
+            .out
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        let (tx, rx) = channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(crate::dialog::pick_save_as(&name));
+        });
+        self.status = tr!("export-folder-read-only");
+        self.ask = Some((rx, req));
     }
 
     fn launch(&mut self, req: ExportRequest) {
@@ -297,7 +331,7 @@ impl ExportPanel {
                 if f == ExportFmt::Mp3 && !lento_render::MP3_AVAILABLE {
                     continue;
                 }
-                if choice(ui, self.opts.fmt == f, f.label(), t) {
+                if choice(ui, self.opts.fmt == f, &crate::errtext::export_fmt(f), t) {
                     self.opts.fmt = f;
                 }
             }
