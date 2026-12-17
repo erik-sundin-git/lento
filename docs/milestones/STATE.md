@@ -14,10 +14,10 @@ _Updated 2026-12-17 (session 17, paused for a reboot)._ M4 done (`v0.2.0`). **M5
 | 4 | Owner decisions pending | — | CLA text for M6-09c; CLAUDE.md test-layout line (`tests/<crate>/` vs real `crates/<crate>/tests/`) |
 | 5 | M6-01 version 0.3.0 + CHANGELOG | main | done 2026-12-13 |
 | 6 | M6-02, 03, 06, 08 | main | merged 2026-12-13; batch check `m6b1` **green** (vps) |
-| 9 | M6-09a user guide | `agent/M6-09a-user-guide` | **paused** (reboot); WIP on the branch; resume notes at the end of `M6.md` |
+| 9 | M6-09a user guide | — | **paused** (reboot); no pages yet, no branch; resume notes at the end of `M6.md` |
 | 10 | M6-09d architecture docs | main | merged 2026-12-17 |
-| 12 | M6-05 release tooling (ADR 0009) | `agent/M6-05-release` | **paused** (reboot); WIP on the branch; release.yml = CI: owner OK at merge |
-| 13 | M6-07a i18n plumbing (ADR 0010) | `agent/M6-07a-i18n` | **paused** (reboot); WIP on the branch |
+| 12 | M6-05 release tooling (ADR 0009) | — | **paused** (reboot); no code yet, no branch; resume notes in `M6.md`; release.yml = CI: owner OK at merge |
+| 13 | M6-07a i18n plumbing (ADR 0010) | — | **paused** (reboot); no code yet, no branch; resume notes in `M6.md` |
 | 11 | M6-09c CONTRIBUTING | — | waits for the CLA text (owner) |
 
 Follow-ups (M5.md): cancel ≤ ~0.7 s, htdemucs_ft RAM check, 97 s CPU/audio-min on vps; CLI: session-mix base for `render --stems` untested, `stems list` probes known models only, Ctrl-C paths untested.
@@ -28,7 +28,7 @@ Lessons session 14: vps jobs build from one fixed dir (`~/work`); sccache restar
 **Known flakes** (retried once by nextest, `.config/nextest.toml`): `export_playback` no-xrun (vps);
 render `progress_comes_at_least_once_a_second`; `snapshot_light` lavapipe crash; control `playhead_live`.
 
-**Resume after reboot:** check `git worktree list` and each paused branch (`git log main..<branch>`); restart each issue with a fresh agent on its branch (not a resumed one); then M6-04 Flatpak after M6-05 merges (both touch xtask/flake), M6-07b after M6-07a, M6-09b README needs screenshots.
+**Resume after reboot:** start M6-09a, M6-05, M6-07a with fresh agents from `main` and the resume notes in `M6.md`; then M6-04 Flatpak after M6-05 merges (both touch xtask/flake), M6-07b after M6-07a, M6-09b README needs screenshots.
 
 **Session end checklist:** this table current · `main` pushed · worktrees: main + the 2 paused ·
 vps runs listed in `scripts/vps status` · battery checked.
