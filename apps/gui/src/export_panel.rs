@@ -96,7 +96,8 @@ fn choice(ui: &mut egui::Ui, on: bool, label: &str, t: &Tokens) -> bool {
 
 impl ExportPanel {
     pub fn running(&self) -> bool {
-        self.run.is_some() || self.batch.is_some()
+        // A pending save/folder dialog counts too: no second dialog or export meanwhile (M6-13 review).
+        self.run.is_some() || self.batch.is_some() || self.ask.is_some() || self.batch_ask.is_some()
     }
 
     /// "Batch export playlist...": the tracks with the view's speed, pitch and EQ, whole
@@ -128,7 +129,11 @@ impl ExportPanel {
                 .map(Path::to_path_buf)
                 .unwrap_or_default()
         });
-        if crate::writable::batch_needs_folder(dir.is_dir(), crate::writable::is_writable(&dir)) {
+        if crate::writable::batch_needs_folder(
+            o.dir.is_some(),
+            dir.is_dir(),
+            crate::writable::is_writable(&dir),
+        ) {
             let (tx, rx) = channel();
             std::thread::spawn(move || {
                 let _ = tx.send(crate::dialog::pick_folder());
@@ -144,6 +149,10 @@ impl ExportPanel {
                 open: open_live,
             });
             return;
+        }
+        if dir.is_dir() && !crate::writable::is_writable(&dir) {
+            // A folder the user picked: one clear status for the whole batch, not an error per file.
+            return self.status = tr!("export-batch-folder-read-only", "dir" => dir.display());
         }
         self.launch_batch(o, settings, tracks, store, open_live, dir);
     }

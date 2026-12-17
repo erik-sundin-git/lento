@@ -242,7 +242,10 @@ impl LoopsPanel {
             } else {
                 self.path.trim().into()
             };
-            if ui.add(b(tr!("loops-export-pack"))).clicked() {
+            if ui
+                .add_enabled(self.ask.is_none(), b(tr!("loops-export-pack")))
+                .clicked()
+            {
                 if crate::writable::pack_needs_dialog(crate::writable::is_writable(
                     crate::writable::parent_dir(&path),
                 )) {

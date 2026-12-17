@@ -33,8 +33,9 @@ pub fn export_needs_dialog(dir_writable: bool) -> bool {
 }
 
 /// A batch whose existing folder takes no new files asks for another folder.
-pub fn batch_needs_folder(dir_exists: bool, dir_writable: bool) -> bool {
-    dir_exists && !dir_writable
+pub fn batch_needs_folder(explicit: bool, dir_exists: bool, dir_writable: bool) -> bool {
+    // A folder the user picked is reported, not second-guessed with a dialog.
+    !explicit && dir_exists && !dir_writable
 }
 
 /// A loop pack whose folder is not writable asks where to save (same rule as an export).
@@ -55,9 +56,10 @@ mod tests {
 
     #[test]
     fn batch_and_pack_ask_only_for_an_unwritable_folder() {
-        assert!(batch_needs_folder(true, false));
-        assert!(!batch_needs_folder(true, true));
-        assert!(!batch_needs_folder(false, false));
+        assert!(batch_needs_folder(false, true, false));
+        assert!(!batch_needs_folder(false, true, true));
+        assert!(!batch_needs_folder(false, false, false));
+        assert!(!batch_needs_folder(true, true, false));
         assert!(pack_needs_dialog(false));
         assert!(!pack_needs_dialog(true));
     }
