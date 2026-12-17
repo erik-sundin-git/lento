@@ -88,7 +88,9 @@ fn ids_used_in_the_source_exist_in_english() {
     let en = messages(EN_FTL);
     let mut seen = 0;
     for f in files {
-        if f.ends_with("control/src/i18n.rs") || f.ends_with("gui/src/i18n.rs") {
+        if f.ends_with("control/src/i18n.rs")
+            || f.ends_with("gui/src/i18n.rs")
+            || f.ends_with("cli/src/i18n.rs") {
             continue; // its unit tests use made-up ids on purpose
         }
         let text = std::fs::read_to_string(&f).unwrap();
@@ -116,6 +118,16 @@ fn ids_used_in_the_source_exist_in_english() {
         let id = &rest[..rest.find('"').unwrap()];
         seen += 1;
         assert!(en.contains_key(id), "menu.rs: unknown id {id}");
+    }
+    // The key tables name ids as plain literals (what each row does, and its group).
+    for (file, prefix) in [("gui_keys.rs", "\"keys-"), ("actions.rs", "\"tui-")] {
+        let src = std::fs::read_to_string(root.join("crates/control/src").join(file)).unwrap();
+        for (at, _) in src.match_indices(prefix) {
+            let rest = &src[at + 1..];
+            let id = &rest[..rest.find('"').unwrap()];
+            seen += 1;
+            assert!(en.contains_key(id), "{file}: unknown id {id}");
+        }
     }
     assert!(seen >= 5, "found only {seen} ids; is the scan broken?");
 }

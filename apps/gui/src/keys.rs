@@ -133,11 +133,11 @@ pub fn help_window(ctx: &egui::Context) -> bool {
                         ui.set_width(330.0);
                         for (group, rows) in half {
                             ui.add_space(4.0);
-                            ui.strong(*group);
+                            ui.strong(crate::i18n::tr(group));
                             egui::Grid::new(*group).show(ui, |ui| {
                                 for (keys, what) in rows {
                                     ui.monospace(keys);
-                                    ui.label(*what);
+                                    ui.label(crate::i18n::tr(what));
                                     ui.end_row();
                                 }
                             });
