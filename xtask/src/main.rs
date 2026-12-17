@@ -8,11 +8,15 @@
 //! - `golden-update`: regenerate `crates/render/tests/golden/references.txt` (PR needs the
 //!   `golden-update` label).
 //! - `bench-check`: release-mode performance budgets (live CPU, render speed).
-//! - `dist`: release tarball and Corresponding Source tarball into `dist/` (needs patchelf).
+//! - `dist`: release tarball, Corresponding Source tarball, SBOM and `SHA256SUMS` into `dist/`
+//!   (needs patchelf, cargo-cyclonedx, jq).
+//! - `release <version>`: validate CHANGELOG/metainfo, bump versions, commit; prints the tag
+//!   command, never tags (ADR 0009).
 //! - `fixtures`: encode the format fixture set into `target/fixtures/` (needs ffmpeg).
 
 mod changed;
 mod progress;
+mod release;
 
 use std::io::BufRead;
 use std::path::{Path, PathBuf};
@@ -37,8 +41,14 @@ fn main() -> ExitCode {
         "golden-update" => golden_update(),
         "bench-check" => bench_check(),
         "dist" => dist(),
+        "release" => match std::env::args().nth(2) {
+            Some(v) => release::release(&v),
+            None => Err("usage: cargo xtask release <version>".into()),
+        },
         _ => {
-            eprintln!("usage: cargo xtask <check|names|fixtures|golden-update|bench-check|dist>");
+            eprintln!(
+                "usage: cargo xtask <check|names|fixtures|golden-update|bench-check|dist|release>"
+            );
             return ExitCode::from(2);
         }
     };
@@ -741,6 +751,8 @@ fn dist() -> Result<(), String> {
     let src_tar = out.join(format!("{src_name}.tar.gz"));
     tar_gz(&stage, &src_name, &src_tar)?;
     let _ = std::fs::remove_dir_all(&stage);
+    release::write_sbom(&out, &v)?;
+    release::write_sha256sums(&out)?;
     for t in [&bin_tar, &src_tar] {
         let size = std::fs::metadata(t).map(|m| m.len()).unwrap_or(0);
         eprintln!("dist: {} ({} KiB)", t.display(), size / 1024);

@@ -89,7 +89,7 @@
               # Build/test progress view (`lento-watch`, from scripts/watch).
               self.packages.${pkgs.system}.lento-watch
               # Rust toolchain
-              rustc cargo clippy rustfmt rust-analyzer cargo-deny
+              rustc cargo clippy rustfmt rust-analyzer cargo-deny cargo-cyclonedx
               # Native build
               pkg-config clang llvmPackages.libclang cmake
               # Audio / DSP

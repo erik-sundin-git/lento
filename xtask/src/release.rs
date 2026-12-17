@@ -1,0 +1,273 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Release helpers (ADR 0009): `SHA256SUMS`, the SBOM and `cargo xtask release <version>`.
+//! The text functions are pure and unit-tested; git and file IO stay in thin wrappers.
+
+use std::path::Path;
+use std::process::Command;
+
+use super::{capture, root, sh};
+
+/// `SHA256SUMS` content: one `<hex>  <name>` line per entry, sorted by name.
+pub fn checksum_file(entries: &[(String, String)]) -> String {
+    let mut sorted: Vec<&(String, String)> = entries.iter().collect();
+    sorted.sort_by(|a, b| a.1.cmp(&b.1));
+    sorted
+        .iter()
+        .map(|(hex, name)| format!("{hex}  {name}\n"))
+        .collect()
+}
+
+/// Write `SHA256SUMS` into `dir`, covering every regular file in it (using coreutils `sha256sum`).
+pub fn write_sha256sums(dir: &Path) -> Result<(), String> {
+    let mut entries = Vec::new();
+    for f in std::fs::read_dir(dir).map_err(|e| e.to_string())?.flatten() {
+        let name = f.file_name().to_string_lossy().into_owned();
+        if !f.path().is_file() || name == "SHA256SUMS" {
+            continue;
+        }
+        let out = Command::new("sha256sum")
+            .arg(f.path())
+            .output()
+            .map_err(|e| format!("sha256sum: {e}"))?;
+        let text = String::from_utf8_lossy(&out.stdout);
+        let hex = text.split_whitespace().next().unwrap_or_default();
+        if !out.status.success() || hex.len() != 64 {
+            return Err(format!("sha256sum failed for {name}"));
+        }
+        entries.push((hex.to_owned(), name));
+    }
+    std::fs::write(dir.join("SHA256SUMS"), checksum_file(&entries)).map_err(|e| e.to_string())
+}
+
+/// Name of the per-crate files `cargo cyclonedx` writes next to each manifest.
+const PART: &str = "lento-sbom-part.json";
+
+/// Write the CycloneDX 1.5 SBOM `dir/lento-<v>.cdx.json`: the two app SBOMs (CLI, GUI) merged,
+/// all features on so the optional encoders are listed.
+pub fn write_sbom(dir: &Path, v: &str) -> Result<(), String> {
+    let root = root();
+    sh(Command::new("cargo")
+        .args(["cyclonedx", "--format", "json", "--spec-version", "1.5"])
+        .args(["--all-features", "--override-filename", "lento-sbom-part"])
+        .current_dir(&root))?;
+    let merged = Command::new("jq")
+        .args(["-s", MERGE_FILTER])
+        .arg(root.join("apps/gui").join(PART))
+        .arg(root.join("apps/cli").join(PART))
+        .output()
+        .map_err(|e| format!("jq: {e}"))?;
+    // Remove the per-crate files cargo-cyclonedx wrote next to each manifest.
+    let mut dirs = vec![root.join("xtask")];
+    for sub in ["apps", "crates"] {
+        let entries = std::fs::read_dir(root.join(sub)).map_err(|e| e.to_string())?;
+        dirs.extend(entries.flatten().map(|d| d.path()));
+    }
+    for d in dirs {
+        let _ = std::fs::remove_file(d.join(PART));
+    }
+    if !merged.status.success() {
+        return Err("jq failed merging the SBOMs".into());
+    }
+    std::fs::write(dir.join(format!("lento-{v}.cdx.json")), merged.stdout)
+        .map_err(|e| e.to_string())
+}
+
+const MERGE_FILTER: &str = r#".[0] as $g | .[1] as $c | $g
+  | .components = ((.components + $c.components) | unique_by(."bom-ref"))
+  | .dependencies = (((.dependencies // []) + ($c.dependencies // [])) | unique_by(.ref))
+  | .metadata.component.name = "lento""#;
+
+/// Check that `changelog` has a `## <version>` heading and `metainfo` a matching `<release>`.
+pub fn validate_release(version: &str, changelog: &str, metainfo: &str) -> Result<(), String> {
+    let has_heading = changelog
+        .lines()
+        .filter_map(|l| l.strip_prefix("## "))
+        .any(|l| l.split_whitespace().next() == Some(version));
+    if !has_heading {
+        return Err(format!("CHANGELOG.md has no `## {version}` heading"));
+    }
+    if !metainfo.contains(&format!("<release version=\"{version}\"")) {
+        return Err(format!(
+            "metainfo.xml has no <release version=\"{version}\">"
+        ));
+    }
+    Ok(())
+}
+
+/// Replace the first `version = "..."` line (the `[workspace.package]` one) in root Cargo.toml.
+pub fn bump_cargo_toml(text: &str, version: &str) -> Result<String, String> {
+    let mut done = false;
+    let out: Vec<String> = text
+        .lines()
+        .map(|l| {
+            if !done && l.starts_with("version = \"") {
+                done = true;
+                format!("version = \"{version}\"")
+            } else {
+                l.to_owned()
+            }
+        })
+        .collect();
+    if !done {
+        return Err("no `version = \"...\"` line in Cargo.toml".into());
+    }
+    Ok(join_lines(out, text))
+}
+
+/// Replace the `version` line that follows `pname = "lento";` in flake.nix.
+pub fn bump_flake(text: &str, version: &str) -> Result<String, String> {
+    let mut after_pname = false;
+    let mut done = false;
+    let out: Vec<String> = text
+        .lines()
+        .map(|l| {
+            if after_pname && !done && l.trim_start().starts_with("version = \"") {
+                done = true;
+                let indent = &l[..l.len() - l.trim_start().len()];
+                return format!("{indent}version = \"{version}\";");
+            }
+            if l.trim() == "pname = \"lento\";" {
+                after_pname = true;
+            }
+            l.to_owned()
+        })
+        .collect();
+    if !done {
+        return Err("no version after `pname = \"lento\";` in flake.nix".into());
+    }
+    Ok(join_lines(out, text))
+}
+
+/// `x.y.z` with an optional pre-release suffix (`1.0.0-rc1`).
+fn is_version(v: &str) -> bool {
+    let (core, pre) = v.split_once('-').unwrap_or((v, "x"));
+    let parts: Vec<&str> = core.split('.').collect();
+    parts.len() == 3
+        && parts
+            .iter()
+            .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+        && !pre.is_empty()
+        && pre.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.')
+}
+
+fn join_lines(lines: Vec<String>, original: &str) -> String {
+    let mut s = lines.join("\n");
+    if original.ends_with('\n') {
+        s.push('\n');
+    }
+    s
+}
+
+/// `cargo xtask release <version>`: validate, bump, commit, print the tag command.
+pub fn release(version: &str) -> Result<(), String> {
+    if !is_version(version) {
+        return Err(format!("`{version}` is not an x.y.z[-pre] version"));
+    }
+    let root = root();
+    if !capture(&["git", "status", "--porcelain"])?
+        .trim()
+        .is_empty()
+    {
+        return Err("working tree is not clean".into());
+    }
+    let branch = capture(&["git", "rev-parse", "--abbrev-ref", "HEAD"])?;
+    if branch.trim() != "main" {
+        return Err(format!(
+            "on branch `{}`, releases are cut from main",
+            branch.trim()
+        ));
+    }
+    let read = |p: &str| std::fs::read_to_string(root.join(p)).map_err(|e| format!("{p}: {e}"));
+    let metainfo = "packaging/linux/io.github.erik_sundin_git.Lento.metainfo.xml";
+    validate_release(version, &read("CHANGELOG.md")?, &read(metainfo)?)?;
+    let cargo = bump_cargo_toml(&read("Cargo.toml")?, version)?;
+    let flake = bump_flake(&read("flake.nix")?, version)?;
+    std::fs::write(root.join("Cargo.toml"), cargo).map_err(|e| e.to_string())?;
+    std::fs::write(root.join("flake.nix"), flake).map_err(|e| e.to_string())?;
+    // Keep Cargo.lock's workspace crate versions in step.
+    sh(Command::new("cargo")
+        .args(["update", "--workspace", "--offline"])
+        .current_dir(&root))?;
+    sh(Command::new("git")
+        .args(["commit", "-a", "-m", &format!("release: {version}")])
+        .current_dir(&root))?;
+    eprintln!("release: committed {version}. Tag it yourself (owner step):");
+    eprintln!("  git tag -s v{version} -m \"Lento {version}\" && git push origin main v{version}");
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn release_accepts_pre_release_versions() {
+        assert!(is_version("1.0.0"));
+        assert!(is_version("1.0.0-rc1"));
+        assert!(!is_version("1.0"));
+        assert!(!is_version("1.0.0-"));
+        assert!(!is_version("v1.0.0"));
+    }
+
+    #[test]
+    fn checksums_are_sorted_and_cover_all() {
+        let e = vec![
+            ("bb".to_string(), "b.tar.gz".to_string()),
+            ("aa".to_string(), "a.json".to_string()),
+        ];
+        assert_eq!(checksum_file(&e), "aa  a.json\nbb  b.tar.gz\n");
+    }
+
+    #[test]
+    fn sums_file_covers_every_asset() {
+        let dir = std::env::temp_dir().join(format!("xtask-sums-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("z.txt"), "z").unwrap();
+        std::fs::write(dir.join("a.txt"), "a").unwrap();
+        write_sha256sums(&dir).unwrap();
+        let sums = std::fs::read_to_string(dir.join("SHA256SUMS")).unwrap();
+        let lines: Vec<&str> = sums.lines().collect();
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].ends_with("  a.txt") && lines[1].ends_with("  z.txt"));
+        assert_eq!(lines[0].split("  ").next().unwrap().len(), 64);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    const CL: &str = "# Changelog\n\n## 0.4.0 (2027-01-01, M6)\n- x\n\n## 0.3.0 (d, M5)\n";
+    const MI: &str = "<release version=\"0.4.0\" date=\"x\"/>";
+
+    #[test]
+    fn validates_changelog_and_metainfo() {
+        assert!(validate_release("0.4.0", CL, MI).is_ok());
+        assert!(
+            validate_release("0.5.0", CL, MI)
+                .unwrap_err()
+                .contains("CHANGELOG")
+        );
+        assert!(
+            validate_release("0.3.0", CL, MI)
+                .unwrap_err()
+                .contains("metainfo")
+        );
+        // a prefix is not a match
+        assert!(validate_release("0.4", CL, MI).is_err());
+    }
+
+    #[test]
+    fn bumps_cargo_toml() {
+        let t = "[workspace]\nmembers = []\n\n[workspace.package]\nversion = \"0.3.0\"\nedition = \"2024\"\n";
+        let got = bump_cargo_toml(t, "0.4.0").unwrap();
+        assert_eq!(got, t.replace("0.3.0", "0.4.0"));
+        assert!(bump_cargo_toml("x = 1\n", "0.4.0").is_err());
+    }
+
+    #[test]
+    fn bumps_flake_package_version_only() {
+        let t = "  inputs = { version = \"9\"; };\n    pname = \"lento\";\n    version = \"0.3.0\";\n    other = 1;\n  pname = \"x\";\n  version = \"0.3.0\";\n";
+        let got = bump_flake(t, "0.4.0").unwrap();
+        assert!(got.contains("    version = \"0.4.0\";\n    other"));
+        assert!(got.contains("inputs = { version = \"9\"; }"));
+        assert!(got.ends_with("  version = \"0.3.0\";\n"));
+        assert!(bump_flake("nothing\n", "1.0.0").is_err());
+    }
+}
