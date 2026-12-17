@@ -655,3 +655,5 @@ mixstat-bypass = BYPASS
 msg-no-playlist = ingen spellista
 msg-last-track = sista spåret
 msg-first-track = första spåret
+export-batch-folder-read-only = Batchexporten stoppades: mappen { $dir } är inte skrivbar
+err-export-thread-stopped = exporttråden stoppades

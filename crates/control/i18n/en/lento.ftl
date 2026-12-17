@@ -655,3 +655,5 @@ mixstat-bypass = BYPASS
 msg-no-playlist = no playlist
 msg-last-track = last track
 msg-first-track = first track
+export-batch-folder-read-only = Batch export stopped: the folder { $dir } is not writable
+err-export-thread-stopped = the export thread stopped
