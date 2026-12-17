@@ -171,9 +171,9 @@ impl ExportPanel {
         if end {
             let cancelled = b.cancel.load(Ordering::Relaxed);
             self.status = match (cancelled, b.failed) {
-                (true, _) => format!("Batch cancelled after {} of {}", b.done, b.total),
-                (_, 0) => format!("Batch exported {} files", b.done),
-                (_, f) => format!("Batch: {} done, {f} failed", b.done - f),
+                (true, _) => tr!("export-batch-cancelled", "done" => b.done, "total" => b.total),
+                (_, 0) => tr!("export-batch-done", "count" => b.done),
+                (_, f) => tr!("export-batch-failed", "done" => b.done - f, "failed" => f),
             };
             self.batch = None;
         }
@@ -203,9 +203,9 @@ impl ExportPanel {
                     self.decoding = false;
                     self.progress = p;
                 }
-                Update::Done(p) => self.status = format!("Exported {}", p.display()),
-                Update::Cancelled => self.status = "Export cancelled".into(),
-                Update::Failed(e) => self.status = format!("Export failed: {e}"),
+                Update::Done(p) => self.status = tr!("export-exported", "path" => p.display()),
+                Update::Cancelled => self.status = tr!("export-cancelled"),
+                Update::Failed(e) => self.status = tr!("export-failed", "error" => e),
             }
         }
         if run.finished() {
@@ -215,7 +215,7 @@ impl ExportPanel {
 
     /// Builds the request for the song and options; `Err` says what is missing.
     pub fn request(&self, view: &View, song: Option<&Path>) -> Result<ExportRequest, String> {
-        let song = song.ok_or("open a song first")?.to_path_buf();
+        let song = song.ok_or_else(|| tr!("export-need-song"))?.to_path_buf();
         let settings = self.opts.settings(view)?;
         let out = self.opts.target(&settings, &song)?;
         Ok(ExportRequest {
@@ -305,22 +305,22 @@ impl ExportPanel {
         let o = &mut self.opts;
         ui.horizontal(|ui| match o.fmt {
             ExportFmt::Ogg => {
-                let l = ui.label("Quality");
+                let l = ui.label(tr!("export-quality"));
                 ui.add(egui::DragValue::new(&mut o.ogg_quality).range(0..=10))
                     .labelled_by(l.id);
             }
             ExportFmt::Opus => {
-                let l = ui.label("Bitrate kbit/s");
+                let l = ui.label(tr!("export-bitrate"));
                 ui.add(egui::DragValue::new(&mut o.opus_kbps).range(32..=256))
                     .labelled_by(l.id);
             }
             ExportFmt::Mp3 => {
-                let l = ui.label("VBR quality (0 best)");
+                let l = ui.label(tr!("export-vbr"));
                 ui.add(egui::DragValue::new(&mut o.mp3_vbr).range(0..=9))
                     .labelled_by(l.id);
             }
             _ => {
-                ui.weak("Lossless: bit depth is in the format");
+                ui.weak(tr!("export-lossless"));
             }
         });
     }
@@ -329,14 +329,14 @@ impl ExportPanel {
         let has_loop = view.region.is_some();
         ui.horizontal_wrapped(|ui| {
             for (s, label) in [
-                (ExportScope::Song, "Whole song"),
-                (ExportScope::Range, "A-B range"),
-                (ExportScope::Loop, "Loop x N"),
+                (ExportScope::Song, tr!("export-scope-song")),
+                (ExportScope::Range, tr!("export-scope-range")),
+                (ExportScope::Loop, tr!("export-scope-loop")),
             ] {
                 let on = self.opts.scope == s;
                 let enabled = has_loop || s == ExportScope::Song;
                 ui.add_enabled_ui(enabled, |ui| {
-                    if choice(ui, on, label, t) {
+                    if choice(ui, on, &label, t) {
                         self.opts.scope = s;
                     }
                 });
@@ -344,10 +344,10 @@ impl ExportPanel {
         });
         if self.opts.scope == ExportScope::Loop {
             ui.horizontal(|ui| {
-                let l = ui.label("Passes");
+                let l = ui.label(tr!("export-passes"));
                 ui.add(egui::DragValue::new(&mut self.opts.passes).range(1..=99))
                     .labelled_by(l.id);
-                ui.weak("gap, count-in and pre-roll as set for practice");
+                ui.weak(tr!("export-passes-hint"));
             });
         }
         if self.opts.scope != ExportScope::Song && !has_loop {
@@ -358,14 +358,14 @@ impl ExportPanel {
     fn fx_rows(&mut self, ui: &mut egui::Ui) {
         let o = &mut self.opts;
         ui.horizontal(|ui| {
-            let l = ui.label("Fade in s");
+            let l = ui.label(tr!("export-fade-in"));
             ui.add(
                 egui::DragValue::new(&mut o.fade_in)
                     .range(0.0..=30.0)
                     .speed(0.1),
             )
             .labelled_by(l.id);
-            let l = ui.label("Fade out s");
+            let l = ui.label(tr!("export-fade-out"));
             ui.add(
                 egui::DragValue::new(&mut o.fade_out)
                     .range(0.0..=30.0)
@@ -374,16 +374,16 @@ impl ExportPanel {
             .labelled_by(l.id);
         });
         ui.horizontal(|ui| {
-            let on = ui.checkbox(&mut o.normalize, "Normalise peak to");
+            let on = ui.checkbox(&mut o.normalize, tr!("export-normalise"));
             let d = egui::DragValue::new(&mut o.normalize_dbfs).range(-24.0..=0.0);
             ui.add_enabled(o.normalize, d.suffix(" dBFS"))
                 .labelled_by(on.id);
         });
-        ui.checkbox(&mut o.apply_volume, "Apply volume to export")
-            .on_hover_text("Off: the file is exported at full level (SPEC-EXP-004)");
+        ui.checkbox(&mut o.apply_volume, tr!("export-apply-volume"))
+            .on_hover_text(tr!("export-apply-volume-tip"));
         ui.horizontal_wrapped(|ui| {
-            ui.label("Sample rate");
-            if ui.selectable_label(o.rate.is_none(), "Song's").clicked() {
+            ui.label(tr!("export-sample-rate"));
+            if ui.selectable_label(o.rate.is_none(), tr!("export-rate-songs")).clicked() {
                 o.rate = None;
             }
             for r in lento_control::EXPORT_RATES {
@@ -397,21 +397,21 @@ impl ExportPanel {
 
     fn name_rows(&mut self, ui: &mut egui::Ui, view: &View, song: Option<&Path>) {
         ui.horizontal(|ui| {
-            ui.label("Name");
+            ui.label(tr!("export-name"));
             ui.text_edit_singleline(&mut self.opts.template)
                 .on_hover_text("{stem} {ext} {speed} {pitch} {marker} {loop} {n}");
         });
         ui.horizontal(|ui| {
-            ui.label("Folder");
+            ui.label(tr!("export-folder"));
             let busy = self.browse.is_some();
             // Leave room for the Browse button: a row wider than the drawer widens the panel
             // and the waveform paints over the drawer's left edge.
             let room = (ui.available_width() - 100.0 - ui.spacing().item_spacing.x).max(60.0);
             let hint = egui::TextEdit::singleline(&mut self.folder)
-                .hint_text("next to the song")
+                .hint_text(tr!("export-folder-hint"))
                 .desired_width(room);
             ui.add(hint);
-            if ui.add_enabled(!busy, button("Browse...")).clicked() {
+            if ui.add_enabled(!busy, button(&tr!("export-browse"))).clicked() {
                 let (tx, rx) = channel();
                 let ctx = ui.ctx().clone();
                 std::thread::spawn(move || {
@@ -428,7 +428,7 @@ impl ExportPanel {
                 ui.weak(e);
             }
             Ok(req) => {
-                ui.label(format!("File: {}", req.out.display()));
+                ui.label(tr!("export-file", "path" => req.out.display()));
                 let title = view.session.media.title.clone().unwrap_or_else(|| {
                     req.song
                         .file_stem()
@@ -438,7 +438,7 @@ impl ExportPanel {
                     req.settings.effective_speed(),
                     req.settings.effective_pitch(),
                 );
-                ui.label(format!("Title: {}", title_preview(&title, sp, pi)));
+                ui.label(tr!("export-title", "title" => title_preview(&title, sp, pi)));
             }
         }
     }
@@ -454,18 +454,18 @@ impl ExportPanel {
             let name = file_name(&req.out);
             ui.colored_label(
                 ui.visuals().warn_fg_color,
-                format!("{name} exists. Replace it?"),
+                tr!("export-exists", "name" => name),
             );
             ui.horizontal(|ui| {
-                if ui.add(button("Replace")).clicked() {
+                if ui.add(button(&tr!("export-replace"))).clicked() {
                     self.launch(ExportRequest {
                         overwrite: true,
                         ..req
                     });
                 }
-                if ui.add(button("Keep it")).clicked() {
+                if ui.add(button(&tr!("export-keep"))).clicked() {
                     self.confirm = None;
-                    self.status = "Kept the existing file".into();
+                    self.status = tr!("export-kept");
                 }
             });
             return;
@@ -473,15 +473,15 @@ impl ExportPanel {
         if self.run.is_some() {
             let bar = egui::ProgressBar::new(self.progress as f32);
             ui.add(if self.decoding {
-                bar.text("Decoding...")
+                bar.text(tr!("export-decoding"))
             } else {
                 bar.show_percentage()
             });
-            if ui.add(button("Cancel export")).clicked() {
+            if ui.add(button(&tr!("export-cancel"))).clicked() {
                 self.cancel();
             }
         } else if ui
-            .add_enabled(song.is_some(), button("Start export"))
+            .add_enabled(song.is_some(), button(&tr!("export-start")))
             .on_hover_text("Ctrl+E")
             .clicked()
         {

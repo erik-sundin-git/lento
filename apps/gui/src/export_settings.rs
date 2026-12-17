@@ -71,7 +71,7 @@ impl OptsExt for ExportOpts {
         match self.scope {
             ExportScope::Song => {}
             ExportScope::Range | ExportScope::Loop => {
-                let r = v.region.ok_or("set a loop (A and B) first")?;
+                let r = v.region.ok_or_else(|| tr!("export-need-loop"))?;
                 if self.scope == ExportScope::Range {
                     s.range = Some((r.a(), Some(r.b())));
                 } else {
