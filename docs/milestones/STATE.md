@@ -5,7 +5,7 @@ One row per open branch or run. The orchestrator edits a row on every state chan
 session (after a usage limit, a reboot or a break) resumes from this table alone. Milestone goals,
 owner decisions and design notes: `M5.md`. Closed work: `M5-archive.md` / `M4-archive.md`.
 
-_Updated 2026-12-17 (session 18, handover: no agents running, no vps runs)._ M4 done (`v0.2.0`). **M5 done (`v0.3.0`, 2026-12-13).** Milestone **M6** (packaging + 1.0): `M6.md` (draft).
+_Updated 2026-12-17 (session 19: M6-07e agent running, vps run m6-04b-fp)._ M4 done (`v0.2.0`). **M5 done (`v0.3.0`, 2026-12-13).** Milestone **M6** (packaging + 1.0): `M6.md` (draft).
 
 **Session 15 (2026-12-09/10):** merged M5-05, 07, 08a/b/c, 11, 12, 15, 16 (all reviewed; owner approved the M5-07 API, SPEC-CLI-023, retry entry). Batch checks m5b2, m5b3 green; m5b4/m5b5 red on the control cancel test (fake separator: whole-song copy, then `vec![v; n]` memcpy of 212 MB per stem; both fixed on main) + engine neutral flake. Owner: merge on a `merge` verdict without asking.
 
@@ -19,8 +19,8 @@ _Updated 2026-12-17 (session 18, handover: no agents running, no vps runs)._ M4 
 | 10 | M6-09d architecture docs | main | merged 2026-12-17 |
 | 12 | M6-05 release tooling (ADR 0009) | main | merged 2026-12-17 (owner OK on release.yml); needs a batch check after m6b2 (`m6b3`) |
 | 14 | M6-09e man pages | main | merged 2026-12-17 (`xtask man`, 49 pages; in dist tarball); covered by batch check `m6b4` |
-| 15 | M6-07e CLI error texts | — | not started (agent stopped before code); resume notes in `M6.md` |
-| 16 | M6-04b onnxruntime from source (Flatpak) | `agent/M6-04b-onnxruntime-src` (pushed, wip 052acd0) | module written, unbuilt; resume notes in `M6.md` (vps build, Opus review) |
+| 15 | M6-07e CLI error texts | `agent/M6-07e-cli-errors` | Sonnet agent running (session 19); then one review pass |
+| 16 | M6-04b onnxruntime from source (Flatpak) | `agent/M6-04b-onnxruntime-src` (pushed, wip 052acd0) | module written; vps `m6-04b-fp` running (worktree ../asdcp-wt/M6-04b, attempt 1/4); then Opus review |
 | 17 | M6-10 AUR | main | merged 2026-12-17; unproven on Arch: `makepkg`, `--printsrcinfo`, depends list (first release) |
 | 18 | M6-09b README | main | merged 2026-12-17; screenshot `packaging/linux/screenshots/main.png` still to take before rc1 |
 | 13 | M6-07a i18n plumbing (ADR 0010) | main | merged 2026-12-17; batch check `m6b2` running (vps) |
