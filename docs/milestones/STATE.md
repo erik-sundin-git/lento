@@ -5,7 +5,7 @@ One row per open branch or run. The orchestrator edits a row on every state chan
 session (after a usage limit, a reboot or a break) resumes from this table alone. Milestone goals,
 owner decisions and design notes: `M5.md`. Closed work: `M5-archive.md` / `M4-archive.md`.
 
-_Updated 2026-12-17 (session 17, paused for a reboot)._ M4 done (`v0.2.0`). **M5 done (`v0.3.0`, 2026-12-13).** Milestone **M6** (packaging + 1.0): `M6.md` (draft).
+_Updated 2026-12-17 (session 18, agents running)._ M4 done (`v0.2.0`). **M5 done (`v0.3.0`, 2026-12-13).** Milestone **M6** (packaging + 1.0): `M6.md` (draft).
 
 **Session 15 (2026-12-09/10):** merged M5-05, 07, 08a/b/c, 11, 12, 15, 16 (all reviewed; owner approved the M5-07 API, SPEC-CLI-023, retry entry). Batch checks m5b2, m5b3 green; m5b4/m5b5 red on the control cancel test (fake separator: whole-song copy, then `vec![v; n]` memcpy of 212 MB per stem; both fixed on main) + engine neutral flake. Owner: merge on a `merge` verdict without asking.
 
@@ -14,10 +14,10 @@ _Updated 2026-12-17 (session 17, paused for a reboot)._ M4 done (`v0.2.0`). **M5
 | 4 | Owner decisions pending | — | CLA text for M6-09c; CLAUDE.md test-layout line (`tests/<crate>/` vs real `crates/<crate>/tests/`) |
 | 5 | M6-01 version 0.3.0 + CHANGELOG | main | done 2026-12-13 |
 | 6 | M6-02, 03, 06, 08 | main | merged 2026-12-13; batch check `m6b1` **green** (vps) |
-| 9 | M6-09a user guide | — | **paused** (reboot); no pages yet, no branch; resume notes at the end of `M6.md` |
+| 9 | M6-09a user guide (pages only) | `agent/M6-09a-user-guide` | Sonnet agent running (session 18); man pages split to M6-09e after M6-05 (xtask collision) |
 | 10 | M6-09d architecture docs | main | merged 2026-12-17 |
-| 12 | M6-05 release tooling (ADR 0009) | — | **paused** (reboot); no code yet, no branch; resume notes in `M6.md`; release.yml = CI: owner OK at merge |
-| 13 | M6-07a i18n plumbing (ADR 0010) | — | **paused** (reboot); no code yet, no branch; resume notes in `M6.md` |
+| 12 | M6-05 release tooling (ADR 0009) | `agent/M6-05-release-tooling` | Sonnet agent running (session 18); release.yml = CI: owner OK at merge |
+| 13 | M6-07a i18n plumbing (ADR 0010) | `agent/M6-07a-i18n` | Sonnet agent running (session 18); key `gui.language` |
 | 11 | M6-09c CONTRIBUTING | — | waits for the CLA text (owner) |
 
 Follow-ups (M5.md): cancel ≤ ~0.7 s, htdemucs_ft RAM check, 97 s CPU/audio-min on vps; CLI: session-mix base for `render --stems` untested, `stems list` probes known models only, Ctrl-C paths untested.
@@ -28,7 +28,7 @@ Lessons session 14: vps jobs build from one fixed dir (`~/work`); sccache restar
 **Known flakes** (retried once by nextest, `.config/nextest.toml`): `export_playback` no-xrun (vps);
 render `progress_comes_at_least_once_a_second`; `snapshot_light` lavapipe crash; control `playhead_live`.
 
-**Resume after reboot:** start M6-09a, M6-05, M6-07a with fresh agents from `main` and the resume notes in `M6.md`; then M6-04 Flatpak after M6-05 merges (both touch xtask/flake), M6-07b after M6-07a, M6-09b README needs screenshots.
+**Next:** review/merge M6-05, 07a, 09a; then M6-09e man pages (xtask), M6-04 Flatpak after M6-05 merges (both touch xtask/flake), M6-07b after M6-07a, M6-09b README needs screenshots.
 
 **Session end checklist:** this table current · `main` pushed · worktrees: main + the 2 paused ·
 vps runs listed in `scripts/vps status` · battery checked.
