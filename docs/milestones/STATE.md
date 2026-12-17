@@ -18,7 +18,7 @@ _Updated 2026-12-17 (session 18, agents running)._ M4 done (`v0.2.0`). **M5 done
 | 10 | M6-09d architecture docs | main | merged 2026-12-17 |
 | 12 | M6-05 release tooling (ADR 0009) | main | merged 2026-12-17 (owner OK on release.yml); needs a batch check after m6b2 (`m6b3`) |
 | 14 | M6-09e man pages | main | merged 2026-12-17 (`xtask man`, 49 pages; in dist tarball); covered by batch check `m6b4` |
-| 15 | M6-07b GUI strings → Fluent | `agent/M6-07b-gui-strings` | Sonnet agent running (session 18); alone on apps/gui |
+| 15 | M6-07b GUI strings → Fluent | main | merged 2026-12-17; batch check `m6b5` queued; follow-up M6-07c |
 | 16 | M6-04 Flatpak | main | merged 2026-12-17 (Opus review fixed); build proof `m6-04fp2` on vps (nix flatpak) running |
 | 17 | M6-10 AUR PKGBUILD | `agent/M6-10-aur` | Sonnet agent running (session 18) |
 | 18 | M6-09b README | main | merged 2026-12-17; screenshot `packaging/linux/screenshots/main.png` still to take before rc1 |
