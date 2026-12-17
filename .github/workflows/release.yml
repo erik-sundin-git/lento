@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Release on a `v*` tag (ADR 0009): `cargo xtask dist` builds the tarballs, SBOM and SHA256SUMS.
+name: release
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+jobs:
+  release:
+    # Oldest runner image: glibc 2.35 baseline. x86_64 only.
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Free runner disk
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+      - name: cargo xtask dist (inside the flake dev shell)
+        run: nix develop -c cargo xtask dist
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/lento-*-linux-*.tar.gz
+      - name: Release notes from CHANGELOG.md
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          awk -v v="$v" '/^## /{p = ($2 == v); next} p' CHANGELOG.md > notes.md
+          test -s notes.md
+      - name: gh release create
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --title "Lento ${GITHUB_REF_NAME#v}" \
+            --notes-file notes.md dist/*.tar.gz dist/SHA256SUMS dist/*.cdx.json
