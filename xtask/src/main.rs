@@ -44,6 +44,10 @@ fn main() -> ExitCode {
         "bench-check" => bench_check(),
         "dist" => dist(),
         "man" => man::run(std::env::args().nth(2)),
+        "aur-sums" => match std::env::args().nth(2) {
+            Some(p) => release::aur_sums(&p),
+            None => Err("usage: cargo xtask aur-sums <SHA256SUMS>".into()),
+        },
         "release" => match std::env::args().nth(2) {
             Some(v) => release::release(&v),
             None => Err("usage: cargo xtask release <version>".into()),

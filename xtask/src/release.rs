@@ -138,6 +138,113 @@ pub fn bump_flake(text: &str, version: &str) -> Result<String, String> {
     Ok(join_lines(out, text))
 }
 
+/// Bump `pkgver=` in the AUR PKGBUILD, reset `pkgrel=1` and the source checksum to `SKIP`.
+pub fn bump_pkgbuild(text: &str, version: &str) -> Result<String, String> {
+    let mut done = false;
+    let out: Vec<String> = text
+        .lines()
+        .map(|l| {
+            if !done && l.starts_with("pkgver=") {
+                done = true;
+                format!("pkgver={version}")
+            } else if l.starts_with("pkgrel=") {
+                "pkgrel=1".to_owned()
+            } else if l.starts_with("sha256sums=(") {
+                "sha256sums=('SKIP') # replaced by `cargo xtask aur-sums` once the release assets exist"
+                    .to_owned()
+            } else {
+                l.to_owned()
+            }
+        })
+        .collect();
+    if !done {
+        return Err("no `pkgver=` line in PKGBUILD".into());
+    }
+    Ok(join_lines(out, text))
+}
+
+/// Bump `.SRCINFO`: `pkgver`, `pkgrel = 1`, the version inside `source` URLs, checksum `SKIP`.
+pub fn bump_srcinfo(text: &str, version: &str) -> Result<String, String> {
+    let old = text
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("pkgver = "))
+        .ok_or("no `pkgver = ` line in .SRCINFO")?
+        .trim()
+        .to_owned();
+    let out: Vec<String> = text
+        .lines()
+        .map(|l| {
+            let t = l.trim_start();
+            let indent = &l[..l.len() - t.len()];
+            if t.starts_with("pkgver = ") {
+                format!("{indent}pkgver = {version}")
+            } else if t.starts_with("pkgrel = ") {
+                format!("{indent}pkgrel = 1")
+            } else if t.starts_with("sha256sums = ") {
+                format!("{indent}sha256sums = SKIP")
+            } else if t.starts_with("source = ") {
+                l.replace(&format!("-{old}-src"), &format!("-{version}-src"))
+                    .replace(&format!("/v{old}/"), &format!("/v{version}/"))
+            } else {
+                l.to_owned()
+            }
+        })
+        .collect();
+    Ok(join_lines(out, text))
+}
+
+/// The sha256 of `lento-<version>-src.tar.gz` from `SHA256SUMS` content.
+pub fn src_sum(sums: &str, version: &str) -> Result<String, String> {
+    let name = format!("lento-{version}-src.tar.gz");
+    sums.lines()
+        .filter_map(|l| l.split_once("  "))
+        .find(|(_, n)| *n == name)
+        .map(|(h, _)| h.to_owned())
+        .filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+        .ok_or_else(|| format!("no valid checksum for {name} in SHA256SUMS"))
+}
+
+/// Put `sum` into the `sha256sums` line of PKGBUILD and .SRCINFO.
+pub fn set_aur_sum(pkgbuild: &str, srcinfo: &str, sum: &str) -> (String, String) {
+    let map = |text: &str, prefix: &str, new: String| {
+        let out: Vec<String> = text
+            .lines()
+            .map(|l| {
+                if l.trim_start().starts_with(prefix) {
+                    let indent = &l[..l.len() - l.trim_start().len()];
+                    format!("{indent}{new}")
+                } else {
+                    l.to_owned()
+                }
+            })
+            .collect();
+        join_lines(out, text)
+    };
+    (
+        map(pkgbuild, "sha256sums=(", format!("sha256sums=('{sum}')")),
+        map(srcinfo, "sha256sums = ", format!("sha256sums = {sum}")),
+    )
+}
+
+/// `cargo xtask aur-sums <SHA256SUMS>`: fill the source checksum of the current `pkgver`.
+pub fn aur_sums(sums_path: &str) -> Result<(), String> {
+    let root = root();
+    let (pb, si) = (
+        root.join("packaging/aur/PKGBUILD"),
+        root.join("packaging/aur/.SRCINFO"),
+    );
+    let rd = |p: &Path| std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()));
+    let pkgbuild = rd(&pb)?;
+    let version = pkgbuild
+        .lines()
+        .find_map(|l| l.strip_prefix("pkgver="))
+        .ok_or("no `pkgver=` in PKGBUILD")?;
+    let sum = src_sum(&rd(Path::new(sums_path))?, version)?;
+    let (pkgbuild, srcinfo) = set_aur_sum(&pkgbuild, &rd(&si)?, &sum);
+    std::fs::write(&pb, pkgbuild).map_err(|e| e.to_string())?;
+    std::fs::write(&si, srcinfo).map_err(|e| e.to_string())
+}
+
 /// `x.y.z` with an optional pre-release suffix (`1.0.0-rc1`).
 fn is_version(v: &str) -> bool {
     let (core, pre) = v.split_once('-').unwrap_or((v, "x"));
@@ -184,6 +291,11 @@ pub fn release(version: &str) -> Result<(), String> {
     let flake = bump_flake(&read("flake.nix")?, version)?;
     std::fs::write(root.join("Cargo.toml"), cargo).map_err(|e| e.to_string())?;
     std::fs::write(root.join("flake.nix"), flake).map_err(|e| e.to_string())?;
+    let aur = |f: &str| format!("packaging/aur/{f}");
+    let pkgbuild = bump_pkgbuild(&read(&aur("PKGBUILD"))?, version)?;
+    let srcinfo = bump_srcinfo(&read(&aur(".SRCINFO"))?, version)?;
+    std::fs::write(root.join(aur("PKGBUILD")), pkgbuild).map_err(|e| e.to_string())?;
+    std::fs::write(root.join(aur(".SRCINFO")), srcinfo).map_err(|e| e.to_string())?;
     // Keep Cargo.lock's workspace crate versions in step.
     sh(Command::new("cargo")
         .args(["update", "--workspace", "--offline"])
@@ -269,5 +381,42 @@ mod tests {
         assert!(got.contains("inputs = { version = \"9\"; }"));
         assert!(got.ends_with("  version = \"0.3.0\";\n"));
         assert!(bump_flake("nothing\n", "1.0.0").is_err());
+    }
+
+    const PB: &str = "pkgver=0.3.0\npkgrel=2\nsource=(\"x-$pkgver\")\nsha256sums=('abc')\n";
+    const SI: &str = "pkgbase = lento\n\tpkgver = 0.3.0\n\tpkgrel = 2\n\tsource = lento-0.3.0-src.tar.gz::https://h/releases/download/v0.3.0/lento-0.3.0-src.tar.gz\n\tsha256sums = abc\n";
+
+    #[test]
+    fn bumps_pkgbuild_and_resets_rel_and_sum() {
+        let got = bump_pkgbuild(PB, "0.4.0").unwrap();
+        assert!(got.starts_with("pkgver=0.4.0\npkgrel=1\n"));
+        assert!(got.contains("sha256sums=('SKIP')"));
+        assert!(got.contains("source=(\"x-$pkgver\")"));
+        assert!(bump_pkgbuild("nothing\n", "1.0.0").is_err());
+    }
+
+    #[test]
+    fn bumps_srcinfo_including_source_url() {
+        let got = bump_srcinfo(SI, "0.4.0").unwrap();
+        assert!(got.contains("\tpkgver = 0.4.0\n\tpkgrel = 1\n"));
+        assert!(got.contains(
+            "lento-0.4.0-src.tar.gz::https://h/releases/download/v0.4.0/lento-0.4.0-src.tar.gz"
+        ));
+        assert!(!got.contains("0.3.0"));
+        assert!(got.contains("\tsha256sums = SKIP\n"));
+    }
+
+    #[test]
+    fn aur_sum_comes_from_the_src_tarball_line() {
+        let h = "a".repeat(64);
+        let sums = format!(
+            "{}  lento-0.3.0-linux-x86_64.tar.gz\n{h}  lento-0.3.0-src.tar.gz\n",
+            "b".repeat(64)
+        );
+        assert_eq!(src_sum(&sums, "0.3.0").unwrap(), h);
+        assert!(src_sum(&sums, "0.4.0").is_err());
+        let (pb, si) = set_aur_sum(PB, SI, &h);
+        assert!(pb.contains(&format!("sha256sums=('{h}')")));
+        assert!(si.contains(&format!("\tsha256sums = {h}\n")));
     }
 }
