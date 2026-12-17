@@ -123,7 +123,16 @@ fn pick_many_with(filter: &Filter, multi: bool) -> Result<Vec<PathBuf>, String> 
 
 /// The same dialog to choose where to save (a playlist, M4-20).
 pub fn pick_save() -> Picked {
-    pick(true)
+    pick(
+        "playlist.m3u8",
+        Some((tr!("dialog-playlist"), &["m3u8", "m3u"])),
+    )
+}
+
+/// The same dialog to choose where to save one file with a suggested name (an export whose
+/// folder is read-only).
+pub fn pick_save_as(file_name: &str) -> Picked {
+    pick(file_name, None)
 }
 
 /// The same dialog to choose a folder (the export destination, M4-26).
@@ -149,17 +158,18 @@ pub fn pick_folder() -> Picked {
     Err(no_dialog())
 }
 
-fn pick(save: bool) -> Picked {
-    debug_assert!(save);
+fn pick(file_name: &str, filter: Option<(String, &[&str])>) -> Picked {
     let env: Vec<_> = std::env::vars().collect();
     // Only Linux needs the portal check; elsewhere rfd uses the native dialog.
     if !cfg!(target_os = "linux") || portal_usable(&env, Path::new("/")) {
-        return Ok(rfd::FileDialog::new()
-            .add_filter(tr!("dialog-playlist"), &["m3u8", "m3u"])
-            .set_file_name("playlist.m3u8")
-            .save_file());
+        let mut d = rfd::FileDialog::new().set_file_name(file_name);
+        if let Some((name, exts)) = filter {
+            d = d.add_filter(name, exts);
+        }
+        return Ok(d.save_file());
     }
-    let zen = ["--file-selection", "--save", "--confirm-overwrite"];
+    let name = format!("--filename={file_name}");
+    let zen = ["--file-selection", "--save", "--confirm-overwrite", &name];
     let title = tr!("dialog-save");
     let kde = ["--getsavefilename", ".", "--title", &title];
     for (prog, args) in [("zenity", &zen[..]), ("kdialog", &kde[..])] {

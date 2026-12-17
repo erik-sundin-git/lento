@@ -5,6 +5,8 @@ mod args;
 mod batch;
 mod exit;
 mod fx;
+#[macro_use]
+mod i18n;
 mod info;
 mod play;
 mod practice;
@@ -70,6 +72,7 @@ fn run(cli: &Cli, no_color: bool) -> Result<Exit, CliError> {
         None => CliError::Config(e),
     })?;
     init_logging(&cli.global, loaded.config.log.as_deref(), no_color);
+    i18n::init(loaded.config.gui.language.as_deref());
     if cli.global.quiet == 0 {
         let config_warnings = loaded.warnings.iter().map(ToString::to_string);
         for w in clamp_warnings.into_iter().chain(config_warnings) {

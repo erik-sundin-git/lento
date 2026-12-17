@@ -395,7 +395,7 @@ impl App {
                         self.engine.send(c);
                     }
                 }
-                Event::Warning(w) => self.status = format!("{w:?}"),
+                Event::Warning(w) => self.status = crate::errtext::engine_warning(&w),
                 Event::Error(e) => self.status = e.to_string(),
                 Event::DeviceLost => self.status = tr!("app-device-lost"),
                 _ => {}

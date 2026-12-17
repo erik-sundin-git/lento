@@ -30,36 +30,59 @@ fn term_err(e: impl std::fmt::Display) -> CliError {
     CliError::Other(format!("terminal: {e}"))
 }
 
-fn state_name(s: PlayState) -> &'static str {
+fn state_name(s: PlayState) -> String {
     match s {
-        PlayState::Playing => "playing",
-        PlayState::Paused => "paused",
-        PlayState::Ready => "stopped",
-        _ => "loading",
+        PlayState::Playing => tr!("tui-state-playing"),
+        PlayState::Paused => tr!("tui-state-paused"),
+        PlayState::Ready => tr!("tui-state-stopped"),
+        _ => tr!("tui-state-loading"),
+    }
+}
+
+/// The prompt's label, translated.
+fn prompt_label(k: lento_control::PromptKind) -> String {
+    use lento_control::PromptKind as K;
+    match k {
+        K::Bpm => tr!("tui-prompt-bpm"),
+        K::Marker => tr!("tui-prompt-marker"),
+        K::A => tr!("tui-prompt-a"),
+        K::B => tr!("tui-prompt-b"),
+        K::Goto => tr!("tui-prompt-goto"),
+        K::Trainer => tr!("tui-prompt-trainer"),
+        K::Practice => tr!("tui-prompt-practice"),
+        K::LoopBeats => tr!("tui-prompt-loop-beats"),
+        K::LoopMove => tr!("tui-prompt-loop-move"),
+        K::MarkerRename => tr!("tui-prompt-marker-rename"),
+        K::MarkerMove => tr!("tui-prompt-marker-move"),
+        K::LoopRename => tr!("tui-prompt-loop-rename"),
     }
 }
 
 fn loop_text(v: &View) -> String {
     let mut s = match v.region {
-        Some(r) => format!(
-            "loop {}-{} {}",
-            fmt_time(r.a().secs()),
-            fmt_time(r.b().secs()),
-            if v.looping { "on" } else { "off" }
+        Some(r) => tr!(
+            "tui-loop",
+            "a" => fmt_time(r.a().secs()),
+            "b" => fmt_time(r.b().secs()),
+            "state" => if v.looping { tr!("tui-on") } else { tr!("tui-off") },
         ),
-        None => "no loop".into(),
+        None => tr!("tui-no-loop"),
     };
     // Tab makes the arrows move a loop point instead of the playhead: always say so.
     if v.aux.sel != lento_control::Sel::None {
-        s += &format!("  arrows move {} (Tab)", v.aux.sel.name());
+        s += &tr!("tui-arrows-move", "sel" => v.aux.sel.name());
     }
     s
 }
 
 fn tempo_text(v: &View) -> String {
     match v.aux.grid {
-        Some(g) => format!("{:.1} bpm snap {}", g.bpm(), lento_control::snap_text(v)),
-        None => "no tempo".into(),
+        Some(g) => tr!(
+            "tui-tempo",
+            "bpm" => format!("{:.1}", g.bpm()),
+            "snap" => lento_control::snap_text(v),
+        ),
+        None => tr!("tui-no-tempo"),
     }
 }
 
@@ -70,7 +93,7 @@ fn pitch_text(v: &View) -> String {
 /// The message line: the prompt being typed, else the last message.
 fn msg_text(v: &View) -> String {
     match &v.aux.prompt {
-        Some(p) => format!("{}: {}_", p.kind.label(), p.buf),
+        Some(p) => format!("{}: {}_", prompt_label(p.kind), p.buf),
         None => v.msg.clone(),
     }
 }
@@ -79,7 +102,11 @@ fn msg_text(v: &View) -> String {
 /// (bracketed when `plain`). None without stems.
 fn mixer_spans(v: &View, plain: bool) -> Option<Vec<Span<'static>>> {
     let m = v.aux.stems.as_ref()?;
-    let mut out = vec![Span::raw(if m.active { "stems [f]: " } else { "stems: " })];
+    let mut out = vec![Span::raw(if m.active {
+        tr!("tui-stems-mixer")
+    } else {
+        tr!("tui-stems")
+    })];
     for r in m.rows(&v.session.stems) {
         let flags = format!(
             "{}{}",
@@ -125,7 +152,7 @@ pub fn status_line(v: &View) -> String {
         s.extend(sp.iter().map(|x| x.content.as_ref()));
     }
     let m = if v.aux.help {
-        "keys: see the full screen (without --no-tui) for ?".to_owned()
+        tr!("tui-keys-see-full")
     } else {
         msg_text(v)
     };
@@ -267,11 +294,11 @@ fn render_help(f: &mut Frame, v: &View, area: Rect) {
         .unwrap_or(0);
     let group = |title: &str, rows: &[HelpRow]| -> Vec<Line<'static>> {
         let head = Style::new().add_modifier(Modifier::BOLD).fg(Color::Cyan);
-        let mut l = vec![Line::styled(title.to_owned(), head)];
+        let mut l = vec![Line::styled(crate::i18n::tr(title), head)];
         l.extend(rows.iter().map(|&(k, a)| {
             Line::from(vec![
                 Span::styled(format!(" {k:<key_w$} "), Style::new().fg(Color::Yellow)),
-                Span::raw(a.to_owned()),
+                Span::raw(crate::i18n::tr(a)),
             ])
         }));
         l
@@ -301,9 +328,9 @@ fn render_help(f: &mut Frame, v: &View, area: Rect) {
         f.render_widget(Paragraph::new(shown), rect);
     }
     let foot = if max > 0 {
-        "Up/Down scroll, any other key closes."
+        tr!("tui-help-foot-scroll")
     } else {
-        "Press any key to close."
+        tr!("tui-help-foot-close")
     };
     let last = Rect {
         y: area.y + area.height.saturating_sub(1),
@@ -383,13 +410,16 @@ pub fn render(f: &mut Frame, title: &str, v: &View, peaks: &[(f32, f32)]) {
         markers,
     );
     let text = format!(
-        "{} / {}  {}\nspeed {:.1}%  pitch {}  {}\n{}  {}  cpu --",
+        "{} / {}  {}\n{}\n{}  {}  cpu --",
         fmt_time(v.pos),
         fmt_time(v.duration),
         v.trainer_text(),
-        v.speed.percent(),
-        pitch_text(v),
-        tempo_text(v),
+        tr!(
+            "tui-speed-pitch",
+            "speed" => format!("{:.1}", v.speed.percent()),
+            "pitch" => pitch_text(v),
+            "tempo" => tempo_text(v),
+        ),
         loop_text(v),
         v.practice_text(),
     );

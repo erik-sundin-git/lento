@@ -84,7 +84,7 @@ fn mix_rows() -> Vec<Binding> {
         ctrl: true,
         alt: true,
     };
-    let g = "EQ and mix";
+    let g = "keys-group-eq-and-mix";
     let mut v = Vec::new();
     let mut row = |code, mods, m, keys, what| {
         v.push(Binding {
@@ -101,22 +101,22 @@ fn mix_rows() -> Vec<Binding> {
         NONE,
         M::ToggleBypass,
         None,
-        "process bypass on / off",
+        "keys-process-bypass-on-off",
     );
-    row(c('e'), NONE, M::ToggleEq, None, "EQ bypass on / off");
+    row(c('e'), NONE, M::ToggleEq, None, "keys-eq-bypass-on-off");
     row(
         c('k'),
         NONE,
         M::CycleChannelMode,
         None,
-        "channel mode: next",
+        "keys-channel-mode-next",
     );
     row(
         Code::Up,
         alt,
         M::VolumeStep(1.0),
         Some("Alt+Up / Down"),
-        "volume +1 / -1 dB",
+        "keys-volume-1-1-db",
     );
     row(Code::Down, alt, M::VolumeStep(-1.0), None, "");
     row(
@@ -124,7 +124,7 @@ fn mix_rows() -> Vec<Binding> {
         alt,
         M::BalanceStep(-10.0),
         Some("Alt+Left / Right"),
-        "balance -10 / +10",
+        "keys-balance-10-10",
     );
     row(Code::Right, alt, M::BalanceStep(10.0), None, "");
     row(
@@ -132,25 +132,25 @@ fn mix_rows() -> Vec<Binding> {
         NONE,
         M::SpeedPreset(50.0),
         Some("U / I"),
-        "speed 50% / 75% toggle",
+        "keys-speed-50-75-toggle",
     );
     row(c('i'), NONE, M::SpeedPreset(75.0), None, "");
-    row(c('y'), NONE, M::PitchToggle, None, "pitch off / back on");
+    row(c('y'), NONE, M::PitchToggle, None, "keys-pitch-off-back-on");
     row(
         c('r'),
         CTRL_SHIFT,
         M::ResetSong,
         None,
-        "reset song settings",
+        "keys-reset-song-settings",
     );
     for n in 1..=10u8 {
         let d = c((b'0' + n % 10) as char);
         let (k1, w1, k2, w2) = if n == 1 {
             (
                 Some("Alt+1-9, 0"),
-                "EQ preset slot 1-10",
+                "keys-eq-preset-slot-1-10",
                 Some("Ctrl+Alt+1-9, 0"),
-                "store the EQ in slot 1-10",
+                "keys-store-the-eq-in-slot-1-10",
             )
         } else {
             (None, "", None, "")
@@ -176,8 +176,8 @@ pub fn gui_bindings() -> Vec<Binding> {
             what,
         });
     };
-    let t = "Transport";
-    add(t, c(' '), NONE, Act(A::TogglePlay), None, "play / pause");
+    let t = "keys-group-transport";
+    add(t, c(' '), NONE, Act(A::TogglePlay), None, "keys-play-pause");
     add(t, Code::PageDown, NONE, Act(A::TogglePlay), None, "");
     add(
         t,
@@ -185,7 +185,7 @@ pub fn gui_bindings() -> Vec<Binding> {
         NONE,
         Act(A::PlayFromLastStart),
         None,
-        "play from last start",
+        "keys-play-from-last-start",
     );
     add(t, Code::PageUp, NONE, Act(A::PlayFromLastStart), None, "");
     add(
@@ -194,7 +194,7 @@ pub fn gui_bindings() -> Vec<Binding> {
         SHIFT,
         Act(A::PlayFromLoopStart),
         None,
-        "play from loop A",
+        "keys-play-from-loop-a",
     );
     add(
         t,
@@ -202,7 +202,7 @@ pub fn gui_bindings() -> Vec<Binding> {
         NONE,
         Act(A::GoStart),
         Some("Home / End"),
-        "song start / end",
+        "keys-song-start-end",
     );
     add(t, Code::End, NONE, Act(A::GoEnd), None, "");
     add(
@@ -211,7 +211,7 @@ pub fn gui_bindings() -> Vec<Binding> {
         NONE,
         Act(A::Seek(-2.0)),
         Some("Left / Right"),
-        "seek 2 s, or nudge 10 ms",
+        "keys-seek-2-s-or-nudge-10-ms",
     );
     add(t, Code::Right, NONE, Act(A::Seek(2.0)), None, "");
     add(
@@ -220,7 +220,7 @@ pub fn gui_bindings() -> Vec<Binding> {
         SHIFT,
         Act(A::Seek(-10.0)),
         Some("Shift+Left / Right"),
-        "seek 10 s, or nudge 100 ms",
+        "keys-seek-10-s-or-nudge-100-ms",
     );
     add(t, Code::Right, SHIFT, Act(A::Seek(10.0)), None, "");
     add(
@@ -229,31 +229,38 @@ pub fn gui_bindings() -> Vec<Binding> {
         CTRL,
         Act(A::NudgeFine(-1.0)),
         Some("Ctrl+Left / Right"),
-        "nudge 1 ms",
+        "keys-nudge-1-ms",
     );
     add(t, Code::Right, CTRL, Act(A::NudgeFine(1.0)), None, "");
-    let l = "Loop";
+    let l = "keys-group-loop";
     add(
         l,
         c('['),
         NONE,
         Act(A::SetA),
         Some("[ / ]"),
-        "set A / B at the playhead",
+        "keys-set-a-b-at-the-playhead",
     );
     add(l, c(']'), NONE, Act(A::SetB), None, "");
-    add(l, c('l'), NONE, Act(A::ToggleLoop), None, "loop on / off");
+    add(
+        l,
+        c('l'),
+        NONE,
+        Act(A::ToggleLoop),
+        None,
+        "keys-loop-on-off",
+    );
     add(
         l,
         Code::Tab,
         NONE,
         Act(A::CycleSel),
         None,
-        "select A, B, loop, none",
+        "keys-select-a-b-loop-none",
     );
     for n in 1..=9u8 {
         let (keys, what) = if n == 1 {
-            (Some("1-9"), "recall saved loop")
+            (Some("1-9"), "keys-recall-saved-loop")
         } else {
             (None, "")
         };
@@ -266,15 +273,22 @@ pub fn gui_bindings() -> Vec<Binding> {
             what,
         );
     }
-    add(l, c('0'), NONE, Act(A::ClearLoop), None, "clear loop");
-    add(l, c('l'), CTRL, Act(A::SaveLoop), None, "save the loop");
+    add(l, c('0'), NONE, Act(A::ClearLoop), None, "keys-clear-loop");
+    add(
+        l,
+        c('l'),
+        CTRL,
+        Act(A::SaveLoop),
+        None,
+        "keys-save-the-loop",
+    );
     add(
         l,
         c('c'),
         NONE,
         Act(A::ToggleCount),
         None,
-        "count-in on / off",
+        "keys-count-in-on-off",
     );
     add(
         l,
@@ -282,22 +296,22 @@ pub fn gui_bindings() -> Vec<Binding> {
         NONE,
         Act(A::ToggleTrainer),
         None,
-        "trainer start / stop",
+        "keys-trainer-start-stop",
     );
-    let m = "Markers";
-    add(m, c('m'), NONE, Act(A::AddMarker), None, "add marker");
+    let m = "keys-group-markers";
+    add(m, c('m'), NONE, Act(A::AddMarker), None, "keys-add-marker");
     add(
         m,
         c(','),
         NONE,
         Act(A::PrevMarker),
         Some(", / ."),
-        "previous / next marker",
+        "keys-previous-next-marker",
     );
     add(m, c('.'), NONE, Act(A::NextMarker), None, "");
     for n in 1..=9u8 {
         let (keys, what) = if n == 1 {
-            (Some("Ctrl+1-9"), "jump to marker")
+            (Some("Ctrl+1-9"), "keys-jump-to-marker")
         } else {
             (None, "")
         };
@@ -310,14 +324,14 @@ pub fn gui_bindings() -> Vec<Binding> {
             what,
         );
     }
-    let s = "Speed and pitch";
+    let s = "keys-group-speed-and-pitch";
     add(
         s,
         c('-'),
         NONE,
         Act(A::SpeedStep(-5.0)),
         Some("- / ="),
-        "speed -5 / +5 points",
+        "keys-speed-5-5-points",
     );
     add(s, c('='), NONE, Act(A::SpeedStep(5.0)), None, "");
     add(
@@ -326,17 +340,17 @@ pub fn gui_bindings() -> Vec<Binding> {
         SHIFT,
         Act(A::SpeedStep(-1.0)),
         Some("Shift+- / ="),
-        "speed -1 / +1 point",
+        "keys-speed-1-1-point",
     );
     add(s, c('='), SHIFT, Act(A::SpeedStep(1.0)), None, "");
-    add(s, c('0'), CTRL, Act(A::SpeedReset), None, "speed 100%");
+    add(s, c('0'), CTRL, Act(A::SpeedReset), None, "keys-speed-100");
     add(
         s,
         Code::Down,
         NONE,
         Act(A::PitchStep(-100)),
         Some("Down / Up"),
-        "pitch -1 / +1 semitone",
+        "keys-pitch-1-1-semitone",
     );
     add(s, Code::Up, NONE, Act(A::PitchStep(100)), None, "");
     add(
@@ -345,18 +359,25 @@ pub fn gui_bindings() -> Vec<Binding> {
         SHIFT,
         Act(A::PitchStep(-5)),
         Some("Shift+Down / Up"),
-        "pitch -5 / +5 cents",
+        "keys-pitch-5-5-cents",
     );
     add(s, Code::Up, SHIFT, Act(A::PitchStep(5)), None, "");
-    add(s, Code::Up, CTRL, Act(A::PitchReset), None, "reset pitch");
-    let w = "Window";
+    add(
+        s,
+        Code::Up,
+        CTRL,
+        Act(A::PitchReset),
+        None,
+        "keys-reset-pitch",
+    );
+    let w = "keys-group-window";
     add(
         w,
         c('z'),
         NONE,
         Ui(UiAction::ZoomLoop),
         None,
-        "zoom to loop",
+        "keys-zoom-to-loop",
     );
     add(
         w,
@@ -364,7 +385,7 @@ pub fn gui_bindings() -> Vec<Binding> {
         SHIFT,
         Ui(UiAction::ZoomSong),
         None,
-        "zoom to song",
+        "keys-zoom-to-song",
     );
     add(
         w,
@@ -372,7 +393,7 @@ pub fn gui_bindings() -> Vec<Binding> {
         CTRL,
         Ui(UiAction::ZoomIn),
         Some("Ctrl+= / Ctrl+-"),
-        "zoom in / out around the playhead",
+        "keys-zoom-in-out-around-the-playhead",
     );
     add(w, c('-'), CTRL, Ui(UiAction::ZoomOut), None, "");
     add(
@@ -381,18 +402,32 @@ pub fn gui_bindings() -> Vec<Binding> {
         NONE,
         Ui(UiAction::ToggleFollow),
         None,
-        "follow playhead on / off",
+        "keys-follow-playhead-on-off",
     );
-    add(w, c('o'), CTRL, Ui(UiAction::Open), None, "open file");
-    add(w, c('s'), CTRL, Ui(UiAction::Save), None, "save session");
-    add(w, c(','), CTRL, Ui(UiAction::Settings), None, "settings");
+    add(w, c('o'), CTRL, Ui(UiAction::Open), None, "keys-open-file");
+    add(
+        w,
+        c('s'),
+        CTRL,
+        Ui(UiAction::Save),
+        None,
+        "keys-save-session",
+    );
+    add(
+        w,
+        c(','),
+        CTRL,
+        Ui(UiAction::Settings),
+        None,
+        "keys-settings",
+    );
     add(
         w,
         c('b'),
         CTRL,
         Ui(UiAction::ToggleSidebar),
         None,
-        "library sidebar on / off",
+        "keys-library-sidebar-on-off",
     );
     add(
         w,
@@ -400,7 +435,7 @@ pub fn gui_bindings() -> Vec<Binding> {
         CTRL,
         Ui(UiAction::ToggleDrawer),
         None,
-        "drawer on / off",
+        "keys-drawer-on-off",
     );
     add(
         w,
@@ -408,7 +443,7 @@ pub fn gui_bindings() -> Vec<Binding> {
         CTRL,
         Ui(UiAction::ToggleTrainerStrip),
         None,
-        "trainer strip on / off",
+        "keys-trainer-strip-on-off",
     );
     add(
         w,
@@ -416,10 +451,17 @@ pub fn gui_bindings() -> Vec<Binding> {
         CTRL,
         Act(A::Track(true)),
         Some("Ctrl+N / Ctrl+P"),
-        "next / previous playlist track",
+        "keys-next-previous-playlist-track",
     );
     add(w, c('p'), CTRL, Act(A::Track(false)), None, "");
-    add(w, c('z'), CTRL, Ui(UiAction::Undo), None, "undo loop edit");
+    add(
+        w,
+        c('z'),
+        CTRL,
+        Ui(UiAction::Undo),
+        None,
+        "keys-undo-loop-edit",
+    );
     add(
         w,
         c('z'),
@@ -430,7 +472,7 @@ pub fn gui_bindings() -> Vec<Binding> {
         },
         Ui(UiAction::Redo),
         None,
-        "redo loop edit",
+        "keys-redo-loop-edit",
     );
     add(
         w,
@@ -438,17 +480,24 @@ pub fn gui_bindings() -> Vec<Binding> {
         CTRL,
         Ui(UiAction::TrainerConfirm),
         None,
-        "trainer: confirm a clean pass",
+        "keys-trainer-confirm-a-clean-pass",
     );
-    add(w, c('e'), CTRL, Ui(UiAction::Export), None, "export panel");
-    add(w, c('?'), NONE, Ui(UiAction::Help), None, "this help");
+    add(
+        w,
+        c('e'),
+        CTRL,
+        Ui(UiAction::Export),
+        None,
+        "keys-export-panel",
+    );
+    add(w, c('?'), NONE, Ui(UiAction::Help), None, "keys-this-help");
     add(
         w,
         Code::F(11),
         NONE,
         Ui(UiAction::ToggleStage),
         None,
-        "stage mode on / off",
+        "keys-stage-mode-on-off",
     );
     add(
         w,
@@ -456,7 +505,7 @@ pub fn gui_bindings() -> Vec<Binding> {
         NONE,
         Ui(UiAction::LeaveStage),
         None,
-        "leave stage mode",
+        "keys-leave-stage-mode",
     );
     v.extend(mix_rows());
     v
@@ -589,7 +638,7 @@ mod tests {
         let rows: Vec<_> = h.iter().flat_map(|(_, r)| r.iter()).collect();
         assert!(
             rows.iter()
-                .any(|(k, w)| k == "Space / PgDn" && *w == "play / pause")
+                .any(|(k, w)| k == "Space / PgDn" && *w == "keys-play-pause")
         );
         assert!(rows.iter().any(|(k, _)| k == "1-9"));
         assert!(rows.iter().any(|(k, _)| k == "Ctrl+L"));

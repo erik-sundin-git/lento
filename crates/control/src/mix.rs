@@ -638,13 +638,13 @@ mod tests {
             .iter()
             .flat_map(|(_, rows)| rows.iter().map(|r| r.1))
             .collect();
-        assert!(all.iter().any(|t| t.contains("EQ")));
+        assert!(all.iter().any(|t| t.contains("eq-")));
         assert!(all.iter().any(|t| t.contains("bypass")));
         let gui: Vec<_> = crate::gui_help()
             .into_iter()
             .flat_map(|(_, r)| r.into_iter().map(|x| x.1))
             .collect();
-        assert!(gui.iter().any(|t| t.contains("EQ preset")));
+        assert!(gui.iter().any(|t| t.contains("keys-eq-preset")));
     }
 
     #[test]

@@ -741,7 +741,8 @@ fn help_lists_one_key_per_row_and_scrolls_when_small() {
         seen.extend(screen_rows(&v, &Peaks::default(), 80, 24));
     }
     for (_, group) in lento_control::HELP {
-        for (key, action) in group.iter().filter(|r| !r.0.is_empty()) {
+        for (key, id) in group.iter().filter(|r| !r.0.is_empty()) {
+            let action = &lento_control::i18n::I18n::default().tr(id);
             let row = seen
                 .iter()
                 .find(|r| r.contains(&format!(" {key} ")) && r.contains(action))

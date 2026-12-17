@@ -46,9 +46,9 @@ pub fn speed_typed(cur: f64, text: &str) -> (Option<f64>, Option<String>) {
     match Speed::parse(text) {
         Ok(c) => (
             Some(c.value.percent() - cur),
-            c.warning.map(|w| w.to_string()),
+            c.warning.map(|w| crate::errtext::range_warning(&w)),
         ),
-        Err(e) => (None, Some(e.to_string())),
+        Err(e) => (None, Some(crate::errtext::parse_error(&e))),
     }
 }
 
@@ -71,10 +71,13 @@ pub fn pitch_typed(cur: Pitch, text: &str, cents_field: bool) -> (Option<i32>, O
                 _ => p.total_cents(),
             };
             let total = Pitch::from_cents(total);
-            let msg = c.warning.or(total.warning).map(|w| w.to_string());
+            let msg = c
+                .warning
+                .or(total.warning)
+                .map(|w| crate::errtext::range_warning(&w));
             (Some(total.value.total_cents() - cur.total_cents()), msg)
         }
-        Err(e) => (None, Some(e.to_string())),
+        Err(e) => (None, Some(crate::errtext::parse_error(&e))),
     }
 }
 
