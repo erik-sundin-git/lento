@@ -18,7 +18,7 @@ _Updated 2026-12-17 (session 18, agents running)._ M4 done (`v0.2.0`). **M5 done
 | 10 | M6-09d architecture docs | main | merged 2026-12-17 |
 | 12 | M6-05 release tooling (ADR 0009) | main | merged 2026-12-17 (owner OK on release.yml); needs a batch check after m6b2 (`m6b3`) |
 | 14 | M6-09e man pages | main | merged 2026-12-17 (`xtask man`, 49 pages; in dist tarball); covered by batch check `m6b4` |
-| 15 | M6-07c translations rest + save fallback | main | merged 2026-12-17; check `m6b6` queued; rest → M6-07d |
+| 15 | M6-07d last translations | `agent/M6-07d-i18n-last` | Sonnet agent running (session 18); M6-07c merged, check `m6b6` queued |
 | 16 | M6-04 Flatpak | main | merged; fp2 rustc too old → 26.08; fp3 rubberband post-install → removed (14b4e68); `m6-04fp4` running |
 | 17 | M6-10 AUR | main | merged 2026-12-17; unproven on Arch: `makepkg`, `--printsrcinfo`, depends list (first release) |
 | 18 | M6-09b README | main | merged 2026-12-17; screenshot `packaging/linux/screenshots/main.png` still to take before rc1 |
