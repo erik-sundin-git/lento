@@ -1,6 +1,6 @@
 # ADR 0009: Release tooling (tarballs, source, SBOM, release workflow)
 
-- Status: proposed (owner D4, 2026-12-13: `dist` + `cargo-cyclonedx`, versioning by `cargo xtask release`)
+- Status: accepted (owner 2026-12-17: no `dist`, revising D4; `cargo-cyclonedx`, `cargo xtask release`)
 - Date: 2026-12-17
 
 ## Context

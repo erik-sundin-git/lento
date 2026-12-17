@@ -1,6 +1,6 @@
 # ADR 0010: Translations with Fluent
 
-- Status: proposed (owner D5, 2026-12-13: `fluent-bundle` + `unic-langid`, English + Swedish)
+- Status: accepted (owner 2026-12-17; D5 2026-12-13)
 - Date: 2026-12-17
 
 ## Context
