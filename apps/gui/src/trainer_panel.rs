@@ -41,13 +41,13 @@ impl TrainerPanel {
                 let c = driver.toggle(view);
                 send_all(view, engine, c);
             }
-            if ui.add(button(&tr!("trainer-reset-trainer"))).clicked() {
+            if ui.add(button(tr!("trainer-reset-trainer"))).clicked() {
                 let c = driver.reset(view);
                 send_all(view, engine, c);
             }
             if driver.gate_speed().is_some()
                 && ui
-                    .add(button(&tr!("trainer-clean-pass")).selected(driver.confirmed()))
+                    .add(button(tr!("trainer-clean-pass")).selected(driver.confirmed()))
                     .on_hover_text("Ctrl+Enter")
                     .clicked()
             {
