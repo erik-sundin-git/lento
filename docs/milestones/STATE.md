@@ -30,7 +30,7 @@ _Updated 2026-12-18 (session 19). Batch check `m6b11` green (deps, sv wording); 
 | 28 | M7-05 beat/key analysis research | main | merged (`docs/research/beat-key-analysis.md`); decisions in M7.md; M7-06 after v1.0.0 |
 | 29 | M7-06 beat/key analysis in `crates/analysis` | `agent/M7-06-analysis` | Opus agent running |
 | 30 | M7-12 M5 follow-ups (cancel, mix_stems cancel, Ctrl-C tests) | `agent/M7-12-m5-followups` | Sonnet agent running |
-| 31 | ADR 0011 lead/backing (nested stems, external backend) | main (Proposed) | **owner approval** needed before M7-03 |
+| 31 | ADR 0011 lead/backing | main | Accepted 2026-12-18; MODELS.md external table added; M7-03 starts after M7-12 (stems path, one issue at a time) |
 | 32 | `release/1.0` branch | origin | cut from v1.0.0-rc1 for 1.0 fixes; owner evaluating rc1 |
 | 15 | M6-07e CLI error texts | main | merged 2026-12-17 (review: merge); owner: sv wording of `cli-err-*`; needs batch check `m6b8` |
 | 16 | M6-04b onnxruntime from source (Flatpak) | `agent/M6-04b-onnxruntime-src` (pushed) | **deferred to M8+** (owner 2026-12-18); vps run `m6-04b-fp2` cancelled at step ~825/1181 (owner 2026-12-18) |

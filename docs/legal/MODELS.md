@@ -19,3 +19,17 @@ Both yield the stems `drums`, `bass`, `other`, `vocals` (in that order, read fro
 ## Where files go
 
 `$XDG_DATA_HOME/lento/models/` (else `~/.local/share/lento/models/`). A small `<model>.onnx.sha256ok` sidecar remembers a verified hash by size and modification time.
+
+## External models (user installs; not downloaded or redistributed by Lento)
+
+ADR 0011 (owner, 2026-12-18). The user installs `audio-separator` and its models; Lento only
+runs the tool on the user's machine. These weights state no licence we could find
+(`docs/research/vocals-lead-backing.md`), so Lento never ships them, downloads them or links a
+download URL. Size and SHA-256 are filled in after the vps measurement, for identification only.
+
+| Model id | Source | Licence label | Size (bytes) | SHA-256 |
+|---|---|---|---|---|
+| `mel_band_roformer_karaoke_aufr33_viperx_sdr_10.1956.ckpt` (default, pending measurement) | `audio-separator` model list | unknown | TBD | TBD |
+| `mel_band_roformer_karaoke_becruily.ckpt` | `audio-separator` model list | unknown | TBD | TBD |
+| `bs_roformer_karaoke_anvuew.ckpt` | `audio-separator` model list | unknown | TBD | TBD |
+| `UVR_MDXNET_KARA_2.onnx` | `audio-separator` model list | conflicting statements (MIT vs CC-BY-NC-4.0 for sibling UVR weights) | TBD | TBD |

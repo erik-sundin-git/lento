@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 # ADR 0011: Lead and backing vocals as nested stems through an external backend
 
-- Status: Proposed (leader, 2026-12-18). Needs the owner's approval (ADR).
+- Status: Accepted (owner, 2026-12-18).
 - Date: 2026-12-18
 
 ## Context
