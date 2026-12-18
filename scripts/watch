@@ -114,6 +114,35 @@ collect_local() {
       [ -n "${OLD[$key]:-}" ] && FIN+=("${RECENT[-1]}")
     fi
   done < <(find "$DIR" -name '*.txt' -mmin -15 2>/dev/null | sort)
+  collect_cargo
+}
+
+# Direct cargo runs on this host (an agent's `cargo test`/`clippy`/`build`), which write no
+# progress file. Top-level cargo processes only: children of cargo or of `xtask` are skipped,
+# and so is `cargo xtask` itself (its progress file already shows it). /proc only, no ps.
+collect_cargo() {
+  [ -r /proc/stat ] || return 0
+  local btime tick=100 d comm ppid pcomm args cwd name start secs sub a
+  btime=$(sed -n 's/^btime //p' /proc/stat)
+  for d in /proc/[0-9]*; do
+    read -r comm <"$d/comm" 2>/dev/null || continue
+    case $comm in cargo | cargo-nextest | cargo-clippy) ;; *) continue ;; esac
+    ppid=$(sed -n 's/^PPid:[[:space:]]*//p' "$d/status" 2>/dev/null) || continue
+    read -r pcomm <"/proc/$ppid/comm" 2>/dev/null || pcomm=''
+    case $pcomm in cargo* | xtask) continue ;; esac
+    args=$(tr '\0' ' ' <"$d/cmdline" 2>/dev/null) || continue
+    case " $args " in *" xtask "*) continue ;; esac
+    sub=''
+    for a in $args; do
+      case $a in test | nextest | clippy | build | check | run | bench | doc) sub=$a; break ;; esac
+    done
+    [ -n "$sub" ] || continue
+    cwd=$(readlink "$d/cwd" 2>/dev/null) || continue
+    name=$(basename "${cwd% (deleted)}")
+    start=$(awk '{print $22}' "$d/stat" 2>/dev/null) || continue
+    secs=$((NOW - btime - start / tick))
+    add RUN host running "$name" "$secs" '' "cargo $sub (direct)" '' ''
+  done
 }
 
 # Remote side of the one ssh call per round. Per run: tag~status~exit~secs in that status~
