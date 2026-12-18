@@ -1,14 +1,30 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Release on a `v*` tag (ADR 0009): `cargo xtask dist` builds the tarballs, SBOM and SHA256SUMS.
+# Portable build (ADR 0009 amendment, owner 2026-12-18): no Nix here. The binaries are built on
+# the oldest runner image (glibc 2.35) against its system libraries, with a static Rubber Band
+# (built-in FFT and resampler) and ALSA audio only, then smoke-tested on Debian 12.
 name: release
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Build and smoke-test only (workflow artifact; no attestation, no release)
+        type: boolean
+        default: true
 
 permissions:
   contents: write
   id-token: write
   attestations: write
+
+env:
+  RUBBERBAND_VERSION: 4.0.0
+  RUBBERBAND_SHA256: af050313ee63bc18b35b2e064e5dce05b276aaf6d1aa2b8a82ced1fe2f8028e9
+  CARGO_CYCLONEDX_VERSION: 0.5.9
+  # Publish only from a tag: on a tag push, or a manual run on a tag with dry_run unticked.
+  PUBLISH: ${{ github.ref_type == 'tag' && (github.event_name == 'push' || inputs.dry_run == false) }}
 
 jobs:
   release:
@@ -18,18 +34,74 @@ jobs:
       - name: Free runner disk
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
       - uses: actions/checkout@v4
-      - uses: cachix/install-nix-action@v31
-      - name: cargo xtask dist (inside the flake dev shell)
-        run: nix develop -c cargo xtask dist
+      - name: System packages
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends build-essential pkg-config \
+            meson ninja-build libclang-dev libasound2-dev libdbus-1-dev libxkbcommon-dev \
+            libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev libgl-dev \
+            libvulkan-dev patchelf jq
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustc --version
+      - name: Rubber Band ${{ env.RUBBERBAND_VERSION }} (static, built-in FFT and resampler)
+        run: |
+          f="rubberband-$RUBBERBAND_VERSION.tar.bz2"
+          mkdir -p "$RUNNER_TEMP/rb"
+          curl -fsSL -o "$RUNNER_TEMP/rb/$f" "https://breakfastquay.com/files/releases/$f"
+          echo "$RUBBERBAND_SHA256  $RUNNER_TEMP/rb/$f" | sha256sum -c -
+          tar -xjf "$RUNNER_TEMP/rb/$f" -C "$RUNNER_TEMP/rb"
+          cd "$RUNNER_TEMP/rb/rubberband-$RUBBERBAND_VERSION"
+          meson setup build --prefix="$RUNNER_TEMP/rb/prefix" --libdir=lib \
+            --buildtype=release --default-library=static \
+            -Dfft=builtin -Dresampler=builtin -Dcmdline=disabled -Dladspa=disabled \
+            -Dlv2=disabled -Dvamp=disabled -Djni=disabled -Dtests=disabled
+          ninja -C build install
+          echo "PKG_CONFIG_PATH=$RUNNER_TEMP/rb/prefix/lib/pkgconfig" >> "$GITHUB_ENV"
+          echo "LENTO_RUBBERBAND_SRC=$RUNNER_TEMP/rb/$f" >> "$GITHUB_ENV"
+      - name: cargo-cyclonedx
+        run: cargo install --locked cargo-cyclonedx --version "$CARGO_CYCLONEDX_VERSION"
+      - name: cargo xtask dist
+        run: cargo xtask dist
+      - name: Smoke test on Debian 12
+        run: |
+          docker run --rm -v "$PWD/dist:/dist:ro" debian:12 bash -euc '
+            apt-get update -q >/dev/null
+            apt-get install -y -q --no-install-recommends libasound2 sox >/dev/null
+            mkdir /t && cd /t
+            cp /dist/* .
+            grep -E "linux-x86_64.tar.gz$" SHA256SUMS | sha256sum -c -
+            tar -xzf lento-*-linux-x86_64.tar.gz
+            cd lento-*-linux-x86_64
+            ./lento --version
+            if ldd ./lento ./lento-gui | grep "not found"; then exit 1; fi
+            echo "ldd: no missing libraries"
+            sox -n -r 44100 -c 2 -b 16 /t/tone.wav synth 3 sine 440 vol 0.5
+            ./lento render /t/tone.wav -o /t/out.wav --speed 70%
+            test -s /t/out.wav
+            soxi -D /t/tone.wav /t/out.wav
+          '
+      - name: Upload dry-run artifact
+        if: env.PUBLISH != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: lento-dist
+          path: dist/*
+          retention-days: 7
       - uses: actions/attest-build-provenance@v2
+        if: env.PUBLISH == 'true'
         with:
           subject-path: dist/lento-*-linux-*.tar.gz
       - name: Release notes from CHANGELOG.md
+        if: env.PUBLISH == 'true'
         run: |
           v="${GITHUB_REF_NAME#v}"
           awk -v v="$v" '/^## /{p = ($2 == v); next} p' CHANGELOG.md > notes.md
           test -s notes.md
       - name: gh release create
+        if: env.PUBLISH == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

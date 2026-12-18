@@ -9,7 +9,7 @@ publish = false
 
 [dependencies]
 serde_json = "1"
-lento-engine = { path = "../engine" }
+lento-engine = { path = "../engine", default-features = false }
 lento-session = { path = "../session" }
 lento-stems = { path = "../stems", default-features = false }
 lento-types = { path = "../types" }
@@ -17,7 +17,11 @@ fluent-bundle = "0.16.0"
 unic-langid = "0.9.6"
 
 [features]
-default = ["onnx"]
+default = ["onnx", "pipewire", "pulseaudio"]
+# Desktop audio backends of cpal (ADR 0003). The release tarball builds without `pipewire`
+# (no libpipewire NEEDED; ADR 0009 "Portable build").
+pipewire = ["lento-engine/pipewire"]
+pulseaudio = ["lento-engine/pulseaudio"]
 # The built-in ONNX splitter (off: `Backend::Builtin` says it is not available in this build).
 onnx = ["lento-stems/onnx"]
 

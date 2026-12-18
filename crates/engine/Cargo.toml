@@ -11,7 +11,7 @@ publish = false
 crossbeam-channel = "0.5"
 rtrb = "0.3"
 lento-analysis = { path = "../analysis" }
-lento-audio-out = { path = "../audio-out" }
+lento-audio-out = { path = "../audio-out", default-features = false }
 lento-decode = { path = "../decode" }
 lento-dsp = { path = "../dsp" }
 lento-types = { path = "../types" }
@@ -25,3 +25,10 @@ lento-testkit = { path = "../testkit" }
 
 [lints]
 workspace = true
+
+[features]
+default = ["pipewire", "pulseaudio"]
+# Desktop audio backends of cpal (ADR 0003). The release tarball builds without `pipewire`
+# (no libpipewire NEEDED; ADR 0009 "Portable build").
+pipewire = ["lento-audio-out/pipewire"]
+pulseaudio = ["lento-audio-out/pulseaudio"]

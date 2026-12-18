@@ -15,8 +15,8 @@ name = "lento-gui"
 path = "src/main.rs"
 
 [dependencies]
-lento-engine = { path = "../../crates/engine" }
-lento-control = { path = "../../crates/control" }
+lento-engine = { path = "../../crates/engine", default-features = false }
+lento-control = { path = "../../crates/control", default-features = false, features = ["onnx"] }
 lento-config = { path = "../../crates/config" }
 lento-session = { path = "../../crates/session" }
 lento-render = { path = "../../crates/render" }
@@ -26,6 +26,10 @@ egui = "0.37.0"
 rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal"] }
 
 [features]
+default = ["pipewire", "pulseaudio"]
+# Desktop audio backends (cpal). `cargo xtask dist` builds the tarball without `pipewire`.
+pipewire = ["lento-engine/pipewire", "lento-control/pipewire"]
+pulseaudio = ["lento-engine/pulseaudio", "lento-control/pulseaudio"]
 # MP3 export (the Export tab hides MP3 without it).
 mp3 = ["lento-render/mp3"]
 

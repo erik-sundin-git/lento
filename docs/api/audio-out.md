@@ -63,7 +63,7 @@ reset(&mut self);  observe(&mut self, callback_ns: u64, frames_before: u64) -> b
 - Null backend with `ManualClock`: time only moves via `advance*`. Use `advance_and_settle` (panics after 10 s wall if the driver is stuck) so every callback in the interval is seen; plain `advance` does not wait.
 - Event queue is bounded; dropped events are counted into `Event::Backend`.
 - `XrunDetector` tolerates <=100 ppm clock drift; more can cause rare false xruns.
-- `HostKind` variants resolve only if the cpal feature (`pipewire`/`pulseaudio`) is compiled in; others are skipped.
+- `HostKind` variants resolve only if the cpal feature (`pipewire`/`pulseaudio`) is compiled in; others are skipped. `lento-engine`, `lento-control` and both apps forward these as their own `pipewire`/`pulseaudio` features (default on); the release tarball builds without `pipewire` (ADR 0009 amendment).
 
 ## Typical use (from `null.rs` tests)
 ```rust
