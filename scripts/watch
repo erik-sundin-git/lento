@@ -3,7 +3,7 @@
 # Build/test progress: host `cargo xtask` runs (progress files), vps runs (one ssh call) and
 # GitHub CI (gh). Default: a live terminal view, redrawn every 15 s (`lento-watch [secs]`).
 # `--notify`: a desktop notification every WATCH_EVERY s (default 300), stops after two idle
-# rounds. `--once`: one round to stdout.
+# rounds. `--once`: one round to stdout, plain and short (a cheap status for scripts/agents).
 # Overrides: WATCH_DIR (host progress dir), VPS_SSH, VPS_HOST, WATCH_NOTIFY (notify cmd),
 # GH_REPO (owner/repo when not run inside the repo), NO_COLOR.
 set -u
@@ -23,52 +23,141 @@ case "${1:-}" in
   *) echo "usage: lento-watch [secs] | --notify | --once" >&2; exit 2 ;;
 esac
 
-declare -A PREV=() # key -> last running line, from the previous round
-declare -a RUN=() FIN=() # this round: running lines, finished lines
-declare -A SEEN=()
+TTY=0; [ -t 1 ] && TTY=1
+COLOR=$TTY; [ -n "${NO_COLOR:-}" ] && COLOR=0
+UTF=0; [[ ${LC_ALL:-${LC_CTYPE:-${LANG:-}}} == *[Uu][Tt][Ff]* ]] && UTF=1
+if [ $COLOR = 1 ]; then
+  B=$'\e[1m' D=$'\e[2m' RED=$'\e[31m' GRN=$'\e[32m' YEL=$'\e[33m' BLU=$'\e[34m' MAG=$'\e[35m'
+  CYN=$'\e[36m' R=$'\e[0m'
+else B='' D='' RED='' GRN='' YEL='' BLU='' MAG='' CYN='' R=''; fi
+if [ $UTF = 1 ]; then ELL='…' DOT=' · ' BARF='█' BARE='░' PART=' ▏▎▍▌▋▊▉'
+else ELL='~' DOT=' - ' BARF='#' BARE='-' PART=''; fi
+
+# One item = fields joined by US: src state name secs age detail tests failed
+#   src: host|vps|CI; state: running|queued|pending|waiting|green|failed|cancelled|finished|stale
+#   secs: time in this state (run time when finished); age: seconds since it finished.
+US=$'\x1f'
+declare -A PREV=() OLD=() SEEN=() # key -> item that was active (this / last round)
+declare -a RUN=() FIN=() RECENT=() STALE=() NOTES=()
+NOW=0
+
+add() { # add <array> <fields...>: append one item, control characters stripped
+  local -n _arr=$1; shift
+  local f out=()
+  for f in "$@"; do out+=("${f//[[:cntrl:]]/}"); done
+  local IFS=$US; _arr+=("${out[*]}")
+}
+
+hum() { # hum <secs>: 42s, 9m05s, 3h07m, 2d04h (empty stays empty)
+  local s=${1:-}
+  [[ $s =~ ^[0-9]+$ ]] || return 0
+  if [ "$s" -lt 60 ]; then printf '%ds' "$s"
+  elif [ "$s" -lt 3600 ]; then printf '%dm%02ds' $((s / 60)) $((s % 60))
+  elif [ "$s" -lt 86400 ]; then printf '%dh%02dm' $((s / 3600)) $((s % 3600 / 60))
+  else printf '%dd%02dh' $((s / 86400)) $((s % 86400 / 3600)); fi
+}
+
+clock2s() { # clock2s <mm:ss | h:mm:ss>: seconds
+  local IFS=: n=0 p
+  for p in $1; do n=$((n * 60 + 10#$p)); done
+  echo "$n"
+}
+
+# parse_prog <progress line> (format: xtask/src/progress.rs, or the vps ticker
+# `tag | running mm:ss | last log line`): sets P_NAME P_STATE P_STEP P_SECS P_TESTS P_FAILED.
+parse_prog() {
+  local f i=0 crates=''
+  local -a F
+  P_NAME='' P_STATE=running P_STEP='' P_SECS='' P_TESTS='' P_FAILED=''
+  IFS='|' read -ra F <<<"$1"
+  for f in "${F[@]}"; do
+    f=${f#"${f%%[![:space:]]*}"}; f=${f%"${f##*[![:space:]]}"}
+    i=$((i + 1))
+    if [ $i = 1 ]; then P_NAME=$f; continue; fi
+    case $f in
+      'done: all green') P_STATE=green ;;
+      'done: '*) P_STATE=failed; P_STEP=${f#done: } ;;
+      'compiled '*' crates') crates=${f#compiled } ;;
+      'tests '*/*) P_TESTS=${f#tests } ;;
+      'failed '*) P_FAILED=${f#failed }; [ "$P_FAILED" = 0 ] && P_FAILED='' ;;
+      'running '*)
+        if [[ ${f#running } =~ ^[0-9]+(:[0-9]{2})+$ ]]; then P_SECS=$(clock2s "${f#running }")
+        else P_STEP+=${P_STEP:+$DOT}$f; fi ;;
+      *)
+        if [[ $f =~ ^[0-9]+(:[0-9]{2})+$ ]]; then P_SECS=$(clock2s "$f")
+        elif [ -n "$f" ]; then P_STEP+=${P_STEP:+$DOT}$f; fi ;;
+    esac
+  done
+  [ -n "$crates" ] && P_STEP+="${P_STEP:+$DOT}$crates"
+}
 
 collect_local() {
   [ -d "$DIR" ] || return 0
   find "$DIR" -name '*.txt' -mmin +1440 -delete 2>/dev/null
-  local f line key
+  local f line key m quiet
   while IFS= read -r f; do
     line=$(head -n1 "$f" 2>/dev/null) || continue
+    [ -n "$line" ] || continue
     key="host:$(basename "$f" .txt)"; SEEN[$key]=1
-    if [[ $line == *"| done:"* ]]; then
-      [ -n "${PREV[$key]:-}" ] && FIN+=("$line")
+    m=$(stat -c %Y "$f" 2>/dev/null || echo "$NOW"); quiet=$((NOW - m))
+    parse_prog "$line"
+    if [ "$P_STATE" = running ]; then
+      # xtask rewrites the file on every event; a long silence means a slow test or a dead run.
+      [ $quiet -ge 120 ] && P_STEP+="${DOT}no update for $(hum $quiet)"
+      add RUN host running "$P_NAME" "$P_SECS" '' "$P_STEP" "$P_TESTS" "$P_FAILED"
+      PREV[$key]=${RUN[-1]}
     else
-      RUN+=("$line"); PREV[$key]=$line
+      add RECENT host "$P_STATE" "$P_NAME" "$P_SECS" "$quiet" "$P_STEP" '' ''
+      [ -n "${OLD[$key]:-}" ] && FIN+=("${RECENT[-1]}")
     fi
   done < <(find "$DIR" -name '*.txt' -mmin -15 2>/dev/null | sort)
 }
 
+# Remote side of the one ssh call per round. Per run: tag~status~exit~secs in that status~
+# progress line~last xtask step~last log line (running runs without a progress file)~current~
+# alive (0: status says running/queued but no job.sh process holds it, e.g. after a reboot).
+# Finished runs: the last 30 min; stale ones: the last day.
+# shellcheck disable=SC2016
+VPS_Q='now=$(date +%s); cur=$(cat ~/runs/current 2>/dev/null); ps=$(ps -eo args 2>/dev/null)
+for d in ~/runs/*; do [ -f $d/status ] || continue
+  s=$(cat $d/status); age=$((now - $(stat -c %Y $d/status)))
+  a=1; case $s in running|queued) [ -z "$ps" ] || printf "%s\n" "$ps" | grep -qF "$d/job.sh" || a=0 ;; esac
+  if { [ "$s" != done ] && [ $age -lt 86400 ]; } || [ $age -lt 1800 ]; then
+    p=$(cat $d/lento-progress/*.txt 2>/dev/null | head -n1 | tr -d "~")
+    l=$(grep -E "^(ok|FAIL) " $d/log 2>/dev/null | tail -n1 | tr -d "~" | cut -c1-60)
+    t=; if [ -z "$p" ] && [ "$s" = running ]; then
+      t=$(tail -c 4000 $d/log 2>/dev/null | tr "\r~" "\n-" | sed "s/\x1b\[[0-9;]*[A-Za-z]//g" | grep -v "^[[:space:]]*\$" | tail -n1 | cut -c1-100); fi
+    echo "${d##*/}~$s~$(cat $d/exit 2>/dev/null || echo -)~$age~$p~$l~$t~$cur~$a"
+  fi; done'
+
 collect_vps() {
-  local out tag st ex secs prog last key l t
-  # One ssh call: per run its status, exit, seconds in that status, progress line and the
-  # last finished xtask step (for runs without a progress file).
+  local out rc tag st ex secs prog last tail cur alive key
   # shellcheck disable=SC2086
-  out=$($SSH "$HOST" 'now=$(date +%s); cur=$(cat ~/runs/current 2>/dev/null)
-    for d in ~/runs/*; do [ -f $d/status ] || continue
-    s=$(cat $d/status); m=$(stat -c %Y $d/status)
-    if [ "$s" != done ] || [ $((now-m)) -lt 1200 ]; then
-      p=$(cat $d/lento-progress/*.txt 2>/dev/null | head -n1)
-      l=$(grep -E "^(ok|FAIL) " $d/log 2>/dev/null | tail -n1 | cut -c1-60)
-      echo "$(basename $d)~$s~$(cat $d/exit 2>/dev/null || echo -)~$((now-m))~$p~$l~$cur"
-    fi; done' 2>/dev/null) || return 0
-  while IFS='~' read -r tag st ex secs prog last cur; do
+  out=$($SSH "$HOST" "$VPS_Q" 2>/dev/null); rc=$?
+  if [ $rc -ne 0 ] && [ -z "$out" ]; then NOTES+=("vps unreachable (ssh exit $rc)"); return 0; fi
+  while IFS='~' read -r tag st ex secs prog last tail cur alive; do
     [ -n "$tag" ] || continue
     key="vps:$tag"; SEEN[$key]=1
-    t=$(printf '%d:%02d' $((secs / 60)) $((secs % 60)))
+    if [ "$alive" = 0 ]; then
+      STALE+=("$tag")
+      [ -n "${OLD[$key]:-}" ] && add FIN vps stale "$tag" '' '' "job gone (status said $st)" '' ''
+      continue
+    fi
     case $st in
       running)
-        if [ -n "$prog" ]; then l="vps $tag | ${prog#*| }"
-        else last=${last/cargo /}; l="vps $tag | running $t${last:+ | last: ${last:0:40}}"; fi
-        RUN+=("$l"); PREV[$key]=$l ;;
-      queued) l="vps $tag | queued $t behind ${cur:-?}"; RUN+=("$l"); PREV[$key]=$l ;;
+        if [ -n "$prog" ]; then
+          parse_prog "$prog"
+          add RUN vps running "$tag" "${P_SECS:-$secs}" '' "$P_STEP" "$P_TESTS" "$P_FAILED"
+        else
+          last=${last/cargo /}
+          add RUN vps running "$tag" "$secs" '' "${tail:-${last:+last: $last}}" '' ''
+        fi
+        PREV[$key]=${RUN[-1]} ;;
+      queued) add RUN vps queued "$tag" "$secs" '' "behind ${cur:-?}" '' ''; PREV[$key]=${RUN[-1]} ;;
       *)
-        if [ -n "${PREV[$key]:-}" ]; then
-          if [ "$ex" = 0 ]; then FIN+=("vps $tag | done: all green"); else FIN+=("vps $tag | done: FAILED (exit $ex)${last:+ | $last}"); fi
-        fi ;;
+        if [ "$ex" = 0 ]; then add RECENT vps green "$tag" '' "$secs" '' '' ''
+        else add RECENT vps failed "$tag" '' "$secs" "exit $ex${last:+$DOT$last}" '' ''; fi
+        [ -n "${OLD[$key]:-}" ] && FIN+=("${RECENT[-1]}") ;;
     esac
   done <<<"$out"
 }
@@ -76,8 +165,8 @@ collect_vps() {
 declare -A TYPICAL=() # CI job name -> minutes in the last completed run
 TYPICAL_AT=0
 typical_ci() { # refresh TYPICAL from the newest completed run, at most every 10 min
-  [ $(( $(date +%s) - TYPICAL_AT )) -lt 600 ] && return 0
-  TYPICAL_AT=$(date +%s)
+  [ $((NOW - TYPICAL_AT)) -lt 600 ] && return 0
+  TYPICAL_AT=$NOW
   local id name m
   id=$(gh run list -s completed -L 1 --json databaseId --jq '.[0].databaseId' 2>/dev/null) || return 0
   [ -n "$id" ] || return 0
@@ -87,100 +176,236 @@ typical_ci() { # refresh TYPICAL from the newest completed run, at most every 10
 
 collect_ci() {
   command -v gh >/dev/null 2>&1 || return 0
-  typical_ci
-  local runs id status concl title age dur key j l name rest active=""
+  local runs id status concl title age dur upd key st name step secs n active=''
   runs=$(gh run list -L 4 --json status,conclusion,displayTitle,databaseId,createdAt,updatedAt \
-    --jq '.[] | [.databaseId,.status,.conclusion,.displayTitle[0:30],(((now-(.createdAt|fromdate))/60)|floor),((((.updatedAt|fromdate)-(.createdAt|fromdate))/60)|floor)] | join("~")' 2>/dev/null) || return 0
-  while IFS="~" read -r id status concl title age dur; do
+    --jq '.[] | [.databaseId, .status, .conclusion, (.displayTitle | gsub("~"; "-") | .[0:40]),
+      ((now - (.createdAt|fromdate)) | floor), ((.updatedAt|fromdate) - (.createdAt|fromdate)),
+      ((now - (.updatedAt|fromdate)) | floor)] | map(tostring) | join("~")' 2>/dev/null) \
+    || { NOTES+=("CI: gh failed (offline or not logged in)"); return 0; }
+  typical_ci
+  while IFS='~' read -r id status concl title age dur upd; do
     [ "$status" = in_progress ] && active=$title
   done <<<"$runs"
-  while IFS="~" read -r id status concl title age dur; do
+  while IFS='~' read -r id status concl title age dur upd; do
     [ -n "$id" ] || continue
     key="ci:$id"; SEEN[$key]=1
-    if [ "$status" = completed ]; then
-      [ -n "${PREV[$key]:-}" ] && FIN+=("CI $title | done: $concl (${dur}m)")
-    elif [ "$status" != in_progress ]; then
-      l="CI $title | $status ${age}m${active:+, waits for: $active}"; RUN+=("$l"); PREV[$key]="CI $title | $status"
-    else
-      # One line per job: current step (shortened), minutes so far, the last run's minutes.
-      l=""
-      while IFS='~' read -r name rest; do
-        [ -n "$name" ] || continue
-        j="$name: $rest${TYPICAL[$name]:+ (last run ${TYPICAL[$name]}m)}"
-        RUN+=("CI $title | $j"); l+="$j;"
-      done < <(gh run view "$id" --json jobs --jq '.jobs[] | select(.status!="completed") |
-        "\(.name)~\(if .status=="in_progress" then ((([.steps[]|select(.status=="in_progress")|.name][0]) // "-") | sub(" \\(.*\\)$"; "") | sub("cargo xtask check --part "; "check ") | .[0:24]) + " \(((now-(.startedAt|fromdate))/60)|floor)m" else .status end)"' 2>/dev/null)
-      PREV[$key]="CI $title | ${l:-running}"
-    fi
+    case $status in
+      completed)
+        [ "$upd" -lt 1800 ] || [ -n "${OLD[$key]:-}" ] || continue
+        case $concl in success) st=green ;; failure) st=failed ;; cancelled|skipped) st=cancelled ;; *) st=finished ;; esac
+        add RECENT CI "$st" "$title" "$dur" "$upd" "$([ "$st" = finished ] && echo "$concl")" '' ''
+        [ -n "${OLD[$key]:-}" ] && FIN+=("${RECENT[-1]}") ;;
+      in_progress)
+        # One item per unfinished job: current step (shortened), time so far, the last run's minutes.
+        n=0
+        while IFS='~' read -r st name step secs; do
+          [ -n "$name" ] || continue; n=1
+          add RUN CI "$st" "$title" "$secs" '' "$name${step:+: $step}${TYPICAL[$name]:+${DOT}usually ${TYPICAL[$name]}m}" '' ''
+        done < <(gh run view "$id" --json jobs --jq '.jobs[] | select(.status != "completed") |
+          if .status == "in_progress" then
+            "running~\(.name)~\((([.steps[] | select(.status == "in_progress") | .name][0]) // "") | sub(" \\(.*\\)$"; "") | sub("cargo xtask check --part "; "check ") | .[0:28])~\((now - (.startedAt|fromdate)) | floor)"
+          else "\(.status)~\(.name)~~" end' 2>/dev/null)
+        [ $n = 1 ] || add RUN CI running "$title" "$age" '' '' '' ''
+        PREV[$key]=${RUN[-1]} ;;
+      *) add RUN CI "$status" "$title" "$age" '' "${active:+waits for: $active}" '' ''; PREV[$key]=${RUN[-1]} ;;
+    esac
   done <<<"$runs"
 }
 
 round() {
-  RUN=(); FIN=(); SEEN=()
+  NOW=$(date +%s)
+  local k src name rest l
+  OLD=(); for k in "${!PREV[@]}"; do OLD[$k]=${PREV[$k]}; done
+  PREV=() SEEN=() RUN=() FIN=() RECENT=() STALE=() NOTES=()
   collect_local; collect_vps; collect_ci
-  # Items that were running and vanished without a done line: report as finished.
-  local k
-  for k in "${!PREV[@]}"; do
-    if [ -z "${SEEN[$k]:-}" ]; then FIN+=("${PREV[$k]%%|*}| finished"); unset 'PREV[$k]'; fi
+  # Items that were active and vanished without a result line: report as finished.
+  for k in "${!OLD[@]}"; do
+    [ -n "${SEEN[$k]:-}" ] && continue
+    IFS=$US read -r src _ name rest <<<"${OLD[$k]}"
+    add FIN "$src" finished "$name" '' 0 'gone without a result' '' ''
   done
-  for k in "${!PREV[@]}"; do
-    # Drop finished items so they notify once.
-    local still=0 l
-    for l in "${RUN[@]}"; do [ "$l" = "${PREV[$k]}" ] && still=1; done
-    [ $still = 1 ] || unset 'PREV[$k]'
-  done
+  if [ ${#RECENT[@]} -gt 1 ]; then # newest first
+    mapfile -t RECENT < <(for l in "${RECENT[@]}"; do
+      IFS=$US read -r _ _ _ _ k _ <<<"$l"; printf '%s\t%s\n' "${k:-0}" "$l"; done | sort -s -n -k1,1 | cut -f2-)
+  fi
 }
 
-emit() { # emit <lines...>: stdout, and a notification unless --once
-  [ $# -gt 0 ] || return 0
-  printf '%s\n' "$@"
-  [ $ONCE = 1 ] && return 0
-  # shellcheck disable=SC2086
-  $NOTIFY "Lento builds" "$(printf '%s\n' "${@:1:8}")" >/dev/null 2>&1 || true
+fit() { # fit <text> <width>: cut (with an ellipsis) or pad to exactly <width> characters
+  local s=$1 w=$2
+  [ "$w" -gt 0 ] || return 0
+  [ ${#s} -gt "$w" ] && s="${s:0:w-1}$ELL"
+  printf '%s%*s' "$s" $((w - ${#s})) ''
 }
 
-# Colours for terminal output (not with NO_COLOR or when stdout is not a terminal).
-paint() { # paint <line>: source, state and failures in colour
-  if [ -n "${NO_COLOR:-}" ] || [ ! -t 1 ]; then printf '%s\n' "$1"; return; fi
-  local e=$'\e'
-  printf '%s\n' "$1" | sed -E \
-    -e "/^ *([0-9]{2}:[0-9]{2} )?(CI |vps )/!s/^( *)([0-9]{2}:[0-9]{2} )?([^|]*)/\1\2${e}[1;34m\3${e}[0m/" \
-    -e "s/^( *)([0-9]{2}:[0-9]{2} )?(CI [^|]*)/\1\2${e}[35m\3${e}[0m/" \
-    -e "s/^( *)([0-9]{2}:[0-9]{2} )?(vps [^|]*)/\1\2${e}[36m\3${e}[0m/" \
-    -e "s/(done: all green|done: success|success)/${e}[1;32m\1${e}[0m/" \
-    -e "s/(FAILED[^|]*|done: failure|failure|failed [1-9][0-9]*)/${e}[1;31m\1${e}[0m/" \
-    -e "s/(pending|queued|waiting)/${e}[33m\1${e}[0m/" \
-    -e "s/(tests [0-9]+\/[0-9]+)/${e}[1m\1${e}[0m/" \
-    -e "s/(cancelled|finished)/${e}[2m\1${e}[0m/"
+clip() { # clip <text> <width>: cut (with an ellipsis), no padding
+  local s=$1 w=$2
+  [ "$w" -gt 0 ] || return 0
+  [ ${#s} -gt "$w" ] && s="${s:0:w-1}$ELL"
+  printf '%s' "$s"
+}
+
+stcolor() { # stcolor <state>: its colour escape
+  case $1 in
+    running) printf '%s' "$YEL" ;; queued|pending|waiting|requested) printf '%s' "$CYN" ;;
+    green) printf '%s' "$GRN" ;; failed) printf '%s' "$RED" ;; *) printf '%s' "$D" ;;
+  esac
+}
+
+glyph() { # glyph <state>
+  if [ $UTF = 1 ]; then
+    case $1 in running) printf '●' ;; green) printf '✓' ;; failed) printf '✗' ;; stale) printf '†' ;;
+      cancelled|finished) printf '○' ;; *) printf '◌' ;; esac
+  else
+    case $1 in running) printf '>' ;; green) printf '+' ;; failed) printf 'x' ;; stale) printf '?' ;;
+      cancelled|finished) printf '.' ;; *) printf '-' ;; esac
+  fi
+}
+
+bar() { # bar <done> <total> <width>
+  local d=$1 t=$2 w=$3 e i s=''
+  [ "$t" -gt 0 ] || t=1
+  e=$((d * w * 8 / t)); [ $e -gt $((w * 8)) ] && e=$((w * 8))
+  [ -z "$PART" ] && e=$((e / 8 * 8))
+  for ((i = 0; i < e / 8; i++)); do s+=$BARF; done
+  if [ $((e % 8)) -gt 0 ]; then s+=${PART:e%8:1}; i=$((i + 1)); fi
+  s+=$D; for ((; i < w; i++)); do s+=$BARE; done
+  printf '%s%s' "$s" "$R"
+}
+
+# Plain line (--once, notifications): `src state name time detail`, grep-friendly.
+NAMEW=22 WIDTH=120
+plain() {
+  local src st name secs age det tests fail t
+  IFS=$US read -r src st name secs age det tests fail <<<"$1"
+  t=$(hum "$secs")
+  det+=${tests:+${det:+$DOT}tests $tests}${fail:+${DOT}failed $fail}
+  [ -n "$age" ] && det+="${det:+$DOT}$(hum "$age") ago"
+  printf '%-4s %s%-9s%s %s %7s  %s\n' "$src" "$(stcolor "$st")" "$st" "$R" "$(fit "$name" $NAMEW)" "$t" \
+    "$(clip "$det" $((WIDTH - NAMEW - 25)))"
+}
+
+# Pretty row (live view): ` ● name  time  detail  ▕bar▏ done/total`, cut to the terminal width.
+row() {
+  local src st name secs age det tests fail t c avail seg='' tail dim=''
+  IFS=$US read -r src st name secs age det tests fail <<<"$1"
+  c=$(stcolor "$st")
+  case $st in green|cancelled|finished|stale) dim=$D ;; esac
+  t=$(hum "$secs"); [ -n "$age" ] && t=$(hum "$age")
+  [ -n "$age" ] && det+="${det:+$DOT}ago"
+  avail=$((WIDTH - NAMEW - 14))
+  if [[ $tests =~ ^([0-9]+)/([0-9]+)$ ]] && [ $avail -ge $((${#tests} + 30)) ]; then
+    seg="  $(bar "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" 12) $tests"
+    avail=$((avail - ${#tests} - 15))
+  elif [ -n "$tests" ]; then det+="${det:+$DOT}tests $tests"; fi
+  if [ -n "$fail" ]; then
+    seg+="  $RED${B}failed $fail$R"; avail=$((avail - ${#fail} - 9))
+  fi
+  tail=$(clip "$det" "$avail")
+  [ "$st" = failed ] && tail="$RED$tail$R" || tail="$dim$tail$R"
+  printf ' %s%s%s %s%s%s %s%7s%s  %s%s\n' "$c$B" "$(glyph "$st")" "$R" "$dim" "$(fit "$name" $NAMEW)" "$R" \
+    "$D" "$t" "$R" "$tail" "$seg"
+}
+
+counts() { # one-line summary of this round
+  local i st nr=0 nq=0 ng=0 nf=0 out=''
+  for i in "${RUN[@]}"; do
+    IFS=$US read -r _ st _ <<<"$i"; if [ "$st" = running ]; then nr=$((nr + 1)); else nq=$((nq + 1)); fi
+  done
+  for i in "${RECENT[@]}"; do
+    IFS=$US read -r _ st _ <<<"$i"; case $st in green) ng=$((ng + 1)) ;; failed) nf=$((nf + 1)) ;; esac
+  done
+  [ $((nr + nq)) = 0 ] && out='nothing running'
+  [ $nr -gt 0 ] && out+="${out:+, }$nr running"
+  [ $nq -gt 0 ] && out+="${out:+, }$nq queued"
+  [ $ng -gt 0 ] && out+="${out:+, }$ng green"
+  [ $nf -gt 0 ] && out+="${out:+, }$nf failed"
+  [ ${#STALE[@]} -gt 0 ] && out+="${out:+, }${#STALE[@]} stale"
+  [ ${#NOTES[@]} -gt 0 ] && out+="${out:+, }${#NOTES[@]} source(s) unreachable"
+  printf '%s' "$out"
+}
+
+width() {
+  local w
+  w=$( (tput cols || stty size </dev/tty | cut -d' ' -f2) 2>/dev/null)
+  [[ $w =~ ^[0-9]+$ ]] && [ "$w" -ge 40 ] || w=100
+  echo "$w"
+}
+
+set_namew() { # name column: the longest name, 10..24 characters
+  local i name n=10
+  for i in "${RUN[@]}" "${RECENT[@]}"; do IFS=$US read -r _ _ name _ <<<"$i"; [ ${#name} -gt $n ] && n=${#name}; done
+  [ $n -gt 24 ] && n=24
+  NAMEW=$n
 }
 
 if [ $ONCE = 1 ]; then
   round
-  if [ ${#RUN[@]} -eq 0 ] && [ ${#FIN[@]} -eq 0 ]; then echo "nothing running"; else for l in "${RUN[@]}" "${FIN[@]}"; do paint "$l"; done; fi
+  WIDTH=${COLUMNS:-120}; NAMEW=24
+  echo "lento-watch $(date +%H:%M:%S): $(counts)"
+  n=0 more=0
+  for i in "${RUN[@]}" "${RECENT[@]}"; do
+    if [ $n -lt 12 ]; then plain "$i"; n=$((n + 1)); else more=$((more + 1)); fi
+  done
+  [ $more -gt 0 ] && echo "... $more more"
+  [ ${#STALE[@]} -gt 0 ] && printf 'vps  %sstale%s     %s (job gone, e.g. after a reboot)\n' "$D" "$R" "${STALE[*]}"
+  for i in "${NOTES[@]}"; do printf '%snote: %s%s\n' "$D" "$i" "$R"; done
   exit 0
 fi
 
 if [ $LIVE = 1 ]; then
-  declare -a DONE=() # finished lines with their time, newest last
-  trap 'tput cnorm 2>/dev/null; exit 0' INT TERM
-  tput civis 2>/dev/null
-  while :; do
-    round
-    for l in "${FIN[@]}"; do DONE+=("$(date +%H:%M) $l"); done
-    DONE=("${DONE[@]: -6}")
-    clear
-    B=$'\e[1m' D=$'\e[2m' G=$'\e[32m' Y=$'\e[33m' R=$'\e[0m'
-    if [ -n "${NO_COLOR:-}" ] || [ ! -t 1 ]; then B= D= G= Y= R=; fi
-    printf '%sLento builds%s  %s  %s(every %ss, Ctrl+C quits)%s\n\n' "$B" "$R" "$(date +%H:%M:%S)" "$D" "$EVERY" "$R"
-    if [ ${#RUN[@]} -gt 0 ]; then
-      printf '%srunning%s\n' "$Y$B" "$R"
-      for l in "${RUN[@]}"; do paint "  $l"; done
-    else
-      printf '%snothing running%s\n' "$G" "$R"
+  declare -a GONE=() # live view: "<epoch>TAB<item>" for items that vanished, kept 20 min
+  header() { # header <status text>
+    printf '%sLento builds%s  %s  %s%s%s' "$B" "$R" "$(date +%H:%M:%S)" "$D" "$1" "$R"
+  }
+  section() { # section <src> <colour>: the rows of one source
+    local src=$1 col=$2 i s n=0 l
+    local -a rows=()
+    for i in "${RUN[@]}" "${RECENT[@]}"; do IFS=$US read -r s _ <<<"$i"; [ "$s" = "$src" ] && rows+=("$(row "$i")"); done
+    for l in "${GONE[@]}"; do
+      i=${l#*$'\t'}; IFS=$US read -r s _ <<<"$i"; [ "$s" = "$src" ] || continue
+      IFS=$US read -r s st name secs _ det tests fail <<<"$i"
+      rows+=("$(row "$s$US$st$US$name$US$secs$US$((NOW - ${l%%$'\t'*}))$US$det$US$tests$US$fail")")
+    done
+    if [ "$src" = vps ]; then
+      [ ${#STALE[@]} -gt 0 ] && rows+=(" $D$(glyph stale) stale: $(clip "${STALE[*]}" $((WIDTH - 40))) (job gone)$R")
+      for i in "${NOTES[@]}"; do [[ $i == vps* ]] && rows+=(" $D$i$R"); done
+    elif [ "$src" = CI ]; then
+      for i in "${NOTES[@]}"; do [[ $i == CI* ]] && rows+=(" $D$i$R"); done
     fi
-    if [ ${#DONE[@]} -gt 0 ]; then
-      printf '\n%sfinished%s\n' "$B" "$R"
-      for l in "${DONE[@]}"; do paint "  $l"; done
+    n=${#rows[@]}
+    if [ $n = 0 ]; then printf '%s%s%s  %sidle%s\n' "$col$B" "$src" "$R" "$D" "$R"; return; fi
+    printf '%s%s%s\n' "$col$B" "$src" "$R"
+    printf '%s\n' "${rows[@]}"
+  }
+  if [ $TTY = 1 ]; then
+    trap 'printf "\e[?25h\n"; exit 0' INT TERM
+    printf '\e[?25l\e[H\e[2J'
+  else
+    trap 'exit 0' INT TERM
+  fi
+  while :; do
+    [ $TTY = 1 ] && printf '\e[H%s\e[K' "$(header "updating$ELL")"
+    round
+    keep=()
+    for l in "${GONE[@]}"; do [ $((NOW - ${l%%$'\t'*})) -lt 1200 ] && keep+=("$l"); done
+    for i in "${FIN[@]}"; do IFS=$US read -r _ st _ <<<"$i"; [ "$st" = finished ] && keep+=("$NOW"$'\t'"$i"); done
+    GONE=("${keep[@]: -4}")
+    WIDTH=$(width); set_namew
+    frame="$(header "next $(date -d "@$((NOW + EVERY))" +%H:%M:%S)${DOT}every ${EVERY}s${DOT}Ctrl+C quits")"$'\n'
+    frame+=" $(counts)"$'\n\n'
+    frame+="$(section host "$BLU")"$'\n'
+    frame+="$(section vps "$CYN")"$'\n'
+    frame+="$(section CI "$MAG")"
+    if [ $TTY = 1 ]; then
+      # Redraw in place: cursor home, each line cleared to its end, the rest of the screen cleared.
+      rows=$(tput lines 2>/dev/null || echo 50)
+      mapfile -t lines <<<"$frame"
+      if [ ${#lines[@]} -ge "$rows" ]; then
+        lines=("${lines[@]:0:rows-2}" "$D... $((${#lines[@]} - rows + 2)) more lines (enlarge the window)$R")
+      fi
+      printf '\e[H'; printf '%s\e[K\n' "${lines[@]}"; printf '\e[J'
+    else
+      printf '%s\n\n' "$frame"
     fi
     sleep "$EVERY"
   done
@@ -188,6 +413,15 @@ fi
 
 idle=0
 trap 'exit 0' INT TERM
+WIDTH=200 B='' D='' RED='' GRN='' YEL='' CYN='' R='' # notification text: no escapes
+emit() { # emit <items...>: plain lines to stdout and one notification
+  [ $# -gt 0 ] || return 0
+  local i lines=()
+  for i in "$@"; do lines+=("$(plain "$i")"); done
+  printf '%s\n' "${lines[@]}"
+  # shellcheck disable=SC2086
+  $NOTIFY "Lento builds" "$(printf '%s\n' "${lines[@]:0:8}")" >/dev/null 2>&1 || true
+}
 while :; do
   round
   if [ ${#FIN[@]} -gt 0 ]; then emit "${FIN[@]}"; fi
