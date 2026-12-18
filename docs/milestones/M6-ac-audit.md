@@ -12,8 +12,8 @@
 | M6-03 | metainfo, .desktop, icon, validators in `xtask check` | merge `5083116`; `packaging/linux/*.metainfo.xml`, `*.desktop`, `packaging/icons/lento.svg`; `xtask/src/main.rs` runs `desktop-file-validate` and `appstreamcli` (skipped if the tools are not in the shell) | met |
 | M6-03 | Screenshots in the metainfo | `packaging/linux/screenshots/` holds only `README.txt`; `main.png` is not taken | deferred: late M7 (owner 2026-12-17) |
 | M6-04 | Flatpak manifest, `cargo-sources.json`, `xtask flatpak-sources`, `--socket=pulseaudio`, network for model download only | merge `c8cbac9` (Opus review fixed); `packaging/flatpak/` | partly |
-| M6-04 | Flatpak builds offline from manifest + `cargo-sources.json` (exit criterion) | a full `flatpak-builder` run is not proven (M6.md, M6-04 notes); vps run `m6-04b-fp` running | **open** |
-| M6-04b | onnxruntime 1.27.1 built from source (Flathub wants no prebuilt binary); `lento stems list` works in the sandbox; aarch64 unverified | branch `agent/M6-04b-onnxruntime-src` (wip `052acd0`, not merged; vps `m6-04b-fp` attempt 1/4); Opus review pending | **open** |
+| M6-04 | Flatpak builds offline from manifest + `cargo-sources.json` (exit criterion) | a full `flatpak-builder` run is not proven (M6.md, M6-04 notes); vps run `m6-04b-fp` running | deferred: M8+ (owner 2026-12-18) |
+| M6-04b | onnxruntime 1.27.1 built from source (Flathub wants no prebuilt binary); `lento stems list` works in the sandbox; aarch64 unverified | branch `agent/M6-04b-onnxruntime-src` (wip `052acd0`, not merged; vps `m6-04b-fp` attempt 1/4); Opus review pending | deferred: M8+ (owner 2026-12-18) |
 | M6-05 | `xtask dist` tarballs + SHA256SUMS, source tarball (vendored crates incl. Rubber Band), SBOM, `xtask release`, `release.yml` on tags | merge `5509839`, ADR 0009; `xtask/src/main.rs` (`dist`, `release`), `.github/workflows/release.yml` | partly |
 | M6-05 | First real `xtask dist` / `xtask release` run end to end | never run (M6.md follow-ups); first run at `1.0.0-rc1` or a test tag | **open** |
 | M6-06 | AccessKit roles, names, values: waveform, playhead, loop handles, stem faders | merge `63e753e`; `apps/gui/tests/gui/a11y.rs::{waveform_is_a_named_slider_with_the_position_as_text, playhead_and_loop_handles_have_names_and_time_values, loop_handles_are_absent_without_a_loop, transport_buttons_have_names, stem_rows_have_named_faders_and_mute_solo_buttons}` | met (tree) |
@@ -35,18 +35,18 @@
 | M6-09e | Man pages from clap in xtask, in the dist tarball | merge `1621c48`; `xtask man` (49 pages) | met |
 | M6-10 | AUR `PKGBUILD` + `.SRCINFO`, release bumps them, `xtask aur-sums` | merge `d549eb6`; `packaging/aur/PKGBUILD` | partly |
 | M6-10 | `makepkg`, `--printsrcinfo`, depends list proven on Arch | not run on Arch (first release) | **open** |
-| M6-11 | Flathub submission PR after `v1.0.0-rc1` | needs rc1 and M6-04b | **open** |
+| M6-11 | Flathub submission PR after `v1.0.0-rc1` | needs rc1 and M6-04b | deferred: M8+ (owner 2026-12-18) |
 | M6-12 | This audit + exit-test checklist | this file (draft) | partly |
-| Exit | 1.0 on Flathub | M6-11 | **open** |
+| Exit | 1.0 on Flathub | M6-11 | deferred: M8+ (owner 2026-12-18) |
 | Exit | Every M6 issue merged; `cargo xtask check` green on main (vps); CI green | last green `m6b6`; `m6b8` pending (after 07e); CI required checks `linux (lint\|test)` | partly |
 | Exit | Releases carry tarballs, checksums, Corresponding Source, SBOM | `release.yml`, ADR 0009; unproven (first run) | **open** |
 | Exit | Owner exit test on real hardware before `v1.0.0` | checklist below | **owner** |
 
-**Counts (rows):** met 15, partly 7, open 8, owner 4. Deferred: screenshot (late M7). Open: Flatpak offline build, M6-04b, first release run, AUR on Arch, M6-11, 1.0 on Flathub, release assets.
+**Counts (rows):** met 15, partly 7, open 8, owner 4. Deferred: screenshot (late M7); Flatpak, M6-04b, Flathub (M8+). Open: first release run, AUR on Arch, M6-11, 1.0 on Flathub, release assets.
 
-**Needs the owner:** (1) first-run hint: build or DEFER; (2) check the Swedish `cli-err-*`; (3) ADR 0010 wording `ui.language` -> `gui.language`; (4) if M6-04b fails 4 attempts: ship the Flatpak without built-in stems (D3 alternative) or keep the prebuilt binary and skip Flathub for now.
+**Needs the owner:** none left (first-run hint built as M6-14; Swedish wording, ADR 0010 and deny.toml handled by the leader on delegation, 2026-12-18; see M6.md).
 
-## Exit test for the owner (gate for `1.0.0-rc1`; `v1.0.0` after rc1 and Flathub)
+## Exit test for the owner (gate for `1.0.0-rc1`; `v1.0.0` after rc1)
 
 Run on real hardware. Tick each line; write findings into `M6-exit-test.md` as change requests (as in `M4-exit-test.md`). Start after M6-04b is merged, and the final batch check is green.
 
@@ -60,14 +60,10 @@ Run on real hardware. Tick each line; write findings into `M6-exit-test.md` as c
 - [ ] Unpack; `lento --version` shows 1.0.0-rc1; `lento-gui` starts; man pages are in the tarball.
 - [ ] `lento render song.wav -o out.wav --speed 70%` writes a file; the pitch is unchanged.
 
-**2. Flatpak**
-- [ ] `flatpak-builder` from the manifest installs (user install); `flatpak run io.github.erik_sundin_git.Lento` starts; icon and name are right in the app menu.
-- [ ] `flatpak run --command=lento io.github.erik_sundin_git.Lento stems list` runs without a loader error (onnxruntime from source).
-- [ ] Open a song from `~/Music` and one from elsewhere (portal); export beside the first; for the second the save dialog appears.
-- [ ] Stems: download the model, split a short song, mute one stem; no dropouts (M-SPLIT from M5).
-- [ ] Rubber Band uses the builtin FFT here: slow a song to 50 % and listen for artefacts or CPU trouble.
+**2. Flatpak**: deferred to M8+ (owner, 2026-12-18).
 
-**3. GUI smoke (tarball or Flatpak)**
+**3. GUI smoke (tarball)**
+- [ ] Stems: download the model, split a short song, mute one stem; no dropouts (M-SPLIT from M5).
 - [ ] Open a song (button and drag-and-drop); play, pause, seek.
 - [ ] Set a loop by dragging on the waveform and with A/B keys; it repeats without a click or gap.
 - [ ] Change speed (50-150 %) and pitch (+-3 semitones) while playing; no glitch at the loop wrap.
@@ -89,11 +85,11 @@ Run on real hardware. Tick each line; write findings into `M6-exit-test.md` as c
 
 **6. Docs and metadata**
 - [ ] `man lento` and `man lento-render` open (from the tarball or `xtask man` output on `MANPATH`); text matches `--help`.
-- [ ] README renders on GitHub; the install section matches what exists (Flathub only after M6-11).
+- [ ] README renders on GitHub; the install section matches what exists (no Flathub: M8+).
 - [ ] `docs/user/` pages open; the key tables match `?` in the GUI and in `lento play`.
 
 **7. AUR and Nix (if time)**
 - [ ] On Arch (or a container): `makepkg -si` from `packaging/aur/PKGBUILD` builds; `makepkg --printsrcinfo` equals `.SRCINFO`; the depends list is enough to run `lento`.
 - [ ] `nix run github:erik-sundin-git/lento` starts the CLI.
 
-**Result:** when every box passes, the leader records "owner exit test passed" in `M6.md`; the owner tags `v1.0.0-rc1`; M6-11 (Flathub PR) follows; `v1.0.0` is tagged when Flathub is live.
+**Result:** when every box passes, the leader records "owner exit test passed" in `M6.md`; the owner tags `v1.0.0-rc1`, then `v1.0.0`. Flatpak/Flathub: M8+.

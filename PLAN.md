@@ -134,6 +134,9 @@ Design and options: [`docs/research/stems.md`](docs/research/stems.md).
 - A phone remote over the local network.
 - **Late M7 (owner, 2026-12-17):** screenshots (`packaging/linux/screenshots/main.png`, 1600x900) for the README and the AppStream metainfo; moved out of M6.
 
+### M8+: Flatpak and Flathub (owner, 2026-12-18)
+- Moved out of M6. Kept: the manifest in `packaging/flatpak/` (on main, M6-04) and the onnxruntime source-build module on branch `agent/M6-04b-onnxruntime-src` (pushed). To do then: a full `flatpak-builder` run, Opus review (sandbox, onnxruntime), bench-check with the builtin FFT, the export save-dialog path through the portal (M6-13), screenshots (late M7), then the Flathub PR (old M6-11).
+
 ### M8: Mobile apps (paid, far off; keep the door open only)
 - Owner decision (2026-11-12): the desktop app stays free and GPL. A paid iOS/Android app (about 15–20 USD) may come much later.
 - The stretch engine on mobile is **Signalsmith Stretch** (MIT) only. Rubber Band (GPL) is not used on mobile, so no commercial licence is needed.

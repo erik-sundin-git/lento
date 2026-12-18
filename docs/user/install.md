@@ -3,8 +3,8 @@
 
 Lento runs on Linux first. macOS and Windows come later.
 
-## Flathub (coming with 1.0)
-A Flatpak on Flathub is planned for the 1.0 release. It is not published yet.
+## Flathub (later)
+A Flatpak on Flathub is planned for a later release. It is not published yet.
 
 ## Release tarball
 Each release on the project's releases page carries:

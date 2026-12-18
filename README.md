@@ -20,7 +20,7 @@ It comes as a window program (`lento-gui`) and a command-line program (`lento`) 
 <!-- Screenshot (packaging/linux/screenshots/main.png) comes in late M7 (owner, 2026-12-17). -->
 
 ## Install
-- **Flathub** and **AUR**: coming with 1.0.
+- **AUR**: coming with 1.0. **Flathub**: later.
 - **Release tarball**: download `lento-<version>-linux-x86_64.tar.gz` and `SHA256SUMS` from the releases page, check it with `sha256sum --ignore-missing -c SHA256SUMS`, unpack it and run `lento-gui` or `lento`.
 - **Nix**: `nix run github:erik-sundin-git/lento#lento-gui` (or `#lento` for the CLI).
 
