@@ -308,9 +308,74 @@ pub fn release(version: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// System libraries a release binary may need from the user's system (glibc, the C++ runtime,
+/// ALSA and PipeWire for cpal). Everything else must be bundled in `lib/`.
+const SYSTEM_LIBS: &[&str] = &[
+    "libc.so",
+    "libm.so",
+    "libdl.so",
+    "libpthread.so",
+    "librt.so",
+    "ld-linux",
+    "libgcc_s.so",
+    "libstdc++.so",
+    "libasound.so",
+    "libpipewire-0.3.so",
+];
+
+/// A release binary is portable: interpreter and RUNPATH outside the Nix store, and every
+/// `NEEDED` library either bundled or a known system library.
+pub fn check_portable(
+    exe: &str,
+    interpreter: &str,
+    rpath: &str,
+    needed: &str,
+    bundled: &[String],
+) -> Result<(), String> {
+    if interpreter.contains("/nix/store/") || !interpreter.starts_with('/') {
+        return Err(format!(
+            "{exe}: interpreter {interpreter:?} is not a system loader"
+        ));
+    }
+    if rpath.contains("/nix/store/") {
+        return Err(format!(
+            "{exe}: RUNPATH {rpath:?} points into the Nix store"
+        ));
+    }
+    for lib in needed.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        if !bundled.iter().any(|b| b == lib) && !SYSTEM_LIBS.iter().any(|s| lib.starts_with(s)) {
+            return Err(format!(
+                "{exe} needs {lib}: neither bundled in lib/ nor a known system library"
+            ));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn portable_binary_passes_and_store_paths_fail() {
+        let needed = "libpipewire-0.3.so.0\nlibasound.so.2\nlibfftw3.so.3\nlibc.so.6\n";
+        let bundled = vec!["libfftw3.so.3".to_string()];
+        let ok = "/lib64/ld-linux-x86-64.so.2";
+        assert!(check_portable("lento", ok, "$ORIGIN/lib", needed, &bundled).is_ok());
+        assert!(
+            check_portable(
+                "lento",
+                "/nix/store/x-glibc/lib/ld.so",
+                "$ORIGIN/lib",
+                needed,
+                &bundled
+            )
+            .is_err()
+        );
+        assert!(check_portable("lento", ok, "/nix/store/x/lib", needed, &bundled).is_err());
+        let err = check_portable("lento", ok, "$ORIGIN/lib", needed, &[]).unwrap_err();
+        assert!(err.contains("libfftw3"), "{err}");
+    }
 
     #[test]
     fn release_accepts_pre_release_versions() {

@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.0.0-rc1 (2026-12-18, M6)
+First release candidate for 1.0: packaging, accessibility, translations and documentation.
+
+- Release: a Linux x86_64 tarball on GitHub (`lento`, `lento-gui`, man pages, licences,
+  Rubber Band linked statically), a source tarball, `SHA256SUMS` and a CycloneDX SBOM, built by a release
+  workflow on tags; the Nix flake (`nix run github:erik-sundin-git/lento`). Flatpak, Flathub
+  and AUR come later.
+- Frozen for 1.x: the CLI flags (inventory test) and the session file format v1 (unknown
+  fields are kept).
+- Accessibility: screen-reader roles, names and values for the waveform, playhead, loop
+  handles and mixer faders (AccessKit).
+- Translations: every GUI, terminal-player and CLI message goes through Fluent; English and
+  Swedish (`gui.language`, else the system locale).
+- A three-step first-run hint (drag to loop, set A/B while playing, try the trainer); "Don't
+  show again" sets `gui.first_run_hint = false`.
+- Export and loop packs ask where to save when the song's folder is not writable; a batch
+  into a read-only folder reports it once.
+- Docs: a user guide in `docs/user/`, man pages (`man lento`), architecture notes,
+  CONTRIBUTING with the CLA.
+
 ## 0.3.0 (2026-12-13, M5)
 Stems: split a song into named stems and mix them before the time-stretcher.
 

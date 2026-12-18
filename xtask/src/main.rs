@@ -689,18 +689,31 @@ fn dist() -> Result<(), String> {
         sh(Command::new("patchelf")
             .args(["--set-interpreter", loader, "--set-rpath", "$ORIGIN/lib"])
             .arg(&dst))?;
-        // Nothing may still resolve into the Nix store (an unbundled library or the loader).
-        let ldd = Command::new("ldd")
-            .arg(&dst)
-            .output()
-            .map_err(|e| e.to_string())?;
-        let ldd = String::from_utf8_lossy(&ldd.stdout);
-        if let Some(l) = ldd.lines().find(|l| l.contains("/nix/store/")) {
-            return Err(format!(
-                "{exe} still links into the Nix store: {}",
-                l.trim()
-            ));
-        }
+        // Nothing may still point into the Nix store: read the ELF itself (patchelf), not
+        // `ldd`, which resolves through this machine (the dev shell's LD_LIBRARY_PATH, and on
+        // NixOS libc always comes from the store).
+        let print = |flag: &str| -> Result<String, String> {
+            let o = Command::new("patchelf")
+                .arg(flag)
+                .arg(&dst)
+                .output()
+                .map_err(|e| e.to_string())?;
+            Ok(String::from_utf8_lossy(&o.stdout).into_owned())
+        };
+        let bundled: Vec<String> = std::fs::read_dir(bin.join("lib"))
+            .map(|d| {
+                d.filter_map(|e| e.ok())
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        release::check_portable(
+            exe,
+            print("--print-interpreter")?.trim(),
+            print("--print-rpath")?.trim(),
+            &print("--print-needed")?,
+            &bundled,
+        )?;
     }
     for f in ["LICENSE", "README.md", "CHANGELOG.md"] {
         copy(&root.join(f), &bin.join(f))?;

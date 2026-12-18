@@ -25,7 +25,7 @@ _Updated 2026-12-18 (session 19). Batch check `m6b11` green (deps, sv wording); 
 | 23 | M6-14 first-run hint (SPEC-GUI-031) | main | merged 2026-12-18 (review: merge; hint offered once per run; `gui.first_run_hint`, `EditValue::Bool` in config, leader OK) |
 | 24 | lento-watch | main | merged 2026-12-18: new layout, stale vps runs; live view running/queued only (`--all` for the rest) |
 | 15 | M6-07e CLI error texts | main | merged 2026-12-17 (review: merge); owner: sv wording of `cli-err-*`; needs batch check `m6b8` |
-| 16 | M6-04b onnxruntime from source (Flatpak) | `agent/M6-04b-onnxruntime-src` (pushed) | **deferred to M8+** (owner 2026-12-18); last vps run `m6-04b-fp2` left to finish for the record |
+| 16 | M6-04b onnxruntime from source (Flatpak) | `agent/M6-04b-onnxruntime-src` (pushed) | **deferred to M8+** (owner 2026-12-18); vps run `m6-04b-fp2` cancelled at step ~825/1181 (owner 2026-12-18) |
 | 17 | M6-10 AUR | main | PKGBUILD merged; publishing **deferred to M8+** (owner 2026-12-18) |
 | 18 | M6-09b README | main | merged 2026-12-17; screenshot moved to late M7 (owner 2026-12-17); README image commented out |
 | 13 | M6-07a i18n plumbing (ADR 0010) | main | merged 2026-12-17; batch check `m6b2` running (vps) |
