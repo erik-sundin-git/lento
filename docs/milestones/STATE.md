@@ -40,7 +40,7 @@ Lessons session 14: vps jobs build from one fixed dir (`~/work`); sccache restar
 **Known flakes** (retried once by nextest, `.config/nextest.toml`): `export_playback` no-xrun (vps);
 render `progress_comes_at_least_once_a_second`; `snapshot_light` lavapipe crash; control `playhead_live`.
 
-**Next:** `cargo xtask release 1.0.0-rc1` (release commit); owner exit test (`M6-ac-audit.md`); owner tags `v1.0.0-rc1` (release workflow publishes). Flatpak/Flathub/AUR: M8+.
+**Next:** release commit `release: 1.0.0-rc1` pushed; dry-run release build run 50197275024 (artifact = exit-test tarball); owner exit test (`M6-ac-audit.md`); owner tags `v1.0.0-rc1` (release workflow publishes). Flatpak/Flathub/AUR: M8+.
 
 **Session end checklist:** this table current · `main` pushed · worktrees: main + the 2 paused ·
 vps runs listed in `scripts/vps status` · battery checked.
