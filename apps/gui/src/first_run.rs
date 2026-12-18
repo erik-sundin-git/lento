@@ -12,11 +12,17 @@ const STEPS: usize = 3;
 pub struct FirstRun {
     visible: bool,
     step: usize,
+    /// Offered once per run: a later `apply_config` never brings it back (M6-14 review).
+    offered: bool,
 }
 
 impl FirstRun {
-    /// Shows the hint again from step one.
+    /// Shows the hint from step one, at most once per run.
     pub fn show_hint(&mut self) {
+        if self.offered {
+            return;
+        }
+        self.offered = true;
         self.visible = true;
         self.step = 0;
     }
