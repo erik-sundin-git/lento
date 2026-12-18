@@ -30,7 +30,8 @@ _Updated 2026-12-18 (session 19). Batch check `m6b11` green (deps, sv wording); 
 | 28 | M7-05 beat/key analysis research | main | merged (`docs/research/beat-key-analysis.md`); decisions in M7.md; M7-06 after v1.0.0 |
 | 29 | M7-06 beat/key analysis in `crates/analysis` | `agent/M7-06-analysis` | Opus agent running |
 | 30 | M7-12 M5 follow-ups | main | merged 2026-12-18 (cancel 10–21 ms with the real model; bound 250 ms) |
-| 31 | ADR 0011 lead/backing | main | Accepted 2026-12-18; MODELS.md external table added; M7-03 starts after M7-12 (stems path, one issue at a time) |
+| 31 | ADR 0011 lead/backing | main | Accepted 2026-12-18; MODELS.md external table added |
+| 35 | M7-03 nested stems | `agent/M7-03-nested-stems` | Opus agent running (stems path is its alone) |
 | 32 | `release/1.0` branch | origin | cut from v1.0.0-rc1 for 1.0 fixes; owner evaluating rc1 |
 | 33 | M7-04 prep: vps measurement of karaoke models (audio-separator in ~/m7 venv on the vps) | `agent/M7-04m-measure` | Sonnet agent running |
 | 34 | **Qt 6 GUI rewrite (owner: M7 priority 1)** | `agent/M7-qt6-plan` | Sonnet plan agent running (may use a subteam of ≤ 3) → plan doc, then spike + ADR (owner) |
