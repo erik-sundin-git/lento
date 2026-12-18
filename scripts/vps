@@ -85,10 +85,12 @@ rc0=\$?
 kill \$tk 2>/dev/null
 (exit \$rc0)" ;;
 status)
-  rsh "now=\$(date +%s); for d in ~/runs/${1:-*}; do [ -f \$d/status ] || continue
-    e=\$(cat \$d/exit 2>/dev/null || echo -); m=\$(stat -c %Y \$d/status)
-    printf '%-24s %-8s exit=%-3s age=%ss\n' \$(basename \$d) \$(cat \$d/status) \$e \$((now-m))
-    [ \$(cat \$d/status) = running ] && sed 's/^/    /' \$d/lento-progress/*.txt 2>/dev/null; done" ;;
+  # `stale`: the status says queued/running but no job.sh process holds it (e.g. after a reboot).
+  rsh "now=\$(date +%s); ps=\$(ps -eo args 2>/dev/null); for d in ~/runs/${1:-*}; do [ -f \$d/status ] || continue
+    e=\$(cat \$d/exit 2>/dev/null || echo -); m=\$(stat -c %Y \$d/status); s=\$(cat \$d/status)
+    case \$s in running|queued) [ -z \"\$ps\" ] || printf '%s\n' \"\$ps\" | grep -qF \"\$d/job.sh\" || s=stale ;; esac
+    printf '%-24s %-8s exit=%-3s age=%ss\n' \$(basename \$d) \$s \$e \$((now-m))
+    [ \$s = running ] && sed 's/^/    /' \$d/lento-progress/*.txt 2>/dev/null; done" ;;
 wait) [ $# -eq 1 ] || die "usage: wait <tag>"
   until [ "$(rsh "[ -f ~/runs/$1/exit ] && echo y" 2>/dev/null)" = y ]; do sleep "${VPS_POLL:-20}"; done
   rsh "tail -n 300 ~/runs/$1/log | grep -E 'ok|FAIL|error|test result|Summary|panicked|exit' | tail -n 15; echo exit \$(cat ~/runs/$1/exit)" ;;
