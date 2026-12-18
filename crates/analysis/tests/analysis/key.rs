@@ -8,7 +8,9 @@ fn key_of(seq: &[&[u8]], rate: u32, cents: f64) -> Key {
     // Four rounds of I-IV-V-I, one second per chord.
     let rounds: Vec<&[u8]> = seq.iter().copied().cycle().take(seq.len() * 4).collect();
     let a = run(&chords(&rounds, 1.0, rate, cents), 1, rate);
-    a.key.expect("key found")
+    let k = a.key.expect("key found");
+    eprintln!("key {} at {rate} Hz, {cents} cents: confidence {:.2}", k.name(), k.confidence);
+    k
 }
 
 const C_MAJOR: [&[u8]; 4] = [&[48, 60, 64, 67], &[53, 60, 65, 69], &[43, 59, 62, 67], &[48, 60, 64, 67]];

@@ -33,6 +33,7 @@ fn white_noise_has_low_tempo_confidence() {
     let mut rng = Rng(7);
     let pcm: Vec<f32> = (0..44_100 * 15).map(|_| 0.3 * rng.unit()).collect();
     let a = run(&pcm, 1, 44_100);
+    eprintln!("noise: tempo {:?}, key {:?}", a.tempo, a.key);
     if let Some(t) = a.tempo {
         assert!(t.confidence < 0.3, "noise confidence {}", t.confidence);
     }
