@@ -16,6 +16,7 @@ This plan combines 15 research drafts written by 5 agent teams. The drafts are i
 | License | **GPL-3.0-or-later** | Rubber Band is GPL-2+, aubio and libKeyFinder are GPL-3, and GPL-3 is compatible with Apache-2.0 and LGPL-3 code. |
 | Spotify | **Out of scope** | User decision. DRM and the Spotify terms also rule out processing its audio. |
 | Phone remote | **Out of scope** | Owner decision, 2026-12-18. |
+| Spectrogram view, chord lane | **Out of scope** | Owner decision, 2026-12-18. |
 | Forking | **Don't fork.** Start fresh and lean on libraries. | PlayIt Slowly is GTK3 and unmaintained, and other candidates are far too large. See `t1-a2`. |
 
 ## 2. Technical stack (team recommendations, conflicts resolved)
@@ -128,7 +129,6 @@ Design and options: [`docs/research/stems.md`](docs/research/stems.md).
 
 ### M7+: Further beyond the original (v2)
 - BPM, beat and bar detection that fills the M2 tempo grid (loops already snap to it). Key detection, with the key shown before and after the pitch shift.
-- A spectrogram view and a chord lane.
 - More stem models (6-stem with guitar and piano) if quality improves.
 - **More stems per song (owner, 2026-12-03; after 1.0):** split finer than the M5 four, first **lead vocals from backing vocals**, then more instrument parts where models allow. Likely a second pass over the vocals stem with a dedicated lead/backing model (e.g. a RoFormer karaoke model through the `audio-separator` backend), so the `StemSeparator` trait and the stem cache must allow more than four stems and nested splits. Model licences go through `docs/legal/MODELS.md` as in M5.
 - Ports to macOS (notarised DMG) and Windows (SignPath signing, MSI, winget).
