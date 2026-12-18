@@ -105,5 +105,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --title "Lento ${GITHUB_REF_NAME#v}" \
+          # A version with a pre-release part (1.0.0-rc1) is published as a GitHub pre-release.
+          pre=; case "$GITHUB_REF_NAME" in *-*) pre=--prerelease ;; esac
+          gh release create "$GITHUB_REF_NAME" --title "Lento ${GITHUB_REF_NAME#v}" $pre \
             --notes-file notes.md dist/*.tar.gz dist/SHA256SUMS dist/*.cdx.json
