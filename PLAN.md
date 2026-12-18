@@ -138,6 +138,11 @@ Design and options: [`docs/research/stems.md`](docs/research/stems.md).
 - 1.0 ships as the GitHub release tarball and the Nix flake only. The AUR `PKGBUILD` stays in `packaging/aur/` (M6-10), unproven on Arch; publish it here.
 - Moved out of M6. Kept: the manifest in `packaging/flatpak/` (on main, M6-04) and the onnxruntime source-build module on branch `agent/M6-04b-onnxruntime-src` (pushed). To do then: a full `flatpak-builder` run, Opus review (sandbox, onnxruntime), bench-check with the builtin FFT, the export save-dialog path through the portal (M6-13), screenshots (late M7), then the Flathub PR (old M6-11).
 
+### M8+: Own lead/backing vocal model (owner, 2026-12-18; research first)
+- Not in M7: M7 ships lead/backing through the external `audio-separator` tool (M7 D1). Revisit after the owner has heard it on real songs.
+- First two cheap steps: (1) research which lead/backing training data (multitracks with separate lead and backing vocals) allows commercial use, since weights trained on non-commercial data could not ship (desktop or the paid mobile app); (2) a written cost estimate (data work, GPU hours, weeks of work) for training or fine-tuning (e.g. MIT htdemucs weights) a model, exported to ONNX like htdemucs.
+- Only then a decision to build it; it needs an ADR, `docs/legal/MODELS.md` rows and the owner's approval.
+
 ### M8: Mobile apps (paid, far off; keep the door open only)
 - Owner decision (2026-11-12): the desktop app stays free and GPL. A paid iOS/Android app (about 15–20 USD) may come much later.
 - The stretch engine on mobile is **Signalsmith Stretch** (MIT) only. Rubber Band (GPL) is not used on mobile, so no commercial licence is needed.
