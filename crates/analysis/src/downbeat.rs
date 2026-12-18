@@ -33,7 +33,11 @@ pub(crate) fn find(on: &Onsets, beats: &[f64], fixed_meter: Option<u8>) -> (usiz
         Some(m) => m.max(1),
         None if beats.len() >= 12 => {
             let (c3, c4) = (score(3).1, score(4).1);
-            if c3 > c4 * THREE_MARGIN && c3 > THREE_MARGIN { 3 } else { 4 }
+            if c3 > c4 * THREE_MARGIN && c3 > THREE_MARGIN {
+                3
+            } else {
+                4
+            }
         }
         None => 4,
     };
@@ -87,10 +91,10 @@ fn features(on: &Onsets, beats: &[f64]) -> Vec<f64> {
         .collect();
     let unit = |v: &[f64]| -> Vec<f64> {
         let m = v.iter().sum::<f64>() / v.len().max(1) as f64;
-        v.iter().map(|&x| if m > 1e-9 { x / m } else { 0.0 }).collect()
+        v.iter()
+            .map(|&x| if m > 1e-9 { x / m } else { 0.0 })
+            .collect()
     };
     let (s, l, c) = (unit(&strength), unit(&low), unit(&change));
-    (0..beats.len())
-        .map(|i| s[i] + l[i] + 0.5 * c[i])
-        .collect()
+    (0..beats.len()).map(|i| s[i] + l[i] + 0.5 * c[i]).collect()
 }

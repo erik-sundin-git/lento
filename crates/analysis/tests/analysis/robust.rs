@@ -104,6 +104,9 @@ fn four_minute_stereo_song_analyses_in_under_2_s() {
     let t0 = std::time::Instant::now();
     let a = run(&pcm, 2, rate);
     let s = t0.elapsed().as_secs_f64();
-    eprintln!("analysis of 240 s stereo 44.1 kHz: {s:.3} s ({:?} BPM)", a.tempo.map(|t| t.bpm));
+    eprintln!(
+        "analysis of 240 s stereo 44.1 kHz: {s:.3} s ({:?} BPM)",
+        a.tempo.map(|t| t.bpm)
+    );
     assert!(s < 2.0, "took {s} s");
 }

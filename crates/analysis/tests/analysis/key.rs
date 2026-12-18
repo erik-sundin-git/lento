@@ -9,13 +9,32 @@ fn key_of(seq: &[&[u8]], rate: u32, cents: f64) -> Key {
     let rounds: Vec<&[u8]> = seq.iter().copied().cycle().take(seq.len() * 4).collect();
     let a = run(&chords(&rounds, 1.0, rate, cents), 1, rate);
     let k = a.key.expect("key found");
-    eprintln!("key {} at {rate} Hz, {cents} cents: confidence {:.2}", k.name(), k.confidence);
+    eprintln!(
+        "key {} at {rate} Hz, {cents} cents: confidence {:.2}",
+        k.name(),
+        k.confidence
+    );
     k
 }
 
-const C_MAJOR: [&[u8]; 4] = [&[48, 60, 64, 67], &[53, 60, 65, 69], &[43, 59, 62, 67], &[48, 60, 64, 67]];
-const A_MINOR: [&[u8]; 4] = [&[45, 60, 64, 69], &[50, 62, 65, 69], &[40, 59, 64, 68], &[45, 60, 64, 69]];
-const FS_MAJOR: [&[u8]; 4] = [&[42, 61, 66, 70], &[47, 63, 66, 71], &[49, 61, 65, 68], &[42, 61, 66, 70]];
+const C_MAJOR: [&[u8]; 4] = [
+    &[48, 60, 64, 67],
+    &[53, 60, 65, 69],
+    &[43, 59, 62, 67],
+    &[48, 60, 64, 67],
+];
+const A_MINOR: [&[u8]; 4] = [
+    &[45, 60, 64, 69],
+    &[50, 62, 65, 69],
+    &[40, 59, 64, 68],
+    &[45, 60, 64, 69],
+];
+const FS_MAJOR: [&[u8]; 4] = [
+    &[42, 61, 66, 70],
+    &[47, 63, 66, 71],
+    &[49, 61, 65, 68],
+    &[42, 61, 66, 70],
+];
 
 #[test]
 fn c_major_cadence_is_c_major() {

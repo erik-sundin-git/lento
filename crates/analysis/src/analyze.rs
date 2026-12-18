@@ -178,6 +178,11 @@ fn mono(samples: &[f32], channels: usize) -> Vec<f32> {
     let g = 1.0 / channels as f32;
     samples
         .chunks_exact(channels)
-        .map(|f| f.iter().map(|v| if v.is_finite() { *v } else { 0.0 }).sum::<f32>() * g)
+        .map(|f| {
+            f.iter()
+                .map(|v| if v.is_finite() { *v } else { 0.0 })
+                .sum::<f32>()
+                * g
+        })
         .collect()
 }

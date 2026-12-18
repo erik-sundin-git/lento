@@ -19,7 +19,11 @@ fn check_clicks(bpm: f64) {
     );
     assert!(err < 0.01, "{bpm} BPM: got {}", t.bpm);
     assert!(f >= 0.9, "{bpm} BPM: beat F {f}");
-    assert!(t.confidence > 0.5, "clear clicks are confident: {}", t.confidence);
+    assert!(
+        t.confidence > 0.5,
+        "clear clicks are confident: {}",
+        t.confidence
+    );
 }
 
 #[test]
@@ -91,7 +95,12 @@ fn rates_44100_and_48000_agree() {
     let a = run(&click_track(bpm, 20.0, 44_100, 1, Some(4)), 1, 44_100);
     let b = run(&click_track(bpm, 20.0, 48_000, 1, Some(4)), 1, 48_000);
     let (ta, tb) = (a.tempo.unwrap(), b.tempo.unwrap());
-    assert!((ta.bpm - tb.bpm).abs() / bpm < 0.005, "{} vs {}", ta.bpm, tb.bpm);
+    assert!(
+        (ta.bpm - tb.bpm).abs() / bpm < 0.005,
+        "{} vs {}",
+        ta.bpm,
+        tb.bpm
+    );
     assert!((ta.first_beat_s - tb.first_beat_s).abs() < 0.02);
     assert_eq!(a.beats.len(), b.beats.len());
     assert!((a.downbeat_s.unwrap() - b.downbeat_s.unwrap()).abs() < 0.02);

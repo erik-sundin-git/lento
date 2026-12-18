@@ -60,7 +60,10 @@ pub(crate) fn track(env: &[f32], period: f64, fps: f64) -> Vec<f64> {
 /// Strongest envelope value within `r` frames of `t`, and its frame.
 fn local_peak(env: &[f32], t: usize, r: usize) -> (usize, f32) {
     let (a, b) = (t.saturating_sub(r), (t + r + 1).min(env.len()));
-    (a..b).fold((t, env[t]), |acc, i| if env[i] > acc.1 { (i, env[i]) } else { acc })
+    (a..b).fold(
+        (t, env[t]),
+        |acc, i| if env[i] > acc.1 { (i, env[i]) } else { acc },
+    )
 }
 
 fn trim_and_snap(env: &[f32], beats: &[usize], r: usize) -> Vec<f64> {
@@ -82,7 +85,11 @@ fn trim_and_snap(env: &[f32], beats: &[usize], r: usize) -> Vec<f64> {
             }
             let (a, c) = (env[p - 1] as f64, env[p + 1] as f64);
             let d = a - 2.0 * v as f64 + c;
-            let x = if d.abs() < 1e-12 { 0.0 } else { (0.5 * (a - c) / d).clamp(-0.5, 0.5) };
+            let x = if d.abs() < 1e-12 {
+                0.0
+            } else {
+                (0.5 * (a - c) / d).clamp(-0.5, 0.5)
+            };
             p as f64 + x
         })
         .collect()
@@ -112,7 +119,11 @@ pub(crate) fn fit_line(times: &[f64], period: f64) -> Option<(f64, f64, f64)> {
         if var <= 0.0 {
             return None;
         }
-        let cov: f64 = k.iter().zip(times).map(|(&x, &t)| (x - mk) * (t - mt)).sum();
+        let cov: f64 = k
+            .iter()
+            .zip(times)
+            .map(|(&x, &t)| (x - mk) * (t - mt))
+            .sum();
         p = cov / var;
         let a = mt - p * mk;
         let res = (k

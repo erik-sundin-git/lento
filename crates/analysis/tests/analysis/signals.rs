@@ -119,7 +119,11 @@ pub fn f_measure(est: &[f64], truth: &[f64], tol: f64) -> f64 {
     }
     let p = hits as f64 / est.len() as f64;
     let r = hits as f64 / truth.len() as f64;
-    if hits == 0 { 0.0 } else { 2.0 * p * r / (p + r) }
+    if hits == 0 {
+        0.0
+    } else {
+        2.0 * p * r / (p + r)
+    }
 }
 
 /// `analyze` with the default config and no cancel.

@@ -41,10 +41,17 @@ pub(crate) fn detect(
         for k in k_lo..=k_hi {
             let b = m[k];
             if b > floor && b > m[k - 1] && b >= m[k + 1] {
-                let (a, c) = ((m[k - 1].max(1e-9) as f64).ln(), (m[k + 1].max(1e-9) as f64).ln());
+                let (a, c) = (
+                    (m[k - 1].max(1e-9) as f64).ln(),
+                    (m[k + 1].max(1e-9) as f64).ln(),
+                );
                 let lb = (b as f64).ln();
                 let d = a - 2.0 * lb + c;
-                let x = if d.abs() < 1e-12 { 0.0 } else { (0.5 * (a - c) / d).clamp(-0.5, 0.5) };
+                let x = if d.abs() < 1e-12 {
+                    0.0
+                } else {
+                    (0.5 * (a - c) / d).clamp(-0.5, 0.5)
+                };
                 let f = (k as f64 + x) * bin_hz;
                 peaks.push(Peak {
                     pitch: 69.0 + 12.0 * (f / 440.0).log2(),
@@ -97,7 +104,11 @@ fn pearson(a: &[f64; 12], b: &[f64; 12], shift: usize) -> f64 {
         da += x * x;
         db += y * y;
     }
-    if da <= 1e-12 || db <= 1e-12 { 0.0 } else { num / (da * db).sqrt() }
+    if da <= 1e-12 || db <= 1e-12 {
+        0.0
+    } else {
+        num / (da * db).sqrt()
+    }
 }
 
 fn best_key(chroma: &[f64; 12]) -> Option<Key> {
