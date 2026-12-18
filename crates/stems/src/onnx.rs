@@ -25,6 +25,9 @@ pub const MODEL_RATE: u32 = 44_100;
 pub const DEFAULT_THREADS: usize = 4;
 /// How often progress is reported and `cancel` polled while one segment runs.
 const TICK: Duration = Duration::from_millis(250);
+/// How often `cancel` alone is polled while a segment runs, so the run is terminated within
+/// tens of milliseconds instead of up to one [`TICK`].
+const CANCEL_POLL: Duration = Duration::from_millis(20);
 /// Progress estimate for the first segment, before one has been timed.
 const FIRST_SEGMENT_GUESS: Duration = Duration::from_secs(5);
 
@@ -140,7 +143,7 @@ impl OnnxSeparator {
     }
 
     /// Run one segment on a helper thread; report interpolated progress in
-    /// `[lo, hi)` and poll `cancel` every [`TICK`], terminating the run when it is set.
+    /// `[lo, hi)` and poll `cancel` every [`CANCEL_POLL`], terminating the run when it is set.
     fn infer(
         &mut self,
         seg: Segment,
@@ -190,13 +193,18 @@ impl OnnxSeparator {
                     .unwrap_or_else(|_| Err(StemError::Model("the model runtime crashed".into())));
                 let _ = tx.send(r);
             });
+            let mut last_report = Instant::now();
             loop {
-                match rx.recv_timeout(TICK) {
+                match rx.recv_timeout(CANCEL_POLL) {
                     Ok(r) => return r,
                     Err(mpsc::RecvTimeoutError::Timeout) => {
                         if cancel.load(Ordering::Relaxed) {
                             let _ = opts.terminate();
                         }
+                        if last_report.elapsed() < TICK {
+                            continue;
+                        }
+                        last_report = Instant::now();
                         let done = (t0.elapsed().as_secs_f32() / estimate.as_secs_f32()).min(0.95);
                         progress(lo + (hi - lo) * done);
                     }
