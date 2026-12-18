@@ -26,7 +26,7 @@ _Updated 2026-12-18 (session 19). Batch check `m6b11` green (deps, sv wording); 
 | 24 | lento-watch | main | merged 2026-12-18: new layout, stale vps runs; live view running/queued only (`--all` for the rest) |
 | 25 | M6-15 portable release tarball | main | merged 2026-12-18 (dry-run workflow green, Debian 12 smoke test; review: merge; full check green) |
 | 26 | M7 plan | main | `M7.md` approved 2026-12-18 (D1–D5, D7 as recommended; no spectrogram/chord lane) |
-| 27 | M7-01 lead/backing vocal research | `agent/M7-01-vocal-research` | Sonnet research agent running (no code) |
+| 27 | M7-01 lead/backing vocal research | main | merged (`docs/research/vocals-lead-backing.md`); next: vps measurement, ADR 0011 draft |
 | 28 | M7-05 beat/key analysis research | `agent/M7-05-analysis-research` | Sonnet research agent running (no code) |
 | 15 | M6-07e CLI error texts | main | merged 2026-12-17 (review: merge); owner: sv wording of `cli-err-*`; needs batch check `m6b8` |
 | 16 | M6-04b onnxruntime from source (Flatpak) | `agent/M6-04b-onnxruntime-src` (pushed) | **deferred to M8+** (owner 2026-12-18); vps run `m6-04b-fp2` cancelled at step ~825/1181 (owner 2026-12-18) |
