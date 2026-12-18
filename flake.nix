@@ -19,7 +19,7 @@
         let
           lento = pkgs.rustPlatform.buildRustPackage {
             pname = "lento";
-            version = "0.3.0";
+            version = "1.0.0-rc1";
             src = pkgs.lib.cleanSourceWith {
               src = ./.;
               filter = path: type:

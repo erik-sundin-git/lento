@@ -1,6 +1,6 @@
 pkgbase = lento
 	pkgdesc = Practice player: slow down, speed up and pitch-shift music, loops and markers (CLI and GUI)
-	pkgver = 0.3.0
+	pkgver = 1.0.0-rc1
 	pkgrel = 1
 	url = https://github.com/erik-sundin-git/lento
 	arch = x86_64
@@ -23,7 +23,7 @@ pkgbase = lento
 	depends = glibc
 	depends = hicolor-icon-theme
 	optdepends = onnxruntime: built-in stem separation
-	source = lento-0.3.0-src.tar.gz::https://github.com/erik-sundin-git/lento/releases/download/v0.3.0/lento-0.3.0-src.tar.gz
+	source = lento-1.0.0-rc1-src.tar.gz::https://github.com/erik-sundin-git/lento/releases/download/v1.0.0-rc1/lento-1.0.0-rc1-src.tar.gz
 	sha256sums = SKIP
 
 pkgname = lento
