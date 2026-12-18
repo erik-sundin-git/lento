@@ -771,3 +771,13 @@ cli-warn-loudness-ignored = --loudness ignoreras med --normalize
 cli-play-session-saved = sessionen sparad
 cli-play-help = hjälp
 cli-play-unbound = ej tilldelad
+
+first-run-title = Välkommen till Lento
+first-run-progress = Steg { $n } av { $total }
+first-run-step-1 = Dra över vågformen för att skapa en loop.
+first-run-step-2 = Tryck [ för att sätta A och ] för att sätta B medan du spelar.
+first-run-step-3 = Prova träningen: tryck Ctrl+T eller öppna fliken Träning i lådan.
+first-run-back = Tillbaka
+first-run-next = Nästa
+first-run-dont-show = Visa inte igen
+first-run-close = Stäng

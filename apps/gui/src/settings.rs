@@ -33,6 +33,8 @@ pub enum Change {
     DrawerTab(Tab),
     /// The trainer strip is shown (`true`) or hidden (M4-30).
     TrainerStrip(bool),
+    /// "Don't show again" on the first-run hint (M6-14): saved as `gui.first_run_hint = false`.
+    DismissFirstRunHint,
     /// A user EQ preset stored in slot 1..=10 (SPEC-DSP-012 AC2): `[eq.presets.<slot>]`.
     Preset(u8, lento_control::mix::UserPreset),
 }
@@ -65,6 +67,7 @@ impl Change {
                 "trainer_strip",
                 EditValue::Str(if *on { "shown" } else { "hidden" }.into()),
             ),
+            Change::DismissFirstRunHint => ("gui", "first_run_hint", EditValue::Bool(false)),
             Change::DrawerTab(t) => ("gui", "drawer_tab", EditValue::Str(t.name().into())),
             Change::Preset(n, p) => {
                 let bands: Vec<f64> = p.bands.iter().map(|b| f64::from(*b)).collect();

@@ -258,6 +258,7 @@ fn panel_state_is_restored_from_config_and_saved() {
     .config;
     let mut c = c;
     c.gui.language = Some("en".into());
+    c.gui.first_run_hint = Some(false);
     app.apply_config(&c, Some(path.clone()));
     assert_eq!(
         app.shell(),
@@ -354,6 +355,8 @@ fn user_eq_presets_load_from_the_config_and_a_store_reaches_the_file() {
     })
     .unwrap()
     .config;
+    let mut c = c;
+    c.gui.first_run_hint = Some(false);
     app.apply_config(&c, Some(path.clone()));
     let p = app.view().aux.mix.presets[1].clone().unwrap();
     assert_eq!(

@@ -3,6 +3,7 @@
 mod a11y;
 mod export_panel;
 mod files;
+mod first_run;
 mod keys;
 mod loops_panel;
 mod markers;
