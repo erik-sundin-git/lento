@@ -19,6 +19,12 @@ Each release on the project's releases page carries:
 2. Unpack it and run `lento-gui` (window) or `lento` (terminal). Put them on your `PATH` if
    you like.
 
+Requirements: x86_64 Linux with glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 and
+later) and ALSA (`libasound2`). The tarball talks to ALSA, or to a PulseAudio server
+directly; it has no native PipeWire output. On a PipeWire system sound plays through
+PipeWire's PulseAudio server (`pipewire-pulse`) or its ALSA plugin (`pipewire-alsa`); most
+distributions install one of them by default. The Nix flake build uses PipeWire directly.
+
 ## Nix flake
 From a checkout of the repository:
 ```

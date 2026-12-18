@@ -46,3 +46,23 @@ patchelf steps means custom build hooks in its generated workflow, which `dist` 
 
 `xtask/src/main.rs` `fn dist` (static Rubber Band, patchelf, vendored source tarball), used for
 `v0.1.0`. `docs/research/t5-a2-packaging.md` §3.
+
+## Amendment 2026-12-18: Portable build (owner)
+
+The `nix develop` build of `v1.0.0-rc1` did not run on Debian 12: the binaries needed
+nixpkgs' glibc (`GLIBC_2.43/2.44 not found`) and `libpipewire-0.3.so.0`. Owner decisions:
+1. **The release workflow builds without Nix** on `ubuntu-22.04` (glibc 2.35): system packages
+   from apt, Rust from rustup, Rubber Band built from its source tarball (same URL and sha256 as
+   the Flatpak manifest) as a static library with `-Dfft=builtin -Dresampler=builtin`, so
+   neither fftw nor libsamplerate is linked or bundled. `cargo-cyclonedx` comes from
+   `cargo install --locked` at the flake's version. `cargo xtask dist` still runs inside
+   `nix develop` for local dry runs (then fftw/libsamplerate are bundled as before); with
+   `LENTO_RUBBERBAND_SRC` set it takes Rubber Band's source from that tarball instead of nixpkgs.
+2. **The tarball has no PipeWire backend**: the audio backends are cargo features (`pipewire`,
+   `pulseaudio`, default on) forwarded from `lento-audio-out` through `lento-engine`,
+   `lento-control` and both apps; `dist` builds without `pipewire`. ALSA and cpal's pure-Rust
+   PulseAudio client (no native library) remain. The Nix flake keeps PipeWire.
+3. A manual run (`workflow_dispatch`, `dry_run` default true) builds the tarball, smoke-tests it
+   in `debian:12` (`sha256sum -c`, `lento --version`, no missing libraries in `ldd`, a render
+   of a generated tone at 70 %) and uploads it as a workflow artifact without attesting or
+   releasing. Tag pushes run the same smoke test before publishing.

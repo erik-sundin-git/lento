@@ -4,7 +4,8 @@
 First release candidate for 1.0: packaging, accessibility, translations and documentation.
 
 - Release: a Linux x86_64 tarball on GitHub (`lento`, `lento-gui`, man pages, licences,
-  Rubber Band linked statically), a source tarball, `SHA256SUMS` and a CycloneDX SBOM, built by a release
+  Rubber Band linked statically; runs on glibc 2.35 or newer with ALSA or PulseAudio, no
+  PipeWire library needed), a source tarball, `SHA256SUMS` and a CycloneDX SBOM, built by a release
   workflow on tags; the Nix flake (`nix run github:erik-sundin-git/lento`). Flatpak, Flathub
   and AUR come later.
 - Frozen for 1.x: the CLI flags (inventory test) and the session file format v1 (unknown
