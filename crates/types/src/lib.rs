@@ -16,7 +16,7 @@ pub use loops::{LoopRegion, MIN_LOOP_SECS, Marker};
 pub use pitch::Pitch;
 pub use quality::{Quality, StretchEngineKind};
 pub use speed::Speed;
-pub use stem::StemLevel;
+pub use stem::{StemLevel, resolve_nested, stem_parent, stem_parents};
 pub use tempo::{SnapUnit, TempoGrid, tap_tempo};
 pub use time::{ResolveError, SamplePos, Time, TimeContext, TimeDisplay, TimeRef, validate_name};
 
