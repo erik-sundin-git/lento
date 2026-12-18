@@ -155,5 +155,6 @@ fn real_htdemucs_cancel_within_one_second() {
     assert!(matches!(r, Err(StemError::Cancelled)), "{:?}", r.err());
     let latency = ended - *cancelled_at.get().unwrap();
     eprintln!("cancel latency {latency:?}");
-    assert!(latency < Duration::from_secs(1));
+    // Measured 10–21 ms on a 4-core laptop (M7-12, 2026-12-18); the bound leaves room for slow CI.
+    assert!(latency < Duration::from_millis(250), "{latency:?}");
 }
