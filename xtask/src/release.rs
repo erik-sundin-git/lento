@@ -320,7 +320,6 @@ const SYSTEM_LIBS: &[&str] = &[
     "libgcc_s.so",
     "libstdc++.so",
     "libasound.so",
-    "libpipewire-0.3.so",
 ];
 
 /// A release binary is portable: interpreter and RUNPATH outside the Nix store, and every
@@ -358,7 +357,7 @@ mod tests {
 
     #[test]
     fn portable_binary_passes_and_store_paths_fail() {
-        let needed = "libpipewire-0.3.so.0\nlibasound.so.2\nlibfftw3.so.3\nlibc.so.6\n";
+        let needed = "libasound.so.2\nlibfftw3.so.3\nlibc.so.6\n";
         let bundled = vec!["libfftw3.so.3".to_string()];
         let ok = "/lib64/ld-linux-x86-64.so.2";
         assert!(check_portable("lento", ok, "$ORIGIN/lib", needed, &bundled).is_ok());
@@ -375,6 +374,10 @@ mod tests {
         assert!(check_portable("lento", ok, "/nix/store/x/lib", needed, &bundled).is_err());
         let err = check_portable("lento", ok, "$ORIGIN/lib", needed, &[]).unwrap_err();
         assert!(err.contains("libfftw3"), "{err}");
+        // The tarball is ALSA-only: libpipewire is not a system library it may need.
+        let pw = "libpipewire-0.3.so.0\nlibc.so.6\n";
+        let err = check_portable("lento", ok, "$ORIGIN/lib", pw, &[]).unwrap_err();
+        assert!(err.contains("libpipewire"), "{err}");
     }
 
     #[test]

@@ -560,10 +560,42 @@ const NATIVE_DEPS: &[(&str, &str)] = &[
     ("libsamplerate", "BSD-2-Clause"),
 ];
 
+/// Set by the release workflow (no Nix): the Rubber Band source tarball it built the static
+/// library from, with the built-in FFT and resampler, so fftw and libsamplerate are not linked.
+const RUBBERBAND_SRC_ENV: &str = "LENTO_RUBBERBAND_SRC";
+
+/// [`native_sources`] for a Rubber Band built from `src` (`rubberband-<version>.tar.*`).
+fn rubberband_source(src: &Path, dest: &Path) -> Result<String, String> {
+    let file = src
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| format!("{RUBBERBAND_SRC_ENV}: odd path {}", src.display()))?;
+    let version = file
+        .strip_prefix("rubberband-")
+        .and_then(|r| r.split(".tar").next())
+        .ok_or_else(|| {
+            format!("{RUBBERBAND_SRC_ENV}: expected rubberband-<version>.tar.*, got {file}")
+        })?;
+    copy(src, &dest.join(file))?;
+    let sum = Command::new("sha256sum")
+        .arg(dest.join(file))
+        .output()
+        .map_err(|e| e.to_string())?;
+    let sum = String::from_utf8_lossy(&sum.stdout);
+    let sha = sum.split_whitespace().next().unwrap_or("?");
+    Ok(format!(
+        "\nBundled or linked native libraries (sources in third_party/ of the source tarball)\n  \
+         rubberband {version}  GPL-2.0-or-later (built-in FFT and resampler)\n    {file}  sha256 {sha}\n"
+    ))
+}
+
 /// Copy the exact source tarballs (from the flake's pinned nixpkgs, through the nix store, no
 /// upstream downloads by us) into `dest` and return a licence table for `THIRD-PARTY.txt`.
 fn native_sources(root: &Path, dest: &Path) -> Result<String, String> {
     std::fs::create_dir_all(dest).map_err(|e| e.to_string())?;
+    if let Some(src) = std::env::var_os(RUBBERBAND_SRC_ENV) {
+        return rubberband_source(Path::new(&src), dest);
+    }
     let nix = |args: &[&str]| -> Result<String, String> {
         let out = Command::new("nix")
             .args(args)
@@ -635,7 +667,9 @@ fn dist() -> Result<(), String> {
     let _ = std::fs::remove_dir_all(&stage);
     std::fs::create_dir_all(&stage).map_err(|e| e.to_string())?;
 
-    // Binaries: Rubber Band linked statically so no Nix store path stays referenced.
+    // Binaries: Rubber Band linked statically so no Nix store path stays referenced. Audio:
+    // ALSA plus cpal's pure-Rust PulseAudio client, no `pipewire` feature, so libpipewire is not
+    // NEEDED (ADR 0009 "Portable build"; the flake package keeps PipeWire).
     sh(Command::new("cargo")
         .args([
             "build",
@@ -647,8 +681,12 @@ fn dist() -> Result<(), String> {
             "lento-gui",
             "-p",
             "lento-dsp",
+            "--no-default-features",
         ])
-        .args(["--features", "lento-dsp/static"])
+        .args([
+            "--features",
+            "lento-dsp/static,lento-cli/pulseaudio,lento-gui/pulseaudio",
+        ])
         .current_dir(&root))?;
     let (arch, loader) = match std::env::consts::ARCH {
         "x86_64" => ("x86_64", "/lib64/ld-linux-x86-64.so.2"),
