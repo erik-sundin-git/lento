@@ -24,7 +24,7 @@ _Updated 2026-12-18 (session 19). Batch check `m6b11` green (deps, sv wording); 
 | 22 | M6-12 AC audit + exit checklist | main | draft merged (`M6-ac-audit.md`); finalise after M6-04b + rc1 run; M6-14 first-run hint queued after M6-13 |
 | 23 | M6-14 first-run hint (SPEC-GUI-031) | main | merged 2026-12-18 (review: merge; hint offered once per run; `gui.first_run_hint`, `EditValue::Bool` in config, leader OK) |
 | 24 | lento-watch | main | merged 2026-12-18: new layout, stale vps runs; live view running/queued only (`--all` for the rest) |
-| 25 | M6-15 portable release tarball (owner 2026-12-18: old-glibc build without Nix on ubuntu-22.04; ALSA only in the tarball) | `agent/M6-15-portable-release` | Opus agent running; tests via `gh workflow run release.yml -f dry_run=true` on the branch |
+| 25 | M6-15 portable release tarball | main | merged 2026-12-18 (dry-run workflow green, Debian 12 smoke test; review: merge; full check green) |
 | 15 | M6-07e CLI error texts | main | merged 2026-12-17 (review: merge); owner: sv wording of `cli-err-*`; needs batch check `m6b8` |
 | 16 | M6-04b onnxruntime from source (Flatpak) | `agent/M6-04b-onnxruntime-src` (pushed) | **deferred to M8+** (owner 2026-12-18); vps run `m6-04b-fp2` cancelled at step ~825/1181 (owner 2026-12-18) |
 | 17 | M6-10 AUR | main | PKGBUILD merged; publishing **deferred to M8+** (owner 2026-12-18) |
@@ -40,7 +40,7 @@ Lessons session 14: vps jobs build from one fixed dir (`~/work`); sccache restar
 **Known flakes** (retried once by nextest, `.config/nextest.toml`): `export_playback` no-xrun (vps);
 render `progress_comes_at_least_once_a_second`; `snapshot_light` lavapipe crash; control `playhead_live`.
 
-**Next:** M6-12 audit final; `cargo xtask release 1.0.0-rc1` (first real run); owner exit test; tag. Flatpak/Flathub/AUR: M8+. 1.0 = GitHub release tarball + Nix flake.
+**Next:** `cargo xtask release 1.0.0-rc1` (release commit); owner exit test (`M6-ac-audit.md`); owner tags `v1.0.0-rc1` (release workflow publishes). Flatpak/Flathub/AUR: M8+.
 
 **Session end checklist:** this table current · `main` pushed · worktrees: main + the 2 paused ·
 vps runs listed in `scripts/vps status` · battery checked.
