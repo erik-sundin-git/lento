@@ -33,8 +33,8 @@
 | M6-09c | CONTRIBUTING + CLA | merge `92f891f`; `docs/legal/CLA.md` 1.0 (owner approved); CLA bot skipped (owner) | met |
 | M6-09d | `docs/dev/architecture.md` | merge `20c7982` | met |
 | M6-09e | Man pages from clap in xtask, in the dist tarball | merge `1621c48`; `xtask man` (49 pages) | met |
-| M6-10 | AUR `PKGBUILD` + `.SRCINFO`, release bumps them, `xtask aur-sums` | merge `d549eb6`; `packaging/aur/PKGBUILD` | partly |
-| M6-10 | `makepkg`, `--printsrcinfo`, depends list proven on Arch | not run on Arch (first release) | **open** |
+| M6-10 | AUR `PKGBUILD` + `.SRCINFO`, release bumps them, `xtask aur-sums` | merge `d549eb6`; `packaging/aur/PKGBUILD` | deferred: M8+ (owner 2026-12-18; PKGBUILD kept) |
+| M6-10 | `makepkg`, `--printsrcinfo`, depends list proven on Arch | not run on Arch (first release) | deferred: M8+ (owner 2026-12-18; PKGBUILD kept) |
 | M6-11 | Flathub submission PR after `v1.0.0-rc1` | needs rc1 and M6-04b | deferred: M8+ (owner 2026-12-18) |
 | M6-12 | This audit + exit-test checklist | this file (draft) | partly |
 | Exit | 1.0 on Flathub | M6-11 | deferred: M8+ (owner 2026-12-18) |
@@ -42,7 +42,7 @@
 | Exit | Releases carry tarballs, checksums, Corresponding Source, SBOM | `release.yml`, ADR 0009; unproven (first run) | **open** |
 | Exit | Owner exit test on real hardware before `v1.0.0` | checklist below | **owner** |
 
-**Counts (rows):** met 15, partly 7, open 8, owner 4. Deferred: screenshot (late M7); Flatpak, M6-04b, Flathub (M8+). Open: first release run, AUR on Arch, M6-11, 1.0 on Flathub, release assets.
+**Counts (rows):** met 15, partly 7, open 8, owner 4. Deferred: screenshot (late M7); Flatpak, M6-04b, Flathub, AUR (M8+). 1.0 = GitHub release tarball + Nix flake (owner 2026-12-18). Open: first release run, M6-11, 1.0 on Flathub, release assets.
 
 **Needs the owner:** none left (first-run hint built as M6-14; Swedish wording, ADR 0010 and deny.toml handled by the leader on delegation, 2026-12-18; see M6.md).
 
@@ -88,8 +88,7 @@ Run on real hardware. Tick each line; write findings into `M6-exit-test.md` as c
 - [ ] README renders on GitHub; the install section matches what exists (no Flathub: M8+).
 - [ ] `docs/user/` pages open; the key tables match `?` in the GUI and in `lento play`.
 
-**7. AUR and Nix (if time)**
-- [ ] On Arch (or a container): `makepkg -si` from `packaging/aur/PKGBUILD` builds; `makepkg --printsrcinfo` equals `.SRCINFO`; the depends list is enough to run `lento`.
+**7. Nix** (AUR deferred to M8+, owner 2026-12-18)
 - [ ] `nix run github:erik-sundin-git/lento` starts the CLI.
 
 **Result:** when every box passes, the leader records "owner exit test passed" in `M6.md`; the owner tags `v1.0.0-rc1`, then `v1.0.0`. Flatpak/Flathub: M8+.

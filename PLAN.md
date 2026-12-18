@@ -134,7 +134,8 @@ Design and options: [`docs/research/stems.md`](docs/research/stems.md).
 - A phone remote over the local network.
 - **Late M7 (owner, 2026-12-17):** screenshots (`packaging/linux/screenshots/main.png`, 1600x900) for the README and the AppStream metainfo; moved out of M6.
 
-### M8+: Flatpak and Flathub (owner, 2026-12-18)
+### M8+: Flatpak, Flathub and AUR (owner, 2026-12-18)
+- 1.0 ships as the GitHub release tarball and the Nix flake only. The AUR `PKGBUILD` stays in `packaging/aur/` (M6-10), unproven on Arch; publish it here.
 - Moved out of M6. Kept: the manifest in `packaging/flatpak/` (on main, M6-04) and the onnxruntime source-build module on branch `agent/M6-04b-onnxruntime-src` (pushed). To do then: a full `flatpak-builder` run, Opus review (sandbox, onnxruntime), bench-check with the builtin FFT, the export save-dialog path through the portal (M6-13), screenshots (late M7), then the Flathub PR (old M6-11).
 
 ### M8: Mobile apps (paid, far off; keep the door open only)

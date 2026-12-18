@@ -9,7 +9,7 @@ command-line program (`lento`) that share one engine.
 ## Pages
 | Page | What it covers |
 |---|---|
-| [install.md](install.md) | Getting Lento: release tarball, Nix flake, AUR (Flathub later) |
+| [install.md](install.md) | Getting Lento: release tarball, Nix flake (Flathub and AUR later) |
 | [first-song.md](first-song.md) | Open a song, play it, change speed and pitch |
 | [loops-and-markers.md](loops-and-markers.md) | A-B loops, saved loops, markers, count-in |
 | [trainer.md](trainer.md) | The speed trainer |

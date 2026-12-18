@@ -28,8 +28,8 @@ nix build               # both, in ./result/bin
 ```
 The flake wraps the binaries with the libraries the window needs.
 
-## AUR (coming with 1.0)
-An Arch User Repository package is planned for 1.0. It is not published yet.
+## AUR (later)
+An Arch User Repository package is planned for a later release. It is not published yet.
 
 ## Check it works
 ```

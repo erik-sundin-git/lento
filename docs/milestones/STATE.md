@@ -26,7 +26,7 @@ _Updated 2026-12-18 (session 19). Batch check `m6b11` green (deps, sv wording); 
 | 24 | lento-watch | main | merged 2026-12-18: new layout, stale vps runs; live view running/queued only (`--all` for the rest) |
 | 15 | M6-07e CLI error texts | main | merged 2026-12-17 (review: merge); owner: sv wording of `cli-err-*`; needs batch check `m6b8` |
 | 16 | M6-04b onnxruntime from source (Flatpak) | `agent/M6-04b-onnxruntime-src` (pushed) | **deferred to M8+** (owner 2026-12-18); last vps run `m6-04b-fp2` left to finish for the record |
-| 17 | M6-10 AUR | main | merged 2026-12-17; unproven on Arch: `makepkg`, `--printsrcinfo`, depends list (first release) |
+| 17 | M6-10 AUR | main | PKGBUILD merged; publishing **deferred to M8+** (owner 2026-12-18) |
 | 18 | M6-09b README | main | merged 2026-12-17; screenshot moved to late M7 (owner 2026-12-17); README image commented out |
 | 13 | M6-07a i18n plumbing (ADR 0010) | main | merged 2026-12-17; batch check `m6b2` running (vps) |
 | 11 | M6-09c CLA + CONTRIBUTING | main | merged 2026-12-17 (CLA 1.0, owner) |
@@ -39,7 +39,7 @@ Lessons session 14: vps jobs build from one fixed dir (`~/work`); sccache restar
 **Known flakes** (retried once by nextest, `.config/nextest.toml`): `export_playback` no-xrun (vps);
 render `progress_comes_at_least_once_a_second`; `snapshot_light` lavapipe crash; control `playhead_live`.
 
-**Next:** M6-12 audit final; `cargo xtask release 1.0.0-rc1` (first real run); owner exit test; tag. Flatpak/Flathub: M8+.
+**Next:** M6-12 audit final; `cargo xtask release 1.0.0-rc1` (first real run); owner exit test; tag. Flatpak/Flathub/AUR: M8+. 1.0 = GitHub release tarball + Nix flake.
 
 **Session end checklist:** this table current · `main` pushed · worktrees: main + the 2 paused ·
 vps runs listed in `scripts/vps status` · battery checked.
