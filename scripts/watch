@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Build/test progress: host `cargo xtask` runs (progress files), vps runs (one ssh call) and
-# GitHub CI (gh). Default: a live terminal view, redrawn every 15 s (`lento-watch [secs]`).
+# GitHub CI (gh). Default: a live view of running and queued items, redrawn every 15 s (`lento-watch [secs]`; `--all` also shows finished and stale ones).
 # `--notify`: a desktop notification every WATCH_EVERY s (default 300), stops after two idle
 # rounds. `--once`: one round to stdout, plain and short (a cheap status for scripts/agents).
 # Overrides: WATCH_DIR (host progress dir), VPS_SSH, VPS_HOST, WATCH_NOTIFY (notify cmd),
@@ -13,14 +13,17 @@ HOST=${VPS_HOST:-vps}
 DIR=${WATCH_DIR:-${XDG_RUNTIME_DIR:+$XDG_RUNTIME_DIR/lento-progress}}
 DIR=${DIR:-/tmp/lento-progress-${USER:-user}}
 NOTIFY=${WATCH_NOTIFY:-notify-send -a lento}
-ONCE=0 LIVE=0
+ONCE=0 LIVE=0 ALL=0
+# `--all` (live view): also show finished and stale items; by default only running/queued ones.
+args=(); for a in "$@"; do if [ "$a" = --all ]; then ALL=1; else args+=("$a"); fi; done
+set -- "${args[@]}"
 case "${1:-}" in
   --once) ONCE=1 ;;
   --notify) ;;
   --live) LIVE=1; EVERY=${2:-15} ;;
   ''|[0-9]*) LIVE=1; EVERY=${1:-15} ;;
   -h|--help) sed -n '3,8p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
-  *) echo "usage: lento-watch [secs] | --notify | --once" >&2; exit 2 ;;
+  *) echo "usage: lento-watch [secs] [--all] | --notify | --once" >&2; exit 2 ;;
 esac
 
 TTY=0; [ -t 1 ] && TTY=1
@@ -314,12 +317,15 @@ counts() { # one-line summary of this round
   for i in "${RECENT[@]}"; do
     IFS=$US read -r _ st _ <<<"$i"; case $st in green) ng=$((ng + 1)) ;; failed) nf=$((nf + 1)) ;; esac
   done
+  # The default live view shows active items only: leave finished and stale counts out too.
+  local nstale=${#STALE[@]}
+  if [ $LIVE = 1 ] && [ $ALL = 0 ]; then ng=0 nf=0 nstale=0; fi
   [ $((nr + nq)) = 0 ] && out='nothing running'
   [ $nr -gt 0 ] && out+="${out:+, }$nr running"
   [ $nq -gt 0 ] && out+="${out:+, }$nq queued"
   [ $ng -gt 0 ] && out+="${out:+, }$ng green"
   [ $nf -gt 0 ] && out+="${out:+, }$nf failed"
-  [ ${#STALE[@]} -gt 0 ] && out+="${out:+, }${#STALE[@]} stale"
+  [ "$nstale" -gt 0 ] && out+="${out:+, }$nstale stale"
   for i in "${NOTES[@]}"; do out+="${out:+, }${i%% (*}"; done
   printf '%s' "$out"
 }
@@ -360,14 +366,15 @@ if [ $LIVE = 1 ]; then
   section() { # section <src> <colour>: the rows of one source
     local src=$1 col=$2 i s n=0 l
     local -a rows=()
-    for i in "${RUN[@]}" "${RECENT[@]}"; do IFS=$US read -r s _ <<<"$i"; [ "$s" = "$src" ] && rows+=("$(row "$i")"); done
-    for l in "${GONE[@]}"; do
+    local -a items=("${RUN[@]}"); [ $ALL = 1 ] && items+=("${RECENT[@]}")
+    for i in "${items[@]}"; do IFS=$US read -r s _ <<<"$i"; [ "$s" = "$src" ] && rows+=("$(row "$i")"); done
+    [ $ALL = 1 ] && for l in "${GONE[@]}"; do
       i=${l#*$'\t'}; IFS=$US read -r s _ <<<"$i"; [ "$s" = "$src" ] || continue
       IFS=$US read -r s st name secs _ det tests fail <<<"$i"
       rows+=("$(row "$s$US$st$US$name$US$secs$US$((NOW - ${l%%$'\t'*}))$US$det$US$tests$US$fail")")
     done
     if [ "$src" = vps ]; then
-      [ ${#STALE[@]} -gt 0 ] && rows+=(" $D$(glyph stale) stale: $(clip "${STALE[*]}" $((WIDTH - 40))) (job gone)$R")
+      [ $ALL = 1 ] && [ ${#STALE[@]} -gt 0 ] && rows+=(" $D$(glyph stale) stale: $(clip "${STALE[*]}" $((WIDTH - 40))) (job gone)$R")
       for i in "${NOTES[@]}"; do [[ $i == vps* ]] && rows+=(" $D$i$R"); done
     elif [ "$src" = CI ]; then
       for i in "${NOTES[@]}"; do [[ $i == CI* ]] && rows+=(" $D$i$R"); done
