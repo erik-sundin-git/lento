@@ -43,6 +43,8 @@ pub enum StemMixError {
     PartialFrame { stem: usize },
     /// This stem's length differs from stem 0's.
     LengthMismatch { stem: usize },
+    /// [`StemPcm::nested`] got a different number of names than stems.
+    NameCount,
 }
 
 impl fmt::Display for StemMixError {
@@ -52,6 +54,7 @@ impl fmt::Display for StemMixError {
             Self::InvalidConfig => write!(f, "stem mix needs channels > 0 and a sample rate"),
             Self::PartialFrame { stem } => write!(f, "stem {stem} ends in a partial frame"),
             Self::LengthMismatch { stem } => write!(f, "stem {stem} differs in length"),
+            Self::NameCount => write!(f, "one name per stem is needed"),
         }
     }
 }
@@ -65,6 +68,8 @@ impl std::error::Error for StemMixError {}
 #[derive(Clone)]
 pub struct StemPcm {
     stems: Arc<[Arc<[i16]>]>,
+    /// Parent index per stem (nested names, ADR 0011); all `None` unless [`StemPcm::nested`].
+    parents: Arc<[Option<usize>]>,
     channels: usize,
     rate: u32,
     frames: u64,
@@ -127,6 +132,7 @@ impl StemPcm {
             }
         }
         Ok(Self {
+            parents: vec![None; stems.len()].into(),
             stems,
             channels,
             rate: sample_rate,
@@ -137,6 +143,32 @@ impl StemPcm {
     /// Number of stems.
     pub fn stems(&self) -> usize {
         self.stems.len()
+    }
+
+    /// The same buffers with the stems named `names` (in order): a `<parent>/<child>` name
+    /// whose parent is loaded nests under it (ADR 0011), so its parent is not summed while it
+    /// is there ([`lento_types::resolve_nested`], applied by whoever sets the levels: the
+    /// engine's control thread and the export). Allocates.
+    ///
+    /// # Errors
+    /// [`StemMixError::NameCount`] when `names` does not have one name per stem.
+    pub fn nested<S: AsRef<str>>(mut self, names: &[S]) -> Result<Self, StemMixError> {
+        if names.len() != self.stems.len() {
+            return Err(StemMixError::NameCount);
+        }
+        self.parents = lento_types::stem_parents(names).into();
+        Ok(self)
+    }
+
+    /// Parent index of each stem (all `None` for flat names).
+    pub fn parents(&self) -> &[Option<usize>] {
+        &self.parents
+    }
+
+    /// The levels to play for `levels` (one per stem, as the user set them): the nested-stem
+    /// rule applied with [`parents`](Self::parents). Allocates.
+    pub fn resolve(&self, levels: &[lento_types::StemLevel]) -> Vec<lento_types::StemLevel> {
+        lento_types::resolve_nested(levels, &self.parents)
     }
 
     /// The interleaved samples of `stem` (`None`: no such stem).

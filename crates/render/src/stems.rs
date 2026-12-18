@@ -32,6 +32,11 @@ pub(crate) fn mix_stems_cancellable(
 ) -> Result<Pcm, RenderError> {
     let ch = stems.channels();
     let mut mix = StemMix::from_pcm(stems);
+    // Nested stems (ADR 0011): the same rule as live playback (a parent with children loaded
+    // is not summed; its mute, solo and gain carry to the children).
+    let mut set = levels.to_vec();
+    set.resize(stems.stems(), StemLevel::default());
+    let levels = stems.resolve(&set);
     for (i, l) in levels.iter().enumerate().take(mix.stems()) {
         mix.set_gain_db(i, l.gain_db);
         mix.set_mute(i, l.mute);

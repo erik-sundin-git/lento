@@ -14,7 +14,9 @@ pub struct StemLevel {
 
 /// The parent part of a nested stem name: `vocals/lead` → `vocals`; `None` for a plain name.
 pub fn stem_parent(name: &str) -> Option<&str> {
-    name.rsplit_once('/').map(|(p, _)| p).filter(|p| !p.is_empty())
+    name.rsplit_once('/')
+        .map(|(p, _)| p)
+        .filter(|p| !p.is_empty())
 }
 
 /// For each stem, the index of its parent among `names` (ADR 0011: `<parent>/<child>`), or
@@ -42,7 +44,13 @@ pub fn stem_parents<S: AsRef<str>>(names: &[S]) -> Vec<Option<usize>> {
 /// the export do).
 pub fn resolve_nested(levels: &[StemLevel], parents: &[Option<usize>]) -> Vec<StemLevel> {
     let n = levels.len();
-    let parent = |i: usize| parents.get(i).copied().flatten().filter(|&p| p < n && p != i);
+    let parent = |i: usize| {
+        parents
+            .get(i)
+            .copied()
+            .flatten()
+            .filter(|&p| p < n && p != i)
+    };
     let mut out = levels.to_vec();
     for (i, o) in out.iter_mut().enumerate() {
         // Walk up (bounded by n, so a malformed cycle cannot loop forever).

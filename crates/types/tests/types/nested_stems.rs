@@ -10,7 +10,13 @@ const N: StemLevel = StemLevel {
 };
 
 fn names() -> Vec<&'static str> {
-    vec!["vocals", "drums", "vocals/lead", "vocals/backing", "vocals/choir"]
+    vec![
+        "vocals",
+        "drums",
+        "vocals/lead",
+        "vocals/backing",
+        "vocals/choir",
+    ]
 }
 
 #[test]
@@ -29,10 +35,7 @@ fn parent_of_a_path_name_is_found_among_the_loaded_names() {
 #[test]
 fn flat_names_resolve_to_the_same_levels() {
     let l = vec![
-        StemLevel {
-            gain_db: -6.0,
-            ..N
-        },
+        StemLevel { gain_db: -6.0, ..N },
         StemLevel { mute: true, ..N },
         StemLevel { solo: true, ..N },
     ];
@@ -54,10 +57,7 @@ fn muting_the_parent_mutes_every_child_and_its_gain_adds() {
     l[0].mute = true;
     let r = resolve_nested(&l, &p);
     assert!(r[2].mute && r[3].mute && r[4].mute && !r[1].mute);
-    l[0] = StemLevel {
-        gain_db: -6.0,
-        ..N
-    };
+    l[0] = StemLevel { gain_db: -6.0, ..N };
     l[3].gain_db = -3.0;
     let r = resolve_nested(&l, &p);
     assert_eq!((r[2].gain_db, r[3].gain_db), (-6.0, -9.0));

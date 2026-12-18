@@ -468,3 +468,19 @@ fn mixer_cost_per_block_for_4_and_8_stems() {
         }
     }
 }
+
+#[test]
+fn nested_names_give_parents_and_resolve_skips_a_parent_with_children() {
+    let pcm = StemPcm::new(vec![vec![0i16; 8]; 4], 48_000, 2).unwrap();
+    assert_eq!(pcm.parents(), [None; 4]);
+    assert_eq!(
+        pcm.clone().nested(&["a", "b"]).unwrap_err(),
+        StemMixError::NameCount
+    );
+    let pcm = pcm
+        .nested(&["vocals", "drums", "vocals/lead", "vocals/backing"])
+        .unwrap();
+    assert_eq!(pcm.parents(), [None, None, Some(0), Some(0)]);
+    let r = pcm.resolve(&[lento_types::StemLevel::default(); 4]);
+    assert!(r[0].mute && !r[1].mute && !r[2].mute && !r[3].mute);
+}
