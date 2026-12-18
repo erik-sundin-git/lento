@@ -56,6 +56,8 @@ pub struct App {
     export_panel: crate::export_panel::ExportPanel,
     /// The Stems tab (M5-09a).
     stems_panel: crate::stems_panel::StemsPanel,
+    /// The first-run hint (M6-14); off until `apply_config` finds it not dismissed.
+    first_run: crate::first_run::FirstRun,
     /// The open marker rename prompt: marker id and text.
     renaming: Option<(String, String)>,
     help: bool,
@@ -138,12 +140,18 @@ impl App {
             help: false,
             stage: lento_control::Stage::default(),
             shell: Shell::default(),
+            first_run: crate::first_run::FirstRun::default(),
         }
     }
 
     /// Which of the sidebar and drawer are open, and the drawer's tab.
     pub fn shell(&self) -> Shell {
         self.shell
+    }
+
+    /// The first-run hint is showing, and its step (0-based).
+    pub fn first_run_hint(&self) -> Option<usize> {
+        self.first_run.visible().then(|| self.first_run.step())
     }
 
     pub fn set_shell(&mut self, shell: Shell) {
@@ -228,6 +236,9 @@ impl App {
                 .and_then(Tab::from_name)
                 .unwrap_or(self.shell.tab),
         };
+        if c.gui.first_run_hint != Some(false) {
+            self.first_run.show_hint();
+        }
         if let Some(p) = path {
             self.settings.save_to(p);
         }
@@ -295,6 +306,7 @@ impl App {
             | Change::Drawer(_)
             | Change::DrawerTab(_)
             | Change::TrainerStrip(_)
+            | Change::DismissFirstRunHint
             | Change::Preset(..) => {}
         }
     }
@@ -585,6 +597,12 @@ impl App {
             self.status = s;
         }
         self.regions(ui);
+        let change = (!self.stage.on)
+            .then(|| self.first_run.show(&ctx))
+            .flatten();
+        if let Some(ch) = change {
+            self.settings.persist(&[ch]);
+        }
         self.save_shell(shell);
         if let Some(g) = self.wave.take_gesture() {
             self.apply(g);

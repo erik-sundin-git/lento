@@ -92,3 +92,31 @@ fn gui_language_defaults_to_auto_and_round_trips() {
     assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
     assert_eq!(loaded.config.gui.language.as_deref(), Some("sv"));
 }
+
+#[test]
+fn first_run_hint_key_round_trips_and_defaults_to_unset() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("first-run");
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let p = dir.join("config.toml");
+    let load = |p: &PathBuf| {
+        let flags = Overrides {
+            config: Some(p.clone()),
+            ..Overrides::default()
+        };
+        load_with(&flags, None, |k| {
+            (k == "LENTO_SESSION_DIR").then(|| "/tmp/s".to_owned())
+        })
+        .unwrap()
+    };
+    fs::write(&p, "[gui]\ntheme = \"dark\"\n").unwrap();
+    assert_eq!(load(&p).config.gui.first_run_hint, None);
+    write_edits(
+        &p,
+        &[Edit::new("gui", "first_run_hint", EditValue::Bool(false))],
+    )
+    .unwrap();
+    let loaded = load(&p);
+    assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+    assert_eq!(loaded.config.gui.first_run_hint, Some(false));
+}

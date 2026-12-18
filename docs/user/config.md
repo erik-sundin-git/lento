@@ -59,6 +59,7 @@ sidebar = "open"      # open | closed
 drawer = "open"       # open | closed
 drawer_tab = "loops"  # loops | eq | trainer | export
 trainer_strip = "shown"  # shown | hidden
+first_run_hint = true # false: the three-step first-run hint stays dismissed
 
 [eq.presets.1]        # your own EQ preset; keys "1" to "10" are the numbered slots
 name = "Warm"

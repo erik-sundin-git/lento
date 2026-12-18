@@ -771,3 +771,13 @@ cli-warn-loudness-ignored = --loudness is ignored with --normalize
 cli-play-session-saved = session saved
 cli-play-help = help
 cli-play-unbound = unbound
+
+first-run-title = Welcome to Lento
+first-run-progress = Step { $n } of { $total }
+first-run-step-1 = Drag on the waveform to make a loop.
+first-run-step-2 = While playing, press [ to set A and ] to set B.
+first-run-step-3 = Try the trainer: press Ctrl+T, or open the Trainer tab in the drawer.
+first-run-back = Back
+first-run-next = Next
+first-run-dont-show = Don't show again
+first-run-close = Close

@@ -47,6 +47,7 @@ fn apply(config: &mut Config, root: &Table, warnings: &mut Vec<Warning>) {
                 "drawer_tab",
                 "trainer_strip",
                 "language",
+                "first_run_hint",
             ],
             "practice" => &["crossfade_ms", "nudge_ms", "pre_roll", "count_in"],
             "playback" => &["rewind_on_stop"],
@@ -97,6 +98,7 @@ fn set(
         Value::String(s) => s.clone(),
         Value::Integer(i) => i.to_string(),
         Value::Float(f) => f.to_string(),
+        Value::Boolean(b) => b.to_string(),
         _ => return Err("expected a string or a number".into()),
     };
     let mut clamp = |w: Option<RangeWarning>| {
@@ -136,6 +138,10 @@ fn set(
         "drawer" => config.gui.drawer = Some(text),
         "drawer_tab" => config.gui.drawer_tab = Some(text),
         "trainer_strip" => config.gui.trainer_strip = Some(text),
+        "first_run_hint" => match value {
+            Value::Boolean(b) => config.gui.first_run_hint = Some(*b),
+            _ => return Err("expected true or false".into()),
+        },
         "ui_scale" => {
             let v: f64 = text.parse().map_err(|_| "expected a number".to_string())?;
             config.gui.ui_scale = Some(clamped(v, 0.75, 2.0, dotted, warnings));

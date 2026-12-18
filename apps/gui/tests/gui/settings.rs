@@ -35,6 +35,7 @@ fn harness(name: &str, theme: ThemeChoice) -> (Harness<'static, App>, PathBuf) {
     let ctx = egui::Context::default();
     let mut app = App::new(&ctx, engine, rx, Some("No audio device".into()), None);
     config.gui.language = Some("en".into());
+    config.gui.first_run_hint = Some(false);
     app.apply_config(&config, Some(path.clone()));
     app.set_theme(theme);
     app.open_settings();

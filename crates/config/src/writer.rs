@@ -14,6 +14,8 @@ pub enum EditValue {
     Int(i64),
     /// A real number.
     Float(f64),
+    /// A switch.
+    Bool(bool),
     /// Remove the key.
     Remove,
     /// A whole EQ preset, written to `[eq.presets.<slot>]` (`name`, `preamp_db`, `bands`).
@@ -138,6 +140,7 @@ pub fn write_edits(path: &Path, edits: &[Edit]) -> Result<(), ConfigError> {
             EditValue::Str(s) => value(s.as_str()),
             EditValue::Int(i) => value(*i),
             EditValue::Float(f) => value(*f),
+            EditValue::Bool(b) => value(*b),
         };
         let mut new = new;
         // Keep the comment on the old line.

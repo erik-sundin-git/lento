@@ -128,6 +128,9 @@ pub struct Gui {
     /// `language`: `auto` (default, from the locale environment), `en` or `sv` (ADR 0010).
     /// `None` means `auto`.
     pub language: Option<String>,
+    /// `first_run_hint`: `false` once the first-run hint is dismissed for good (M6-14).
+    /// `None` means not dismissed (the hint shows).
+    pub first_run_hint: Option<bool>,
 }
 
 /// The `[practice]` section: defaults for new songs.
