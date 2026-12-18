@@ -181,7 +181,7 @@ collect_ci() {
     --jq '.[] | [.databaseId, .status, .conclusion, (.displayTitle | gsub("~"; "-") | .[0:40]),
       ((now - (.createdAt|fromdate)) | floor), ((.updatedAt|fromdate) - (.createdAt|fromdate)),
       ((now - (.updatedAt|fromdate)) | floor)] | map(tostring) | join("~")' 2>/dev/null) \
-    || { NOTES+=("CI: gh failed (offline or not logged in)"); return 0; }
+    || { NOTES+=("CI unreachable (gh failed: offline or not logged in)"); return 0; }
   typical_ci
   while IFS='~' read -r id status concl title age dur upd; do
     [ "$status" = in_progress ] && active=$title
@@ -266,9 +266,9 @@ bar() { # bar <done> <total> <width>
   [ "$t" -gt 0 ] || t=1
   e=$((d * w * 8 / t)); [ $e -gt $((w * 8)) ] && e=$((w * 8))
   [ -z "$PART" ] && e=$((e / 8 * 8))
-  for ((i = 0; i < e / 8; i++)); do s+=$BARF; done
+  for ((i = 0; i < e / 8; i++)); do s+="$BARF"; done
   if [ $((e % 8)) -gt 0 ]; then s+=${PART:e%8:1}; i=$((i + 1)); fi
-  s+=$D; for ((; i < w; i++)); do s+=$BARE; done
+  s+=$D; for ((; i < w; i++)); do s+="$BARE"; done
   printf '%s%s' "$s" "$R"
 }
 
@@ -280,7 +280,7 @@ plain() {
   t=$(hum "$secs")
   det+=${tests:+${det:+$DOT}tests $tests}${fail:+${DOT}failed $fail}
   [ -n "$age" ] && det+="${det:+$DOT}$(hum "$age") ago"
-  printf '%-4s %s%-9s%s %s %7s  %s\n' "$src" "$(stcolor "$st")" "$st" "$R" "$(fit "$name" $NAMEW)" "$t" \
+  printf '%-4s %s%-9s%s %s %7s  %s\n' "$src" "$(stcolor "$st")" "$st" "$R" "$(fit "$name" "$NAMEW")" "$t" \
     "$(clip "$det" $((WIDTH - NAMEW - 25)))"
 }
 
@@ -290,8 +290,8 @@ row() {
   IFS=$US read -r src st name secs age det tests fail <<<"$1"
   c=$(stcolor "$st")
   case $st in green|cancelled|finished|stale) dim=$D ;; esac
-  t=$(hum "$secs"); [ -n "$age" ] && t=$(hum "$age")
-  [ -n "$age" ] && det+="${det:+$DOT}ago"
+  t=$(hum "$secs")
+  [ -n "$age" ] && det+="${det:+$DOT}$(hum "$age") ago"
   avail=$((WIDTH - NAMEW - 14))
   if [[ $tests =~ ^([0-9]+)/([0-9]+)$ ]] && [ $avail -ge $((${#tests} + 30)) ]; then
     seg="  $(bar "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" 12) $tests"
@@ -302,7 +302,7 @@ row() {
   fi
   tail=$(clip "$det" "$avail")
   [ "$st" = failed ] && tail="$RED$tail$R" || tail="$dim$tail$R"
-  printf ' %s%s%s %s%s%s %s%7s%s  %s%s\n' "$c$B" "$(glyph "$st")" "$R" "$dim" "$(fit "$name" $NAMEW)" "$R" \
+  printf ' %s%s%s %s%s%s %s%7s%s  %s%s\n' "$c$B" "$(glyph "$st")" "$R" "$dim" "$(fit "$name" "$NAMEW")" "$R" \
     "$D" "$t" "$R" "$tail" "$seg"
 }
 
@@ -320,7 +320,7 @@ counts() { # one-line summary of this round
   [ $ng -gt 0 ] && out+="${out:+, }$ng green"
   [ $nf -gt 0 ] && out+="${out:+, }$nf failed"
   [ ${#STALE[@]} -gt 0 ] && out+="${out:+, }${#STALE[@]} stale"
-  [ ${#NOTES[@]} -gt 0 ] && out+="${out:+, }${#NOTES[@]} source(s) unreachable"
+  for i in "${NOTES[@]}"; do out+="${out:+, }${i%% (*}"; done
   printf '%s' "$out"
 }
 
@@ -333,8 +333,8 @@ width() {
 
 set_namew() { # name column: the longest name, 10..24 characters
   local i name n=10
-  for i in "${RUN[@]}" "${RECENT[@]}"; do IFS=$US read -r _ _ name _ <<<"$i"; [ ${#name} -gt $n ] && n=${#name}; done
-  [ $n -gt 24 ] && n=24
+  for i in "${RUN[@]}" "${RECENT[@]}"; do IFS=$US read -r _ _ name _ <<<"$i"; [ ${#name} -gt "$n" ] && n=${#name}; done
+  [ "$n" -gt 24 ] && n=24
   NAMEW=$n
 }
 
@@ -344,7 +344,7 @@ if [ $ONCE = 1 ]; then
   echo "lento-watch $(date +%H:%M:%S): $(counts)"
   n=0 more=0
   for i in "${RUN[@]}" "${RECENT[@]}"; do
-    if [ $n -lt 12 ]; then plain "$i"; n=$((n + 1)); else more=$((more + 1)); fi
+    if [ $n -lt 10 ]; then plain "$i"; n=$((n + 1)); else more=$((more + 1)); fi
   done
   [ $more -gt 0 ] && echo "... $more more"
   [ ${#STALE[@]} -gt 0 ] && printf 'vps  %sstale%s     %s (job gone, e.g. after a reboot)\n' "$D" "$R" "${STALE[*]}"
@@ -373,7 +373,7 @@ if [ $LIVE = 1 ]; then
       for i in "${NOTES[@]}"; do [[ $i == CI* ]] && rows+=(" $D$i$R"); done
     fi
     n=${#rows[@]}
-    if [ $n = 0 ]; then printf '%s%s%s  %sidle%s\n' "$col$B" "$src" "$R" "$D" "$R"; return; fi
+    if [ "$n" = 0 ]; then printf '%s%s%s  %sidle%s\n' "$col$B" "$src" "$R" "$D" "$R"; return; fi
     printf '%s%s%s\n' "$col$B" "$src" "$R"
     printf '%s\n' "${rows[@]}"
   }
@@ -391,16 +391,16 @@ if [ $LIVE = 1 ]; then
     for i in "${FIN[@]}"; do IFS=$US read -r _ st _ <<<"$i"; [ "$st" = finished ] && keep+=("$NOW"$'\t'"$i"); done
     GONE=("${keep[@]: -4}")
     WIDTH=$(width); set_namew
-    frame="$(header "next $(date -d "@$((NOW + EVERY))" +%H:%M:%S)${DOT}every ${EVERY}s${DOT}Ctrl+C quits")"$'\n'
+    frame="$(header "next $(date -d "+$EVERY sec" +%H:%M:%S)${DOT}every ${EVERY}s${DOT}Ctrl+C quits")"$'\n'
     frame+=" $(counts)"$'\n\n'
     frame+="$(section host "$BLU")"$'\n'
     frame+="$(section vps "$CYN")"$'\n'
     frame+="$(section CI "$MAG")"
     if [ $TTY = 1 ]; then
       # Redraw in place: cursor home, each line cleared to its end, the rest of the screen cleared.
-      rows=$(tput lines 2>/dev/null || echo 50)
+      height=$(tput lines 2>/dev/null || echo 50)
       mapfile -t lines <<<"$frame"
-      if [ ${#lines[@]} -ge "$rows" ]; then
+      if [ ${#lines[@]} -ge "$height" ]; then
         lines=("${lines[@]:0:rows-2}" "$D... $((${#lines[@]} - rows + 2)) more lines (enlarge the window)$R")
       fi
       printf '\e[H'; printf '%s\e[K\n' "${lines[@]}"; printf '\e[J'
