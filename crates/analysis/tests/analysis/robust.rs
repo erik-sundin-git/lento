@@ -72,7 +72,7 @@ fn progress_rises_from_zero_to_one() {
 #[test]
 fn results_are_deterministic() {
     let mut pcm = click_track(97.0, 15.0, 44_100, 1, Some(4));
-    let ch = chords(&[&[48, 60, 64, 67]; 15], 1.0, 44_100, 0.0);
+    let ch = chords(&[&[48u8, 60, 64, 67][..]; 15], 1.0, 44_100, 0.0);
     for (a, b) in pcm.iter_mut().zip(ch) {
         *a += b;
     }
@@ -81,7 +81,7 @@ fn results_are_deterministic() {
 
 #[test]
 fn key_can_be_switched_off() {
-    let pcm = chords(&[&[48, 60, 64, 67]; 8], 1.0, 44_100, 0.0);
+    let pcm = chords(&[&[48u8, 60, 64, 67][..]; 8], 1.0, 44_100, 0.0);
     let cfg = Config {
         detect_key: false,
         ..Config::default()
