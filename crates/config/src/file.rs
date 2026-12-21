@@ -146,7 +146,7 @@ fn set(
         },
         "sidebar_width" | "drawer_width" => {
             let v: f64 = text.parse().map_err(|_| "expected a number".to_string())?;
-            let v = Some(v.clamp(100.0, 2000.0));
+            let v = Some(clamped(v, 100.0, 2000.0, dotted, warnings));
             if key == "sidebar_width" {
                 config.gui.sidebar_width = v;
             } else {
