@@ -57,7 +57,15 @@ Run modes (`nix develop -c ./target/release/qt-spike <mode>`): none (interactive
 - Hand-written `unsafe`: **2 lines** (`unsafe extern "C++"` in `bridge.rs` for the QString
   include, and in `wave.rs` for `register_waveform_item`). No `unsafe` blocks; the bar is ≤ 20.
 
-### S3 WaveformItem, 8 s zoom run: PARTIAL (dpr 1 passes; dpr 1.5 measured only under load)
+### S3 WaveformItem, 8 s zoom run: PASS (idle re-run 2026-12-21)
+
+Idle re-run (owner present, screen unlocked, load 1.0–1.2, no builds; `./s3-matrix.sh`, 2 runs
+each): **12 of 12 pass.** Wayland threaded + basic render loop and X11 (xcb), dpr 1 and 1.5:
+p99 frame interval 17.10–17.17 ms (bar ≤ 17.7), avg 60.0–60.7 fps (bar ≥ 55), GUI thread p99
+0.52–0.66 ms (bar ≤ 2). Isolated misses only (max 30 ms, at most 1 frame > 25 ms per run). The
+dpr 1.5 failures below were load, not the item.
+
+Earlier runs under load (kept for reference):
 
 Method (same run as ADR 0004 / `spikes/egui-waveform/src/main.rs`): synthetic 10-minute 48 kHz
 stereo song in RAM, pyramid filled by a background thread; window 1920 physical px x 420
