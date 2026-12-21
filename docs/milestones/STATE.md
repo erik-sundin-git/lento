@@ -37,7 +37,7 @@ _Updated 2026-12-21 (session 20): 4 agents running (S0, M7-03, M7-06 review, M7-
 | 39 | M7-09 `lento analyze` + M7-07b CLI wiring | `agent/M7-09-analyze-cmd` → `agent/M7-07b-cli-analysis` (stacked) | review: merge both; **owner OK pending** on `cmd lento analyze`, `arg lento analyze <file>` in cli-flags-v1.txt |
 | 32 | `release/1.0` branch | origin | cut from v1.0.0-rc1 for 1.0 fixes; owner evaluating rc1 |
 | 33 | M7-04 prep: vps measurement | main (M7.md) | done 2026-12-21: default aufr33_viperx RoFormer, MDX-Net KARA_2 fast profile; next M7-04 backend (Sonnet) |
-| 34 | **Qt 6 GUI rewrite (owner: M7 priority 1)** | `agent/M7-S0-qt-spike` (861d359, pushed) | S0 session 1 done: S1/S2/S4-auto/S5-host pass; S3 PASS idle 12/12 (p99 ≤ 17.17 ms); vps build + S5 queued (`vps:~/qt-spike-s0/vps-s0.log`); S4 auto pass (manual: owner later, before switch), S6, S7 open; rec: go cxx-qt → ADR 0012 |
+| 34 | **Qt 6 GUI rewrite (owner: M7 priority 1)** | `agent/M7-S0-qt-spike` (861d359, pushed) | S0 session 1 done: S1/S2/S4-auto/S5-host pass; S3 PASS idle 12/12 (p99 ≤ 17.17 ms); vps: S1 clean build 538 s (FAIL ≤180 s), S5 host-vs-vps 1.87 % (content differs, not AA) → spike session 2; S4 auto pass (manual: owner later, before switch), S6, S7 open; rec: go cxx-qt → ADR 0012 |
 | 15 | M6-07e CLI error texts | main | merged 2026-12-17 (review: merge); owner: sv wording of `cli-err-*`; needs batch check `m6b8` |
 | 16 | M6-04b onnxruntime from source (Flatpak) | `agent/M6-04b-onnxruntime-src` (pushed) | **deferred to M8+** (owner 2026-12-18); vps run `m6-04b-fp2` cancelled at step ~825/1181 (owner 2026-12-18) |
 | 17 | M6-10 AUR | main | PKGBUILD merged; publishing **deferred to M8+** (owner 2026-12-18) |
