@@ -13,7 +13,7 @@ use std::thread::JoinHandle;
 
 use lento_engine::{Pcm, StemTracks};
 use lento_stems::{
-    ExternalSeparator, ExternalTool, FakeSeparator, ModelStore, SeparationJob, StemCache,
+    ExternalSeparator, ExternalTool, FakeSeparator, LEAD_BACKING_PROFILES, ModelStore, SeparationJob, StemCache,
     StemError, StemKey, StemSeparator, Stems,
 };
 
@@ -30,6 +30,9 @@ pub enum Backend {
     Demucs(String),
     /// The user's `audio-separator` CLI on `PATH`; the string is the model name.
     AudioSeparator(String),
+    /// A lead/backing second pass on `vocals` (ADR 0011): the user's `audio-separator` with the
+    /// profile for this model file name (see [`lead_backing_profiles`]); stems `lead`, `backing`.
+    LeadBacking(String),
     /// `n` round-robin stems, for tests and demos.
     Fake(usize),
     /// Like `Fake(n)`, sleeping `ms` per 4096-frame chunk (tests that cancel a running split).
@@ -46,6 +49,7 @@ impl Backend {
             Backend::Builtin(m) => format!("builtin-{}", path_safe(m)),
             Backend::Demucs(m) => format!("external-demucs-{}", path_safe(m)),
             Backend::AudioSeparator(m) => format!("external-audio-separator-{}", path_safe(m)),
+            Backend::LeadBacking(m) => format!("external-lead-backing-{}", path_safe(m)),
             Backend::Fake(n) | Backend::FakeSlow(n, _) => format!("fake-{n}"),
             Backend::FakeNested(n) => format!("fake-nested-{n}"),
         }
@@ -64,6 +68,9 @@ impl Backend {
             }
             Backend::Demucs(m) => external(ExternalTool::Demucs, m),
             Backend::AudioSeparator(m) => external(ExternalTool::AudioSeparator, m),
+            Backend::LeadBacking(m) => ExternalSeparator::lead_backing(m)
+                .map(|s| Box::new(s) as Box<dyn StemSeparator>)
+                .map_err(|e| error_text(&e)),
             Backend::Fake(n) => Ok(Box::new(FakeSeparator::new(*n))),
             Backend::FakeSlow(n, ms) => Ok(Box::new(
                 FakeSeparator::new(*n).with_chunk_delay(std::time::Duration::from_millis(*ms)),
@@ -71,6 +78,44 @@ impl Backend {
             Backend::FakeNested(n) => Ok(Box::new(FakeSeparator::nested(*n))),
         }
     }
+}
+
+/// One lead/backing profile as the frontends list it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProfileInfo {
+    /// The backend to pass to [`start_nested`] (second pass on `vocals`).
+    pub backend: Backend,
+    /// Model file name.
+    pub model: &'static str,
+    /// Short name in the current language.
+    pub label: String,
+    /// A note for the user (cost, GPU), if the profile has one.
+    pub hint: Option<String>,
+}
+
+/// The lead/backing profiles, the default first. All need the user's `audio-separator` and the
+/// model weights; nothing is downloaded by Lento.
+pub fn lead_backing_profiles() -> Vec<ProfileInfo> {
+    LEAD_BACKING_PROFILES
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let (label, hint) = if i == 0 {
+                (
+                    tr!("stems-profile-lead-backing"),
+                    Some(tr!("stems-profile-lead-backing-hint")),
+                )
+            } else {
+                (tr!("stems-profile-lead-backing-fast"), None)
+            };
+            ProfileInfo {
+                backend: Backend::LeadBacking(p.model.to_owned()),
+                model: p.model,
+                label,
+                hint,
+            }
+        })
+        .collect()
 }
 
 /// The built-in separator for model `id` from `store`. Errors (user-facing): unknown model,
@@ -316,7 +361,9 @@ pub fn start_in(
 /// for `song_backend`) again with `child`. The result is cached under the parent stem and
 /// `child`'s model (the parent split stays as it is), and `Split::finish` returns `song` with
 /// the children nested after `parent` as `<parent>/<child>`, replacing earlier ones. Copies
-/// the parent stem's audio and `song`. Errors: no such stem, the child backend is unavailable.
+/// the parent stem's audio and `song`. Errors: no such stem, `parent` is itself nested (`vocals/lead`), the child backend is
+/// unavailable. If the parent split is stored again while the pass runs, the result is not
+/// cached (a cache warning from `finish`).
 pub fn start_nested(
     cache: &StemCache,
     fast_id: &str,
@@ -326,6 +373,11 @@ pub fn start_nested(
     child: &Backend,
     models: Option<&ModelStore>,
 ) -> Result<Split, String> {
+    if parent.contains('/') {
+        return Err(format!(
+            "The stem {parent} is already a second-pass result and cannot be split again."
+        ));
+    }
     let pcm = song
         .stems
         .get(parent)
@@ -333,9 +385,11 @@ pub fn start_nested(
         .ok_or_else(|| format!("There is no stem {parent} to split."))?;
     let sep = child.separator(models)?;
     let model = child.cache_model();
-    let key = StemKey::new(fast_id, &song_backend.cache_model()).resplit(parent, &model);
+    let song_key = StemKey::new(fast_id, &song_backend.cache_model());
+    let stamp = cache.stamp(&song_key);
+    let key = song_key.resplit(parent, &model);
     Ok(Split {
-        job: SeparationJob::spawn(sep, pcm, Some((cache.clone(), key))),
+        job: SeparationJob::spawn_resplit(sep, pcm, cache.clone(), key, stamp),
         model,
         nest: Some((song.stems.clone(), parent.to_owned())),
     })
