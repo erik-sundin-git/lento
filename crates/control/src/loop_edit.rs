@@ -29,13 +29,13 @@ impl View {
             self.msg = tr!("msg-no-loop");
             return vec![];
         };
-        vec![self.set_region(0.0, r.b().secs())]
+        vec![self.edit_region(0.0, r.b().secs())]
     }
 
     /// B to the song's end, A stays (SPEC-LOOP-004 AC4).
     pub fn reset_loop_end(&mut self) -> Vec<Command> {
         match self.region {
-            Some(r) if self.duration > 0.0 => vec![self.set_region(r.a().secs(), self.duration)],
+            Some(r) if self.duration > 0.0 => vec![self.edit_region(r.a().secs(), self.duration)],
             _ => {
                 self.msg = tr!("msg-no-loop");
                 vec![]

@@ -164,9 +164,15 @@ impl Nav {
 
     /// Appends a track.
     pub fn add(&mut self, path: &Path) -> usize {
+        self.add_titled(path, None)
+    }
+
+    /// Appends a track that already has a known title (a recent file's, for example).
+    pub fn add_titled(&mut self, path: &Path, title: Option<String>) -> usize {
         self.dirty = true;
         let i = self.list.add(path.to_string_lossy());
         self.list.tracks[i].missing = !path.exists();
+        self.list.tracks[i].title = title;
         i
     }
 

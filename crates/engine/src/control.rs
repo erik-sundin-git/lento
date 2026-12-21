@@ -300,12 +300,22 @@ impl<P: Playback> Control<P> {
                 self.play_from(self.last_start);
             }
             // While a song loads, the loop is kept for it and fitted when it is ready.
-            (Command::SetLoop(_), _) if !state.has_song() && !self.snap.loading => {
+            (Command::SetLoop(_) | Command::SetLoopRegion(_), _)
+                if !state.has_song() && !self.snap.loading =>
+            {
                 self.reject(&c);
             }
             (Command::SetLoop(r), _) => {
                 let r = if self.snap.loading { *r } else { self.fit(*r) };
                 self.set_loop(|l| (l.region, l.enabled) = (r, r.is_some()));
+            }
+            (Command::SetLoopRegion(r), _) => {
+                let r = if self.snap.loading {
+                    Some(*r)
+                } else {
+                    self.fit(Some(*r))
+                };
+                self.set_loop(|l| l.region = r);
             }
             (Command::SetLooping(on), _) => self.set_loop(|l| l.enabled = *on),
             (Command::SetLoopCrossfade(ms), _) => {
@@ -993,6 +1003,35 @@ mod tests {
             pos: Time::from_secs(-1.0),
         });
         assert_eq!(r.c.playback.position(), Time::ZERO);
+    }
+
+    /// M7-13c: moving A and B keeps looping off when it was off (and on when it was on).
+    #[test]
+    fn set_loop_region_keeps_looping_as_it_was() {
+        let Some(path) = lento_testkit::fixture("wav16") else {
+            return;
+        };
+        let mut r = rig();
+        r.load_now(path);
+        let (t, dur) = (Time::from_secs, r.c.snap.duration.unwrap());
+        let region = |a, b| lento_types::LoopRegion::new(t(a), t(b), dur).value;
+        let last = |r: &mut Rig| {
+            r.events
+                .try_iter()
+                .filter_map(|e| match e {
+                    Event::LoopChanged(l) => Some((l.region, l.enabled)),
+                    _ => None,
+                })
+                .last()
+        };
+        r.c.command(Command::SetLoop(Some(region(0.2, 0.4))));
+        r.c.command(Command::SetLooping(false));
+        let _ = last(&mut r);
+        r.c.command(Command::SetLoopRegion(region(0.25, 0.5)));
+        assert_eq!(last(&mut r), Some((Some(region(0.25, 0.5)), false)));
+        r.c.command(Command::SetLooping(true));
+        r.c.command(Command::SetLoopRegion(region(0.3, 0.5)));
+        assert_eq!(last(&mut r), Some((Some(region(0.3, 0.5)), true)));
     }
 
     /// `SPEC-LOOP-002` AC5, `SPEC-LOOP-001` AC4: passes count from the loop start (not

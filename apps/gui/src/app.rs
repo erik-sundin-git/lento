@@ -159,6 +159,11 @@ impl App {
         self.first_run.visible().then(|| self.first_run.step())
     }
 
+    /// The sidebar and drawer widths as last drawn (logical px).
+    pub fn panel_widths(&self) -> [f32; 2] {
+        self.widths
+    }
+
     pub fn set_shell(&mut self, shell: Shell) {
         self.shell = shell;
     }
