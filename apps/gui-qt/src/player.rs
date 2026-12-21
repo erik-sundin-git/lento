@@ -422,7 +422,12 @@ pub mod qobject {
         /// (`keys::ui_name`); "" when the key is not bound (SPEC-GUI-020).
         #[qinvokable]
         #[cxx_name = "handleKey"]
-        fn handle_key(self: Pin<&mut PlayerModel>, key: i32, modifiers: i32, text: &QString) -> QString;
+        fn handle_key(
+            self: Pin<&mut PlayerModel>,
+            key: i32,
+            modifiers: i32,
+            text: &QString,
+        ) -> QString;
     }
 
     impl cxx_qt::Threading for PlayerModel {}

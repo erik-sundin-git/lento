@@ -17,7 +17,12 @@ fn main() {
     // S1, no-op rebuild 11 s instead of 0.1 s). Hand-written headers go in `cpp/` and are
     // included as `lento-gui-qt/<name>.h`.
     .crate_include_root(Some("cpp".to_owned()))
-    .files(["src/bridge.rs", "src/keys_help.rs", "src/style.rs", "src/tr.rs"])
+    .files([
+        "src/bridge.rs",
+        "src/keys_help.rs",
+        "src/style.rs",
+        "src/tr.rs",
+    ])
     .cpp_file("cpp/keyfilter.cpp")
     .cpp_file("cpp/qmltest.cpp")
     .file("src/player.rs")
