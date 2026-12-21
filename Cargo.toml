@@ -32,6 +32,10 @@ debug = false
 [profile.dev.package.lento-dsp]
 opt-level = 2
 
+# Song analysis (STFTs over whole songs) in tests is about 20x slower at opt-level 0.
+[profile.dev.package.lento-analysis]
+opt-level = 2
+
 [profile.release]
 lto = "thin"
 debug = "line-tables-only"

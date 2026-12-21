@@ -478,7 +478,11 @@ fn golden_update() -> Result<(), String> {
 /// Timing budgets: ignored tests, run in release, output shown (the figures matter).
 fn bench_check() -> Result<(), String> {
     let mut ok = true;
-    for (pkg, test) in [("lento-render", "budget"), ("lento-analysis", "pyramid")] {
+    for (pkg, test) in [
+        ("lento-render", "budget"),
+        ("lento-analysis", "pyramid"),
+        ("lento-analysis", "analysis"),
+    ] {
         let status = Command::new("cargo")
             .args([
                 "test",
