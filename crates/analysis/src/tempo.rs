@@ -32,11 +32,20 @@ fn refine(r: &[f64], i: usize) -> (f64, f64) {
 }
 
 pub(crate) fn estimate(env: &[f32], fps: f64, bpm_min: f64, bpm_max: f64) -> Option<Estimate> {
-    let lo = ((fps * 60.0 / bpm_max).floor() as usize).max(2);
-    let hi = (fps * 60.0 / bpm_min).ceil() as usize;
-    let max_lag = hi + 1;
+    // Reject a bad range (zero, negative, NaN, inverted) and lags too long for the signal before
+    // any usize arithmetic, so a caller's `Config` cannot overflow `3 * hi` or `hi + 1`.
+    if !(bpm_min.is_finite() && bpm_max.is_finite() && 0.0 < bpm_min && bpm_min < bpm_max) {
+        return None;
+    }
+    let hi_f = (fps * 60.0 / bpm_min).ceil();
     // Need a few periods of signal.
-    if env.len() < 3 * hi || lo >= hi {
+    if !(hi_f.is_finite() && hi_f * 3.0 <= env.len() as f64) {
+        return None;
+    }
+    let lo = ((fps * 60.0 / bpm_max).floor() as usize).max(2);
+    let hi = hi_f as usize;
+    let max_lag = hi + 1;
+    if lo >= hi {
         return None;
     }
     let mean = env.iter().map(|&v| v as f64).sum::<f64>() / env.len() as f64;

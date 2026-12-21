@@ -16,7 +16,7 @@ const SILENCE: f32 = 1e-4;
 pub struct Config {
     /// Lowest tempo considered (BPM).
     pub bpm_min: f64,
-    /// Highest tempo considered (BPM).
+    /// Highest tempo considered (BPM). A range that is not `0 < bpm_min < bpm_max` (finite) gives no tempo.
     pub bpm_max: f64,
     /// Run key detection.
     pub detect_key: bool,

@@ -29,6 +29,28 @@ fn very_short_and_empty_input_do_not_panic() {
 }
 
 #[test]
+fn bad_bpm_range_gives_no_tempo_and_does_not_panic() {
+    let pcm = click_track(120.0, 10.0, 44_100, 1, None);
+    for (bpm_min, bpm_max) in [
+        (0.0, 200.0),
+        (-60.0, 200.0),
+        (1e-12, 200.0),
+        (200.0, 60.0),
+        (120.0, 120.0),
+        (f64::NAN, 200.0),
+        (60.0, f64::INFINITY),
+    ] {
+        let cfg = Config {
+            bpm_min,
+            bpm_max,
+            ..Config::default()
+        };
+        let a = analyze(&pcm, 1, 44_100, &cfg, &mut |_| true).unwrap();
+        assert!(a.tempo.is_none(), "bpm {bpm_min}..{bpm_max}");
+    }
+}
+
+#[test]
 fn white_noise_has_low_tempo_confidence() {
     let mut rng = Rng(7);
     let pcm: Vec<f32> = (0..44_100 * 15).map(|_| 0.3 * rng.unit()).collect();
