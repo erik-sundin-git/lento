@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import QtQuick
+import QtTest
+import org.lento.app
+
+TestCase {
+    id: tc
+    name: "value_control"
+    visible: true
+    width: 400
+    height: 100
+
+    property var asked: []
+
+    Component {
+        id: speedComp
+        ValueControl {
+            name: "Speed"
+            value: 100
+            from: 20
+            to: 200
+            step: 5
+            fineStep: 1
+            defaultValue: 100
+            suffix: "%"
+            xFactor: 100
+        }
+    }
+
+    Component {
+        id: pitchComp
+        ValueControl {
+            name: "Semitones"
+            value: 0
+            from: -12
+            to: 12
+            step: 1
+            defaultValue: 0
+            suffix: " st"
+            showSign: true
+        }
+    }
+
+    function make(comp) {
+        const c = createTemporaryObject(comp, tc)
+        verify(c !== null)
+        const got = []
+        c.requested.connect(v => got.push(v))
+        c.got = got
+        return c
+    }
+
+    function test_speed_steps_5_and_fine_1() {
+        const c = make(speedComp)
+        c.stepBy(1, false)
+        c.stepBy(-1, false)
+        c.stepBy(1, true)
+        compare(c.got, [105, 95, 101])
+    }
+
+    function test_speed_clamps_to_20_200() {
+        const c = make(speedComp)
+        c.value = 198
+        c.stepBy(1, false)
+        c.value = 22
+        c.stepBy(-1, false)
+        compare(c.got, [200, 20])
+    }
+
+    function test_pitch_steps_one_semitone_and_clamps() {
+        const c = make(pitchComp)
+        c.stepBy(1, false)
+        c.value = 12
+        c.stepBy(1, false)
+        compare(c.got, [1, 12])
+    }
+
+    function test_reset_goes_to_default() {
+        const c = make(speedComp)
+        c.value = 140
+        c.reset()
+        compare(c.got, [100])
+    }
+
+    function test_typed_entry() {
+        const c = make(speedComp)
+        verify(c.commitText("75"))
+        verify(c.commitText("75%"))
+        verify(c.commitText("0.75x"))
+        verify(c.commitText("500"))
+        verify(!c.commitText("fast"))
+        compare(c.got, [75, 75, 75, 200])
+        const p = make(pitchComp)
+        verify(p.commitText("+3 st"))
+        verify(p.commitText("-2"))
+        compare(p.got, [3, -2])
+    }
+
+    function test_default_and_badge() {
+        const c = make(speedComp)
+        c.badge = "not 100%"
+        verify(c.isDefault)
+        compare(c.display, "100%")
+        c.value = 80
+        verify(!c.isDefault)
+        compare(c.display, "80%")
+        const p = make(pitchComp)
+        p.value = 2
+        compare(p.display, "+2 st")
+    }
+
+    function test_buttons_have_accessible_names() {
+        const c = make(speedComp)
+        const names = []
+        const walk = it => {
+            if (it.Accessible && it.Accessible.name)
+                names.push(it.Accessible.name)
+            for (let i = 0; i < it.children.length; i++)
+                walk(it.children[i])
+        }
+        walk(c)
+        verify(names.length >= 3, "names: " + names)
+    }
+}

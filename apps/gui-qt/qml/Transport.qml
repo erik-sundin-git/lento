@@ -1,0 +1,168 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import org.lento.app
+
+// The transport bar (SPEC-GUI-001 regions 4 and 5): go to start, back, play/pause, stop,
+// forward, go to end, loop, the time readout, speed and pitch. Everything goes through
+// `PlayerModel`; the controls only show what the model says.
+Rectangle {
+    id: root
+
+    required property PlayerModel player
+
+    readonly property bool hasSong: player.state === "ready" || player.state === "playing"
+                                    || player.state === "paused"
+    // Pitch as whole semitones plus cents (-99..99, same sign), like the egui fields.
+    readonly property int totalCents: Math.round(player.pitch * 100)
+    readonly property int semitones: Math.trunc(totalCents / 100)
+    readonly property int cents: totalCents - semitones * 100
+
+    implicitHeight: row.implicitHeight + 2 * LentoStyle.spacing
+    color: LentoStyle.panel
+    Accessible.role: Accessible.ToolBar
+    Accessible.name: Tr.t("qt-transport-bar")
+
+    // m:ss.fff, the readout of SPEC-GUI-001.
+    function clock(secs: real): string {
+        const ms = Math.round(Math.max(0, secs) * 1000)
+        const m = Math.floor(ms / 60000)
+        const s = Math.floor(ms / 1000) % 60
+        return m + ":" + (s < 10 ? "0" : "") + s + "." + String(ms % 1000).padStart(3, "0")
+    }
+
+    function stop(): void {
+        player.pause()
+        player.seek(0)
+    }
+
+    component Btn: Button {
+        Layout.preferredWidth: LentoStyle.minControl
+        Layout.preferredHeight: LentoStyle.minControl
+        enabled: root.hasSong
+        font.pixelSize: LentoStyle.fontSize
+        Accessible.name: ToolTip.text
+        Accessible.role: Accessible.Button
+        ToolTip.visible: hovered
+        ToolTip.delay: 600
+    }
+
+    RowLayout {
+        id: row
+        anchors.fill: parent
+        anchors.margins: LentoStyle.spacing
+        spacing: LentoStyle.spacing
+
+        Btn {
+            text: "⏮"
+            ToolTip.text: Tr.t("transport-go-to-start")
+            onClicked: root.player.seek(0)
+        }
+        Btn {
+            text: "⏪"
+            ToolTip.text: Tr.t("transport-back-2s")
+            onClicked: root.player.seek(Math.max(0, root.player.position - 2))
+        }
+        Btn {
+            id: playPause
+            objectName: "playPause"
+            text: root.player.playing ? "⏸" : "▶"
+            ToolTip.text: root.player.playing ? Tr.t("transport-pause") : Tr.t("transport-play")
+            onClicked: root.player.togglePlay()
+        }
+        Btn {
+            objectName: "stop"
+            text: "⏹"
+            ToolTip.text: Tr.t("qt-transport-stop")
+            onClicked: root.stop()
+        }
+        Btn {
+            text: "⏩"
+            ToolTip.text: Tr.t("transport-forward-2s")
+            onClicked: root.player.seek(Math.min(root.player.duration, root.player.position + 2))
+        }
+        Btn {
+            text: "⏭"
+            ToolTip.text: Tr.t("transport-go-to-end")
+            onClicked: root.player.seek(root.player.duration)
+        }
+        Btn {
+            id: loopButton
+            objectName: "loop"
+            text: "↻"
+            checkable: true
+            checked: root.player.loopOn
+            enabled: root.hasSong && root.player.loopA >= 0 && root.player.loopB >= 0
+            ToolTip.text: Tr.t("transport-loop")
+            // The model is the truth: undo the button's own toggle and ask for the new state.
+            onToggled: {
+                const on = checked
+                checked = Qt.binding(() => root.player.loopOn)
+                root.player.setLoopOn(on)
+            }
+        }
+
+        Label {
+            objectName: "time"
+            text: root.clock(root.player.position) + " / " + root.clock(root.player.duration)
+            font.pixelSize: LentoStyle.fontSize * 1.4
+            font.family: "monospace"
+            Layout.leftMargin: LentoStyle.spacing
+            Accessible.name: Tr.t("qt-transport-time")
+            Accessible.role: Accessible.StaticText
+        }
+
+        Item {
+            Layout.fillWidth: true
+        }
+
+        ValueControl {
+            objectName: "speed"
+            enabled: root.hasSong
+            name: Tr.t("value-speed")
+            value: root.player.speed
+            from: 20
+            to: 200
+            step: 5
+            fineStep: 1
+            defaultValue: 100
+            decimals: 0
+            suffix: "%"
+            xFactor: 100
+            badge: Tr.t("value-speed-badge")
+            onRequested: v => root.player.setSpeed(v)
+        }
+
+        ValueControl {
+            objectName: "semitones"
+            enabled: root.hasSong
+            name: Tr.t("value-semitones")
+            value: root.semitones
+            from: -12
+            to: 12
+            step: 1
+            defaultValue: 0
+            suffix: " st"
+            showSign: true
+            badge: Tr.t("value-pitch-badge")
+            onRequested: v => root.player.setPitch(v + root.cents / 100)
+        }
+
+        ValueControl {
+            objectName: "cents"
+            enabled: root.hasSong
+            name: Tr.t("value-cents")
+            value: root.cents
+            from: -99
+            to: 99
+            step: 5
+            fineStep: 1
+            defaultValue: 0
+            suffix: " c"
+            showSign: true
+            badge: Tr.t("value-pitch-badge")
+            onRequested: v => root.player.setPitch(root.semitones + v / 100)
+        }
+    }
+}

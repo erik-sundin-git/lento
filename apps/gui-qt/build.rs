@@ -5,6 +5,13 @@ fn main() {
     CxxQtBuilder::new_qml_module(
         QmlModule::new("org.lento.app")
             .qml_file("qml/Main.qml")
+            .qml_file("qml/Shell.qml")
+            .qml_file("qml/AppMenuBar.qml")
+            .qml_file("qml/Sidebar.qml")
+            .qml_file("qml/Drawer.qml")
+            .qml_file("qml/ResizeEdge.qml")
+            .qml_file("qml/Transport.qml")
+            .qml_file("qml/ValueControl.qml")
             .qml_file(QmlFile::from("qml/LentoStyle.qml").singleton(true))
             .qml_file(QmlFile::from("qml/Tr.qml").singleton(true)),
     )
