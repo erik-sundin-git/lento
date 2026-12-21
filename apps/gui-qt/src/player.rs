@@ -452,6 +452,9 @@ impl cxx_qt::Initialize for qobject::PlayerModel {
     }
 }
 
+/// A property's change signal.
+type Signal = fn(Pin<&mut qobject::PlayerModel>);
+
 impl qobject::PlayerModel {
     fn with(mut self: Pin<&mut Self>, f: impl FnOnce(&mut Player)) {
         if let Some(p) = self.as_mut().rust_mut().player.as_mut() {
@@ -460,14 +463,14 @@ impl qobject::PlayerModel {
     }
 
     pub fn tick(mut self: Pin<&mut Self>) {
-        let Some(p) = self.as_mut().rust_mut().player.as_mut() else {
+        let mut ticked = None;
+        self.as_mut().with(|p| {
+            let c = p.tick(Instant::now());
+            ticked = (!c.is_empty()).then(|| (c, p.shown().clone()));
+        });
+        let Some((c, s)) = ticked else {
             return;
         };
-        let c = p.tick(Instant::now());
-        if c.is_empty() {
-            return;
-        }
-        let s = p.shown().clone();
         // Copy only what changed, then emit its signal (QML re-reads nothing else).
         let mut r = self.as_mut().rust_mut();
         r.state = QString::from(&s.state);
@@ -475,7 +478,7 @@ impl qobject::PlayerModel {
         (r.playing, r.position, r.duration) = (s.playing, s.position, s.duration);
         (r.speed, r.pitch, r.frame_driven) = (s.speed, s.pitch, s.frame_driven);
         (r.loop_a, r.loop_b, r.loop_on) = (s.loop_a, s.loop_b, s.loop_on);
-        let emit: [(u16, fn(Pin<&mut Self>)); 11] = [
+        let emit: [(u16, Signal); 11] = [
             (Changed::STATE, Self::state_changed),
             (Changed::PLAYING, Self::playing_changed),
             (Changed::POSITION, Self::position_changed),
