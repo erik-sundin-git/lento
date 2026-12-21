@@ -7,17 +7,20 @@ import SpikeWave
 
 ApplicationWindow {
     id: win
-    width: Math.round(1920 / Screen.devicePixelRatio) // 1920 physical px at any scale
+    // 1920 physical px at any scale; the shot is always 1920x420 logical (dpr 1 under Xvfb).
+    width: mode === "shot" ? 1920 : Math.round(1920 / Screen.devicePixelRatio)
     height: 420
     visible: true
     title: "Lento Qt spike"
-    // Fixed size in the measured runs, so tiling compositors float it at 1920x420.
-    minimumWidth: mode === "zoom" ? width : 0
-    maximumWidth: mode === "zoom" ? width : 100000
-    minimumHeight: mode === "zoom" ? height : 0
-    maximumHeight: mode === "zoom" ? height : 100000
+    // Fixed size in the measured runs and the shot, so tiling compositors float it at 1920x420.
+    readonly property bool fixedSize: mode === "zoom" || mode === "shot"
+    minimumWidth: fixedSize ? width : 0
+    maximumWidth: fixedSize ? width : 100000
+    minimumHeight: fixedSize ? height : 0
+    maximumHeight: fixedSize ? height : 100000
 
     readonly property string mode: Qt.application.arguments.length > 1 ? Qt.application.arguments[1] : ""
+
 
     Backend {
         id: backend
@@ -75,13 +78,20 @@ ApplicationWindow {
         onTriggered: wave.tick()
     }
 
-    Timer {
-        id: shotTimer
-        interval: 500
-        onTriggered: page.grabToImage(r => {
-            r.saveToFile(Qt.application.arguments[2]);
-            Qt.quit();
-        })
+    // S5: grab after a fixed number of rendered frames (not wall time): the pyramid is
+    // complete before the window opens and nothing animates, so frame 10 is the steady state.
+    FrameAnimation {
+        id: shotFrames
+        running: false
+        onTriggered: {
+            if (currentFrame < 10)
+                return;
+            running = false;
+            page.grabToImage(r => {
+                r.saveToFile(Qt.application.arguments[2]);
+                Qt.quit();
+            });
+        }
     }
 
     Component.onCompleted: {
@@ -92,7 +102,15 @@ ApplicationWindow {
         else if (mode === "a11y") {
             console.log("a11y: " + wave.a11yReport());
             Qt.callLater(Qt.quit);
-        } else if (mode === "shot")
-            shotTimer.start();
+        } else if (mode === "shot") {
+            // S5: the shot must not depend on the desktop (platform theme font/palette, font
+            // DPI): pixel-sized pinned font (FONTCONFIG_FILE has DejaVu only), light palette.
+            font.family = "DejaVu Sans";
+            font.pixelSize = 13;
+            palette.window = palette.button = "#efefef";
+            palette.windowText = palette.buttonText = palette.text = "#000000";
+            palette.base = "#ffffff";
+            shotFrames.start();
+        }
     }
 }

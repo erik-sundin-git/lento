@@ -21,7 +21,7 @@
       devShells.x86_64-linux.default = pkgs.mkShell {
         packages = with pkgs; [
           rustc cargo clippy rustfmt pkg-config mold
-          xvfb-run at-spi2-core python3 imagemagick mesa vulkan-loader
+          xvfb-run at-spi2-core python3 imagemagick mesa vulkan-loader sccache
         ] ++ qtPkgs ++ [ qtEnv ];
         # Qt in nixpkgs finds plugins and QML modules only through these paths (wrapQtAppsHook
         # does this for packages); the dev shell sets them by hand.
