@@ -113,12 +113,15 @@ pub enum Opened {
     Running(Job),
 }
 
+/// The result and a cache-write warning.
+type Done = Result<(Analysis, Option<String>), String>;
+
 /// A running analysis. Poll `progress`/`is_finished`, then `finish`. Dropping it cancels.
 #[derive(Debug)]
 pub struct Job {
     progress: Arc<AtomicU32>,
     cancel: Arc<AtomicBool>,
-    handle: Option<JoinHandle<Result<(Analysis, Option<String>), String>>>,
+    handle: Option<JoinHandle<Done>>,
 }
 
 impl Job {
