@@ -79,16 +79,19 @@ impl Keys for TermKeys {
 }
 
 /// Handles the events that have arrived, waiting up to `wait` for the first.
-fn drain(events: Events, view: &mut View, wait: Duration) -> Result<(), CliError> {
+/// True when the song finished decoding meanwhile.
+fn drain(events: Events, view: &mut View, wait: Duration) -> Result<bool, CliError> {
     let mut t = wait;
+    let mut decoded = false;
     while let Some(ev) = events(t) {
         if let Event::Error(e) = ev {
             return Err(CliError::Other(e.to_string()));
         }
+        decoded |= matches!(ev, Event::Decoded { .. });
         apply(ev, view);
         t = Duration::ZERO;
     }
-    Ok(())
+    Ok(decoded)
 }
 
 /// Saves the session; a failure (a read-only newer-version file, a full disk) is a message,
@@ -102,6 +105,7 @@ fn try_save(view: &mut View, events: Events, sctx: Option<&SessionCtx>) -> Optio
 
 /// Loads the song, restores the loop, then runs keys and drawing until quit. Returns a
 /// warning when the final save failed.
+#[cfg(test)]
 pub fn run_loop(
     engine: &Engine,
     events: Events,
@@ -111,6 +115,83 @@ pub fn run_loop(
     sctx: Option<&SessionCtx>,
     init: &Init,
 ) -> Result<Option<String>, CliError> {
+    run_loop_with(engine, events, keys, screen, view, sctx, init, None)
+}
+
+/// The song analysis of one run: starts once the song is fully decoded, is polled by the loop
+/// and dropped (so cancelled) with the run, i.e. when the song changes or closes (M7-07b).
+struct Analysing {
+    /// The analysis cache; `None` = no analysis in this run (tests, no cache directory).
+    cache: Option<PathBuf>,
+    id: Option<String>,
+    started: bool,
+    job: Option<lento_control::analysis::Job>,
+}
+
+impl Analysing {
+    fn new(cache: Option<PathBuf>, song: &Path) -> Self {
+        let id = cache
+            .as_ref()
+            .and_then(|_| lento_session::fast_id(song).ok());
+        Analysing {
+            cache,
+            id,
+            started: false,
+            job: None,
+        }
+    }
+
+    /// The song is fully decoded: take the cached result or start the job.
+    fn start(&mut self, engine: &Engine, view: &mut View) -> Option<Command> {
+        use lento_control::analysis::{self as an, Opened};
+        let (Some(root), Some(id)) = (self.cache.as_deref(), self.id.as_deref()) else {
+            return None;
+        };
+        self.started = true;
+        // A cache hit is cheap; otherwise the PCM is analysed in the thread.
+        if let Some(a) = an::cached(root, id) {
+            return view.apply_analysis(&a);
+        }
+        let pcm = engine.song_pcm()?;
+        match an::open(Some(root), id, pcm) {
+            Opened::Cached(a) => view.apply_analysis(&a),
+            Opened::Running(job) => {
+                self.job = Some(job);
+                None
+            }
+        }
+    }
+
+    /// Applies a finished job's result; the command to send, if the grid was filled.
+    fn poll(&mut self, view: &mut View) -> Option<Command> {
+        if !self.job.as_ref().is_some_and(|j| j.is_finished()) {
+            return None;
+        }
+        let (a, warn) = self.job.take()?.finish().ok()?;
+        if let Some(w) = warn {
+            tracing::warn!("analysis not cached: {w}");
+        }
+        let c = view.apply_analysis(&a);
+        if c.is_some() {
+            view.aux.dirty = true; // the auto grid is saved with the session
+        }
+        c
+    }
+}
+
+/// `run_loop` with the song analysis on (`analysis` = the cache directory).
+#[allow(clippy::too_many_arguments)]
+pub fn run_loop_with(
+    engine: &Engine,
+    events: Events,
+    keys: &mut dyn Keys,
+    screen: &mut dyn Screen,
+    view: &mut View,
+    sctx: Option<&SessionCtx>,
+    init: &Init,
+    analysis: Option<PathBuf>,
+) -> Result<Option<String>, CliError> {
+    let mut ana = Analysing::new(analysis, &init.path);
     engine.send(Command::Load {
         path: init.path.clone(),
     });
@@ -124,7 +205,16 @@ pub fn run_loop(
     let mut trainer = lento_control::TrainerDriver::default();
     loop {
         view.aux.clock = t0.elapsed().as_secs_f64();
-        drain(events, view, Duration::ZERO)?;
+        if drain(events, view, Duration::ZERO)?
+            && !ana.started
+            && let Some(c) = ana.start(engine, view)
+        {
+            view.aux.dirty = true;
+            engine.send(c);
+        }
+        if let Some(c) = ana.poll(view) {
+            engine.send(c);
+        }
         // The trainer's target action and chime, as in the window (SPEC-TRAIN-002 AC4).
         for c in trainer.observe(view) {
             view.note_sent(&c);
@@ -508,7 +598,7 @@ fn play_track(
             .transpose()
             .map_err(|e| CliError::Other(e.to_string()))?;
         let mut screen = LineScreen::new(std::io::stderr());
-        let r = run_loop(
+        let r = run_loop_with(
             engine,
             events,
             &mut keys,
@@ -516,6 +606,7 @@ fn play_track(
             &mut view,
             sctx.as_ref(),
             &init,
+            lento_control::analysis::default_cache(),
         );
         screen.finish();
         r
@@ -523,7 +614,7 @@ fn play_track(
         let _guard = screen::Guard::new(true).map_err(|e| CliError::Other(e.to_string()))?;
         let mut screen = TuiScreen::stdout(title, PeakSource::new(engine))
             .map_err(|e| CliError::Other(e.to_string()))?;
-        run_loop(
+        run_loop_with(
             engine,
             events,
             &mut keys,
@@ -531,6 +622,7 @@ fn play_track(
             &mut view,
             sctx.as_ref(),
             &init,
+            lento_control::analysis::default_cache(),
         )
     };
     *nav = std::mem::take(&mut view.aux.nav);

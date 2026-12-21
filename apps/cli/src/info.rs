@@ -21,6 +21,26 @@ pub struct Info {
     pub bit_depth: Option<u32>,
     pub tags: Tags,
     pub session: Session,
+    /// The cached song analysis, when there is one (`lento analyze` or the player made it).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub analysis: Option<Detected>,
+}
+
+/// Tempo and key of a cached analysis (M7-08); `null` where nothing was detected.
+#[derive(Debug, Serialize)]
+pub struct Detected {
+    pub bpm: Option<f64>,
+    pub key: Option<String>,
+}
+
+/// Reads the analysis cache; never runs an analysis.
+fn detected(path: &Path) -> Option<Detected> {
+    let root = lento_control::analysis::default_cache()?;
+    let a = lento_control::analysis::cached(&root, &lento_session::fast_id(path).ok()?)?;
+    Some(Detected {
+        bpm: a.tempo.map(|t| t.bpm),
+        key: a.key.map(|k| k.name()),
+    })
 }
 
 #[derive(Debug, Serialize)]
@@ -55,6 +75,7 @@ pub fn read(path: &Path, session: Option<&SessionCtx>) -> Result<Info, CliError>
             artist: i.artist.clone(),
             album: i.album.clone(),
         },
+        analysis: detected(path),
         session: match session.filter(|c| c.existed) {
             Some(c) => Session {
                 status: "stored",
@@ -83,8 +104,17 @@ pub fn render_text(i: &Info) -> String {
             i.session.loops, i.session.markers
         )
     };
+    let detected = i.analysis.as_ref().map_or_else(String::new, |d| {
+        let row =
+            |id: &str, v: String| format!("{:<12} {v}\n", format!("{}:", crate::i18n::tr(id)));
+        let none = tr!("cli-analyze-none");
+        row(
+            "cli-info-bpm",
+            d.bpm.map_or(none.clone(), |b| format!("{b:.1}")),
+        ) + &row("cli-info-key", d.key.clone().unwrap_or(none))
+    });
     format!(
-        "File:        {}\nDuration:    {dur}\nFormat:      {} / {}\nSample rate: {} Hz\nChannels:    {}\nBit depth:   {}\nTitle:       {}\nArtist:      {}\nAlbum:       {}\nSession:     {session}\n",
+        "File:        {}\nDuration:    {dur}\nFormat:      {} / {}\nSample rate: {} Hz\nChannels:    {}\nBit depth:   {}\nTitle:       {}\nArtist:      {}\nAlbum:       {}\nSession:     {session}\n{detected}",
         i.file,
         i.container,
         i.codec,
