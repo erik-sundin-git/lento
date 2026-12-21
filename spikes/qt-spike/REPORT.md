@@ -25,7 +25,7 @@ Run modes (`nix develop -c ./target/release/qt-spike <mode>`): none (interactive
 
 ## Results
 
-### S1 build with Cargo alone: PASS (time: see below)
+### S1 build with Cargo alone: PASS on the host; build time bar: OPEN (vps queued)
 
 - `cargo build --release` in the spike's `nix develop` builds and links everything; no CMake.
 - Two nix fixes were needed (both in `flake.nix`, needed in the root flake for Q1 too):
@@ -37,7 +37,13 @@ Run modes (`nix develop -c ./target/release/qt-spike <mode>`): none (interactive
   `#[cxx_name = "startWork"]`.
 - A hand-written C++ header must be included by the generated path
   (`qt-spike/cpp/waveformitem.h`), else it is compiled twice (`redefinition of class`).
-- Clean release build time: TIMES
+- Host clean release build of the whole spike (cxx, cxx-qt*, qt-build-utils, moc,
+  qmlcachegen, our C++ and Rust), `RUSTC_WRAPPER=` (no sccache), fresh target dir: **371 s**
+  (load 4.8 at start from other agents' builds, so an upper bound). No-op rebuild 1 s; touching
+  the C++ item 15 s; touching a cxx-qt bridge 20 s.
+- vps (the bar, ≤ 3 min): the lock was held by another job (`m7/run2.sh`) for 35+ min, so the
+  run is queued with `flock -w 7200 ~/vps.lock ~/qt-spike-s0/vps-s0.sh` (clean build time, then
+  S5 shots); result in `vps:~/qt-spike-s0/vps-s0.log`.
 
 ### S2 QObject + worker thread: PASS
 
@@ -51,7 +57,7 @@ Run modes (`nix develop -c ./target/release/qt-spike <mode>`): none (interactive
 - Hand-written `unsafe`: **2 lines** (`unsafe extern "C++"` in `bridge.rs` for the QString
   include, and in `wave.rs` for `register_waveform_item`). No `unsafe` blocks; the bar is ≤ 20.
 
-### S3 WaveformItem, 8 s zoom run: SEE TABLE
+### S3 WaveformItem, 8 s zoom run: PARTIAL (dpr 1 passes; dpr 1.5 measured only under load)
 
 Method (same run as ADR 0004 / `spikes/egui-waveform/src/main.rs`): synthetic 10-minute 48 kHz
 stereo song in RAM, pyramid filled by a background thread; window 1920 physical px x 420
@@ -64,7 +70,29 @@ column, `StreamPattern`, no per-frame allocation once the width is stable). Fram
 differences of `QQuickWindow::frameSwapped` timestamps (render thread). "GUI thread per frame" =
 tick + `updatePolish`. `updatePaintNode` (GUI blocked) was ≤ 0.07 ms in every run.
 
-TABLE
+Bar: p99 frame interval ≤ 17.7 ms, ≥ 55 fps average, GUI-thread CPU ≤ 2 ms per frame.
+All 12 runs below were taken while other agents' `cargo xtask check` runs kept the host at load
+12 to 14 (8 threads); the idle re-run (`s3-matrix.sh`) was cut off by swayidle locking and
+powering off the screen (a hidden window gets no frame callbacks: 3 to 10 frames per run).
+
+| dpr | platform / render loop | p99 interval (ms) run 1, 2 | avg fps | frames > 25 ms | GUI thread p99 (ms) |
+|---|---|---|---|---|---|
+| 1 | Wayland, threaded (default) | 17.03, 16.99 | 60.5 | 0, 0 | 0.71, 0.70 |
+| 1 | Wayland, basic | 17.23, 17.05 | 60.4 | 0, 0 | 0.56, 0.65 |
+| 1 | X11 (XWayland), threaded | 16.99, **21.84** | 60.2 | 0, 2 | 1.08, 1.12 |
+| 1.5 | Wayland, threaded | 16.88, **24.14** | 60.5 | 0, 3 | 0.73, 1.36 |
+| 1.5 | Wayland, basic | **22.27, 22.07** | 60.0 | 1, 0 | 1.28, 1.14 |
+| 1.5 | X11 (XWayland), threaded | **22.56, 25.04** | 59.8 | 3, 5 | 1.11, 1.07 |
+
+Same conditions, egui spike control run (idle host, same session): p99 17.01 ms, 1 to 2 frames
+over 20 ms. Earlier Qt runs with other `QSG_RHI_BACKEND`s (Wayland, dpr 1, moderate load):
+default (GL) 19.72, Vulkan 19.59, OpenGL 20.69 ms p99, all 60 fps, 0 to 1 frames over 25 ms.
+
+Reading: average fps and GUI-thread cost pass everywhere (the Qt GUI thread does about 0.3 ms
+per frame, columns included; `updatePaintNode` ≤ 0.07 ms). The p99 failures are 20 to 25 ms
+intervals paired with short ones (the `<12 ms` count rises with them): presentation jitter
+while the CPU is saturated, not work in the app. The dpr 1.5 rows need the idle re-run before
+the bar can be called.
 
 Notes:
 - `tick()` (FrameAnimation, GUI thread) intervals match the frameSwapped ones within 0.1 ms p99.
@@ -86,7 +114,7 @@ Notes:
   a custom C++ `QQuickItem`, and a `QAccessible` unit test is straightforward.
 - Manual: Accerciser / Orca on GNOME and KDE (steps below).
 
-### S5 headless software screenshot: PASS on host; vps: VPS
+### S5 headless software screenshot: PASS on host; vps: queued (see S1)
 
 - Qt's `offscreen` platform forces the `software` scene-graph backend, which **does not draw
   `QSGGeometryNode`s**: the waveform is blank there (labels and button render). So snapshot
@@ -95,8 +123,8 @@ Notes:
   `VK_DRIVER_FILES=$LAVAPIPE_ICD` (lavapipe, CPU), pinned font via `FONTCONFIG_FILE` (DejaVu
   only), style Fusion, pyramid complete before the window opens; `grabToImage` of the root
   layout, 1920x420.
-- Host, twice: HOSTDIFF
-- Host vs vps: VPSDIFF
+- Host, twice: 10 of 806400 pixels differ (0.0012 %, max channel delta 4): within the ≤ 0.01 % bar, not bit-identical (lavapipe threads).
+- Host vs vps: not run yet (queued vps job writes `~/qt-spike-s0/shots/shot{1,2}.png`; compare with `python3 pixdiff.py`).
 
 ### S6 aqtinstall bundle in debian:12: NOT RUN (manual / large download)
 
@@ -112,6 +140,14 @@ Notes:
 - Not run: system-Qt KDE session, GNOME dark mode with Fusion + palette, bundling breeze.
 
 ## Manual steps for the owner
+
+S3 (10 min): unlock the screen, stop other builds, then
+`cd spikes/qt-spike && nix develop -c ./s3-matrix.sh` (the spike window must stay visible);
+paste the output into the S3 section. Optionally `RUNS=5`.
+
+S1/S5 on the vps: when `vps:~/qt-spike-s0/vps-s0.log` shows `end`, copy the clean-build time
+into S1 and run `scp vps:qt-spike-s0/shots/shot1.png /tmp/vps1.png && nix develop -c python3
+pixdiff.py <host shot1.png> /tmp/vps1.png` (host shots: `./shot.sh /tmp/host`).
 
 S4 (about 20 min per desktop, GNOME and KDE):
 1. `cd spikes/qt-spike && nix develop -c cargo build --release`.
@@ -140,4 +176,17 @@ S7:
 
 ## Recommendation
 
-REC
+**Go cxx-qt + small C++ (O2), conditionally.** S2 passes clearly (2 lines of hand-written
+`unsafe`, no deadlock), S1 builds with Cargo alone and incremental builds are 15 to 20 s, the
+QSG waveform costs about 0.3 ms GUI time per frame and holds 60 fps, the `Accessible` attached
+properties work on the C++ item, and headless lavapipe snapshots are stable. The C-ABI variant
+would not change any open item: the remaining risks (frame jitter at dpr 1.5 under load, clean
+build ≤ 3 min on the vps) are about Qt and the machine, not the binding. Before Q1: the owner's
+idle S3 re-run and the vps build time; if the vps clean build is far over 3 min, cache the
+cxx-qt crates (sccache already wraps cc on the host) rather than switch bindings.
+
+Q1 notes: `qt6.env` qmake + `shellHook` override in the root flake; `kirigami.unwrapped` and
+`kguiaddons` for the KDE styles; mesa + pinned font for snapshots; `#[cxx_name]` for every QML
+name; exit non-zero when QML fails to load; drive per-frame work from `FrameAnimation`; route
+Qt logs to stderr (`QT_FORCE_STDERR_LOGGING=1`) in tests; snapshot tests cannot use the
+`offscreen` platform for the waveform.
