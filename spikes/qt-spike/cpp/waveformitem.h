@@ -35,6 +35,8 @@ public:
     Q_INVOKABLE void startAutoRun(double secs);
     /// One auto-run step; QML calls it from a FrameAnimation (once per frame).
     Q_INVOKABLE void tick();
+    /// S4: what the accessibility layer sees for this item (QAccessible interface).
+    Q_INVOKABLE QString a11yReport();
 
 signals:
     void viewChanged();

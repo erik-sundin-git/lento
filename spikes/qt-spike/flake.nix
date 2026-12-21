@@ -10,8 +10,8 @@
       qtPkgs = with pkgs; [
         qt6.qtbase qt6.qtdeclarative qt6.qtwayland qt6.qtsvg
         kdePackages.qqc2-desktop-style kdePackages.qqc2-breeze-style kdePackages.breeze
-        kdePackages.kirigami kdePackages.qt6ct kdePackages.kiconthemes kdePackages.sonnet
-        kdePackages.kcolorscheme kdePackages.frameworkintegration kdePackages.plasma-integration
+        kdePackages.kirigami.unwrapped kdePackages.qt6ct kdePackages.kiconthemes kdePackages.sonnet
+        kdePackages.kcolorscheme kdePackages.kguiaddons kdePackages.frameworkintegration kdePackages.plasma-integration
       ];
       # qmake in qt6.qtbase only reports qtbase's own prefix, so cxx-qt-build cannot find the
       # .prl files of Quick/QuickControls2 (qtdeclarative). qt6.env merges the modules into
@@ -33,6 +33,7 @@
           export QMAKE=${qtEnv}/bin/qmake
           # Software renderers for snapshots (S5): lavapipe (Vulkan) and llvmpipe (EGL/GL).
           export LAVAPIPE_ICD=$(echo ${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.*.json)
+          # (kdePackages.kirigami is a wrapper with no lib/; its QML lives in .unwrapped.)
           # One pinned font for host/vps-identical snapshots.
           export FONTCONFIG_FILE=${pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; }}
           export MESA_EGL_VENDOR=${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json

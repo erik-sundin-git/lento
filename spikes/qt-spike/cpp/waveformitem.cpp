@@ -4,6 +4,7 @@
 #include "qt-spike/src/wave.cxx.h"
 
 #include <QtCore/QCoreApplication>
+#include <QtGui/QAccessible>
 #include <QtGui/QGuiApplication>
 #include <QtQml/qqml.h>
 #include <QtQuick/QQuickWindow>
@@ -178,6 +179,22 @@ void WaveformItem::tick()
     m_pendingCpu += nowMs(t);
     if (el > m_runSecs)
         finishRun();
+}
+
+QString WaveformItem::a11yReport()
+{
+    QAccessible::setActive(true);
+    QAccessibleInterface *a = QAccessible::queryAccessibleInterface(this);
+    if (!a)
+        return QStringLiteral("no QAccessibleInterface");
+    QAccessibleInterface *p = a->parent();
+    return QStringLiteral("role=%1 name=\"%2\" description=\"%3\" focusable=%4 parentRole=%5 "
+                          "children=%6")
+        .arg(int(a->role()))
+        .arg(a->text(QAccessible::Name), a->text(QAccessible::Description))
+        .arg(a->state().focusable)
+        .arg(p ? int(p->role()) : -1)
+        .arg(a->childCount());
 }
 
 static void printStats(const char *name, std::vector<double> v)

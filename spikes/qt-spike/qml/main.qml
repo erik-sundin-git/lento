@@ -7,7 +7,7 @@ import SpikeWave
 
 ApplicationWindow {
     id: win
-    width: 1920
+    width: Math.round(1920 / Screen.devicePixelRatio) // 1920 physical px at any scale
     height: 420
     visible: true
     title: "Lento Qt spike"
@@ -45,6 +45,11 @@ ApplicationWindow {
             id: wave
             Layout.fillWidth: true
             Layout.fillHeight: true
+            activeFocusOnTab: true
+            Accessible.role: Accessible.Slider
+            Accessible.name: "Waveform"
+            Accessible.description: "Song overview, view " + viewLen.toFixed(1) + " s"
+            Accessible.focusable: true
 
             function xOf(t) { return (t - viewStart) / viewLen * width }
 
@@ -84,7 +89,10 @@ ApplicationWindow {
             wave.startAutoRun(8);
         else if (mode === "s2")
             backend.startWork(2000);
-        else if (mode === "shot")
+        else if (mode === "a11y") {
+            console.log("a11y: " + wave.a11yReport());
+            Qt.callLater(Qt.quit);
+        } else if (mode === "shot")
             shotTimer.start();
     }
 }
