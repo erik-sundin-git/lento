@@ -14,7 +14,7 @@ _Updated 2026-12-21 (session 20): 4 agents running (S0, M7-03, M7-06 review, M7-
 | 4 | Owner decisions pending | — | none (ADR 0010 wording, deny all-features, CLAUDE.md test layout approved 2026-12-17) |
 | 19 | Public repo (D1) | — | public 2026-12-17; ruleset `main`: no deletion, no force push, CI `linux (lint|test)` required, admin bypass (direct pushes OK) |
 | 5 | M6-01 version 0.3.0 + CHANGELOG | main | done 2026-12-13 |
-| 6 | batch checks | main | **m7b2 green** 2026-12-21 (host; M7-07 + M7-04) |
+| 6 | batch checks | main | **m7b3 green** 2026-12-21 (host; M7-09 + M7-07b) |
 | 9 | M6-09a user guide | main | merged 2026-12-17 (docs/user/, 10 pages) |
 | 10 | M6-09d architecture docs | main | merged 2026-12-17 |
 | 12 | M6-05 release tooling (ADR 0009) | main | merged 2026-12-17 (owner OK on release.yml); needs a batch check after m6b2 (`m6b3`) |
@@ -34,7 +34,7 @@ _Updated 2026-12-21 (session 20): 4 agents running (S0, M7-03, M7-06 review, M7-
 | 36 | M7-06 beat/key analysis | main | merged 2026-12-21 (Opus review: fix then merge; bpm range guard fixed by leader); next: M7-07, M7-08 |
 | 37 | M7-07 analysis on open | main | control/session merged 2026-12-21 (review: merge); next M7-07b frontend wiring; spec line `tempo.source` added (owner OK) |
 | 38 | M7-04 lead/backing backend | main | merged 2026-12-21 (review: merge; owner OK `--stem`); GUI start of second pass → M7-10; batch check `m7b2` next |
-| 39 | M7-09 `lento analyze` + M7-07b CLI wiring | main | merged 2026-12-21 (owner OK on analyze flag lines); batch check `m7b3` next; GUI half of M7-07b open |
+| 39 | M7-09 `lento analyze` + M7-07b CLI wiring | main | merged 2026-12-21 (owner OK on analyze flag lines); GUI half of M7-07b open |
 | 32 | `release/1.0` branch | origin | cut from v1.0.0-rc1 for 1.0 fixes; owner evaluating rc1 |
 | 33 | M7-04 prep: vps measurement | main (M7.md) | done 2026-12-21: default aufr33_viperx RoFormer, MDX-Net KARA_2 fast profile; next M7-04 backend (Sonnet) |
 | 34 | **Qt 6 GUI rewrite (owner: M7 priority 1)** | `agent/M7-S0-qt-spike` (f7f6970, pushed) | S0 done: S2, S3, S5 pass; S1 cold 569 s / warm sccache 142 s (pass only with cache); S4 auto pass (manual later); S6/S7 owner. Rec: go cxx-qt + sccache. ADR 0012 draft (Sonnet) running → owner |
