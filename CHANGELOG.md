@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.0-rc2 (2026-12-21)
+Fixes from testing rc1.
+
+- The library sidebar and the side drawer can be resized by dragging their inner edge; the
+  widths are kept (`gui.sidebar_width`, `gui.drawer_width`).
+- Right-click on a recent file: "Add to playlist" (adds it to the open playlist).
+- The empty "Folders" section is gone from the sidebar (folders come after 1.0).
+- A loop that is switched off is drawn grey; double-click inside the loop switches it on or off.
+- The A and B flags can be dragged by their letter tab as well as their line.
+
 ## 1.0.0-rc1 (2026-12-18, M6)
 First release candidate for 1.0: packaging, accessibility, translations and documentation.
 
