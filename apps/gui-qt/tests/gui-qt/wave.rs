@@ -57,7 +57,14 @@ fn one_column_per_physical_pixel_at_dpr_1_and_1_5() {
     let mut w = wave(800.0);
     for (dpr, cols) in [(1.0, 800), (1.5, 1200)] {
         let (f, out) = fill(&mut w, 100.0, dpr, 800.0);
-        assert_eq!(f, WaveFill { vertices: cols * 2, lines: false }, "dpr {dpr}");
+        assert_eq!(
+            f,
+            WaveFill {
+                vertices: cols * 2,
+                lines: false
+            },
+            "dpr {dpr}"
+        );
         // Columns step one physical pixel and stay inside the item (logical px).
         let last_x = out[(cols as usize - 1) * 4];
         assert!((out[4] - (1.0 / dpr) as f32).abs() < 1e-6, "dpr {dpr}");
@@ -101,13 +108,25 @@ fn zoom_levels_use_pyramid_raw_and_single_sample_paths() {
             assert_eq!(f.vertices, if lines { cols + 2 } else { cols * 2 });
             let used = &out[..f.vertices as usize * 2];
             assert!(used.iter().all(|v| v.is_finite()), "span {span} dpr {dpr}");
-            assert!(out[used.len()..].iter().all(|v| v.is_nan()), "wrote past the count");
+            assert!(
+                out[used.len()..].iter().all(|v| v.is_nan()),
+                "wrote past the count"
+            );
         }
     }
     // Samples: x runs across the view, from just left of 0 to just right of the width.
     let (f, out) = fill(&mut w, 100.0, 1.0, 500.0);
-    let xs: Vec<f32> = out[..f.vertices as usize * 2].iter().step_by(2).copied().collect();
-    assert!(xs[0] <= 0.0 && *xs.last().expect("x") >= 499.0, "{} .. {:?}", xs[0], xs.last());
+    let xs: Vec<f32> = out[..f.vertices as usize * 2]
+        .iter()
+        .step_by(2)
+        .copied()
+        .collect();
+    assert!(
+        xs[0] <= 0.0 && *xs.last().expect("x") >= 499.0,
+        "{} .. {:?}",
+        xs[0],
+        xs.last()
+    );
     assert!(xs.windows(2).all(|p| p[1] >= p[0]));
 }
 
@@ -155,7 +174,11 @@ fn follow_keeps_the_playhead_at_a_third_until_the_user_zooms() {
     assert!((vp.start() - (30.0 - vp.span() / 3.0)).abs() < 1e-9);
     w.viewport_mut().pause_follow(); // what `WaveModel.zoomAt` does
     w.follow(feed(40.0));
-    assert_eq!(w.viewport().start(), vp.start(), "follow paused by the user");
+    assert_eq!(
+        w.viewport().start(),
+        vp.start(),
+        "follow paused by the user"
+    );
     // Play again (a pause, then play) resumes follow.
     w.follow(Feed {
         playing: false,

@@ -136,8 +136,15 @@ impl Wave {
     /// stays fixed while zooming (no reallocation on the render thread). Never writes past
     /// `out`; no allocation once the column buffer has grown to the width.
     pub fn fill(&mut self, height: f64, dpr: f64, out: &mut [f32]) -> WaveFill {
-        let dpr = if dpr.is_finite() && dpr > 0.0 { dpr } else { 1.0 };
-        let rate = self.source.pcm().map_or(1.0, |p| f64::from(p.sample_rate()));
+        let dpr = if dpr.is_finite() && dpr > 0.0 {
+            dpr
+        } else {
+            1.0
+        };
+        let rate = self
+            .source
+            .pcm()
+            .map_or(1.0, |p| f64::from(p.sample_rate()));
         let vp = self.viewport;
         let (mid, half, px) = (height as f32 * 0.5, height as f32 * 0.5, (1.0 / dpr) as f32);
         let (kind, cols) = self.columns(dpr, out.len() / 4);
@@ -159,7 +166,13 @@ impl Wave {
                 let Some(last) = cols.len().checked_sub(1) else {
                     return WaveFill::default();
                 };
-                for (k, v) in out.as_chunks_mut::<2>().0.iter_mut().take(count).enumerate() {
+                for (k, v) in out
+                    .as_chunks_mut::<2>()
+                    .0
+                    .iter_mut()
+                    .take(count)
+                    .enumerate()
+                {
                     let k = k.min(last);
                     let (lo, hi) = cols[k];
                     let x = vp.x_at((first + k as u64) as f64 / rate);

@@ -289,7 +289,10 @@ fn stop_analysis_drops_the_running_analysis() {
 fn an_analysis_of_an_unreadable_file_is_reported() {
     let dir = temp_dir("no-id");
     let (w, rx) = worker();
-    let Job::Analyse { song, pcm, cache, .. } = analyse_job(&dir, 1) else {
+    let Job::Analyse {
+        song, pcm, cache, ..
+    } = analyse_job(&dir, 1)
+    else {
         unreachable!()
     };
     assert!(w.submit(Job::Analyse {
