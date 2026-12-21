@@ -56,8 +56,9 @@ ApplicationWindow {
         anchors.bottom: parent.bottom
         anchors.left: parent.left
         anchors.margins: 8
-        text: player.state + "  " + player.position.toFixed(2) + " / " + player.duration.toFixed(2)
-              + " s  " + player.speed.toFixed(0) + " %  " + player.status
+        text: player.state + "  " + Math.round(player.position * 100) / 100 + " / "
+              + Math.round(player.duration * 100) / 100 + " s  " + Math.round(player.speed)
+              + " %  " + player.status
     }
 
     // `--smoke` (tests): the window loads, the Rust property round-trips through QML, a few
