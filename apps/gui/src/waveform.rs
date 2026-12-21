@@ -245,7 +245,7 @@ impl WaveView {
     }
 
     /// The colour of the loop: the accent while it is on (or being drawn), dim when off.
-    fn loop_color(&self, t: &Tokens) -> Color32 {
+    pub fn loop_color(&self, t: &Tokens) -> Color32 {
         let drawing = self
             .drag
             .is_some_and(|d| matches!(d.kind, Kind::New | Kind::Extend));

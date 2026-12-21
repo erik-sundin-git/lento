@@ -120,3 +120,31 @@ fn first_run_hint_key_round_trips_and_defaults_to_unset() {
     assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
     assert_eq!(loaded.config.gui.first_run_hint, Some(false));
 }
+
+#[test]
+fn panel_width_keys_round_trip() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("panel-widths");
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let p = dir.join("config.toml");
+    fs::write(&p, "[gui]\ntheme = \"dark\"\n").unwrap();
+    write_edits(
+        &p,
+        &[
+            Edit::new("gui", "sidebar_width", EditValue::Float(300.0)),
+            Edit::new("gui", "drawer_width", EditValue::Float(420.0)),
+        ],
+    )
+    .unwrap();
+    let flags = Overrides {
+        config: Some(p),
+        ..Overrides::default()
+    };
+    let loaded = load_with(&flags, None, |k| {
+        (k == "LENTO_SESSION_DIR").then(|| "/tmp/s".to_owned())
+    })
+    .unwrap();
+    assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+    assert_eq!(loaded.config.gui.sidebar_width, Some(300.0));
+    assert_eq!(loaded.config.gui.drawer_width, Some(420.0));
+}
