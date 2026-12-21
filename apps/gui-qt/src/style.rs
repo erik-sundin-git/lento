@@ -141,7 +141,11 @@ pub fn config_path() -> Option<PathBuf> {
 }
 
 /// Writes the two panel widths (clamped) into `path`.
-pub fn write_widths(path: &Path, sidebar: f64, drawer: f64) -> Result<(), lento_config::ConfigError> {
+pub fn write_widths(
+    path: &Path,
+    sidebar: f64,
+    drawer: f64,
+) -> Result<(), lento_config::ConfigError> {
     let s = sidebar.clamp(SIDEBAR_RANGE.0, SIDEBAR_RANGE.1);
     let d = drawer.clamp(DRAWER_RANGE.0, DRAWER_RANGE.1);
     lento_config::write_edits(
