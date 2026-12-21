@@ -113,7 +113,7 @@ Notes:
 - Not done: `DrawLineStrip` mode below 1 frame per px (the 200 ms limit is above it at
   1920 px).
 
-### S4 accessibility: AUTOMATED PART PASS, manual part NOT RUN
+### S4 accessibility: AUTOMATED PART PASS; manual part deferred (owner 2026-12-21: accepted for the ADR, owner tests Accerciser/Orca later, before the GUI switch)
 
 - `qt-spike a11y` (any platform, also `offscreen`) queries `QAccessible::queryAccessibleInterface`
   for the C++ item with QML `Accessible.role: Accessible.Slider`, `name`, `description`,
