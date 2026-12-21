@@ -13,18 +13,25 @@
         kdePackages.kirigami kdePackages.qt6ct kdePackages.kiconthemes kdePackages.sonnet
         kdePackages.kcolorscheme kdePackages.frameworkintegration kdePackages.plasma-integration
       ];
+      # qmake in qt6.qtbase only reports qtbase's own prefix, so cxx-qt-build cannot find the
+      # .prl files of Quick/QuickControls2 (qtdeclarative). qt6.env merges the modules into
+      # one prefix with its own qmake.
+      qtEnv = pkgs.qt6.env "qt-spike-qt" (with pkgs.qt6; [ qtbase qtdeclarative qtwayland qtsvg ]);
     in {
       devShells.x86_64-linux.default = pkgs.mkShell {
         packages = with pkgs; [
           rustc cargo clippy rustfmt pkg-config mold
           xvfb-run at-spi2-core python3 imagemagick
-        ] ++ qtPkgs;
-        QMAKE = "${pkgs.qt6.qtbase}/bin/qmake";
+        ] ++ qtPkgs ++ [ qtEnv ];
         # Qt in nixpkgs finds plugins and QML modules only through these paths (wrapQtAppsHook
         # does this for packages); the dev shell sets them by hand.
         QT_PLUGIN_PATH = pkgs.lib.concatMapStringsSep ":" (p: "${p}/lib/qt-6/plugins") qtPkgs;
         QML_IMPORT_PATH = pkgs.lib.concatMapStringsSep ":" (p: "${p}/lib/qt-6/qml") qtPkgs;
         QML2_IMPORT_PATH = pkgs.lib.concatMapStringsSep ":" (p: "${p}/lib/qt-6/qml") qtPkgs;
+        # qtbase's setup hook exports QMAKE itself, so override it after the hooks ran.
+        shellHook = ''
+          export QMAKE=${qtEnv}/bin/qmake
+        '';
         CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS = "-C link-arg=-fuse-ld=mold";
       };
     };
