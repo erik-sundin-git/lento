@@ -25,28 +25,28 @@ Rectangle {
             Accessible.role: Accessible.PageTabList
 
             TabButton {
-                text: Tr.t("drawer-tab-loops")
+                text: Tr.t("drawer-tab-loops").replace("&", "&&")
                 implicitHeight: LentoStyle.minControl
                 font.pixelSize: LentoStyle.fontSize
-                Accessible.name: text
+                Accessible.name: text.replace("&&", "&")
             }
             TabButton {
-                text: Tr.t("drawer-tab-eq")
+                text: Tr.t("drawer-tab-eq").replace("&", "&&")
                 implicitHeight: LentoStyle.minControl
                 font.pixelSize: LentoStyle.fontSize
-                Accessible.name: text
+                Accessible.name: text.replace("&&", "&")
             }
             TabButton {
-                text: Tr.t("drawer-tab-trainer")
+                text: Tr.t("drawer-tab-trainer").replace("&", "&&")
                 implicitHeight: LentoStyle.minControl
                 font.pixelSize: LentoStyle.fontSize
-                Accessible.name: text
+                Accessible.name: text.replace("&&", "&")
             }
             TabButton {
-                text: Tr.t("drawer-tab-export")
+                text: Tr.t("drawer-tab-export").replace("&", "&&")
                 implicitHeight: LentoStyle.minControl
                 font.pixelSize: LentoStyle.fontSize
-                Accessible.name: text
+                Accessible.name: text.replace("&&", "&")
             }
         }
 

@@ -44,9 +44,8 @@ TestCase {
     function make(comp) {
         const c = createTemporaryObject(comp, tc)
         verify(c !== null)
-        const got = []
-        c.requested.connect(v => got.push(v))
-        c.got = got
+        c.requested.connect(v => tc.asked.push(v))
+        tc.asked = []
         return c
     }
 
@@ -55,7 +54,7 @@ TestCase {
         c.stepBy(1, false)
         c.stepBy(-1, false)
         c.stepBy(1, true)
-        compare(c.got, [105, 95, 101])
+        compare(tc.asked, [105, 95, 101])
     }
 
     function test_speed_clamps_to_20_200() {
@@ -64,7 +63,7 @@ TestCase {
         c.stepBy(1, false)
         c.value = 22
         c.stepBy(-1, false)
-        compare(c.got, [200, 20])
+        compare(tc.asked, [200, 20])
     }
 
     function test_pitch_steps_one_semitone_and_clamps() {
@@ -72,14 +71,14 @@ TestCase {
         c.stepBy(1, false)
         c.value = 12
         c.stepBy(1, false)
-        compare(c.got, [1, 12])
+        compare(tc.asked, [1, 12])
     }
 
     function test_reset_goes_to_default() {
         const c = make(speedComp)
         c.value = 140
         c.reset()
-        compare(c.got, [100])
+        compare(tc.asked, [100])
     }
 
     function test_typed_entry() {
@@ -89,11 +88,11 @@ TestCase {
         verify(c.commitText("0.75x"))
         verify(c.commitText("500"))
         verify(!c.commitText("fast"))
-        compare(c.got, [75, 75, 75, 200])
+        compare(tc.asked, [75, 75, 75, 200])
         const p = make(pitchComp)
         verify(p.commitText("+3 st"))
         verify(p.commitText("-2"))
-        compare(p.got, [3, -2])
+        compare(tc.asked, [3, -2])
     }
 
     function test_default_and_badge() {

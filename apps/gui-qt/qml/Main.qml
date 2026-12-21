@@ -25,7 +25,7 @@ ApplicationWindow {
 
         Rectangle {
             anchors.fill: parent
-            color: root.palette.window
+            color: LentoStyle.bg
         }
 
         Shell {

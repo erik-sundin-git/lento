@@ -22,6 +22,7 @@ Rectangle {
             text: Tr.t("playlist-recent-files")
             font.bold: true
             font.pixelSize: LentoStyle.fontSize
+            color: LentoStyle.text
             Accessible.role: Accessible.Heading
         }
         Label {
@@ -33,6 +34,7 @@ Rectangle {
             text: Tr.t("playlist-heading")
             font.bold: true
             font.pixelSize: LentoStyle.fontSize
+            color: LentoStyle.text
             Accessible.role: Accessible.Heading
         }
         Item {

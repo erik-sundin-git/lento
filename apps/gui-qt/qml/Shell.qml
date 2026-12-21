@@ -106,8 +106,9 @@ Item {
     }
 
     // The waveform goes here (Q3: `Waveform {}` fills it).
-    Item {
+    Rectangle {
         id: waveArea
+        color: LentoStyle.bg
         objectName: "waveArea"
         anchors.top: menu.bottom
         anchors.bottom: transport.top

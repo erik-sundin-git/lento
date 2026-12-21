@@ -108,6 +108,7 @@ Rectangle {
             text: root.clock(root.player.position) + " / " + root.clock(root.player.duration)
             font.pixelSize: LentoStyle.fontSize * 1.4
             font.family: "monospace"
+            color: LentoStyle.text
             Layout.leftMargin: LentoStyle.spacing
             Accessible.name: Tr.t("qt-transport-time")
             Accessible.role: Accessible.StaticText

@@ -86,6 +86,7 @@ RowLayout {
         Layout.preferredHeight: LentoStyle.minControl
         horizontalAlignment: TextInput.AlignHCenter
         font.pixelSize: LentoStyle.fontSize
+        color: LentoStyle.text
         text: root.display
         selectByMouse: true
         Accessible.name: Tr.t("value-value", { name: root.name })
