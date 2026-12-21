@@ -2843,8 +2843,12 @@ dependencies = [
  "cxx-qt",
  "cxx-qt-build",
  "cxx-qt-lib",
+ "hound",
+ "lento-audio-out",
  "lento-config",
  "lento-control",
+ "lento-engine",
+ "lento-session",
  "png",
 ]
 

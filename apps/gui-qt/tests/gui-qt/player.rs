@@ -1,0 +1,291 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Q2: the engine bridge without Qt. `Player` (the presenter behind `PlayerModel`) drives a
+//! real engine on the null audio backend (wall clock, no sound card), with the worker's
+//! results delivered through a channel the way `CxxQtThread::queue` delivers them in the app.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver};
+use std::time::{Duration, Instant};
+
+use lento_audio_out::{NullOutput, SystemClock};
+use lento_engine::{AudioPlayback, Engine, EngineConfig};
+use lento_gui_qt::player::{Player, Setup};
+use lento_gui_qt::tick::{Changed, FrameTick, Shown};
+use lento_gui_qt::worker::{Done, Job, Worker};
+
+/// A mono 8 kHz WAV of `secs` seconds written to `dir`: a quiet 100 Hz saw with a loud
+/// 25 ms click every 0.5 s (120 BPM), so the analysis finds a tempo.
+fn wav(dir: &Path, secs: u32) -> PathBuf {
+    let spec = hound::WavSpec {
+        channels: 1,
+        sample_rate: 8000,
+        bits_per_sample: 16,
+        sample_format: hound::SampleFormat::Int,
+    };
+    let p = dir.join("song.wav");
+    let mut w = hound::WavWriter::create(&p, spec).expect("create wav");
+    for i in 0..8000 * secs {
+        let gain = if i % 4000 < 200 { 700 } else { 30 };
+        w.write_sample(((i % 80) as i16 - 40) * gain)
+            .expect("write sample");
+    }
+    w.finalize().expect("finish wav");
+    p
+}
+
+fn temp_dir(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("lento-gui-qt-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).expect("temp dir");
+    d
+}
+
+struct Rig {
+    player: Player,
+    done: Receiver<Done>,
+}
+
+impl Rig {
+    fn new(setup: Setup) -> Self {
+        let clock = Arc::new(SystemClock::default());
+        let pb = AudioPlayback::new(NullOutput::new(clock)).expect("null playback");
+        let (engine, events) = Engine::with_playback(EngineConfig::default(), pb).expect("engine");
+        let (tx, done) = mpsc::channel();
+        let player = Player::new(engine, events, setup, move |d| {
+            let _ = tx.send(d);
+        });
+        Rig { player, done }
+    }
+
+    /// Ticks at ~60 Hz (worker results applied as they arrive) until `f` holds.
+    fn until(&mut self, what: &str, f: impl Fn(&Player) -> bool) {
+        let end = Instant::now() + Duration::from_secs(20);
+        loop {
+            while let Ok(d) = self.done.try_recv() {
+                self.player.done(d);
+            }
+            self.player.tick(Instant::now());
+            if f(&self.player) {
+                return;
+            }
+            assert!(Instant::now() < end, "timed out waiting for {what}");
+            std::thread::sleep(Duration::from_millis(16));
+        }
+    }
+}
+
+#[test]
+fn open_play_seek_and_speed_reach_the_engine() {
+    let dir = temp_dir("open");
+    let song = wav(&dir, 4);
+    let mut r = Rig::new(Setup::default());
+    r.player.open(song);
+    // Opening plays at once (as in the egui window); events were drained to get here.
+    r.until("playing", |p| p.shown().playing && p.shown().duration > 3.9);
+    assert!(r.player.drained() > 0, "no engine events drained");
+    assert_eq!(r.player.shown().state, "playing");
+
+    let t0 = r.player.shown().position;
+    r.until("position advances", |p| p.shown().position > t0 + 0.2);
+
+    r.player.seek(2.5);
+    r.until("seek", |p| p.engine().snapshot().position.secs() >= 2.5);
+    assert!(r.player.shown().position >= 2.5);
+
+    r.player.set_speed(70.0);
+    r.until("speed in the engine", |p| {
+        (p.engine().snapshot().params.speed.percent() - 70.0).abs() < 1e-6
+    });
+    assert!((r.player.shown().speed - 70.0).abs() < 1e-6);
+
+    r.player.set_pitch(-2.0);
+    r.until("pitch in the engine", |p| {
+        p.engine().snapshot().params.pitch.total_cents() == -200
+    });
+
+    r.player.pause();
+    r.until("paused", |p| !p.shown().playing);
+    assert_eq!(r.player.shown().state, "paused");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Ticks for 0.8 s, longer than the view holds a sent loop against engine echoes.
+fn settle(r: &mut Rig) {
+    let end = Instant::now() + Duration::from_millis(800);
+    r.until("settle", |_| Instant::now() >= end);
+}
+
+#[test]
+fn loop_set_and_toggled_through_control() {
+    let dir = temp_dir("loop");
+    let song = wav(&dir, 4);
+    let mut r = Rig::new(Setup::default());
+    r.player.open(song);
+    r.until("loaded", |p| p.shown().duration > 3.9);
+    r.player.set_loop(2.0, 1.0);
+    r.until("loop", |p| p.shown().loop_on);
+    // Past the view's hold time the engine's echo decides: looping is still on.
+    settle(&mut r);
+    assert!(r.player.shown().loop_on, "the engine did not loop");
+    assert_eq!(
+        (r.player.shown().loop_a, r.player.shown().loop_b),
+        (1.0, 2.0)
+    );
+    r.player.set_loop_on(false);
+    r.until("loop off", |p| !p.shown().loop_on);
+    // Moving an existing loop keeps looping off (SPEC-GUI-010 AC9).
+    r.player.set_loop(0.5, 1.5);
+    settle(&mut r);
+    let s = r.player.shown();
+    assert_eq!((s.loop_a, s.loop_b, s.loop_on), (0.5, 1.5, false));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_file_that_cannot_open_is_a_status_line() {
+    let dir = temp_dir("bad");
+    let bad = dir.join("not-audio.wav");
+    std::fs::write(&bad, b"nothing here").expect("write");
+    let mut r = Rig::new(Setup::default());
+    r.player.open(bad);
+    r.until("status", |p| p.shown().status.contains("Cannot open"));
+    assert_eq!(r.player.shown().state, "empty");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn tick_reports_only_changed_fields() {
+    let mut r = Rig::new(Setup::default());
+    let first = r.player.tick(Instant::now());
+    assert!(first.has(Changed::STATE), "the first tick shows the state");
+    let again = r.player.tick(Instant::now());
+    assert!(again.is_empty(), "nothing changed: {again:?}");
+    r.player.set_speed(80.0);
+    let c = r.player.tick(Instant::now());
+    assert!(c.has(Changed::SPEED) && !c.has(Changed::POSITION), "{c:?}");
+
+    let a = Shown::default();
+    let b = Shown {
+        position: 1.0,
+        ..Shown::default()
+    };
+    assert_eq!(Changed::between(&a, &b), Changed(Changed::POSITION));
+}
+
+#[test]
+fn frame_driven_while_playing_or_dragging_else_idle_timer() {
+    let mut t = FrameTick::default();
+    assert!(!t.frame_driven(false));
+    assert!(t.frame_driven(true));
+    t.dragging = true;
+    assert!(t.frame_driven(false));
+
+    let mut r = Rig::new(Setup::default());
+    r.player.tick(Instant::now());
+    assert!(!r.player.shown().frame_driven);
+    r.player.set_dragging(true);
+    assert!(r.player.tick(Instant::now()).has(Changed::FRAME_DRIVEN));
+    assert!(r.player.shown().frame_driven);
+}
+
+#[test]
+fn analysis_runs_on_the_worker_after_decode() {
+    let dir = temp_dir("analysis");
+    let song = wav(&dir, 12);
+    let mut r = Rig::new(Setup {
+        store: None,
+        analysis_cache: Some(dir.join("cache")),
+    });
+    r.player.open(song);
+    r.until("loaded", |p| p.shown().duration > 11.9);
+    assert!(r.player.view().aux.grid.is_none());
+    // `Done::Analysed` came back through the channel and set the auto tempo grid.
+    r.until("analysed grid in the view", |p| {
+        p.view().aux.grid.is_some() && p.view().session.tempo_is_auto()
+    });
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_failed_open_does_not_cancel_the_running_analysis() {
+    let dir = temp_dir("keep");
+    let song = wav(&dir, 12);
+    let bad = dir.join("not-audio.wav");
+    std::fs::write(&bad, b"nothing here").expect("write");
+    let mut r = Rig::new(Setup {
+        store: None,
+        analysis_cache: Some(dir.join("cache")),
+    });
+    r.player.open(song);
+    r.until("loaded", |p| p.shown().duration > 11.9);
+    // Decoded has started the analysis; a bad file's probe fails meanwhile.
+    r.player.open(bad);
+    r.until("status", |p| p.shown().status.contains("Cannot open"));
+    r.until("analysis still applied", |p| p.view().aux.grid.is_some());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_panicking_job_is_reported_and_the_worker_keeps_going() {
+    let dir = temp_dir("panic");
+    let song = wav(&dir, 1);
+    let (tx, rx) = mpsc::channel();
+    let w = Worker::new(move |d| {
+        let _ = tx.send(d);
+    });
+    assert!(w.submit(Job::Call {
+        what: "test job".into(),
+        f: Box::new(|| panic!("boom")),
+    }));
+    assert!(w.submit(Job::Open {
+        path: song,
+        store: None,
+    }));
+    let wait = || rx.recv_timeout(Duration::from_secs(10)).expect("a result");
+    match wait() {
+        Done::Failed(e) => assert!(e.contains("test job") && e.contains("boom"), "{e}"),
+        d => panic!("expected Failed, got {d:?}"),
+    }
+    assert!(matches!(wait(), Done::Opened { result: Ok(_), .. }));
+    drop(w);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn dropping_the_worker_cancels_its_jobs() {
+    let dir = temp_dir("cancel");
+    let song = wav(&dir, 300);
+    let (tx, rx) = mpsc::channel();
+    let w = Worker::new(move |d| {
+        let _ = tx.send(d);
+    });
+    let (engine, events) = Engine::new(EngineConfig::default()).expect("engine");
+    engine.send(lento_engine::Command::Load { path: song.clone() });
+    let end = Instant::now() + Duration::from_secs(20);
+    while !matches!(
+        events.recv_deadline(end).expect("decode"),
+        lento_engine::Event::Decoded { .. }
+    ) {}
+    let pcm = engine.song_pcm().expect("pcm");
+    let queued = w.submit(Job::Analyse {
+        song: 1,
+        path: song,
+        pcm,
+        cache: dir.join("cache"),
+    });
+    assert!(queued);
+    std::thread::sleep(Duration::from_millis(50));
+    let t = Instant::now();
+    drop(w);
+    assert!(
+        t.elapsed() < Duration::from_secs(5),
+        "drop took {:?}",
+        t.elapsed()
+    );
+    assert!(
+        rx.try_recv().is_err(),
+        "a result was delivered after cancel"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}

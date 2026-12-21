@@ -18,5 +18,6 @@ fn main() {
     .crate_include_root(Some("cpp".to_owned()))
     .files(["src/bridge.rs", "src/style.rs", "src/tr.rs"])
     .cpp_file("cpp/qmltest.cpp")
+    .file("src/player.rs")
     .build();
 }

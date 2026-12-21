@@ -19,13 +19,24 @@ path = "src/main.rs"
 # cxx-qt is pinned exactly: its API still moves between releases; upgrade on purpose (ADR 0012).
 [dependencies]
 cxx = "1.0.206"
-lento-config = { path = "../../crates/config" }
-lento-control = { path = "../../crates/control", default-features = false }
 cxx-qt = "=0.10.0"
 cxx-qt-lib = { version = "=0.10.0", features = ["qt_gui", "qt_qml", "qt_quickcontrols"] }
+lento-config = { path = "../../crates/config" }
+lento-control = { path = "../../crates/control", default-features = false }
+lento-engine = { path = "../../crates/engine", default-features = false }
+lento-session = { path = "../../crates/session" }
 
-# Snapshot tests decode PNGs; `png` is already in Cargo.lock (egui side), no new crate.
+[features]
+default = ["pipewire", "pulseaudio"]
+# Desktop audio backends (cpal), as in `apps/gui`.
+pipewire = ["lento-engine/pipewire", "lento-control/pipewire"]
+pulseaudio = ["lento-engine/pulseaudio", "lento-control/pulseaudio"]
+
+# Tests drive the engine on the null audio backend (a wall clock, no sound card; CLAUDE.md).
 [dev-dependencies]
+hound = "3.5.1"
+lento-audio-out = { path = "../../crates/audio-out" }
+# Snapshot tests decode PNGs; `png` is already in Cargo.lock (egui side), no new crate.
 png = "0.18"
 
 [build-dependencies]

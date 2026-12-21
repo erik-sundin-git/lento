@@ -10,6 +10,7 @@
 use lento_gui_qt as _;
 
 mod harness;
+mod player;
 mod presenter;
 mod qmltest;
 mod smoke;

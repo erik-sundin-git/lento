@@ -799,3 +799,4 @@ cli-info-bpm = BPM
 
 # Qt GUI (ADR 0012)
 qt-window-title = Lento
+qt-job-failed = Bakgrundsjobbet misslyckades: { $error }

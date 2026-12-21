@@ -1,0 +1,574 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The engine bridge: [`Player`], a plain-Rust presenter over `lento_control` (testable without
+//! Qt), and `PlayerModel`, the thin QObject QML sees.
+//!
+//! Threads (architecture.md section 2): everything here runs on the GUI thread. Per tick it
+//! reads the engine's lock-free snapshot and drains events with `try_recv`; commands go out
+//! with `engine.send`, which never blocks. Slow jobs run on the [`Worker`].
+
+use std::path::PathBuf;
+use std::time::Instant;
+
+use lento_control::i18n::now_args;
+use lento_control::session::{
+    Init, SessionCtx, apply, new_view, param_commands, restore, send_counted,
+};
+use lento_control::{Action, PlayheadEstimator, View, plan};
+use lento_engine::{Command, Engine, EngineConfig, EngineWarning, Event, PlayState, Receiver};
+use lento_session::{Session, Store};
+
+use crate::tick::{Changed, FrameTick, Shown};
+use crate::worker::{Done, Job, Worker};
+
+/// Where the player keeps sessions and analyses; `None` turns each off (tests).
+#[derive(Debug, Default)]
+pub struct Setup {
+    pub store: Option<Store>,
+    pub analysis_cache: Option<PathBuf>,
+}
+
+/// The player state behind `PlayerModel`.
+#[derive(Debug)]
+pub struct Player {
+    // First, so it drops first: the jobs are cancelled before the engine goes.
+    worker: Worker,
+    engine: Engine,
+    events: Receiver<Event>,
+    view: View,
+    head: PlayheadEstimator,
+    t0: Instant,
+    setup: Setup,
+    /// A probed song waiting for `Loaded`, with its session.
+    pending: Option<(PathBuf, Option<Box<SessionCtx>>)>,
+    /// The loaded song and its session (saving comes with the session issue).
+    song: Option<(PathBuf, Option<Box<SessionCtx>>)>,
+    status: String,
+    drive: FrameTick,
+    shown: Shown,
+    drained: u64,
+}
+
+impl Player {
+    /// `deliver` hands worker results back to the GUI thread, where they go to [`Player::done`].
+    pub fn new(
+        engine: Engine,
+        events: Receiver<Event>,
+        setup: Setup,
+        deliver: impl Fn(Done) + Send + 'static,
+    ) -> Self {
+        let now = Instant::now();
+        Player {
+            worker: Worker::new(deliver),
+            engine,
+            events,
+            view: new_view(Session::default(), Default::default(), Default::default()),
+            head: PlayheadEstimator::new(now),
+            t0: now,
+            setup,
+            pending: None,
+            song: None,
+            status: String::new(),
+            drive: FrameTick::default(),
+            shown: Shown::default(),
+            drained: 0,
+        }
+    }
+
+    /// The system's audio output, else an engine without sound (and a status line saying so).
+    pub fn start_engine() -> Option<(Engine, Receiver<Event>, String)> {
+        let cfg = EngineConfig::default();
+        match Engine::live(cfg.clone(), None) {
+            Ok((e, r)) => Some((e, r, String::new())),
+            Err(err) => Engine::new(cfg).ok().map(|(e, r)| {
+                (
+                    e,
+                    r,
+                    now_args("app-no-device", &[("error", err.to_string())]),
+                )
+            }),
+        }
+    }
+
+    pub fn engine(&self) -> &Engine {
+        &self.engine
+    }
+
+    /// The player view (loop, grid, session); tests read it.
+    pub fn view(&self) -> &View {
+        &self.view
+    }
+
+    pub fn shown(&self) -> &Shown {
+        &self.shown
+    }
+
+    /// Engine events drained so far.
+    pub fn drained(&self) -> u64 {
+        self.drained
+    }
+
+    pub fn set_status(&mut self, s: String) {
+        self.status = s;
+    }
+
+    /// Opens `path`: probe and session lookup on the worker, then `Load` from [`Player::done`].
+    pub fn open(&mut self, path: PathBuf) {
+        let store = self.setup.store.clone();
+        let ok = self.worker.submit(Job::Open { path, store });
+        self.worker_alive(ok);
+    }
+
+    /// A worker result, on the GUI thread.
+    pub fn done(&mut self, d: Done) {
+        match d {
+            Done::Opened {
+                path,
+                result: Ok(ctx),
+            } => {
+                self.engine.send(Command::Load { path: path.clone() });
+                self.pending = Some((path, ctx));
+            }
+            Done::Opened {
+                path,
+                result: Err(e),
+            } => {
+                let name = path.file_name().map_or_else(
+                    || path.display().to_string(),
+                    |n| n.to_string_lossy().into_owned(),
+                );
+                self.status = now_args("files-cannot-open", &[("name", name), ("why", e)]);
+            }
+            Done::Analysed { song, apply } if song == self.engine.snapshot().song => {
+                if let Some(c) = apply(&mut self.view) {
+                    self.view.aux.dirty = true;
+                    self.send(c);
+                }
+            }
+            Done::Analysed { .. } => {} // a song replaced meanwhile
+            Done::Failed(e) => self.status = now_args("qt-job-failed", &[("error", e)]),
+        }
+    }
+
+    pub fn toggle_play(&mut self) {
+        self.act(Action::TogglePlay);
+    }
+
+    pub fn play(&mut self) {
+        if self.view.state != PlayState::Playing {
+            self.act(Action::TogglePlay);
+        }
+    }
+
+    pub fn pause(&mut self) {
+        if self.view.state == PlayState::Playing {
+            self.act(Action::TogglePlay);
+        }
+    }
+
+    /// Seconds of the song.
+    pub fn seek(&mut self, t: f64) {
+        self.clock();
+        for c in self.view.click_seek(t) {
+            self.send(c);
+        }
+    }
+
+    /// Percent (100 = original speed).
+    pub fn set_speed(&mut self, pct: f64) {
+        let d = pct - self.view.speed.percent();
+        if d != 0.0 {
+            self.act(Action::SpeedStep(d));
+        }
+    }
+
+    /// Semitones, rounded to cents.
+    pub fn set_pitch(&mut self, semitones: f64) {
+        let d = (semitones * 100.0).round() as i32 - self.view.pitch.total_cents();
+        if d != 0 {
+            self.act(Action::PitchStep(d));
+        }
+    }
+
+    /// A loop from `a` to `b` (any order): a new loop turns looping on, an existing one
+    /// moves and keeps looping on or off (`View::edit_region`, SPEC-GUI-010 AC9).
+    pub fn set_loop(&mut self, a: f64, b: f64) {
+        self.clock();
+        let c = self.view.edit_region(a.min(b), a.max(b));
+        self.send(c);
+    }
+
+    pub fn set_loop_on(&mut self, on: bool) {
+        if on != self.view.looping {
+            self.act(Action::ToggleLoop);
+        }
+    }
+
+    pub fn set_dragging(&mut self, on: bool) {
+        self.drive.dragging = on;
+    }
+
+    /// One tick on the GUI thread: drain events, read the snapshot, move the playhead
+    /// estimate; returns the fields that changed since the last tick.
+    pub fn tick(&mut self, now: Instant) -> Changed {
+        self.view.aux.clock = now.duration_since(self.t0).as_secs_f64();
+        while let Ok(ev) = self.events.try_recv() {
+            self.drained += 1;
+            self.on_event(ev, now);
+        }
+        let snap = self.engine.snapshot();
+        self.view.state = snap.state;
+        if let Some(d) = snap.duration {
+            self.view.duration = d.secs();
+        }
+        let region = self.view.region.filter(|_| self.view.looping);
+        self.head.feed(
+            snap.position.secs(),
+            snap.state,
+            snap.params.speed.ratio(),
+            region.map(|r| (r.a().secs(), r.b().secs())),
+            now,
+        );
+        self.view.take_pos(self.head.at(now));
+        if !self.view.msg.is_empty() {
+            self.status = std::mem::take(&mut self.view.msg);
+        }
+        let next = self.shown_now();
+        let changed = Changed::between(&self.shown, &next);
+        self.shown = next;
+        changed
+    }
+
+    fn shown_now(&self) -> Shown {
+        let v = &self.view;
+        let playing = v.state == PlayState::Playing;
+        Shown {
+            state: format!("{:?}", v.state).to_lowercase(),
+            playing,
+            position: v.pos,
+            duration: v.duration,
+            speed: v.speed.percent(),
+            pitch: f64::from(v.pitch.total_cents()) / 100.0,
+            loop_a: v.region.map_or(-1.0, |r| r.a().secs()),
+            loop_b: v.region.map_or(-1.0, |r| r.b().secs()),
+            loop_on: v.looping,
+            status: self.status.clone(),
+            frame_driven: self.drive.frame_driven(playing),
+        }
+    }
+
+    fn on_event(&mut self, ev: Event, now: Instant) {
+        let pending_path = self.pending.as_ref().map(|p| p.0.clone());
+        match &ev {
+            Event::Loaded { info } if pending_path.as_ref() == Some(&info.path) => {
+                if let Some((path, ctx)) = self.pending.take() {
+                    self.switch(path, ctx);
+                }
+                return;
+            }
+            // A song superseded by a later open: its session is not the one to restore.
+            Event::Loaded { .. } if pending_path.is_some() => return,
+            Event::Warning(EngineWarning::LoadFailed(w)) if pending_path.is_some() => {
+                self.pending = None;
+                self.status = now_args("warn-load-failed", &[("error", w.to_string())]);
+            }
+            Event::Error(e) => {
+                self.pending = None;
+                self.status = e.to_string();
+            }
+            Event::LoopWrapped { .. } => self.head.wrapped(now),
+            Event::Decoded { .. } => self.analyse(),
+            _ => {}
+        }
+        if self.song.is_some() {
+            apply(ev, &mut self.view);
+        }
+    }
+
+    /// The engine has the new song: a fresh view with its session, restored (plays at once).
+    fn switch(&mut self, path: PathBuf, ctx: Option<Box<SessionCtx>>) {
+        let session = ctx
+            .as_ref()
+            .filter(|c| c.existed)
+            .map(|c| c.session.clone())
+            .unwrap_or_default();
+        let clock = self.view.aux.clock;
+        self.view = new_view(session, self.view.speed, self.view.pitch);
+        self.view.aux.clock = clock;
+        self.view.duration = self.engine.snapshot().duration.map_or(0.0, |d| d.secs());
+        if self.view.session != Session::default() {
+            for c in param_commands(&mut self.view) {
+                send_counted(&self.engine, &mut self.view, c);
+            }
+        }
+        let init = Init {
+            path: path.clone(),
+            start: None,
+            paused: false,
+            flags: Default::default(),
+            loop_name: None,
+            offset_ms: 0,
+        };
+        restore(&self.engine, &mut self.view, &init);
+        if let Some(w) = ctx.as_ref().map(|c| c.warnings.join("; ")) {
+            self.status = w;
+        }
+        self.song = Some((path, ctx));
+    }
+
+    /// The song is fully decoded: analyse it on the worker (tempo grid), if analyses are on.
+    fn analyse(&mut self) {
+        let (Some(cache), Some((path, _))) = (&self.setup.analysis_cache, &self.song) else {
+            return;
+        };
+        if let Some(pcm) = self.engine.song_pcm() {
+            let ok = self.worker.submit(Job::Analyse {
+                song: self.engine.snapshot().song,
+                path: path.clone(),
+                pcm,
+                cache: cache.clone(),
+            });
+            self.worker_alive(ok);
+        }
+    }
+
+    /// A job could not be queued (the worker thread is gone): say so on the status line.
+    fn worker_alive(&mut self, ok: bool) {
+        if !ok {
+            self.status = now_args("qt-job-failed", &[("error", "no worker thread".into())]);
+        }
+    }
+
+    fn clock(&mut self) {
+        self.view.aux.clock = self.t0.elapsed().as_secs_f64();
+    }
+
+    fn act(&mut self, a: Action) {
+        self.clock();
+        for c in plan(&mut self.view, a).commands {
+            self.send(c);
+        }
+    }
+
+    fn send(&mut self, c: Command) {
+        self.view.note_sent(&c);
+        self.engine.send(c);
+    }
+}
+
+#[cxx_qt::bridge]
+pub mod qobject {
+    // SAFETY: only declares `QString` as cxx-qt-lib's own type; no foreign function here.
+    unsafe extern "C++" {
+        include!("cxx-qt-lib/qstring.h");
+        type QString = cxx_qt_lib::QString;
+    }
+
+    extern "RustQt" {
+        /// The player seen by QML as `PlayerModel { }`. Properties are read-only; QML changes
+        /// them through the invokables. Loop edges are -1 without a loop.
+        #[qobject]
+        #[qml_element]
+        #[qproperty(QString, state, READ, NOTIFY)]
+        #[qproperty(bool, playing, READ, NOTIFY)]
+        #[qproperty(f64, position, READ, NOTIFY)]
+        #[qproperty(f64, duration, READ, NOTIFY)]
+        #[qproperty(f64, speed, READ, NOTIFY)]
+        #[qproperty(f64, pitch, READ, NOTIFY)]
+        #[qproperty(f64, loop_a, cxx_name = "loopA", READ, NOTIFY)]
+        #[qproperty(f64, loop_b, cxx_name = "loopB", READ, NOTIFY)]
+        #[qproperty(bool, loop_on, cxx_name = "loopOn", READ, NOTIFY)]
+        #[qproperty(QString, status, READ, NOTIFY)]
+        #[qproperty(bool, frame_driven, cxx_name = "frameDriven", READ, NOTIFY)]
+        #[qproperty(i32, idle_interval, cxx_name = "idleInterval", READ, CONSTANT)]
+        type PlayerModel = super::PlayerModelRust;
+
+        /// One frame tick (`FrameAnimation` while `frameDriven`, else the idle `Timer`).
+        #[qinvokable]
+        fn tick(self: Pin<&mut PlayerModel>);
+        /// A local file path.
+        #[qinvokable]
+        fn open(self: Pin<&mut PlayerModel>, path: &QString);
+        #[qinvokable]
+        #[cxx_name = "togglePlay"]
+        fn toggle_play(self: Pin<&mut PlayerModel>);
+        #[qinvokable]
+        fn play(self: Pin<&mut PlayerModel>);
+        #[qinvokable]
+        fn pause(self: Pin<&mut PlayerModel>);
+        #[qinvokable]
+        fn seek(self: Pin<&mut PlayerModel>, secs: f64);
+        #[qinvokable]
+        #[cxx_name = "setSpeed"]
+        fn set_speed(self: Pin<&mut PlayerModel>, percent: f64);
+        #[qinvokable]
+        #[cxx_name = "setPitch"]
+        fn set_pitch(self: Pin<&mut PlayerModel>, semitones: f64);
+        #[qinvokable]
+        #[cxx_name = "setLoop"]
+        fn set_loop(self: Pin<&mut PlayerModel>, a: f64, b: f64);
+        #[qinvokable]
+        #[cxx_name = "setLoopOn"]
+        fn set_loop_on(self: Pin<&mut PlayerModel>, on: bool);
+        #[qinvokable]
+        #[cxx_name = "setDragging"]
+        fn set_dragging(self: Pin<&mut PlayerModel>, on: bool);
+    }
+
+    impl cxx_qt::Threading for PlayerModel {}
+    impl cxx_qt::Initialize for PlayerModel {}
+}
+
+use core::pin::Pin;
+use cxx_qt::{CxxQtType, Threading};
+use cxx_qt_lib::QString;
+
+/// Rust state behind `PlayerModel`: the properties as last emitted, and the player.
+#[derive(Debug)]
+pub struct PlayerModelRust {
+    state: QString,
+    playing: bool,
+    position: f64,
+    duration: f64,
+    speed: f64,
+    pitch: f64,
+    loop_a: f64,
+    loop_b: f64,
+    loop_on: bool,
+    status: QString,
+    frame_driven: bool,
+    idle_interval: i32,
+    player: Option<Player>,
+}
+
+impl Default for PlayerModelRust {
+    fn default() -> Self {
+        PlayerModelRust {
+            state: QString::default(),
+            playing: false,
+            position: 0.0,
+            duration: 0.0,
+            speed: 100.0,
+            pitch: 0.0,
+            loop_a: -1.0,
+            loop_b: -1.0,
+            loop_on: false,
+            status: QString::default(),
+            frame_driven: false,
+            idle_interval: crate::tick::IDLE_INTERVAL_MS,
+            player: None,
+        }
+    }
+}
+
+impl cxx_qt::Initialize for qobject::PlayerModel {
+    fn initialize(mut self: Pin<&mut Self>) {
+        let qt = self.qt_thread();
+        // Worker results come back as queued calls on the GUI thread; after the model is
+        // gone `queue` fails and the result is dropped.
+        let deliver = move |d: Done| {
+            let _ = qt.queue(move |mut m: Pin<&mut qobject::PlayerModel>| {
+                if let Some(p) = m.as_mut().rust_mut().player.as_mut() {
+                    p.done(d);
+                }
+            });
+        };
+        let setup = Setup {
+            store: Store::from_env(),
+            analysis_cache: lento_control::analysis::default_cache(),
+        };
+        if let Some((engine, events, status)) = Player::start_engine() {
+            let mut p = Player::new(engine, events, setup, deliver);
+            p.set_status(status);
+            self.as_mut().rust_mut().player = Some(p);
+        }
+        self.tick();
+    }
+}
+
+/// A property's change signal.
+type Signal = fn(Pin<&mut qobject::PlayerModel>);
+
+impl qobject::PlayerModel {
+    fn with(mut self: Pin<&mut Self>, f: impl FnOnce(&mut Player)) {
+        if let Some(p) = self.as_mut().rust_mut().player.as_mut() {
+            f(p);
+        }
+    }
+
+    pub fn tick(mut self: Pin<&mut Self>) {
+        let mut ticked = None;
+        self.as_mut().with(|p| {
+            let c = p.tick(Instant::now());
+            ticked = (!c.is_empty()).then(|| (c, p.shown().clone()));
+        });
+        let Some((c, s)) = ticked else {
+            return;
+        };
+        // Copy only what changed, then emit its signal (QML re-reads nothing else).
+        let mut r = self.as_mut().rust_mut();
+        r.state = QString::from(&s.state);
+        r.status = QString::from(&s.status);
+        (r.playing, r.position, r.duration) = (s.playing, s.position, s.duration);
+        (r.speed, r.pitch, r.frame_driven) = (s.speed, s.pitch, s.frame_driven);
+        (r.loop_a, r.loop_b, r.loop_on) = (s.loop_a, s.loop_b, s.loop_on);
+        let emit: [(u16, Signal); 11] = [
+            (Changed::STATE, Self::state_changed),
+            (Changed::PLAYING, Self::playing_changed),
+            (Changed::POSITION, Self::position_changed),
+            (Changed::DURATION, Self::duration_changed),
+            (Changed::SPEED, Self::speed_changed),
+            (Changed::PITCH, Self::pitch_changed),
+            (Changed::LOOP_A, Self::loop_a_changed),
+            (Changed::LOOP_B, Self::loop_b_changed),
+            (Changed::LOOP_ON, Self::loop_on_changed),
+            (Changed::STATUS, Self::status_changed),
+            (Changed::FRAME_DRIVEN, Self::frame_driven_changed),
+        ];
+        for (bit, signal) in emit {
+            if c.has(bit) {
+                signal(self.as_mut());
+            }
+        }
+    }
+
+    pub fn open(self: Pin<&mut Self>, path: &QString) {
+        let path = PathBuf::from(path.to_string());
+        self.with(|p| p.open(path));
+    }
+
+    pub fn toggle_play(self: Pin<&mut Self>) {
+        self.with(Player::toggle_play);
+    }
+
+    pub fn play(self: Pin<&mut Self>) {
+        self.with(Player::play);
+    }
+
+    pub fn pause(self: Pin<&mut Self>) {
+        self.with(Player::pause);
+    }
+
+    pub fn seek(self: Pin<&mut Self>, secs: f64) {
+        self.with(|p| p.seek(secs));
+    }
+
+    pub fn set_speed(self: Pin<&mut Self>, percent: f64) {
+        self.with(|p| p.set_speed(percent));
+    }
+
+    pub fn set_pitch(self: Pin<&mut Self>, semitones: f64) {
+        self.with(|p| p.set_pitch(semitones));
+    }
+
+    pub fn set_loop(self: Pin<&mut Self>, a: f64, b: f64) {
+        self.with(|p| p.set_loop(a, b));
+    }
+
+    pub fn set_loop_on(self: Pin<&mut Self>, on: bool) {
+        self.with(|p| p.set_loop_on(on));
+    }
+
+    pub fn set_dragging(self: Pin<&mut Self>, on: bool) {
+        self.with(|p| p.set_dragging(on));
+    }
+}
