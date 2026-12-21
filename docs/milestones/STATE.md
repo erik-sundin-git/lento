@@ -37,7 +37,7 @@ _Updated 2026-12-21 (session 20): 4 agents running (S0, M7-03, M7-06 review, M7-
 | 39 | M7-09 `lento analyze` + M7-07b CLI wiring | main | merged 2026-12-21 (owner OK on analyze flag lines); GUI half of M7-07b open |
 | 32 | `release/1.0` branch | origin | cut from v1.0.0-rc1 for 1.0 fixes; owner evaluating rc1 |
 | 33 | M7-04 prep: vps measurement | main (M7.md) | done 2026-12-21: default aufr33_viperx RoFormer, MDX-Net KARA_2 fast profile; next M7-04 backend (Sonnet) |
-| 34 | **Qt 6 GUI rewrite (owner: M7 priority 1)** | main | ADR 0012 accepted 2026-12-21 (option (a): persist CI sccache); spike merged; next Wave 1: Q1 `apps/gui-qt` scaffold (Opus) |
+| 34 | **Qt 6 GUI rewrite (owner: M7 priority 1)** | main | ADR 0012 accepted 2026-12-21 (option (a): persist CI sccache); spike merged; Q1 `apps/gui-qt` scaffold: Opus agent running (`agent/Q1-gui-qt-scaffold`); then Q2, Q5, Q14 |
 | 15 | M6-07e CLI error texts | main | merged 2026-12-17 (review: merge); owner: sv wording of `cli-err-*`; needs batch check `m6b8` |
 | 16 | M6-04b onnxruntime from source (Flatpak) | `agent/M6-04b-onnxruntime-src` (pushed) | **deferred to M8+** (owner 2026-12-18); vps run `m6-04b-fp2` cancelled at step ~825/1181 (owner 2026-12-18) |
 | 17 | M6-10 AUR | main | PKGBUILD merged; publishing **deferred to M8+** (owner 2026-12-18) |
