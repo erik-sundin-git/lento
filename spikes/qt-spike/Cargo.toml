@@ -19,3 +19,10 @@ cxx-qt-build = { version = "0.10.0", features = ["link_qt_object_files"] }
 
 [profile.release]
 debug = "line-tables-only"
+
+# S1: cxx-qt-lib's build script compiles ~55 thin C++ wrappers over Qt headers (90 % of a clean
+# build). Its cc flags follow this package's profile: no debug info, -O1, for the C++ (and the
+# small Rust wrappers).
+[profile.release.package.cxx-qt-lib]
+opt-level = 1
+debug = false
