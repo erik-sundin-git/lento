@@ -5,6 +5,10 @@
 use crate::model::{Eq, Loop, Marker, Session, TempoGrid};
 use lento_types::{Clamped, LoopRegion, ParseError, Time, validate_name};
 
+/// `TempoGrid::source` values: from the song analysis, or set by the user.
+const GRID_AUTO: &str = "auto";
+const GRID_MANUAL: &str = "manual";
+
 /// Seconds after a marker within which "previous" goes to the marker before it (SPEC-MARK-002 AC1).
 const PREV_WINDOW_S: f64 = 0.5;
 
@@ -369,8 +373,31 @@ impl Session {
             beats_per_bar: g.beats_per_bar().into(),
             snap,
             snap_unit,
+            source: Some(GRID_MANUAL.into()),
             extra,
         });
+    }
+
+    /// True when the stored grid came from the song analysis (M7-07); a grid without a source
+    /// (old files) is manual.
+    pub fn tempo_is_auto(&self) -> bool {
+        self.tempo
+            .as_ref()
+            .is_some_and(|t| t.source.as_deref() == Some(GRID_AUTO))
+    }
+
+    /// Stores an analysed grid (source "auto") unless the user set one: no grid yet, or an
+    /// earlier auto grid, which is replaced. Returns whether it was stored.
+    pub fn set_auto_tempo_grid(&mut self, g: &lento_types::TempoGrid) -> bool {
+        if self.tempo.is_some() && !self.tempo_is_auto() {
+            return false;
+        }
+        let snap = self.tempo.as_ref().is_some_and(|t| t.snap);
+        self.set_tempo_grid(g, snap);
+        if let Some(t) = self.tempo.as_mut() {
+            t.source = Some(GRID_AUTO.into());
+        }
+        true
     }
 
     pub fn clear_tempo_grid(&mut self) {
@@ -603,6 +630,37 @@ mod tests {
         assert_eq!(t.extra["future"], 7);
         s.clear_tempo_grid();
         assert!(s.tempo_grid().is_none());
+    }
+
+    #[test]
+    fn auto_grid_fills_only_when_no_manual_grid_and_user_edits_make_it_manual() {
+        let g = lento_types::TempoGrid::new(100.0, Time::ZERO, 4).value;
+        let h = lento_types::TempoGrid::new(140.0, Time::from_secs(1.0), 3).value;
+        let mut s = Session::default();
+        assert!(s.set_auto_tempo_grid(&g) && s.tempo_is_auto());
+        assert!(s.set_auto_tempo_grid(&h), "an auto grid is replaced");
+        assert_eq!(s.tempo.as_ref().unwrap().bpm, 140.0);
+        s.set_tempo_grid(&g, true); // a user edit
+        assert!(!s.tempo_is_auto());
+        assert!(
+            !s.set_auto_tempo_grid(&h),
+            "a manual grid is never replaced"
+        );
+        assert_eq!(s.tempo.as_ref().unwrap().bpm, 100.0);
+    }
+
+    #[test]
+    fn old_grid_without_source_is_manual_and_round_trips() {
+        let mut s: Session = serde_json::from_str(
+            r#"{"tempo":{"bpm":90.0,"downbeat_s":0.5,"beats_per_bar":4,"snap":true}}"#,
+        )
+        .unwrap();
+        assert!(!s.tempo_is_auto());
+        assert!(!s.set_auto_tempo_grid(&lento_types::TempoGrid::new(70.0, Time::ZERO, 4).value));
+        let back: Session = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back, s);
+        s.clear_tempo_grid();
+        assert!(s.set_auto_tempo_grid(&lento_types::TempoGrid::new(70.0, Time::ZERO, 4).value));
     }
 
     #[test]

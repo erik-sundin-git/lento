@@ -43,7 +43,7 @@ sect!(/// A marker.
     [Default] Marker { id: String, t: f64, label: String, color: Option<String> });
 sect!(/// Tempo grid and snap setting.
     [] TempoGrid { bpm: f64, downbeat_s: f64, beats_per_bar: u32, snap: bool,
-               snap_unit: Option<String> });
+               snap_unit: Option<String>, source: Option<String> });
 sect!(/// Pre-roll, gap and count-in settings. `gap_s` is always the gap in seconds. A gap set in
     /// beats also has `gap_unit` = "beats" and the count in `gap_beats`; without them (old files)
     /// the gap is in seconds.
@@ -111,6 +111,7 @@ impl Default for TempoGrid {
             beats_per_bar: 4,
             snap: false,
             snap_unit: None,
+            source: None,
             extra: Extra::new(),
         }
     }

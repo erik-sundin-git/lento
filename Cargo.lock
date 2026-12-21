@@ -2591,6 +2591,7 @@ version = "1.0.0-rc1"
 dependencies = [
  "fluent-bundle",
  "hound",
+ "lento-analysis",
  "lento-audio-out",
  "lento-engine",
  "lento-render",
