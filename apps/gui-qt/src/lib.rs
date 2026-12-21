@@ -4,7 +4,6 @@
 //! its initializers into every target of the package).
 
 pub mod bridge;
-pub mod shot;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};

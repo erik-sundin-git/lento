@@ -16,7 +16,9 @@ ApplicationWindow {
     }
 
     // The scene root: `--shot` grabs this item (the window's own content item has no QML
-    // engine, so it cannot be grabbed). Window-wide content goes inside it.
+    // engine, so it cannot be grabbed). Window-wide content goes inside it; ApplicationWindow
+    // `header`/`footer`/`menuBar` sit outside it and would be missing from snapshots, so the
+    // transport bar and menus belong inside `scene` too.
     Item {
         id: scene
         anchors.fill: parent
@@ -61,7 +63,8 @@ ApplicationWindow {
         onTriggered: Qt.exit(4)
     }
 
-    // `--shot <png> [--size WxH] [--frames N]` (tests, see src/shot.rs): after N rendered
+    // `--shot <png> [--size WxH] [--frames N]` (tests; defaults 1920x420 and 5
+    // frames, the only place they are defined): after N rendered
     // frames save the scene item to <png> and exit 0; save failure exits 5, no grab in
     // 20 s exits 4. Needs the RHI scene graph (Xvfb + lavapipe).
     function argAfter(name) {
