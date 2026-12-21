@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Singleton: xtask lints this file with the `import` category off (a false file-level
+// "not declared as singleton" warning; cxx-qt's generated qmldir declares it).
 pragma Singleton
 import QtQuick
 import org.lento.app

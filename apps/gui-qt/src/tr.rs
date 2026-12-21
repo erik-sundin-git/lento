@@ -91,7 +91,8 @@ impl qobject::TrBackend {
 
     fn switch_language(mut self: Pin<&mut Self>, code: &QString) {
         let code = code.to_string();
-        let resolved = lento_control::i18n::resolve_locale(Some(&code), None, None, None);
+        // "auto" follows the environment locale, like start-up.
+        let resolved = resolve_locale_env(Some(&code));
         self.as_mut().rust_mut().i18n = Arc::new(I18n::new(resolved));
         self.as_mut().set_language(QString::from(resolved));
         let next = self.revision().wrapping_add(1);

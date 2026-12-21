@@ -21,7 +21,7 @@ pub fn ftl_ids(ftl: &str) -> BTreeSet<String> {
         .collect()
 }
 
-/// The literal ids of `Tr.t("id"` calls in `qml` (a non-literal first argument is skipped).
+/// The literal ids of `Tr.t("id"` / `Tr.t('id'` calls in `qml` (a non-literal first argument is skipped).
 pub fn qml_ids(qml: &str) -> Vec<String> {
     let mut out = Vec::new();
     for (at, pat) in qml.match_indices("Tr.t(") {
@@ -30,10 +30,11 @@ pub fn qml_ids(qml: &str) -> Vec<String> {
             continue;
         }
         let rest = qml[at + pat.len()..].trim_start();
-        let Some(rest) = rest.strip_prefix('"') else {
+        let Some(quote) = rest.chars().next().filter(|c| *c == '"' || *c == '\'') else {
             continue;
         };
-        if let Some(end) = rest.find('"') {
+        let rest = &rest[1..];
+        if let Some(end) = rest.find(quote) {
             out.push(rest[..end].to_owned());
         }
     }
@@ -86,5 +87,10 @@ mod tests {
         assert_eq!(m.len(), 1, "{m:?}");
         assert!(m[0].contains("b-two") && m[0].contains("sv"));
         assert!(!ftl_ids("c-three = x").is_empty());
+    }
+
+    #[test]
+    fn single_quoted_ids_are_checked_too() {
+        assert_eq!(qml_ids("Tr.t('a-one') + Tr.t(\"b\")"), ["a-one", "b"]);
     }
 }
