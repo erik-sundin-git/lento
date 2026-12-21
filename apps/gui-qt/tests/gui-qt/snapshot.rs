@@ -31,10 +31,17 @@ pub fn load_png(path: &Path) -> Rgba {
     buf.truncate(info.buffer_size());
     let data = match info.color_type {
         png::ColorType::Rgba => buf,
-        png::ColorType::Rgb => buf.chunks(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect(),
+        png::ColorType::Rgb => buf
+            .chunks(3)
+            .flat_map(|p| [p[0], p[1], p[2], 255])
+            .collect(),
         other => panic!("unsupported PNG colour type {other:?}"),
     };
-    Rgba { width: info.width, height: info.height, data }
+    Rgba {
+        width: info.width,
+        height: info.height,
+        data,
+    }
 }
 
 pub fn save_png(path: &Path, img: &Rgba) {
@@ -43,7 +50,9 @@ pub fn save_png(path: &Path, img: &Rgba) {
     let mut enc = png::Encoder::new(std::io::BufWriter::new(file), img.width, img.height);
     enc.set_color(png::ColorType::Rgba);
     enc.set_depth(png::BitDepth::Eight);
-    enc.write_header().and_then(|mut w| w.write_image_data(&img.data)).expect("write png");
+    enc.write_header()
+        .and_then(|mut w| w.write_image_data(&img.data))
+        .expect("write png");
 }
 
 /// Result of comparing two images.
@@ -62,7 +71,12 @@ pub fn compare(actual: &Rgba, golden: &Rgba) -> Option<Diff> {
     }
     let mut image = vec![0u8; actual.data.len()];
     let mut differing = 0;
-    for ((a, g), out) in actual.data.chunks(4).zip(golden.data.chunks(4)).zip(image.chunks_mut(4)) {
+    for ((a, g), out) in actual
+        .data
+        .chunks(4)
+        .zip(golden.data.chunks(4))
+        .zip(image.chunks_mut(4))
+    {
         if a == g {
             out.copy_from_slice(&[a[0] / 4 + 190, a[1] / 4 + 190, a[2] / 4 + 190, 255]);
         } else {
@@ -74,7 +88,11 @@ pub fn compare(actual: &Rgba, golden: &Rgba) -> Option<Diff> {
     Some(Diff {
         differing,
         total,
-        image: Some(Rgba { width: actual.width, height: actual.height, data: image }),
+        image: Some(Rgba {
+            width: actual.width,
+            height: actual.height,
+            data: image,
+        }),
     })
 }
 
@@ -83,8 +101,10 @@ fn within_tolerance(d: &Diff) -> bool {
 }
 
 fn out_dir() -> PathBuf {
-    let target = std::env::var_os("CARGO_TARGET_DIR")
-        .map_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target"), PathBuf::from);
+    let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(
+        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target"),
+        PathBuf::from,
+    );
     target.join("qt-snapshots")
 }
 
@@ -106,7 +126,12 @@ pub fn assert_snapshot(name: &str, args: &[&str]) {
     let mut full: Vec<&str> = vec!["--shot", shot];
     full.extend_from_slice(args);
     let out = run_app(&full);
-    assert_eq!(out.status.code(), Some(0), "--shot failed (4 = no grab, 5 = save failed):\n{}", text(&out));
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "--shot failed (4 = no grab, 5 = save failed):\n{}",
+        text(&out)
+    );
 
     let golden_path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/gui-qt/snapshots")
@@ -127,7 +152,11 @@ pub fn assert_snapshot(name: &str, args: &[&str]) {
     let Some(diff) = compare(&actual, &golden) else {
         panic!(
             "snapshot `{name}`: size {}x{} but golden is {}x{}; actual at {}",
-            actual.width, actual.height, golden.width, golden.height, actual_path.display()
+            actual.width,
+            actual.height,
+            golden.width,
+            golden.height,
+            actual_path.display()
         );
     };
     if !within_tolerance(&diff) {
@@ -153,7 +182,11 @@ fn empty_window_matches_golden() {
 
 #[test]
 fn compare_counts_differing_pixels_and_respects_tolerance() {
-    let blank = |v: u8| Rgba { width: 100, height: 100, data: vec![v; 40_000] };
+    let blank = |v: u8| Rgba {
+        width: 100,
+        height: 100,
+        data: vec![v; 40_000],
+    };
     let same = compare(&blank(7), &blank(7)).expect("same size");
     assert_eq!(same.differing, 0);
     assert!(within_tolerance(&same));
@@ -164,7 +197,13 @@ fn compare_counts_differing_pixels_and_respects_tolerance() {
     assert_eq!(d.differing, 1);
     assert!(within_tolerance(&d));
     one.data[4] = 9;
-    assert!(!within_tolerance(&compare(&one, &blank(7)).expect("same size")));
-    let small = Rgba { width: 1, height: 1, data: vec![0; 4] };
+    assert!(!within_tolerance(
+        &compare(&one, &blank(7)).expect("same size")
+    ));
+    let small = Rgba {
+        width: 1,
+        height: 1,
+        data: vec![0; 4],
+    };
     assert!(compare(&small, &blank(7)).is_none());
 }

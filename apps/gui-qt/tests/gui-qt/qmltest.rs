@@ -68,8 +68,16 @@ fn qml_test_cases_pass() {
 fn failing_qml_test_is_reported_with_its_message() {
     let failures = run_qml_dir("expected_fail").expect_err("tst_failing.qml must fail");
     assert_eq!(failures.len(), 1, "{failures:#?}");
-    assert!(failures[0].test.contains("failing::test_wrong_sum"), "{failures:#?}");
-    assert!(failures[0].message.contains("Compared values are not the same"), "{failures:#?}");
+    assert!(
+        failures[0].test.contains("failing::test_wrong_sum"),
+        "{failures:#?}"
+    );
+    assert!(
+        failures[0]
+            .message
+            .contains("Compared values are not the same"),
+        "{failures:#?}"
+    );
 }
 
 #[test]

@@ -22,13 +22,20 @@ pub const EXIT_QML_LOAD_FAILED: i32 = 2;
 pub fn run_qmltest(dir: &str, extra: &[String]) -> i32 {
     use std::ffi::CString;
     unsafe extern "C" {
-        fn lento_qmltest(argc: i32, argv: *mut *mut std::ffi::c_char, dir: *const std::ffi::c_char) -> i32;
+        fn lento_qmltest(
+            argc: i32,
+            argv: *mut *mut std::ffi::c_char,
+            dir: *const std::ffi::c_char,
+        ) -> i32;
     }
     let mut owned: Vec<CString> = vec![c"lento-gui-qt".to_owned()];
     owned.extend(extra.iter().filter_map(|a| CString::new(a.as_str()).ok()));
-    let mut argv: Vec<*mut std::ffi::c_char> = owned.iter().map(|a| a.as_ptr().cast_mut()).collect();
+    let mut argv: Vec<*mut std::ffi::c_char> =
+        owned.iter().map(|a| a.as_ptr().cast_mut()).collect();
     argv.push(std::ptr::null_mut());
-    let Ok(dir) = CString::new(dir) else { return EXIT_QML_LOAD_FAILED };
+    let Ok(dir) = CString::new(dir) else {
+        return EXIT_QML_LOAD_FAILED;
+    };
     let argc = i32::try_from(owned.len()).unwrap_or(1);
     // SAFETY: `argv` is a null-terminated array of `argc` valid C strings that outlive the call;
     // `dir` is a valid C string; Qt copies what it keeps.

@@ -15,9 +15,21 @@ ApplicationWindow {
         status: "ready"
     }
 
-    Label {
-        anchors.centerIn: parent
-        text: bridge.status
+    // The scene root: `--shot` grabs this item (the window's own content item has no QML
+    // engine, so it cannot be grabbed). Window-wide content goes inside it.
+    Item {
+        id: scene
+        anchors.fill: parent
+
+        Rectangle {
+            anchors.fill: parent
+            color: root.palette.window
+        }
+
+        Label {
+            anchors.centerIn: parent
+            text: bridge.status
+        }
     }
 
     // `--smoke` (tests): the window loads, the Rust property round-trips through QML, a few
@@ -50,7 +62,7 @@ ApplicationWindow {
     }
 
     // `--shot <png> [--size WxH] [--frames N]` (tests, see src/shot.rs): after N rendered
-    // frames save the content item to <png> and exit 0; save failure exits 5, no grab in
+    // frames save the scene item to <png> and exit 0; save failure exits 5, no grab in
     // 20 s exits 4. Needs the RHI scene graph (Xvfb + lavapipe).
     function argAfter(name) {
         const a = Qt.application.arguments
@@ -70,7 +82,7 @@ ApplicationWindow {
             if (currentFrame < root.shotFrames)
                 return
             running = false
-            root.contentItem.grabToImage(function(result) {
+            scene.grabToImage(function(result) {
                 Qt.exit(result.saveToFile(root.shotPath) ? 0 : 5)
             })
         }
