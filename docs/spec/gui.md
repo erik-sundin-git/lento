@@ -13,7 +13,7 @@ From top to bottom:
 5. **Practice controls:** speed (circular dial with ± buttons and 50/75/100% quick buttons), pitch semitones, pitch cents, and a trainer card (start → target, step, progress).
 6. **Status line:** audio device, sample rate, output latency, CPU use, quality mode.
 
-[v1] A collapsible **library sidebar** on the left (recent files, folders, playlists) and a tabbed **drawer** on the right (Loops & Markers, EQ & Mix, Trainer, Export). In MVP, recent files are in the open menu and named loops are in the header; from M4-14b they are under File > Open Recent.
+[v1] A collapsible **library sidebar** on the left (recent files, playlists; folders after 1.0) and a tabbed **drawer** on the right (Loops & Markers, EQ & Mix, Trainer, Export). Both can be resized by dragging their inner edge, within limits, and keep their width across runs. Right-click on a recent file offers "Add to playlist" with the existing playlists. (Owner, 2026-12-21: folders hidden for 1.0.) In MVP, recent files are in the open menu and named loops are in the header; from M4-14b they are under File > Open Recent.
 
 [v1] A **menu bar** above the header bar: File, Edit, View, Playback, Help. Each entry runs a `control` action and shows its keyboard shortcut. There is no icon toolbar.
 
@@ -38,11 +38,12 @@ Hides sidebar and drawer and scales waveform, transport and readouts to about 2�
 ### SPEC-GUI-010 [MVP] Loop by mouse
 - AC1: dragging on the detail waveform creates the temporary loop from the drag start to the drag end, turns looping on and plays from A.
 - AC2: a release within 3 px of the press is a click: it seeks only.
-- AC3: A and B flags can be dragged; the pointer shows a resize cursor over them.
+- AC3: A and B flags can be dragged by their line or their A/B tab; the pointer shows a resize cursor over them.
 - AC4: Shift+drag extends the existing loop to the drag end. Alt+drag pans.
 - AC5: edges snap to the tempo grid when one is set (`SPEC-LOOP-031`); [v1] otherwise to markers, then zero crossings within 8 px; holding Ctrl while dragging disables snapping.
 - AC6: [v1] Shift-click on two markers makes a loop between them.
 - AC7: the transport has **A** and **B** buttons beside Loop; they set A / B at the playhead exactly as `[` / `]` do (same action, same estimated playhead, same rules as `SPEC-LOOP-001`). (Owner, 2026-11-16.)
+- AC8: [v1] while looping is off, the loop region and its flags are drawn greyed out (not in the accent colour); a double-click inside the loop region on the detail waveform toggles looping (same action as the Loop button). (Owner, 2026-12-21.)
 
 ### SPEC-GUI-011 [MVP] Value controls
 Every speed and pitch control accepts drag, wheel, arrow keys when focused, ± buttons, double-click (reset to default) and typed entry (click the number; any value syntax from `playback.md`). A value differing from its default shows a coloured ring *and* a text badge.
