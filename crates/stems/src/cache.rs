@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! FLAC stem cache: `<root>/<fast_id>/<model>/<stem>.flac`, re-splits under
-//! `<root>/<fast_id>/<model>/<parent stem>/<model2>/`. 16-bit, atomic writes, completion marker.
+//! `<root>/<fast_id>/<model>/<parent stem>/<model2>/` (nested stems, ADR 0011 §2: storing or
+//! removing a split drops its re-splits). 16-bit, atomic writes, completion marker.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -91,6 +92,10 @@ impl StemCache {
         }
         std::fs::create_dir_all(&dir)?;
         let _ = std::fs::remove_file(dir.join(MARKER));
+        // A new split invalidates the re-splits of its old stems (ADR 0011 §2).
+        for sub in subdirs(&dir) {
+            std::fs::remove_dir_all(dir.join(sub))?;
+        }
         let result = (|| {
             for s in stems {
                 if cancel.load(Ordering::Relaxed) {
@@ -118,6 +123,60 @@ impl StemCache {
             let _ = std::fs::remove_dir(&dir);
         }
         result
+    }
+
+    /// Delete the split `key` and its re-splits. A missing split is not an error.
+    pub fn remove(&self, key: &StemKey) -> Result<(), StemError> {
+        match std::fs::remove_dir_all(self.dir(key)?) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+            _ => Ok(()),
+        }
+    }
+
+    /// The completed re-splits of `key`: `(parent stem, model)` pairs, sorted.
+    pub fn resplits(&self, key: &StemKey) -> Vec<(String, String)> {
+        let Ok(dir) = self.dir(key) else {
+            return Vec::new();
+        };
+        let mut v: Vec<(String, String)> = subdirs(&dir)
+            .into_iter()
+            .flat_map(|p| {
+                let pd = dir.join(&p);
+                subdirs(&pd)
+                    .into_iter()
+                    .filter(move |m| pd.join(m).join(MARKER).is_file())
+                    .map(move |m| (p.clone(), m))
+            })
+            .collect();
+        v.sort();
+        v
+    }
+
+    /// [`load`](Self::load) plus the cached re-splits, nested (ADR 0011): the children of stem
+    /// `vocals` come right after it, named `vocals/<child>`; re-splits of children nest
+    /// further (`vocals/lead/<x>`). Per parent stem the first model in name order whose
+    /// re-split loads is used; a re-split that does not load or match is skipped.
+    pub fn load_nested(&self, key: &StemKey) -> Option<Stems> {
+        let mut stems = self.load(key)?;
+        let mut done: Vec<String> = Vec::new();
+        for (parent, model) in self.resplits(key) {
+            let Some(p) = stems.get(&parent).filter(|_| !done.contains(&parent)) else {
+                continue;
+            };
+            let (rate, ch, len) = (p.pcm.sample_rate, p.pcm.channels, p.pcm.samples.len());
+            let Some(kids) = self.load_nested(&key.resplit(&parent, &model)) else {
+                continue;
+            };
+            let fits = kids.iter().all(|k| {
+                (k.pcm.sample_rate, k.pcm.channels, k.pcm.samples.len()) == (rate, ch, len)
+            });
+            if fits {
+                // Checked above, so this only fails on a malformed name: drop the whole load.
+                stems = stems.with_children(&parent, kids).ok()?;
+                done.push(parent);
+            }
+        }
+        Some(stems)
     }
 
     /// The model directories under `fast_id` that hold a completed split, sorted by name
@@ -166,6 +225,18 @@ impl StemCache {
         }
         Stems::new(out).ok()
     }
+}
+
+/// Names of the valid subdirectories of `dir` (none if it cannot be read).
+fn subdirs(dir: &Path) -> Vec<String> {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    rd.filter_map(Result::ok)
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| valid(n))
+        .collect()
 }
 
 fn encode(a: &StemAudio) -> Result<Vec<u8>, StemError> {

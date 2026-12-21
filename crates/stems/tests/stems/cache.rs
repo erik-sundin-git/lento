@@ -113,3 +113,74 @@ fn models_lists_every_completed_model_dir_of_a_song() {
     assert_eq!(cache.models("abc"), ["alpha", "zeta"]);
     assert!(cache.models("missing").is_empty());
 }
+
+/// M7-03 AC1 + AC5: a fake second pass over the cached `stem1` is stored under the parent stem
+/// and model, leaves the parent split intact, and loads back nested as `stem1/child1..`.
+#[test]
+fn nested_resplit_round_trips_without_clobbering_the_parent() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = StemCache::at(dir.path().join("c"));
+    let no = AtomicBool::new(false);
+    let key = StemKey::new("abc", "fake");
+    cache.store(&key, &split(dir.path(), 2), &no).unwrap();
+    let parent = cache.load(&key).unwrap();
+    let pcm = parent.get("stem1").unwrap().pcm.to_pcm().unwrap();
+    let mut sep = FakeSeparator::nested(2);
+    let kids = sep.separate(&pcm, &|_| {}, &no).unwrap();
+    let child_key = key.resplit("stem1", sep.model_id());
+    cache.store(&child_key, &kids, &no).unwrap();
+
+    assert!(dir.path().join("c/abc/fake/stem1.flac").is_file());
+    assert!(dir.path().join("c/abc/fake/stem1/fake-nested/child2.flac").is_file());
+    assert_eq!(cache.load(&key).unwrap().names(), parent.names());
+    assert_eq!(cache.resplits(&key), [("stem1".into(), "fake-nested".into())]);
+    let nested = cache.load_nested(&key).unwrap();
+    let names: Vec<String> = nested.names().iter().map(|n| n.to_string()).collect();
+    assert_eq!(names, ["stem1", "stem1/child1", "stem1/child2", "stem2"]);
+    // The children sum to the parent (both round-tripped through 16-bit FLAC).
+    let p = &nested.get("stem1").unwrap().pcm.samples;
+    let (a, b) = (
+        &nested.get("stem1/child1").unwrap().pcm.samples,
+        &nested.get("stem1/child2").unwrap().pcm.samples,
+    );
+    for i in 0..p.len() {
+        assert!((a[i] + b[i] - p[i]).abs() <= 2.0 / 32768.0, "frame {i}");
+    }
+}
+
+/// ADR 0011 §2: re-splitting or deleting the parent drops its children.
+#[test]
+fn storing_or_removing_the_parent_invalidates_its_resplits() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = StemCache::at(dir.path().join("c"));
+    let no = AtomicBool::new(false);
+    let key = StemKey::new("abc", "fake");
+    let stems = split(dir.path(), 2);
+    cache.store(&key, &stems, &no).unwrap();
+    cache.store(&key.resplit("stem1", "m2"), &stems, &no).unwrap();
+    assert_eq!(cache.load_nested(&key).unwrap().len(), 4);
+    cache.store(&key, &stems, &no).unwrap();
+    assert!(cache.resplits(&key).is_empty());
+    assert_eq!(cache.load_nested(&key).unwrap().len(), 2);
+    cache.store(&key.resplit("stem1", "m2"), &stems, &no).unwrap();
+    cache.remove(&key).unwrap();
+    assert!(cache.load_nested(&key).is_none());
+    assert!(cache.load(&key.resplit("stem1", "m2")).is_none());
+    cache.remove(&key).unwrap();
+}
+
+/// A re-split whose audio does not match the parent (another length) is skipped.
+#[test]
+fn mismatched_resplit_is_skipped() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = StemCache::at(dir.path().join("c"));
+    let no = AtomicBool::new(false);
+    let key = StemKey::new("abc", "fake");
+    cache.store(&key, &split(dir.path(), 2), &no).unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let short = FakeSeparator::new(2)
+        .separate(&super::song(other.path(), 0.5), &|_| {}, &no)
+        .unwrap();
+    cache.store(&key.resplit("stem2", "m"), &short, &no).unwrap();
+    assert_eq!(cache.load_nested(&key).unwrap().len(), 2);
+}
