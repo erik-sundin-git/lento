@@ -33,7 +33,7 @@ _Updated 2026-12-21 (session 20): 4 agents running (S0, M7-03, M7-06 review, M7-
 | 35 | M7-03 nested stems | main | merged 2026-12-21 (owner OK on `StemTracks::nested`); follow-ups in M7.md → M7-04; batch check `m7b1` (host) after M7-06 + M7-03 |
 | 36 | M7-06 beat/key analysis | main | merged 2026-12-21 (Opus review: fix then merge; bpm range guard fixed by leader); next: M7-07, M7-08 |
 | 37 | M7-07 analysis on open | main | control/session merged 2026-12-21 (review: merge); next M7-07b frontend wiring; spec line `tempo.source` added (owner OK) |
-| 38 | M7-04 lead/backing backend | `agent/M7-04-lead-backing` | Sonnet agent running 2026-12-21 (profiles, name mapping, M7-03 follow-ups, CLI second pass) |
+| 38 | M7-04 lead/backing backend | main | merged 2026-12-21 (review: merge; owner OK `--stem`); GUI start of second pass → M7-10; batch check `m7b2` next |
 | 32 | `release/1.0` branch | origin | cut from v1.0.0-rc1 for 1.0 fixes; owner evaluating rc1 |
 | 33 | M7-04 prep: vps measurement | main (M7.md) | done 2026-12-21: default aufr33_viperx RoFormer, MDX-Net KARA_2 fast profile; next M7-04 backend (Sonnet) |
 | 34 | **Qt 6 GUI rewrite (owner: M7 priority 1)** | `agent/M7-S0-qt-spike` (861d359, pushed) | S0 session 1 done: S1/S2/S4-auto/S5-host pass; S3 PASS idle 12/12 (p99 ≤ 17.17 ms); vps build + S5 queued (`vps:~/qt-spike-s0/vps-s0.log`); S4 auto pass (manual: owner later, before switch), S6, S7 open; rec: go cxx-qt → ADR 0012 |
