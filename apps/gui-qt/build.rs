@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+use cxx_qt_build::{CxxQtBuilder, QmlModule};
+
+fn main() {
+    CxxQtBuilder::new_qml_module(QmlModule::new("org.lento.app").qml_file("qml/Main.qml"))
+        .qt_module("Quick")
+        // Never the crate dir: cxx-qt-build prints `rerun-if-changed=<include root>/` and Cargo
+        // scans it recursively, `target/` included, so every build dirtied the next one (spike
+        // S1, no-op rebuild 11 s instead of 0.1 s). Hand-written headers go in `cpp/` and are
+        // included as `lento-gui-qt/<name>.h`.
+        .crate_include_root(Some("cpp".to_owned()))
+        .files(["src/bridge.rs"])
+        .build();
+}

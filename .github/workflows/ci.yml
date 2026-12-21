@@ -56,6 +56,44 @@ jobs:
         with:
           path: /home/runner/.cache/sccache
           key: sccache-${{ matrix.part }}-${{ hashFiles('Cargo.lock', 'flake.lock') }}-${{ github.sha }}
+  qt:
+    # The Qt GUI (ADR 0012): qmllint, clippy and headless tests of `apps/gui-qt`, apart from the
+    # main jobs so they never build Qt. Not a required check yet (owner adds it).
+    name: linux (qt)
+    runs-on: ubuntu-24.04
+    env:
+      CARGO_INCREMENTAL: "0"
+      SCCACHE_DIR: /home/runner/.cache/sccache
+      SCCACHE_CACHE_SIZE: 3G
+    steps:
+      - name: Free runner disk
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL && df -h /
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+      # A cold build compiles ~264 Qt C++ units in cxx-qt-lib (~10 min); the persisted sccache
+      # makes it ~2 min. Keyed on the Qt version plus Cargo.lock/flake.lock (ADR 0012, option (a)).
+      - name: Qt version
+        id: qt
+        run: echo "version=$(nix develop -c qmake -query QT_VERSION | tail -n1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v4
+        with:
+          path: /home/runner/.cache/sccache
+          key: sccache-qt-${{ steps.qt.outputs.version }}-${{ hashFiles('Cargo.lock', 'flake.lock') }}-${{ github.sha }}
+          restore-keys: |
+            sccache-qt-${{ steps.qt.outputs.version }}-${{ hashFiles('Cargo.lock', 'flake.lock') }}-
+            sccache-qt-${{ steps.qt.outputs.version }}-
+      # Tests render through Xvfb + lavapipe (the RHI path snapshots need); the test harness
+      # clears the desktop theme variables itself (spike shot.sh).
+      - name: cargo xtask check --part qt (Xvfb + lavapipe, inside the flake dev shell)
+        run: >-
+          nix develop -c bash -c 'xvfb-run -a -s "-screen 0 1920x1080x24 -dpi 96"
+          env LENTO_QT_TEST_PLATFORM=xcb QSG_RHI_BACKEND=vulkan VK_DRIVER_FILES=$LAVAPIPE_ICD
+          cargo xtask check --part qt'
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: /home/runner/.cache/sccache
+          key: sccache-qt-${{ steps.qt.outputs.version }}-${{ hashFiles('Cargo.lock', 'flake.lock') }}-${{ github.sha }}
   bench:
     # Release-mode budgets: on main only, not on every PR push.
     if: github.event_name == 'push'
