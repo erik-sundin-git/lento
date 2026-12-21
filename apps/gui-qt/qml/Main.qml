@@ -34,6 +34,32 @@ ApplicationWindow {
         }
     }
 
+    // The engine bridge (Q2). Ticks every frame while playing or dragging, else at 30 Hz.
+    PlayerModel {
+        id: player
+    }
+
+    FrameAnimation {
+        running: player.frameDriven
+        onTriggered: player.tick()
+    }
+
+    Timer {
+        interval: player.idleInterval
+        repeat: true
+        running: !player.frameDriven
+        onTriggered: player.tick()
+    }
+
+    // Debug line until the transport views land.
+    Label {
+        anchors.bottom: parent.bottom
+        anchors.left: parent.left
+        anchors.margins: 8
+        text: player.state + "  " + player.position.toFixed(2) + " / " + player.duration.toFixed(2)
+              + " s  " + player.speed.toFixed(0) + " %  " + player.status
+    }
+
     // `--smoke` (tests): the window loads, the Rust property round-trips through QML, a few
     // frames render, then the app exits 0; any mismatch exits 3, no frames within 20 s exits 4.
     readonly property bool smoke: Qt.application.arguments.indexOf("--smoke") >= 0
@@ -49,7 +75,7 @@ ApplicationWindow {
         if (!smoke)
             return
         bridge.status = "smoke"
-        roundTripOk = bridge.status === "smoke" && statusChanges === 1
+        roundTripOk = bridge.status === "smoke" && statusChanges === 1 && player.state === "empty"
     }
 
     FrameAnimation {
