@@ -21,7 +21,7 @@ pub mod ffi {
     }
 
     unsafe extern "C++" {
-        include!("qt-spike/cpp/waveformitem.h");
+        include!("qt-spike/waveformitem.h");
         /// Registers `WaveformItem` as QML type `SpikeWave 1.0`.
         fn register_waveform_item();
     }

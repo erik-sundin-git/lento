@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "qt-spike/cpp/waveformitem.h"
+#include "qt-spike/waveformitem.h"
 
 #include "qt-spike/src/wave.cxx.h"
 
