@@ -10,6 +10,7 @@ Commands:
   info     Show duration, format, tags and session status of files
   session  Show or change the stored session of a file
   render   Render a file with speed, pitch and loop settings applied [alias: export]
+  analyze  Detect the tempo, downbeat and key of a file
   stems    Split a song into stems (vocals, drums, ...) or list its cached stems
   batch    Render many files with the same settings into one directory
   play     Play a file in the terminal

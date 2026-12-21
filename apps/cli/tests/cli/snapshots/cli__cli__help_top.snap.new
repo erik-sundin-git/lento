@@ -1,0 +1,32 @@
+---
+source: apps/cli/tests/cli/cli.rs
+assertion_line: 46
+expression: out(&o)
+---
+Practice audio: slow down, transpose and loop music
+
+Usage: lento [OPTIONS] <COMMAND>
+
+Commands:
+  info     Show duration, format, tags and session status of files
+  session  Show or change the stored session of a file
+  render   Render a file with speed, pitch and loop settings applied [alias: export]
+  analyze  Detect the tempo, downbeat and key of a file
+  stems    Split a song into stems (vocals, drums, ...) or list its cached stems
+  batch    Render many files with the same settings into one directory
+  play     Play a file in the terminal
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+  -v, --verbose...           More output (repeatable)
+  -q, --quiet...             Less output (repeatable)
+      --json                 Machine-readable output on stdout
+      --config <PATH>        Config file to use instead of the default
+      --no-session           Ignore and do not write the session
+      --session <KEY|PATH>   Use this session: a store key or a session file path
+      --relink               Reuse the session of an earlier version of the file (it changed since)
+      --quality <QUALITY>    Stretch quality [possible values: best, fast]
+      --progress <PROGRESS>  When to show progress bars [default: auto] [possible values: never, auto, always]
+      --no-color             Turn off colour (also: NO_COLOR)
+  -h, --help                 Print help
+  -V, --version              Print version
