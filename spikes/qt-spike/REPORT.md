@@ -122,7 +122,19 @@ Notes:
   a custom C++ `QQuickItem`, and a `QAccessible` unit test is straightforward.
 - Manual: Accerciser / Orca on GNOME and KDE (steps below).
 
-### S5 headless software screenshot: PASS on host; vps: queued (see S1)
+### S5 headless software screenshot: host PASS, vps PASS (each twice), host vs vps FAIL (1.87 %)
+
+vps (2026-12-21): two shots differ in 9 of 806,400 pixels (0.0011 %). Host shot vs vps shot:
+15,107 pixels (1.87 %, bar 0.01 %). The diff covers the label text ("view … s" differs) and
+the waveform edges across the whole width, i.e. the *content* differs (state/pyramid data at
+shot time), not anti-aliasing: next step is to make the shot state deterministic and compare
+again before falling back to structural assertions.
+
+S1 on the vps: clean release build of the spike **538 s** (bar: ≤ 180 s extra) → FAIL as is;
+no-op rebuild 47 s (cxx-qt-build reruns?). Mitigation to test: sccache + a cached Qt/cxx-qt
+layer, and check why a no-op rebuild is not ~1 s.
+
+Host-only notes from session 1:
 
 - Qt's `offscreen` platform forces the `software` scene-graph backend, which **does not draw
   `QSGGeometryNode`s**: the waveform is blank there (labels and button render). So snapshot
