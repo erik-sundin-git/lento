@@ -161,7 +161,9 @@ impl StemCache {
         let parent = key
             .parent()
             .ok_or_else(|| StemError::InvalidName("not a re-split".into()))?;
-        if self.stamp(&parent).as_deref() != parent_stamp {
+        // A missing parent (stamp `None`) never matches: no children under a removed split.
+        let now = self.stamp(&parent);
+        if now.is_none() || now.as_deref() != parent_stamp {
             return Err(StemError::Model(
                 "the stems were split again while the second pass ran; its result was not saved"
                     .into(),
