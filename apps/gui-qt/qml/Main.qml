@@ -15,12 +15,9 @@ ApplicationWindow {
         status: "ready"
     }
 
-    color: LentoStyle.bg
-
     Label {
         anchors.centerIn: parent
         text: bridge.status
-        color: LentoStyle.text
         font.pixelSize: LentoStyle.fontSize
     }
 
