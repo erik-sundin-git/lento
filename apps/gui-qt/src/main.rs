@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! `lento-gui-qt`: the Qt 6 / QML desktop GUI (ADR 0012). Q1 scaffold: an empty window.
 //!
-//! Arguments: `--smoke` (tests: load, round-trip a property, exit), `--qml <url>` (load another
-//! QML root; tests use it to check the failure exit code).
+//! Arguments (read by `run` and `Main.qml`): `--smoke` (tests: load, round-trip a property,
+//! exit), `--qml <url>` (load another QML root; tests use it to check the failure exit code).
 
 use lento_gui_qt::{MAIN_QML, run};
 

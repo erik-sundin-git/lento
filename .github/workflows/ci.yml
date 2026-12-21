@@ -69,13 +69,30 @@ jobs:
       - name: Free runner disk
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL && df -h /
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # Only when Qt inputs change (the same files as xtask's `touches_qt`); otherwise the job
+      # succeeds without work, so it can become a required check later.
+      - name: Qt inputs changed?
+        id: changes
+        run: |
+          if [ "${{ github.event_name }}" = pull_request ]; then base="${{ github.event.pull_request.base.sha }}"; else base="${{ github.event.before }}"; fi
+          if ! git cat-file -e "$base^{commit}" 2>/dev/null; then echo "qt=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if git diff --name-only "$base" "${{ github.sha }}" | grep -qE '^(apps/gui-qt/|flake\.(nix|lock)$|Cargo\.lock$|xtask/|\.github/workflows/ci\.yml$)'; then
+            echo "qt=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "qt=false" >> "$GITHUB_OUTPUT"
+          fi
       - uses: cachix/install-nix-action@v31
+        if: steps.changes.outputs.qt == 'true'
       # A cold build compiles ~264 Qt C++ units in cxx-qt-lib (~10 min); the persisted sccache
       # makes it ~2 min. Keyed on the Qt version plus Cargo.lock/flake.lock (ADR 0012, option (a)).
       - name: Qt version
         id: qt
+        if: steps.changes.outputs.qt == 'true'
         run: echo "version=$(nix develop -c qmake -query QT_VERSION | tail -n1)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@v4
+        if: steps.changes.outputs.qt == 'true'
         with:
           path: /home/runner/.cache/sccache
           key: sccache-qt-${{ steps.qt.outputs.version }}-${{ hashFiles('Cargo.lock', 'flake.lock') }}-${{ github.sha }}
@@ -85,12 +102,13 @@ jobs:
       # Tests render through Xvfb + lavapipe (the RHI path snapshots need); the test harness
       # clears the desktop theme variables itself (spike shot.sh).
       - name: cargo xtask check --part qt (Xvfb + lavapipe, inside the flake dev shell)
+        if: steps.changes.outputs.qt == 'true'
         run: >-
           nix develop -c bash -c 'xvfb-run -a -s "-screen 0 1920x1080x24 -dpi 96"
           env LENTO_QT_TEST_PLATFORM=xcb QSG_RHI_BACKEND=vulkan VK_DRIVER_FILES=$LAVAPIPE_ICD
           cargo xtask check --part qt'
       - uses: actions/cache/save@v4
-        if: always()
+        if: always() && steps.changes.outputs.qt == 'true'
         with:
           path: /home/runner/.cache/sccache
           key: sccache-qt-${{ steps.qt.outputs.version }}-${{ hashFiles('Cargo.lock', 'flake.lock') }}-${{ github.sha }}
