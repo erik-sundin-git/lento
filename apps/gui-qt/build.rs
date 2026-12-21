@@ -5,6 +5,7 @@ fn main() {
     CxxQtBuilder::new_qml_module(
         QmlModule::new("org.lento.app")
             .qml_file("qml/Main.qml")
+            .qml_file("qml/Help.qml")
             .qml_file(QmlFile::from("qml/LentoStyle.qml").singleton(true))
             .qml_file(QmlFile::from("qml/Tr.qml").singleton(true)),
     )
@@ -16,7 +17,13 @@ fn main() {
     // S1, no-op rebuild 11 s instead of 0.1 s). Hand-written headers go in `cpp/` and are
     // included as `lento-gui-qt/<name>.h`.
     .crate_include_root(Some("cpp".to_owned()))
-    .files(["src/bridge.rs", "src/style.rs", "src/tr.rs"])
+    .files([
+        "src/bridge.rs",
+        "src/keys_help.rs",
+        "src/style.rs",
+        "src/tr.rs",
+    ])
+    .cpp_file("cpp/keyfilter.cpp")
     .cpp_file("cpp/qmltest.cpp")
     .file("src/player.rs")
     .build();

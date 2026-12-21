@@ -46,6 +46,9 @@ ApplicationWindow {
         }
     }
 
+    // Keyboard shortcut list; the window-level key filter opens it (Q6).
+    Help {}
+
     // The engine bridge (Q2). Ticks every frame while playing or dragging, else at 30 Hz.
     PlayerModel {
         id: player
