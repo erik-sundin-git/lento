@@ -9,6 +9,7 @@ publish = false
 
 [dependencies]
 serde_json = "1"
+lento-analysis = { path = "../analysis" }
 lento-engine = { path = "../engine", default-features = false }
 lento-session = { path = "../session" }
 lento-stems = { path = "../stems", default-features = false }

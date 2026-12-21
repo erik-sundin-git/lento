@@ -633,7 +633,12 @@ pub fn plan(v: &mut View, action: Action) -> Plan {
                 (false, _) => (v.aux.snap_on, v.aux.unit) = (true, SnapUnit::Beat),
             }
             v.msg = tr!("msg-snap", "mode" => snap_label(v));
+            // Only the snap setting changes: an analysed grid stays auto (M7-07).
+            let source = v.session.tempo.as_ref().and_then(|t| t.source.clone());
             v.store_grid();
+            if let Some(t) = v.session.tempo.as_mut() {
+                t.source = source;
+            }
             vec![]
         }
         Action::Track(fwd) => {

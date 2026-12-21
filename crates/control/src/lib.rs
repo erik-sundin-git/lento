@@ -17,6 +17,7 @@ macro_rules! tr {
 }
 
 pub mod actions;
+pub mod analysis;
 pub mod drawer;
 pub mod export;
 pub mod export_track;

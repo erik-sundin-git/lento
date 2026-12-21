@@ -9,12 +9,12 @@ use serde_json::{Map, Value};
 pub type Extra = Map<String, Value>;
 
 macro_rules! sect {
-    ($(#[$m:meta])* [$($d:ident),*] $name:ident { $($f:ident : $t:ty),* $(,)? }) => {
+    ($(#[$m:meta])* [$($d:ident),*] $name:ident { $($(#[$fm:meta])* $f:ident : $t:ty),* $(,)? }) => {
         $(#[$m])*
         #[derive(Debug, Clone, PartialEq, Serialize, Deserialize $(, $d)*)]
         #[serde(default)]
         pub struct $name {
-            $(pub $f: $t,)*
+            $($(#[$fm])* pub $f: $t,)*
             #[serde(flatten)]
             pub extra: Extra,
         }
@@ -43,7 +43,10 @@ sect!(/// A marker.
     [Default] Marker { id: String, t: f64, label: String, color: Option<String> });
 sect!(/// Tempo grid and snap setting.
     [] TempoGrid { bpm: f64, downbeat_s: f64, beats_per_bar: u32, snap: bool,
-               snap_unit: Option<String> });
+               snap_unit: Option<String>,
+               /// `"auto"` for an analysed grid (M7-07); absent for a user grid, so v1 files
+               /// save unchanged.
+               #[serde(skip_serializing_if = "Option::is_none")] source: Option<String> });
 sect!(/// Pre-roll, gap and count-in settings. `gap_s` is always the gap in seconds. A gap set in
     /// beats also has `gap_unit` = "beats" and the count in `gap_beats`; without them (old files)
     /// the gap is in seconds.
@@ -111,6 +114,7 @@ impl Default for TempoGrid {
             beats_per_bar: 4,
             snap: false,
             snap_unit: None,
+            source: None,
             extra: Extra::new(),
         }
     }
