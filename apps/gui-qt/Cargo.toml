@@ -35,9 +35,7 @@ pulseaudio = ["lento-engine/pulseaudio", "lento-control/pulseaudio"]
 [dev-dependencies]
 hound = "3.5.1"
 lento-audio-out = { path = "../../crates/audio-out" }
-
 # Snapshot tests decode PNGs; `png` is already in Cargo.lock (egui side), no new crate.
-[dev-dependencies]
 png = "0.18"
 
 [build-dependencies]
