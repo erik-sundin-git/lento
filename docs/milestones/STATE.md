@@ -14,7 +14,7 @@ _Updated 2026-12-21 (session 20): 4 agents running (S0, M7-03, M7-06 review, M7-
 | 4 | Owner decisions pending | — | none (ADR 0010 wording, deny all-features, CLAUDE.md test layout approved 2026-12-17) |
 | 19 | Public repo (D1) | — | public 2026-12-17; ruleset `main`: no deletion, no force push, CI `linux (lint|test)` required, admin bypass (direct pushes OK) |
 | 5 | M6-01 version 0.3.0 + CHANGELOG | main | done 2026-12-13 |
-| 6 | batch checks | main | m6b4, m6b5, **m6b6 green** (07c); next batch after M6-07d + trademark move |
+| 6 | batch checks | main | **m7b1 green** 2026-12-21 (host; M7-06 + M7-03) |
 | 9 | M6-09a user guide | main | merged 2026-12-17 (docs/user/, 10 pages) |
 | 10 | M6-09d architecture docs | main | merged 2026-12-17 |
 | 12 | M6-05 release tooling (ADR 0009) | main | merged 2026-12-17 (owner OK on release.yml); needs a batch check after m6b2 (`m6b3`) |
@@ -32,6 +32,7 @@ _Updated 2026-12-21 (session 20): 4 agents running (S0, M7-03, M7-06 review, M7-
 | 31 | ADR 0011 lead/backing | main | Accepted 2026-12-18; MODELS.md external table added |
 | 35 | M7-03 nested stems | main | merged 2026-12-21 (owner OK on `StemTracks::nested`); follow-ups in M7.md → M7-04; batch check `m7b1` (host) after M7-06 + M7-03 |
 | 36 | M7-06 beat/key analysis | main | merged 2026-12-21 (Opus review: fix then merge; bpm range guard fixed by leader); next: M7-07, M7-08 |
+| 37 | M7-07 analysis on open | `agent/M7-07-analysis-on-open` | Sonnet agent running 2026-12-21; Opus review (threading) next |
 | 32 | `release/1.0` branch | origin | cut from v1.0.0-rc1 for 1.0 fixes; owner evaluating rc1 |
 | 33 | M7-04 prep: vps measurement of lead/backing models | vps `~/m7` | first attempt gave no output; Sonnet agent restarted 2026-12-21 (holds `~/vps.lock`) |
 | 34 | **Qt 6 GUI rewrite (owner: M7 priority 1)** | main | plan merged; owner O1–O9 approved 2026-12-18; spike S0 resumed 2026-12-21 (Opus, `agent/M7-S0-qt-spike`) → REPORT.md → ADR 0012 (owner) |
