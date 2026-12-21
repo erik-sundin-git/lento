@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[package]
+name = "qt-spike"
+version = "0.0.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+# Standalone: spikes/ is excluded from the main workspace.
+[workspace]
+
+[dependencies]
+cxx = "1.0"
+cxx-qt = "0.10.0"
+cxx-qt-lib = { version = "0.10.0", features = ["qt_gui", "qt_qml", "qt_quickcontrols"] }
+
+[build-dependencies]
+cxx-qt-build = { version = "0.10.0", features = ["link_qt_object_files"] }
+
+[profile.release]
+debug = "line-tables-only"
+
+# S1: cxx-qt-lib's build script compiles ~55 thin C++ wrappers over Qt headers (90 % of a clean
+# build). Its cc flags follow this package's profile: no debug info, -O1, for the C++ (and the
+# small Rust wrappers).
+[profile.release.package.cxx-qt-lib]
+opt-level = 1
+debug = false
