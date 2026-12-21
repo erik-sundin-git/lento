@@ -140,3 +140,52 @@ fn model_names_with_path_separators_still_cache() {
         Backend::Fake(3).cache_model()
     );
 }
+
+/// M7-03 AC1 + AC5: a fake second pass over `stem1`, end to end through the cache: cached under
+/// the parent stem and model, the parent split untouched, reloaded nested, and played nested.
+#[test]
+fn nested_second_pass_is_cached_and_nests_under_its_parent() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = StemCache::at(dir.path());
+    let song = split(&cache, 2, "song");
+    let job = lento_control::stems::start_nested(
+        &cache,
+        "song",
+        &Backend::Fake(2),
+        &song,
+        "stem1",
+        &Backend::FakeNested(2),
+        None,
+    )
+    .unwrap();
+    assert_eq!(job.model(), "fake-nested-2");
+    let (nested, warn) = job.finish().unwrap();
+    assert!(warn.is_none(), "{warn:?}");
+    let want = ["stem1", "stem1/child1", "stem1/child2", "stem2"];
+    assert_eq!(nested.names(), want);
+    assert!(dir.path().join("song/fake-2/stem1.flac").is_file());
+    assert!(
+        dir.path()
+            .join("song/fake-2/stem1/fake-nested-2/child1.flac")
+            .is_file()
+    );
+    // The parent split alone is unchanged; the facade's look-up nests the children.
+    let flat = cache.load(&StemKey::new("song", "fake-2")).unwrap();
+    assert_eq!(flat.len(), 2);
+    let back = lento_control::stems::cached(&cache, "song", &Backend::Fake(2)).unwrap();
+    assert_eq!(back.names(), want);
+    let tracks = back.tracks().unwrap();
+    assert_eq!(tracks.pcm().parents(), [None, Some(0), Some(0), None]);
+    // No such parent stem: a readable error.
+    let e = lento_control::stems::start_nested(
+        &cache,
+        "song",
+        &Backend::Fake(2),
+        &song,
+        "vocals",
+        &Backend::FakeNested(2),
+        None,
+    )
+    .unwrap_err();
+    assert!(e.contains("vocals"), "{e}");
+}
