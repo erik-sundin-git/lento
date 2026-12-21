@@ -29,6 +29,7 @@ ApplicationWindow {
     }
 
     ColumnLayout {
+        id: page
         anchors.fill: parent
         spacing: 4
         RowLayout {
@@ -72,7 +73,7 @@ ApplicationWindow {
     Timer {
         id: shotTimer
         interval: 500
-        onTriggered: win.contentItem.grabToImage(r => {
+        onTriggered: page.grabToImage(r => {
             r.saveToFile(Qt.application.arguments[2]);
             Qt.quit();
         })

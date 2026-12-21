@@ -21,7 +21,7 @@
       devShells.x86_64-linux.default = pkgs.mkShell {
         packages = with pkgs; [
           rustc cargo clippy rustfmt pkg-config mold
-          xvfb-run at-spi2-core python3 imagemagick
+          xvfb-run at-spi2-core python3 imagemagick mesa vulkan-loader
         ] ++ qtPkgs ++ [ qtEnv ];
         # Qt in nixpkgs finds plugins and QML modules only through these paths (wrapQtAppsHook
         # does this for packages); the dev shell sets them by hand.
@@ -31,6 +31,11 @@
         # qtbase's setup hook exports QMAKE itself, so override it after the hooks ran.
         shellHook = ''
           export QMAKE=${qtEnv}/bin/qmake
+          # Software renderers for snapshots (S5): lavapipe (Vulkan) and llvmpipe (EGL/GL).
+          export LAVAPIPE_ICD=$(echo ${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.*.json)
+          # One pinned font for host/vps-identical snapshots.
+          export FONTCONFIG_FILE=${pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; }}
+          export MESA_EGL_VENDOR=${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json
         '';
         CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS = "-C link-arg=-fuse-ld=mold";
       };
