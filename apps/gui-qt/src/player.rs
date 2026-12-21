@@ -75,8 +75,12 @@ impl Player {
     }
 
     /// The system's audio output, else an engine without sound (and a status line saying so).
+    /// `LENTO_QT_NO_AUDIO=1` skips the device (tests: no sound from a test run).
     pub fn start_engine() -> Option<(Engine, Receiver<Event>, String)> {
         let cfg = EngineConfig::default();
+        if std::env::var_os("LENTO_QT_NO_AUDIO").is_some_and(|v| v == "1") {
+            return Engine::new(cfg).ok().map(|(e, r)| (e, r, String::new()));
+        }
         match Engine::live(cfg.clone(), None) {
             Ok((e, r)) => Some((e, r, String::new())),
             Err(err) => Engine::new(cfg).ok().map(|(e, r)| {
@@ -309,6 +313,9 @@ impl Player {
             offset_ms: 0,
         };
         restore(&self.engine, &mut self.view, &init);
+        // The previous song's analysis is of no use now (its result would be dropped).
+        let ok = self.worker.submit(Job::StopAnalysis);
+        self.worker_alive(ok);
         if let Some(w) = ctx.as_ref().map(|c| c.warnings.join("; ")) {
             self.status = w;
         }
@@ -412,6 +419,11 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "setDragging"]
         fn set_dragging(self: Pin<&mut PlayerModel>, on: bool);
+
+        /// After every tick, changed or not: views that read the engine themselves (the
+        /// waveform's `WaveModel.sync`) follow it here.
+        #[qsignal]
+        fn ticked(self: Pin<&mut PlayerModel>);
     }
 
     impl cxx_qt::Threading for PlayerModel {}
@@ -438,6 +450,13 @@ pub struct PlayerModelRust {
     frame_driven: bool,
     idle_interval: i32,
     player: Option<Player>,
+}
+
+impl PlayerModelRust {
+    /// The presenter (`None` when no engine could start); `WaveModel.sync` reads it.
+    pub fn player(&self) -> Option<&Player> {
+        self.player.as_ref()
+    }
 }
 
 impl Default for PlayerModelRust {
@@ -502,6 +521,7 @@ impl qobject::PlayerModel {
             ticked = (!c.is_empty()).then(|| (c, p.shown().clone()));
         });
         let Some((c, s)) = ticked else {
+            self.ticked();
             return;
         };
         // Copy only what changed, then emit its signal (QML re-reads nothing else).
@@ -529,6 +549,7 @@ impl qobject::PlayerModel {
                 signal(self.as_mut());
             }
         }
+        self.ticked();
     }
 
     pub fn open(self: Pin<&mut Self>, path: &QString) {

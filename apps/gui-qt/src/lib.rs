@@ -8,6 +8,7 @@ pub mod player;
 pub mod style;
 pub mod tick;
 pub mod tr;
+pub mod wave;
 pub mod worker;
 
 use std::sync::Arc;

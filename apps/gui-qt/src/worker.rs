@@ -5,8 +5,9 @@
 //! channel.
 //!
 //! The analysis itself runs on its own `analysis` thread; the worker polls it between jobs, so
-//! other jobs (a failed open, a call) do not wait for it or cancel it. A newer `Analyse` or a
-//! successful `Open` supersedes it. A panicking job becomes a [`Done::Failed`] (or the open's
+//! other jobs (an open, a call) do not wait for it or cancel it. A newer `Analyse` supersedes
+//! it, and [`Job::StopAnalysis`] (sent when the engine has loaded another song) stops it; an
+//! open alone does not, because the engine may still fail to load that song. A panicking job becomes a [`Done::Failed`] (or the open's
 //! error) and the worker keeps going. Dropping the [`Worker`] cancels: the running analysis
 //! stops, queued jobs are dropped and nothing is delivered after the drop returns.
 
@@ -35,6 +36,8 @@ pub enum Job {
         pcm: Pcm,
         cache: PathBuf,
     },
+    /// Stop the running analysis, if any (another song is loaded).
+    StopAnalysis,
     /// Any other blocking call; `what` names it in the error if it panics.
     Call {
         what: String,
@@ -51,6 +54,7 @@ impl std::fmt::Debug for Job {
                 .field("song", song)
                 .field("path", path)
                 .finish(),
+            Job::StopAnalysis => f.write_str("StopAnalysis"),
             Job::Call { what, .. } => f.debug_struct("Call").field("what", what).finish(),
         }
     }
@@ -190,10 +194,6 @@ fn handle(job: Job, running: &mut Running) -> Option<Done> {
             let p = path.clone();
             let result = catch_unwind(AssertUnwindSafe(|| open(&p, store)))
                 .unwrap_or_else(|e| Err(panic_text("open", &*e)));
-            // A song that opens replaces the one being analysed.
-            if result.is_ok() {
-                *running = None;
-            }
             Some(Done::Opened { path, result })
         }
         Job::Analyse {
@@ -203,15 +203,23 @@ fn handle(job: Job, running: &mut Running) -> Option<Done> {
             cache,
         } => {
             *running = None; // a newer analysis supersedes the old one
-            let id = lento_session::fast_id(&path).ok()?;
-            match catch_unwind(AssertUnwindSafe(|| analysis::open(Some(&cache), &id, pcm))) {
-                Ok(Analysed::Cached(a)) => Some(analysed!(song, *a)),
-                Ok(Analysed::Running(job)) => {
+            let start = || {
+                let id = lento_session::fast_id(&path).map_err(|e| e.to_string())?;
+                Ok::<_, String>(analysis::open(Some(&cache), &id, pcm))
+            };
+            match catch_unwind(AssertUnwindSafe(start)) {
+                Ok(Ok(Analysed::Cached(a))) => Some(analysed!(song, *a)),
+                Ok(Ok(Analysed::Running(job))) => {
                     *running = Some((song, job));
                     None
                 }
+                Ok(Err(e)) => Some(Done::Failed(format!("analysis failed: {e}"))),
                 Err(e) => Some(Done::Failed(panic_text("analysis", &*e))),
             }
+        }
+        Job::StopAnalysis => {
+            *running = None;
+            None
         }
         Job::Call { what, f } => catch_unwind(AssertUnwindSafe(f))
             .unwrap_or_else(|e| Some(Done::Failed(panic_text(&what, &*e)))),

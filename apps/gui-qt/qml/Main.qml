@@ -28,6 +28,8 @@ ApplicationWindow {
             color: root.palette.window
         }
 
+        Waveform { player: player; anchors { left: parent.left; right: parent.right; top: parent.top } height: 160 }
+
         Label {
             anchors.centerIn: parent
             text: bridge.status

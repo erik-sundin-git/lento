@@ -5,6 +5,7 @@ fn main() {
     CxxQtBuilder::new_qml_module(
         QmlModule::new("org.lento.app")
             .qml_file("qml/Main.qml")
+            .qml_file("qml/Waveform.qml")
             .qml_file(QmlFile::from("qml/LentoStyle.qml").singleton(true))
             .qml_file(QmlFile::from("qml/Tr.qml").singleton(true)),
     )
@@ -19,5 +20,7 @@ fn main() {
     .files(["src/bridge.rs", "src/style.rs", "src/tr.rs"])
     .cpp_file("cpp/qmltest.cpp")
     .file("src/player.rs")
+    .file("src/wave.rs")
+    .cpp_files(["cpp/waveformitem.h", "cpp/waveformitem.cpp"])
     .build();
 }
