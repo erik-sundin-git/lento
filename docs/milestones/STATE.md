@@ -35,6 +35,7 @@ _Updated 2026-12-21 (session 20): 4 agents running (S0, M7-03, M7-06 review, M7-
 | 37 | M7-07 analysis on open | main | control/session merged 2026-12-21 (review: merge); next M7-07b frontend wiring; spec line `tempo.source` added (owner OK) |
 | 38 | M7-04 lead/backing backend | main | merged 2026-12-21 (review: merge; owner OK `--stem`); GUI start of second pass → M7-10; batch check `m7b2` next |
 | 39 | M7-09 `lento analyze` + M7-07b CLI wiring | main | merged 2026-12-21 (owner OK on analyze flag lines); GUI half of M7-07b open |
+| 40 | M7-13 rc1 GUI notes (owner 2026-12-21) | `agent/M7-13-rc1-gui-notes` (from `release/1.0`, worktree `../lento-wt/M7-13`) | Sonnet agent running: resizable sidebar/drawer, hide folders, recent → add to playlist, greyed loop when off, double-click toggle, A/B tab grab. Then review → merge to `release/1.0` → forward-port to main → `1.0.0-rc2` |
 | 32 | `release/1.0` branch | origin | cut from v1.0.0-rc1 for 1.0 fixes; owner evaluating rc1 |
 | 33 | M7-04 prep: vps measurement | main (M7.md) | done 2026-12-21: default aufr33_viperx RoFormer, MDX-Net KARA_2 fast profile; next M7-04 backend (Sonnet) |
 | 34 | **Qt 6 GUI rewrite (owner: M7 priority 1)** | main | ADR 0012 accepted 2026-12-21 (option (a): persist CI sccache); spike merged; Q1 `apps/gui-qt` scaffold: Opus agent running (`agent/Q1-gui-qt-scaffold`); then Q2, Q5, Q14 |
