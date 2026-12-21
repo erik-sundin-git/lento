@@ -173,12 +173,12 @@ impl Player {
         }
     }
 
-    /// A loop from `a` to `b` (any order), looping on.
+    /// A loop from `a` to `b` (any order): a new loop turns looping on, an existing one
+    /// moves and keeps looping on or off (`View::edit_region`, SPEC-GUI-010 AC9).
     pub fn set_loop(&mut self, a: f64, b: f64) {
         self.clock();
-        let c = self.view.set_region(a.min(b), a.max(b));
+        let c = self.view.edit_region(a.min(b), a.max(b));
         self.send(c);
-        self.send(Command::SetLooping(true));
     }
 
     pub fn set_loop_on(&mut self, on: bool) {
@@ -333,6 +333,7 @@ impl Player {
 
 #[cxx_qt::bridge]
 pub mod qobject {
+    // SAFETY: only declares `QString` as cxx-qt-lib's own type; no foreign function here.
     unsafe extern "C++" {
         include!("cxx-qt-lib/qstring.h");
         type QString = cxx_qt_lib::QString;

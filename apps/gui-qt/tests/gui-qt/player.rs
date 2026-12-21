@@ -108,6 +108,12 @@ fn open_play_seek_and_speed_reach_the_engine() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// Ticks for 0.8 s, longer than the view holds a sent loop against engine echoes.
+fn settle(r: &mut Rig) {
+    let end = Instant::now() + Duration::from_millis(800);
+    r.until("settle", |_| Instant::now() >= end);
+}
+
 #[test]
 fn loop_set_and_toggled_through_control() {
     let dir = temp_dir("loop");
@@ -117,17 +123,20 @@ fn loop_set_and_toggled_through_control() {
     r.until("loaded", |p| p.shown().duration > 3.9);
     r.player.set_loop(2.0, 1.0);
     r.until("loop", |p| p.shown().loop_on);
+    // Past the view's hold time the engine's echo decides: looping is still on.
+    settle(&mut r);
+    assert!(r.player.shown().loop_on, "the engine did not loop");
     assert_eq!(
         (r.player.shown().loop_a, r.player.shown().loop_b),
         (1.0, 2.0)
     );
     r.player.set_loop_on(false);
     r.until("loop off", |p| !p.shown().loop_on);
-    assert_eq!(
-        r.player.shown().loop_a,
-        1.0,
-        "the loop stays, looping is off"
-    );
+    // Moving an existing loop keeps looping off (SPEC-GUI-010 AC9).
+    r.player.set_loop(0.5, 1.5);
+    settle(&mut r);
+    let s = r.player.shown();
+    assert_eq!((s.loop_a, s.loop_b, s.loop_on), (0.5, 1.5, false));
     let _ = std::fs::remove_dir_all(dir);
 }
 

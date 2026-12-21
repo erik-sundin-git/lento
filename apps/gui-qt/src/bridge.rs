@@ -4,6 +4,7 @@
 
 #[cxx_qt::bridge]
 pub mod qobject {
+    // SAFETY: only declares `QString` as cxx-qt-lib's own type; no foreign function here.
     unsafe extern "C++" {
         include!("cxx-qt-lib/qstring.h");
         type QString = cxx_qt_lib::QString;
