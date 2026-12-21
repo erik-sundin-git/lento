@@ -25,6 +25,8 @@ pub fn translate(i18n: &I18n, id: &str, pairs: &[String]) -> String {
 
 #[cxx_qt::bridge]
 pub mod qobject {
+    // SAFETY: only declares `QString`/`QStringList` as cxx-qt-lib's own types; no foreign
+    // function here.
     unsafe extern "C++" {
         include!("cxx-qt-lib/qstring.h");
         type QString = cxx_qt_lib::QString;
