@@ -5,15 +5,27 @@
 use std::path::{Path, PathBuf};
 
 use crate::files::Files;
+use crate::playlists::PlMsg;
 use crate::theme::MIN_CONTROL;
 
 /// Width of the sidebar in logical px.
 pub const WIDTH: f32 = 220.0;
 
-/// The sidebar panel. A click on a recent song opens it.
-pub fn show(ui: &mut egui::Ui, files: &mut Files) {
+/// The width range the inner edge can be dragged within.
+pub const WIDTH_RANGE: std::ops::RangeInclusive<f32> = 160.0..=480.0;
+
+/// `w` limited to [`WIDTH_RANGE`].
+pub fn clamp_width(w: f32) -> f32 {
+    w.clamp(*WIDTH_RANGE.start(), *WIDTH_RANGE.end())
+}
+
+/// The sidebar panel, `width` wide to start with; returns the width as drawn (it is
+/// resizable). A click on a recent song opens it; a right click offers "Add to playlist".
+pub fn show(ui: &mut egui::Ui, files: &mut Files, width: f32) -> f32 {
     egui::Panel::left("sidebar")
-        .exact_size(WIDTH)
+        .resizable(true)
+        .default_size(width)
+        .size_range(WIDTH_RANGE)
         .show(ui, |ui| {
             crate::playlists::note_rect(files, ui.max_rect());
             egui::ScrollArea::vertical().show(ui, |ui| {
@@ -21,6 +33,7 @@ pub fn show(ui: &mut egui::Ui, files: &mut Files) {
                 if files.recent().is_empty() {
                     ui.weak(tr!("playlist-no-recent"));
                 }
+                let mut add = None;
                 for r in files.recent() {
                     let name = r.title.clone().unwrap_or_else(|| {
                         Path::new(&r.path)
@@ -30,19 +43,34 @@ pub fn show(ui: &mut egui::Ui, files: &mut Files) {
                     let b = egui::Button::new(name)
                         .truncate()
                         .min_size(egui::vec2(ui.available_width(), MIN_CONTROL));
-                    if ui
-                        .add_enabled(!r.missing, b)
-                        .on_hover_text(&r.path)
-                        .clicked()
-                    {
+                    let resp = ui.add_enabled(!r.missing, b).on_hover_text(&r.path);
+                    if resp.clicked() {
                         files.open(PathBuf::from(&r.path));
                     }
+                    // A disabled button senses no clicks, so its menu hangs off the row.
+                    let row = if r.missing {
+                        ui.interact(resp.rect, resp.id.with("menu"), egui::Sense::click())
+                    } else {
+                        resp
+                    };
+                    row.context_menu(|ui| {
+                        if ui
+                            .add_enabled(!r.missing, egui::Button::new(tr!("playlist-add-recent")))
+                            .clicked()
+                        {
+                            add = Some(PathBuf::from(&r.path));
+                            ui.close();
+                        }
+                    });
                 }
-                ui.add_space(8.0);
-                ui.strong(tr!("playlist-folders"));
-                ui.weak(tr!("playlist-no-folders"));
+                if let Some(p) = add {
+                    crate::playlists::done(files, PlMsg::Add(p));
+                }
                 ui.add_space(8.0);
                 crate::playlists::show(ui, files);
             });
-        });
+        })
+        .response
+        .rect
+        .width()
 }

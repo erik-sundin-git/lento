@@ -120,3 +120,13 @@ fn frame_time_for_1920_columns_and_mesh() {
         );
     }
 }
+
+#[test]
+fn an_inactive_loop_is_drawn_dim() {
+    let t = Theme::Dark.tokens();
+    let mut w = WaveView::default();
+    w.looping = true;
+    assert_eq!(w.loop_color(&t), t.accent);
+    w.looping = false;
+    assert_eq!(w.loop_color(&t), t.text_dim);
+}

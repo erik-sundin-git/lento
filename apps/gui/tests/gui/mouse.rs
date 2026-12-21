@@ -18,6 +18,10 @@ const RATE: u32 = 44_100;
 const DUR: f64 = 30.0;
 
 fn scene() -> Harness<'static, App> {
+    scene_dt(1.0 / 4.0)
+}
+
+fn scene_dt(dt: f32) -> Harness<'static, App> {
     let (engine, rx) = Engine::new(EngineConfig::default()).expect("null engine");
     let mut app = App::new(&egui::Context::default(), engine, rx, None, None);
     let frames = (DUR * f64::from(RATE)) as u64;
@@ -27,6 +31,7 @@ fn scene() -> Harness<'static, App> {
     app.view_mut().duration = DUR;
     let mut h = Harness::builder()
         .with_size(egui::vec2(800.0, 480.0))
+        .with_step_dt(dt)
         .build_ui_state(|ui, app: &mut App| app.show(ui), app);
     h.run();
     h
@@ -343,4 +348,73 @@ fn press_on_a_layer_above_the_waveform_does_nothing() {
     h.run();
     assert!(clicked.get(), "cover button not clicked");
     assert_eq!(h.state_mut().view_mut().pos, before);
+}
+
+fn double_click(h: &mut Harness<'_, App>, p: Pos2) {
+    h.event_modifiers(Event::PointerMoved(p), Modifiers::NONE);
+    h.step();
+    for _ in 0..2 {
+        // Press and release in one frame.
+        button(h, p, true, Modifiers::NONE);
+        button(h, p, false, Modifiers::NONE);
+        h.step();
+    }
+    h.step();
+}
+
+/// A scene with a loop at 200..500 px and a lenient double-click delay (the harness's frames
+/// are not real time).
+fn looped_scene() -> Harness<'static, App> {
+    let mut h = scene();
+    h.ctx
+        .options_mut(|o| o.input_options.max_double_click_delay = 60.0);
+    let (p, q) = (detail_pt(&mut h, 200.0), detail_pt(&mut h, 500.0));
+    drag(&mut h, p, q, Modifiers::NONE);
+    assert!(h.state_mut().view_mut().looping);
+    h
+}
+
+#[test]
+fn double_click_inside_the_loop_toggles_it() {
+    let mut h = looped_scene();
+    let mid = detail_pt(&mut h, 350.0);
+    double_click(&mut h, mid);
+    assert!(!h.state_mut().view_mut().looping, "off");
+    assert!(region(&mut h).is_some());
+}
+
+#[test]
+fn double_click_outside_the_loop_does_not_toggle() {
+    let mut h = looped_scene();
+    let out = detail_pt(&mut h, 650.0);
+    double_click(&mut h, out);
+    assert!(h.state_mut().view_mut().looping);
+}
+
+#[test]
+fn flag_tab_is_grabbable() {
+    let mut h = scene();
+    let (p, q) = (detail_pt(&mut h, 200.0), detail_pt(&mut h, 500.0));
+    drag(&mut h, p, q, Modifiers::NONE);
+    let (a0, b0) = region(&mut h).unwrap();
+    let r = h.state_mut().wave_mut().detail_rect;
+    let xa = h.state_mut().wave_mut().viewport.x_at(a0);
+    // 12 px right of A's line, 9 px from the top: on the tab, outside the 6 px band.
+    let tab = pos2(r.left() + xa + 12.0, r.top() + 9.0);
+    h.event(Event::PointerMoved(tab));
+    h.step();
+    h.step();
+    assert_eq!(
+        h.output().platform_output.cursor_icon,
+        egui::CursorIcon::ResizeHorizontal
+    );
+    drag(
+        &mut h,
+        tab,
+        pos2(r.left() + 100.0, r.top() + 9.0),
+        Modifiers::NONE,
+    );
+    let (a, b) = region(&mut h).unwrap();
+    assert!(a < a0 - 0.5, "a moved: {a} from {a0}");
+    assert!((b - b0).abs() < 1e-9);
 }

@@ -199,3 +199,12 @@ fn the_nudge_step_sets_the_arrow_nudge() {
     let a = v.region.unwrap().a().secs();
     assert!((a - 10.111).abs() < 1e-9, "a {a}");
 }
+
+#[test]
+fn panel_widths_save_as_gui_keys() {
+    use lento_gui::settings::Change;
+    let e = Change::SidebarWidth(300.4).edit();
+    assert_eq!((e.section, e.key), ("gui", "sidebar_width"));
+    let e = Change::DrawerWidth(420.0).edit();
+    assert_eq!((e.section, e.key), ("gui", "drawer_width"));
+}

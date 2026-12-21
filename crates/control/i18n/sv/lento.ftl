@@ -55,9 +55,8 @@ loops-rename = Byt namn
 loops-overwrite = Skriv över
 loops-delete = Ta bort
 playlist-recent-files = Senaste filer
+playlist-add-recent = Lägg till i spellistan
 playlist-no-recent = Inga senaste låtar
-playlist-folders = Mappar
-playlist-no-folders = Inga mappar ännu
 loops-gap = Paus (s)
 loops-gap-is-loop-length = = looplängd
 loops-start-delay = Startfördröjning (s)
