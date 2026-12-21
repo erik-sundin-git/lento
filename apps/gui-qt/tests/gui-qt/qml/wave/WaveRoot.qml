@@ -36,7 +36,7 @@ ApplicationWindow {
         Waveform {
             id: waveform
             anchors.fill: parent
-            player: player
+            playerModel: player
         }
     }
 

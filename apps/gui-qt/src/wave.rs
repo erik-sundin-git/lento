@@ -143,10 +143,10 @@ impl Wave {
         let (kind, cols) = self.columns(dpr, out.len() / 4);
         match kind {
             WaveColumns::Bars(_) => {
-                for ((i, &(lo, hi)), v) in cols.iter().enumerate().zip(out.chunks_exact_mut(4)) {
+                for ((i, &(lo, hi)), v) in cols.iter().enumerate().zip(out.as_chunks_mut::<4>().0) {
                     let (x, top) = (i as f32 * px, mid - hi * half);
                     let bottom = (mid - lo * half).max(top + px);
-                    v.copy_from_slice(&[x, top, x, bottom]);
+                    *v = [x, top, x, bottom];
                 }
                 WaveFill {
                     vertices: (cols.len() * 2) as u32,
@@ -159,11 +159,11 @@ impl Wave {
                 let Some(last) = cols.len().checked_sub(1) else {
                     return WaveFill::default();
                 };
-                for (k, v) in out.chunks_exact_mut(2).take(count).enumerate() {
+                for (k, v) in out.as_chunks_mut::<2>().0.iter_mut().take(count).enumerate() {
                     let k = k.min(last);
                     let (lo, hi) = cols[k];
                     let x = vp.x_at((first + k as u64) as f64 / rate);
-                    v.copy_from_slice(&[x, mid - (lo + hi) * 0.5 * half]);
+                    *v = [x, mid - (lo + hi) * 0.5 * half];
                 }
                 WaveFill {
                     vertices: count as u32,

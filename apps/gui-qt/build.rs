@@ -4,6 +4,8 @@ use cxx_qt_build::{CxxQtBuilder, QmlFile, QmlModule};
 fn main() {
     CxxQtBuilder::new_qml_module(
         QmlModule::new("org.lento.app")
+            // `WaveformItem` derives from QQuickItem: tools (qmllint) resolve it through this.
+            .depend("QtQuick")
             .qml_file("qml/Main.qml")
             .qml_file("qml/Waveform.qml")
             .qml_file(QmlFile::from("qml/LentoStyle.qml").singleton(true))

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+pragma ComponentBehavior: Bound
 import QtQuick
 import org.lento.app
 
@@ -9,11 +10,11 @@ import org.lento.app
 Item {
     id: root
 
-    required property PlayerModel player
+    required property PlayerModel playerModel
     readonly property WaveModel model: wave
-    readonly property bool hasSong: root.player.duration > 0
-    readonly property bool hasLoop: hasSong && root.player.loopA >= 0 && root.player.loopB > root.player.loopA
-    readonly property color loopColor: root.player.loopOn ? LentoStyle.accent : LentoStyle.textDim
+    readonly property bool hasSong: root.playerModel.duration > 0
+    readonly property bool hasLoop: hasSong && root.playerModel.loopA >= 0 && root.playerModel.loopB > root.playerModel.loopA
+    readonly property color loopColor: root.playerModel.loopOn ? LentoStyle.accent : LentoStyle.textDim
 
     // Song seconds to x in this item (may lie outside it).
     function xAt(t: real): real {
@@ -22,7 +23,7 @@ Item {
 
     clip: true
     Accessible.role: Accessible.Slider
-    Accessible.name: Tr.t("transport-waveform", Tr.revision)
+    Accessible.name: Tr.t("transport-waveform")
 
     WaveModel {
         id: wave
@@ -30,27 +31,27 @@ Item {
     }
 
     Connections {
-        target: root.player
-        function onTicked() { wave.sync(root.player) }
+        target: root.playerModel
+        function onTicked() { wave.sync(root.playerModel) }
     }
 
     // Loop shading, behind the bars.
     Rectangle {
         visible: root.hasLoop
-        x: root.xAt(root.player.loopA)
-        width: root.xAt(root.player.loopB) - x
+        x: root.xAt(root.playerModel.loopA)
+        width: root.xAt(root.playerModel.loopB) - x
         height: root.height
         color: Qt.rgba(root.loopColor.r, root.loopColor.g, root.loopColor.b, 0.18)
     }
 
     WaveformItem {
-        anchors.fill: parent
+        anchors.fill: root
         model: wave
         color: LentoStyle.waveFill
     }
 
     Repeater {
-        model: root.hasLoop ? [root.player.loopA, root.player.loopB] : []
+        model: root.hasLoop ? [root.playerModel.loopA, root.playerModel.loopB] : []
         Rectangle {
             required property real modelData
             x: Math.round(root.xAt(modelData)) - width / 2
@@ -62,7 +63,7 @@ Item {
 
     Rectangle {
         visible: root.hasSong
-        x: Math.round(root.xAt(root.player.position)) - width / 2
+        x: Math.round(root.xAt(root.playerModel.position)) - width / 2
         width: 2
         height: root.height
         color: LentoStyle.playhead
