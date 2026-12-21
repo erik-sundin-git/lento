@@ -43,7 +43,10 @@ pub enum Done {
         path: PathBuf,
         result: Result<Option<Box<SessionCtx>>, String>,
     },
-    Analysed { song: u64, apply: ApplyAnalysis },
+    Analysed {
+        song: u64,
+        apply: ApplyAnalysis,
+    },
 }
 
 impl std::fmt::Debug for Done {

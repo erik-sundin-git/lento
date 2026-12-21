@@ -48,8 +48,7 @@ impl Rig {
     fn new(setup: Setup) -> Self {
         let clock = Arc::new(SystemClock::default());
         let pb = AudioPlayback::new(NullOutput::new(clock)).expect("null playback");
-        let (engine, events) =
-            Engine::with_playback(EngineConfig::default(), pb).expect("engine");
+        let (engine, events) = Engine::with_playback(EngineConfig::default(), pb).expect("engine");
         let (tx, done) = mpsc::channel();
         let player = Player::new(engine, events, setup, move |d| {
             let _ = tx.send(d);
@@ -118,10 +117,17 @@ fn loop_set_and_toggled_through_control() {
     r.until("loaded", |p| p.shown().duration > 3.9);
     r.player.set_loop(2.0, 1.0);
     r.until("loop", |p| p.shown().loop_on);
-    assert_eq!((r.player.shown().loop_a, r.player.shown().loop_b), (1.0, 2.0));
+    assert_eq!(
+        (r.player.shown().loop_a, r.player.shown().loop_b),
+        (1.0, 2.0)
+    );
     r.player.set_loop_on(false);
     r.until("loop off", |p| !p.shown().loop_on);
-    assert_eq!(r.player.shown().loop_a, 1.0, "the loop stays, looping is off");
+    assert_eq!(
+        r.player.shown().loop_a,
+        1.0,
+        "the loop stays, looping is off"
+    );
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -218,7 +224,14 @@ fn dropping_the_worker_cancels_its_jobs() {
     std::thread::sleep(Duration::from_millis(50));
     let t = Instant::now();
     drop(w);
-    assert!(t.elapsed() < Duration::from_secs(5), "drop took {:?}", t.elapsed());
-    assert!(rx.try_recv().is_err(), "a result was delivered after cancel");
+    assert!(
+        t.elapsed() < Duration::from_secs(5),
+        "drop took {:?}",
+        t.elapsed()
+    );
+    assert!(
+        rx.try_recv().is_err(),
+        "a result was delivered after cancel"
+    );
     let _ = std::fs::remove_dir_all(dir);
 }

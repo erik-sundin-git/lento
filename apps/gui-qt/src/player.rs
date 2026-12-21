@@ -9,9 +9,11 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
-use lento_control::session::{Init, SessionCtx, apply, new_view, param_commands, restore, send_counted};
+use lento_control::session::{
+    Init, SessionCtx, apply, new_view, param_commands, restore, send_counted,
+};
 use lento_control::{Action, PlayheadEstimator, View, plan};
-use lento_engine::{Command, Engine, EngineConfig, Event, EngineWarning, PlayState, Receiver};
+use lento_engine::{Command, Engine, EngineConfig, EngineWarning, Event, PlayState, Receiver};
 use lento_session::{Session, Store};
 
 use crate::tick::{Changed, FrameTick, Shown};
@@ -108,11 +110,17 @@ impl Player {
     /// A worker result, on the GUI thread.
     pub fn done(&mut self, d: Done) {
         match d {
-            Done::Opened { path, result: Ok(ctx) } => {
+            Done::Opened {
+                path,
+                result: Ok(ctx),
+            } => {
                 self.engine.send(Command::Load { path: path.clone() });
                 self.pending = Some((path, ctx));
             }
-            Done::Opened { path, result: Err(e) } => {
+            Done::Opened {
+                path,
+                result: Err(e),
+            } => {
                 self.status = format!("Cannot open {}: {e}", path.display());
             }
             Done::Analysed { song, apply } if song == self.engine.snapshot().song => {
