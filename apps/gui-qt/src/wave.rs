@@ -8,6 +8,10 @@
 //! buffer; `updatePaintNode()` on the render thread only copies that buffer. The pyramid is
 //! filled by control's `wave-fill` thread through atomics.
 
+// cxx-qt 0.10 generates a public handler type per `#[qsignal]` without `Debug`; the
+// attribute is not allowed on the bridge module itself.
+#![allow(missing_debug_implementations)]
+
 use std::time::Instant;
 
 use lento_control::{Viewport, WaveColumns, WaveSource};
@@ -213,6 +217,9 @@ pub mod qobject {
         /// (QML passes the object itself, synchronously, on the GUI thread).
         #[qinvokable]
         unsafe fn sync(self: Pin<&mut WaveModel>, player: *mut PlayerModel);
+        /// The `width` property's setter: the viewport keeps its scale (so the span changes).
+        #[cxx_name = "setWidth"]
+        fn set_width(self: Pin<&mut WaveModel>, width: f64);
         /// Zoom by `factor` (below 1 zooms in) around logical x; pauses follow until play.
         #[qinvokable]
         #[cxx_name = "zoomAt"]
@@ -230,7 +237,7 @@ pub mod qobject {
         /// C++ only (`WaveformItem::updatePolish`): the vertices into `out`.
         fn fill(self: Pin<&mut WaveModel>, height: f64, dpr: f64, out: &mut [f32]) -> WaveFill;
 
-        /// The drawn waveform is out of date: `WaveformItem` polishes.
+        // The drawn waveform is out of date: `WaveformItem` polishes.
         #[qsignal]
         fn redraw(self: Pin<&mut WaveModel>);
     }

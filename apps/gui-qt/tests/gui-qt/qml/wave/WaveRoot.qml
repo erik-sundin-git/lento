@@ -59,7 +59,8 @@ ApplicationWindow {
     Connections {
         target: player
         function onTicked() {
-            if (root.step === 0 && player.duration > 0) {
+            // Opening plays at once; pause once it does.
+            if (root.step === 0 && player.playing) {
                 player.pause()
                 player.seek(3.5)
                 player.setLoop(2, 5)

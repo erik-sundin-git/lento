@@ -6,6 +6,10 @@
 //! reads the engine's lock-free snapshot and drains events with `try_recv`; commands go out
 //! with `engine.send`, which never blocks. Slow jobs run on the [`Worker`].
 
+// cxx-qt 0.10 generates a public handler type per `#[qsignal]` without `Debug`; the
+// attribute is not allowed on the bridge module itself.
+#![allow(missing_debug_implementations)]
+
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -420,8 +424,9 @@ pub mod qobject {
         #[cxx_name = "setDragging"]
         fn set_dragging(self: Pin<&mut PlayerModel>, on: bool);
 
-        /// After every tick, changed or not: views that read the engine themselves (the
-        /// waveform's `WaveModel.sync`) follow it here.
+        // After every tick, changed or not: views that read the engine themselves (the
+        // waveform's `WaveModel.sync`) follow it here. (A `///` comment on a signal makes
+        // cxx-qt emit a public type without `Debug`.)
         #[qsignal]
         fn ticked(self: Pin<&mut PlayerModel>);
     }
