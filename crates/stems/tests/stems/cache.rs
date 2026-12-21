@@ -131,9 +131,16 @@ fn nested_resplit_round_trips_without_clobbering_the_parent() {
     cache.store(&child_key, &kids, &no).unwrap();
 
     assert!(dir.path().join("c/abc/fake/stem1.flac").is_file());
-    assert!(dir.path().join("c/abc/fake/stem1/fake-nested/child2.flac").is_file());
+    assert!(
+        dir.path()
+            .join("c/abc/fake/stem1/fake-nested/child2.flac")
+            .is_file()
+    );
     assert_eq!(cache.load(&key).unwrap().names(), parent.names());
-    assert_eq!(cache.resplits(&key), [("stem1".into(), "fake-nested".into())]);
+    assert_eq!(
+        cache.resplits(&key),
+        [("stem1".into(), "fake-nested".into())]
+    );
     let nested = cache.load_nested(&key).unwrap();
     let names: Vec<String> = nested.names().iter().map(|n| n.to_string()).collect();
     assert_eq!(names, ["stem1", "stem1/child1", "stem1/child2", "stem2"]);
@@ -157,12 +164,16 @@ fn storing_or_removing_the_parent_invalidates_its_resplits() {
     let key = StemKey::new("abc", "fake");
     let stems = split(dir.path(), 2);
     cache.store(&key, &stems, &no).unwrap();
-    cache.store(&key.resplit("stem1", "m2"), &stems, &no).unwrap();
+    cache
+        .store(&key.resplit("stem1", "m2"), &stems, &no)
+        .unwrap();
     assert_eq!(cache.load_nested(&key).unwrap().len(), 4);
     cache.store(&key, &stems, &no).unwrap();
     assert!(cache.resplits(&key).is_empty());
     assert_eq!(cache.load_nested(&key).unwrap().len(), 2);
-    cache.store(&key.resplit("stem1", "m2"), &stems, &no).unwrap();
+    cache
+        .store(&key.resplit("stem1", "m2"), &stems, &no)
+        .unwrap();
     cache.remove(&key).unwrap();
     assert!(cache.load_nested(&key).is_none());
     assert!(cache.load(&key.resplit("stem1", "m2")).is_none());
@@ -181,6 +192,8 @@ fn mismatched_resplit_is_skipped() {
     let short = FakeSeparator::new(2)
         .separate(&super::song(other.path(), 0.5), &|_| {}, &no)
         .unwrap();
-    cache.store(&key.resplit("stem2", "m"), &short, &no).unwrap();
+    cache
+        .store(&key.resplit("stem2", "m"), &short, &no)
+        .unwrap();
     assert_eq!(cache.load_nested(&key).unwrap().len(), 2);
 }

@@ -153,7 +153,10 @@ impl Stems {
             .filter(|s| !s.name.as_str().starts_with(&prefix))
             .collect();
         // After the parent and anything already nested deeper under it (none left here).
-        let at = v.iter().position(|s| s.name.as_str() == parent).map_or(v.len(), |i| i + 1);
+        let at = v
+            .iter()
+            .position(|s| s.name.as_str() == parent)
+            .map_or(v.len(), |i| i + 1);
         let mut kids = Vec::with_capacity(children.len());
         for c in children.into_vec() {
             if c.name.as_str().is_empty() {

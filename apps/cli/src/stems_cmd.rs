@@ -427,6 +427,25 @@ mod tests {
         assert!(apply_spec("bass", &names, vec![StemLevel::default(); 2]).is_err());
     }
 
+    /// M7-03 AC4: `--stems` takes nested names (`vocals/lead`, ADR 0011).
+    #[test]
+    fn spec_accepts_nested_stem_names() {
+        let names: Vec<String> = ["vocals", "vocals/lead", "vocals/backing", "drums"]
+            .map(String::from)
+            .to_vec();
+        let l = apply_spec(
+            "vocals/lead=solo, Vocals/Backing=-6dB,vocals=off",
+            &names,
+            vec![StemLevel::default(); 4],
+        )
+        .unwrap();
+        assert!(l[1].solo && !l[1].mute);
+        assert!(l[2].gain_db == -6.0 && !l[2].mute);
+        assert!(l[0].mute && !l[3].mute && !l[3].solo);
+        let e = apply_spec("vocals/choir=off", &names, vec![StemLevel::default(); 4]).unwrap_err();
+        assert!(e.to_string().contains("vocals/lead"), "{e}");
+    }
+
     #[test]
     fn spec_applies_by_name_and_rejects_unknown() {
         let names: Vec<String> = ["bass", "drums"].map(String::from).to_vec();
