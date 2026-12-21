@@ -10,7 +10,7 @@ use super::run_app;
 /// failed check (exit code n) and the app exits 0 when it returns normally.
 fn run_qml(name: &str, body: &str) {
     let dir = std::env::temp_dir().join(format!("lento-gui-qt-q5-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::create_dir_all(&dir).expect("test io");
     let file = dir.join(format!("{name}.qml"));
     let qml = format!(
         "import QtQuick\nimport org.lento.app\n\
@@ -19,7 +19,7 @@ fn run_qml(name: &str, body: &str) {
            property string bound: Tr.t('app-no-song')\n\
            Component.onCompleted: {{\n{body}\n Qt.exit(0) }}\n}}\n"
     );
-    std::fs::write(&file, qml).unwrap();
+    std::fs::write(&file, qml).expect("test io");
     let out = run_app(&["--qml", &format!("file://{}", file.display())]);
     assert_eq!(
         out.status.code(),
@@ -113,11 +113,11 @@ fn kde_style_is_found_only_when_its_qmldir_exists() {
     let dir = std::env::temp_dir().join(format!("lento-gui-qt-q5-kde-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     assert!(!kde_style_in(std::slice::from_ref(&dir)));
-    std::fs::create_dir_all(dir.join("org/kde/desktop")).unwrap();
+    std::fs::create_dir_all(dir.join("org/kde/desktop")).expect("test io");
     std::fs::write(
         dir.join("org/kde/desktop/qmldir"),
         "module org.kde.desktop\n",
     )
-    .unwrap();
+    .expect("test io");
     assert!(kde_style_in(&[dir]));
 }

@@ -15,7 +15,9 @@ pub fn startup_locale() -> &'static str {
 /// Translate `id` with `pairs` read as `[name, value, name, value, ...]`.
 pub fn translate(i18n: &I18n, id: &str, pairs: &[String]) -> String {
     let args: Vec<(&str, &str)> = pairs
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|p| (p[0].as_str(), p[1].as_str()))
         .collect();
     i18n.tr_args(id, &args)

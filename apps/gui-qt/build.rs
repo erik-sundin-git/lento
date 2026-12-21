@@ -5,8 +5,8 @@ fn main() {
     CxxQtBuilder::new_qml_module(
         QmlModule::new("org.lento.app")
             .qml_file("qml/Main.qml")
-            .qml_file(QmlFile::from("qml/Tr.qml").singleton(true))
-            .qml_file(QmlFile::from("qml/LentoStyle.qml").singleton(true)),
+            .qml_file(QmlFile::from("qml/LentoStyle.qml").singleton(true))
+            .qml_file(QmlFile::from("qml/Tr.qml").singleton(true)),
     )
     .qt_module("Quick")
     // Never the crate dir: cxx-qt-build prints `rerun-if-changed=<include root>/` and Cargo

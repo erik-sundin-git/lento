@@ -3,9 +3,9 @@ pragma Singleton
 import QtQuick
 import org.lento.app
 
-// UI strings from the Fluent files (ADR 0010): `Tr.t("id")` or `Tr.t("id", { name: value })`.
+// UI strings from the Fluent files (ADR 0010): `Tr.t(id)` or `Tr.t(id, { name: value })`.
 // Reading `revision` inside `t` makes every binding that calls it re-evaluate when the
-// language changes. The xtask check requires each literal id to exist in the en and sv files.
+// language changes. The xtask check requires each literal id of a call to exist in the en and sv files.
 QtObject {
     id: root
 
