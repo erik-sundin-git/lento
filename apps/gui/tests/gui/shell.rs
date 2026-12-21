@@ -56,3 +56,15 @@ fn snapshot_light() {
 fn snapshot_high_contrast() {
     harness(ThemeChoice::HighContrast).snapshot("shell_high_contrast");
 }
+
+#[test]
+fn the_sidebar_has_no_folders_section() {
+    let mut h = harness(ThemeChoice::Dark);
+    h.state_mut().set_shell(lento_control::Shell {
+        sidebar: true,
+        ..Default::default()
+    });
+    h.run();
+    assert!(h.query_by_label("Folders").is_none());
+    assert!(h.query_by_label("No folders yet").is_none());
+}

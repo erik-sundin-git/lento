@@ -60,6 +60,8 @@ drawer = "open"       # open | closed
 drawer_tab = "loops"  # loops | eq | trainer | export
 trainer_strip = "shown"  # shown | hidden
 first_run_hint = true # false: the three-step first-run hint stays dismissed
+sidebar_width = 220   # library sidebar width (px, 160-480); saved when you drag its edge
+drawer_width = 340    # side drawer width (px, 340-600); saved when you drag its edge
 
 [eq.presets.1]        # your own EQ preset; keys "1" to "10" are the numbered slots
 name = "Warm"

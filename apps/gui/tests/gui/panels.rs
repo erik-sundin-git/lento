@@ -229,7 +229,7 @@ fn sidebar_lists_the_library_sections() {
         },
     );
     h.run();
-    for l in ["Recent files", "Folders", "Playlists"] {
+    for l in ["Recent files", "Playlists"] {
         let _ = h.get_by_label(l);
     }
 }

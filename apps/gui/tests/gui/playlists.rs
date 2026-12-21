@@ -238,3 +238,24 @@ fn sidebar_buttons_are_add_song_and_open_playlist() {
     assert!(h.query_by_label("Add…").is_none());
     assert!(h.query_by_label("Import…").is_none());
 }
+
+#[test]
+fn right_click_on_a_recent_file_adds_it_to_the_playlist() {
+    let d = tempfile::tempdir().unwrap();
+    let a = wav(d.path(), "a.wav");
+    let mut h = harness(&d.path().join("sessions"));
+    h.state().open_file(a);
+    until(&mut h, "the recent list", |s| {
+        !s.files().recent().is_empty()
+    });
+    h.run_steps(3);
+    assert!(names(&h).is_empty());
+    h.get_all_by_label("a.wav")
+        .last()
+        .unwrap()
+        .click_secondary();
+    h.run_steps(3);
+    h.get_by_label("Add to playlist").click();
+    h.run_steps(3);
+    assert_eq!(names(&h), ["a.wav"]);
+}

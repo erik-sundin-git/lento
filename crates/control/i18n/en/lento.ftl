@@ -55,9 +55,8 @@ loops-rename = Rename
 loops-overwrite = Overwrite
 loops-delete = Delete
 playlist-recent-files = Recent files
+playlist-add-recent = Add to playlist
 playlist-no-recent = No recent songs
-playlist-folders = Folders
-playlist-no-folders = No folders yet
 loops-gap = Gap (s)
 loops-gap-is-loop-length = = loop length
 loops-start-delay = Start delay (s)
