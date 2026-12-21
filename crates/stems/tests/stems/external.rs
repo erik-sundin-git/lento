@@ -156,3 +156,106 @@ fn hanging_tool_is_killed_within_a_second_of_cancel_and_temp_dir_removed() {
         .count();
     assert_eq!(left, 0);
 }
+
+/// Fake audio-separator for lead/backing: fails unless the profile's extra args are present,
+/// then writes the given output names (Instrumental first on purpose).
+fn lead_backing_script(names: &[&str]) -> String {
+    let copies: String = names
+        .iter()
+        .map(|n| format!(r#"cp "$in" "$out/song_({n})_model.wav"; "#))
+        .collect();
+    format!(
+        r#"in="$1"; out=; for a in "$@"; do if [ "$p" = --output_dir ]; then out="$a"; fi; p="$a"; done
+case " $* " in *" --mdxc_overlap 2 "*) ;; *) echo "missing overlap" >&2; exit 3;; esac
+case " $* " in *" -m mel_band_roformer_karaoke_aufr33_viperx_sdr_10.1956.ckpt "*) ;; *) exit 4;; esac
+{copies}"#
+    )
+}
+
+fn run_lead_backing(names: &[&str]) -> Result<lento_stems::Stems, StemError> {
+    let d = tempfile::tempdir().unwrap();
+    let path = install(d.path(), "audio-separator", &lead_backing_script(names));
+    let work = tempfile::tempdir().unwrap();
+    let pcm = crate::song(work.path(), 1.0);
+    let mut sep = ExternalSeparator::lead_backing_with_search_path(
+        lento_stems::LEAD_BACKING_DEFAULT.model,
+        &path,
+    )
+    .unwrap();
+    sep.separate(&pcm, &|_| {}, &AtomicBool::new(false))
+}
+
+/// M7-04 AC1 + AC2: the default profile passes `--mdxc_overlap 2`; outputs are mapped by name.
+#[test]
+fn lead_backing_maps_vocals_and_instrumental_by_name() {
+    let stems = run_lead_backing(&["Instrumental", "Vocals"]).unwrap();
+    let names: Vec<String> = stems.names().iter().map(ToString::to_string).collect();
+    assert_eq!(names, ["backing", "lead"]);
+    // The other file order gives the same result.
+    let again = run_lead_backing(&["Vocals", "Instrumental"]).unwrap();
+    assert_eq!(again.names(), stems.names());
+}
+
+/// M7-04 AC2: an unknown output name, or a missing one, is an error.
+#[test]
+fn lead_backing_unknown_or_missing_stem_names_are_errors() {
+    let e = run_lead_backing(&["Vocals", "Drums"])
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("drums"), "{e}");
+    let e = run_lead_backing(&["Vocals"]).unwrap_err().to_string();
+    assert!(e.contains("backing"), "{e}");
+}
+
+/// M7-04 AC1: both profiles are known; any other model is refused.
+#[test]
+fn lead_backing_profiles_are_the_two_models_and_nothing_else() {
+    let models: Vec<_> = lento_stems::LEAD_BACKING_PROFILES
+        .iter()
+        .map(|p| p.model)
+        .collect();
+    assert_eq!(
+        models,
+        [
+            "mel_band_roformer_karaoke_aufr33_viperx_sdr_10.1956.ckpt",
+            "UVR_MDXNET_KARA_2.onnx"
+        ]
+    );
+    let d = tempfile::tempdir().unwrap();
+    let e = ExternalSeparator::lead_backing_with_search_path("other.ckpt", d.path().as_os_str())
+        .unwrap_err();
+    assert!(matches!(e, StemError::UnknownModel(_)), "{e}");
+}
+
+/// M7-04 AC3: progress and cancel are the shared external code path.
+#[test]
+fn lead_backing_reports_progress_and_cancels() {
+    let d = tempfile::tempdir().unwrap();
+    let body = r"printf ' 40%%|#\r' >&2; exec sleep 30";
+    let path = install(d.path(), "audio-separator", body);
+    let work = tempfile::tempdir().unwrap();
+    let pcm = crate::song(work.path(), 1.0);
+    let mut sep = ExternalSeparator::lead_backing_with_search_path(
+        lento_stems::LEAD_BACKING_FAST.model,
+        &path,
+    )
+    .unwrap();
+    let cancel = AtomicBool::new(false);
+    let seen = Mutex::new(Vec::new());
+    let start = Instant::now();
+    let r = std::thread::scope(|s| {
+        s.spawn(|| {
+            std::thread::sleep(Duration::from_millis(500));
+            cancel.store(true, Ordering::Relaxed);
+        });
+        sep.separate(&pcm, &|p| seen.lock().unwrap().push(p), &cancel)
+    });
+    assert!(matches!(r, Err(StemError::Cancelled)));
+    assert!(start.elapsed() < Duration::from_secs(2));
+    assert!(
+        seen.lock()
+            .unwrap()
+            .iter()
+            .any(|p| (*p - 0.4 * 0.99).abs() < 1e-6)
+    );
+}

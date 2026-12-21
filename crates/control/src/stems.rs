@@ -13,8 +13,8 @@ use std::thread::JoinHandle;
 
 use lento_engine::{Pcm, StemTracks};
 use lento_stems::{
-    ExternalSeparator, ExternalTool, FakeSeparator, LEAD_BACKING_PROFILES, ModelStore, SeparationJob, StemCache,
-    StemError, StemKey, StemSeparator, Stems,
+    ExternalSeparator, ExternalTool, FakeSeparator, LEAD_BACKING_PROFILES, ModelStore,
+    SeparationJob, StemCache, StemError, StemKey, StemSeparator, Stems,
 };
 
 pub use lento_stems::{
@@ -393,6 +393,20 @@ pub fn start_nested(
         model,
         nest: Some((song.stems.clone(), parent.to_owned())),
     })
+}
+
+/// Whether the second pass of `parent` by `child` is already cached for `song_backend`.
+pub fn has_second_pass(
+    cache: &StemCache,
+    fast_id: &str,
+    song_backend: &Backend,
+    parent: &str,
+    child: &Backend,
+) -> bool {
+    let key = StemKey::new(fast_id, &song_backend.cache_model());
+    cache
+        .resplits(&key)
+        .contains(&(parent.to_owned(), child.cache_model()))
 }
 
 /// The default stem cache directory (`$XDG_CACHE_HOME/lento/stems`).

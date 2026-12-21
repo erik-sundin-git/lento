@@ -189,3 +189,100 @@ fn nested_second_pass_is_cached_and_nests_under_its_parent() {
     .unwrap_err();
     assert!(e.contains("vocals"), "{e}");
 }
+
+/// M7-03 follow-up (c): a nested stem cannot be split again.
+#[test]
+fn start_nested_on_a_nested_stem_is_rejected() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = StemCache::at(dir.path());
+    let song = split(&cache, 2, "song");
+    let (nested, _) = lento_control::stems::start_nested(
+        &cache,
+        "song",
+        &Backend::Fake(2),
+        &song,
+        "stem1",
+        &Backend::FakeNested(2),
+        None,
+    )
+    .unwrap()
+    .finish()
+    .unwrap();
+    let e = lento_control::stems::start_nested(
+        &cache,
+        "song",
+        &Backend::Fake(2),
+        &nested,
+        "stem1/child1",
+        &Backend::FakeNested(2),
+        None,
+    )
+    .unwrap_err();
+    assert!(
+        e.contains("stem1/child1") && e.contains("second-pass"),
+        "{e}"
+    );
+}
+
+/// M7-03 follow-up (a): a second pass still running when its parent is split again leaves no
+/// children behind; the stems come back with a cache warning.
+#[test]
+fn second_pass_finishing_after_the_parent_was_resplit_is_not_cached() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = StemCache::at(dir.path());
+    let song = split(&cache, 2, "song");
+    let job = lento_control::stems::start_nested(
+        &cache,
+        "song",
+        &Backend::Fake(2),
+        &song,
+        "stem1",
+        &Backend::FakeSlow(2, 150),
+        None,
+    )
+    .unwrap();
+    // The parent is split again while the pass runs.
+    let again = start(&cache, "song", &Backend::Fake(2), pcm(20_000)).unwrap();
+    again.finish().unwrap();
+    let (_, warn) = job.finish().unwrap();
+    assert!(warn.is_some_and(|w| w.contains("split again")));
+    let key = StemKey::new("song", "fake-2");
+    assert!(cache.resplits(&key).is_empty());
+    assert_eq!(
+        lento_control::stems::cached(&cache, "song", &Backend::Fake(2))
+            .unwrap()
+            .len(),
+        2
+    );
+}
+
+/// M7-04 AC1 + AC4: two profiles, the RoFormer one first with its CPU hint, in en and sv.
+#[test]
+fn lead_backing_profiles_carry_the_gpu_hint_in_both_languages() {
+    use lento_control::i18n::{I18n, with_scoped};
+    use lento_control::stems::lead_backing_profiles;
+    for (loc, hint) in [
+        (
+            "en",
+            "GPU recommended; about 12 min per audio-minute on CPU",
+        ),
+        ("sv", "GPU rekommenderas"),
+    ] {
+        let p = with_scoped(std::sync::Arc::new(I18n::new(loc)), lead_backing_profiles);
+        assert_eq!(p.len(), 2);
+        assert_eq!(
+            p[0].backend,
+            Backend::LeadBacking("mel_band_roformer_karaoke_aufr33_viperx_sdr_10.1956.ckpt".into())
+        );
+        assert!(
+            p[0].hint.as_deref().is_some_and(|h| h.starts_with(hint)),
+            "{p:?}"
+        );
+        assert_eq!(p[1].model, "UVR_MDXNET_KARA_2.onnx");
+        assert!(p[1].hint.is_none());
+        assert!(
+            p.iter()
+                .all(|x| !x.label.is_empty() && !x.label.contains("stems-profile"))
+        );
+    }
+}

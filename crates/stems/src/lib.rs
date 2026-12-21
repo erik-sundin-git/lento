@@ -18,8 +18,8 @@ mod types;
 pub use cache::{StemCache, StemKey};
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub use external::{
-    ExternalSeparator, ExternalTool, LEAD_BACKING_DEFAULT, LEAD_BACKING_FAST, LEAD_BACKING_PROFILES,
-    LeadBackingProfile, lead_backing_profile,
+    ExternalSeparator, ExternalTool, LEAD_BACKING_DEFAULT, LEAD_BACKING_FAST,
+    LEAD_BACKING_PROFILES, LeadBackingProfile, lead_backing_profile,
 };
 pub use fake::FakeSeparator;
 pub use job::{JobResult, SeparationJob};

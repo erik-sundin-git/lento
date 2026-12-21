@@ -134,8 +134,8 @@ impl ExternalSeparator {
         model: &str,
         search_path: &OsStr,
     ) -> Result<Self, StemError> {
-        let profile = lead_backing_profile(model)
-            .ok_or_else(|| StemError::UnknownModel(model.to_owned()))?;
+        let profile =
+            lead_backing_profile(model).ok_or_else(|| StemError::UnknownModel(model.to_owned()))?;
         let mut s = Self::with_search_path(ExternalTool::AudioSeparator, model, search_path)?;
         s.extra_args = profile.extra_args.iter().map(|a| (*a).to_owned()).collect();
         s.lead_backing = true;
