@@ -25,7 +25,7 @@ Run modes (`nix develop -c ./target/release/qt-spike <mode>`): none (interactive
 
 ## Results
 
-### S1 build with Cargo alone: PASS on the host; build time bar: OPEN (vps queued)
+### S1 build with Cargo alone: PASS; clean build ≤ 3 min on the vps: FAIL cold, PASS with a warm sccache
 
 - `cargo build --release` in the spike's `nix develop` builds and links everything; no CMake.
 - Two nix fixes were needed (both in `flake.nix`, needed in the root flake for Q1 too):
@@ -37,13 +37,41 @@ Run modes (`nix develop -c ./target/release/qt-spike <mode>`): none (interactive
   `#[cxx_name = "startWork"]`.
 - A hand-written C++ header must be included by the generated path
   (`qt-spike/cpp/waveformitem.h`), else it is compiled twice (`redefinition of class`).
-- Host clean release build of the whole spike (cxx, cxx-qt*, qt-build-utils, moc,
-  qmlcachegen, our C++ and Rust), `RUSTC_WRAPPER=` (no sccache), fresh target dir: **371 s**
-  (load 4.8 at start from other agents' builds, so an upper bound). No-op rebuild 1 s; touching
-  the C++ item 15 s; touching a cxx-qt bridge 20 s.
-- vps (the bar, ≤ 3 min): the lock was held by another job (`m7/run2.sh`) for 35+ min, so the
-  run is queued with `flock -w 7200 ~/vps.lock ~/qt-spike-s0/vps-s0.sh` (clean build time, then
-  S5 shots); result in `vps:~/qt-spike-s0/vps-s0.log`.
+- **No-op rebuild fixed** (was 47 s on the vps, 11 s on the host): cxx-qt-build's default
+  `crate_include_root` is the whole crate dir, and it prints `cargo::rerun-if-changed=<crate>/`.
+  Cargo scans a directory recursively, `target/` included, so every build left a newer file
+  behind and the next one re-ran the spike's build script (moc, qmlcachegen, our C++) and
+  relinked (`Dirty qt-spike: the file `` has changed`). Fix: `.crate_include_root(Some("cpp"))`
+  in `build.rs`, headers included as `qt-spike/<name>.h`. Now no-op 0.13 s (host) / 0.4 s
+  (vps; plus about 20 s for `nix develop -c` itself to evaluate the shell).
+- Clean release builds, fresh target dir, `cargo build --timings` (session 2, 2026-12-21):
+
+| Machine | Variant | Clean build | cxx-qt-lib build script | Rest (cxx, syn, serde, our crate, link) |
+|---|---|---|---|---|
+| vps (4 cores) | no cache | **569 s** (9m29s) | 503 s | ~65 s wall |
+| vps | sccache cold (empty cache) | 650 s | | +14 % cache-write overhead |
+| vps | **sccache warm** | **142 s** (2m22s) | | 288 of 288 C/C++ and 44 Rust hits |
+| host (8 threads, idle) | no cache | 243 s | 216 s | ~27 s wall |
+| host | cxx-qt-lib `-O1`, no debug info | 198 s | 171 s | (committed in `Cargo.toml`) |
+
+  Other units on the vps: touching the C++ item 29 s, a cxx-qt bridge about 30 s.
+- Where the time goes: **cxx-qt-lib's build script is 88 % of a clean build**. It compiles
+  264 C++ translation units (cxx and cxx-qt glue plus moc output for each wrapped Qt type in
+  the `qt_gui`/`qt_qml`/`qt_quickcontrols` features we enable; there is no finer selection),
+  each parsing the Qt headers, about 6 CPU-s each. The Qt-independent Rust deps (syn, serde,
+  cxx-gen…) take 76 CPU-s in total and are mostly shared with the workspace already. Lowering
+  the optimisation level helps only 20 %: it is header parsing, which only a cache (or
+  precompiled headers, which cxx-qt-build does not offer) removes.
+- Verdict against the bar (≤ 3 min extra over the workspace on the vps): cold, the Qt layer
+  adds about 530 s: FAIL (about 450 s expected with the `-O1` override, not measured on the
+  vps). With a warm sccache the whole spike builds in 142 s, the Qt layer included: PASS. The
+  root flake already sets `RUSTC_WRAPPER=sccache`, and the `cc` crate picks it up for the C++
+  as well, so on dev machines (shared cache across worktrees) the cost is paid once per
+  Qt/cxx-qt/flags version. CI needs a persisted sccache dir (or a cached `target/`) keyed on
+  `Cargo.lock` + the Qt store path; a cold CI run pays ~10 min once per key.
+- Build env note: the spike shell also carries the KDE style packages (S7), whose `-dev`
+  outputs add about 100 `-isystem` dirs to every C++ compile; Q1's root flake should keep
+  them out of the build env (runtime only).
 
 ### S2 QObject + worker thread: PASS
 
@@ -122,17 +150,26 @@ Notes:
   a custom C++ `QQuickItem`, and a `QAccessible` unit test is straightforward.
 - Manual: Accerciser / Orca on GNOME and KDE (steps below).
 
-### S5 headless software screenshot: host PASS, vps PASS (each twice), host vs vps FAIL (1.87 %)
+### S5 headless software screenshot: PASS (host and vps, each pair ≤ 0.0014 %)
 
-vps (2026-12-21): two shots differ in 9 of 806,400 pixels (0.0011 %). Host shot vs vps shot:
-15,107 pixels (1.87 %, bar 0.01 %). The diff covers the label text ("view … s" differs) and
-the waveform edges across the whole width, i.e. the *content* differs (state/pyramid data at
-shot time), not anti-aliasing: next step is to make the shot state deterministic and compare
-again before falling back to structural assertions.
+Cause of the earlier host vs vps 1.87 %: not the pyramid or timing but the desktop. The host
+shell exports `QT_QPA_PLATFORMTHEME=qt5ct`, so the host shot had a dark button, a different
+label colour and a different font size; the taller top row moved the waveform down a few px,
+which showed up as edges across the whole width. Fixes (`shot.sh`, `qml/main.qml`):
+- `shot.sh` drops the session's theme/scale/DPI variables (`QT_QPA_PLATFORMTHEME`,
+  `QT_STYLE_OVERRIDE`, `QT_SCALE_FACTOR`, `QT_FONT_DPI`, `XDG_CURRENT_DESKTOP`, …), uses an
+  empty `XDG_CONFIG_HOME` and Xvfb `-dpi 96`;
+- in `shot` mode the window is a fixed 1920x420, font DejaVu Sans 13 px (pinned
+  `FONTCONFIG_FILE`), a fixed light palette, Fusion style;
+- the grab happens after 10 rendered frames (`FrameAnimation.currentFrame`), not a 500 ms timer;
+  the pyramid is complete before the window opens and nothing animates.
 
-S1 on the vps: clean release build of the spike **538 s** (bar: ≤ 180 s extra) → FAIL as is;
-no-op rebuild 47 s (cxx-qt-build reruns?). Mitigation to test: sccache + a cached Qt/cxx-qt
-layer, and check why a no-op rebuild is not ~1 s.
+2 x `shot.sh` (2 shots each) on the host and on the vps, all 28 pairs (8 shots) with
+`pixdiff.py`: **0 to 11 differing pixels of 806,400 (≤ 0.0014 %, max channel delta 3)**, bar
+0.01 %. Host vs vps is bit-identical in 2 of 16 cross pairs (same SHA-256); the residue is
+the same few anti-aliased pixels flipping between runs on both machines (lavapipe threads).
+So pixel snapshots with a ~0.01 % tolerance work across machines; no structural fallback
+needed.
 
 Host-only notes from session 1:
 
@@ -144,7 +181,6 @@ Host-only notes from session 1:
   only), style Fusion, pyramid complete before the window opens; `grabToImage` of the root
   layout, 1920x420.
 - Host, twice: 10 of 806400 pixels differ (0.0012 %, max channel delta 4): within the ≤ 0.01 % bar, not bit-identical (lavapipe threads).
-- Host vs vps: not run yet (queued vps job writes `~/qt-spike-s0/shots/shot{1,2}.png`; compare with `python3 pixdiff.py`).
 
 ### S6 aqtinstall bundle in debian:12: NOT RUN (manual / large download)
 
@@ -164,10 +200,6 @@ Host-only notes from session 1:
 S3 (10 min): unlock the screen, stop other builds, then
 `cd spikes/qt-spike && nix develop -c ./s3-matrix.sh` (the spike window must stay visible);
 paste the output into the S3 section. Optionally `RUNS=5`.
-
-S1/S5 on the vps: when `vps:~/qt-spike-s0/vps-s0.log` shows `end`, copy the clean-build time
-into S1 and run `scp vps:qt-spike-s0/shots/shot1.png /tmp/vps1.png && nix develop -c python3
-pixdiff.py <host shot1.png> /tmp/vps1.png` (host shots: `./shot.sh /tmp/host`).
 
 S4 (about 20 min per desktop, GNOME and KDE):
 1. `cd spikes/qt-spike && nix develop -c cargo build --release`.
@@ -196,17 +228,24 @@ S7:
 
 ## Recommendation
 
-**Go cxx-qt + small C++ (O2), conditionally.** S2 passes clearly (2 lines of hand-written
-`unsafe`, no deadlock), S1 builds with Cargo alone and incremental builds are 15 to 20 s, the
-QSG waveform costs about 0.3 ms GUI time per frame and holds 60 fps, the `Accessible` attached
-properties work on the C++ item, and headless lavapipe snapshots are stable. The C-ABI variant
-would not change any open item: the remaining risks (frame jitter at dpr 1.5 under load, clean
-build ≤ 3 min on the vps) are about Qt and the machine, not the binding. Before Q1: the owner's
-idle S3 re-run and the vps build time; if the vps clean build is far over 3 min, cache the
-cxx-qt crates (sccache already wraps cc on the host) rather than switch bindings.
+**Go cxx-qt + small C++ (O2), with a required build cache.** S2 passes clearly (2 lines of
+hand-written `unsafe`, no deadlock); S3 passes 12 of 12 idle runs (Wayland and X11, dpr 1 and
+1.5); S4's automated part passes (manual Orca/Accerciser check deferred by the owner); S5
+pixel snapshots match across host and vps within 0.0014 %. S1 builds with Cargo alone, no-op
+rebuilds are instant after the `crate_include_root` fix and incremental C++/bridge edits take
+15 to 30 s. The one miss is the cold clean build: cxx-qt-lib's ~264 C++ units add about
+530 s on the 4-core vps (bar 180 s). With sccache warm the whole spike builds in 142 s, so
+the bar holds only with caching: Q1 must keep `RUSTC_WRAPPER=sccache` (root flake already
+does) and give CI a persisted sccache keyed on `Cargo.lock` + Qt version, and accept ~10 min
+for a cold-cache run. The C-ABI variant would not avoid this (any Qt binding compiles Qt
+headers; cxx-qt-lib's breadth is the cost, the binding style is not); if the cold cost must
+drop further, the lever is fewer cxx-qt-lib features or our own thin C++ wrappers instead of
+cxx-qt-lib, not switching bindings.
 
 Q1 notes: `qt6.env` qmake + `shellHook` override in the root flake; `kirigami.unwrapped` and
 `kguiaddons` for the KDE styles; mesa + pinned font for snapshots; `#[cxx_name]` for every QML
 name; exit non-zero when QML fails to load; drive per-frame work from `FrameAnimation`; route
 Qt logs to stderr (`QT_FORCE_STDERR_LOGGING=1`) in tests; snapshot tests cannot use the
-`offscreen` platform for the waveform.
+`offscreen` platform for the waveform; `crate_include_root(Some("cpp"))` (never the crate
+dir) so Cargo does not scan `target/`; snapshots clear `QT_QPA_PLATFORMTHEME` & co. and pin
+font, palette and size.
