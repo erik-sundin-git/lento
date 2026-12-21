@@ -8,7 +8,7 @@ Per-song session model and store: JSON, atomic writes, corruption recovery, sche
 - `Session`: playback, EQ, loops, markers, tempo grid, practice, trainer, playlist; `Session::restore(duration) -> Restore` clamps stored values.
 - `Session.stems: StemMix` (additive field; `CURRENT_VERSION` stays 1, no migration): per-stem gain/mute/solo by stem name and named presets; see `## Stem mix`.
 - Pure model operations on `Session`: `save_loop`, `recall_loop`, `recall_slot`, `step_loop`, `add_marker`, `next_marker`, `set_tempo_grid`, `reset_song`, `export_loops_json` / `import_loops_json`.
-- Tempo grid source (M7-07, additive `tempo.source`: `"auto"`/`"manual"`, absent = manual): `set_tempo_grid` marks manual, `set_auto_tempo_grid(&g) -> bool` stores an analysed grid only when there is none or an auto one, `tempo_is_auto()`.
+- Tempo grid source (M7-07, additive `tempo.source`: only `"auto"` is written, absent = manual, so v1 files save unchanged; `"manual"` reads as manual): `set_tempo_grid` clears it, `set_auto_tempo_grid(&g) -> bool` stores an analysed grid only when there is none or an auto one, `tempo_is_auto()`.
 - `Autosave` (`changed`, `due`, `saved`): the caller passes the clock.
 - Times are seconds of the original song. Every struct has a flattened `extra`, so unknown fields round-trip.
 - `save` is synchronous file I/O (atomic temp file and rename): call it from a worker thread in a GUI.

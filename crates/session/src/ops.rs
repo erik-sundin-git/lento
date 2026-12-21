@@ -5,9 +5,8 @@
 use crate::model::{Eq, Loop, Marker, Session, TempoGrid};
 use lento_types::{Clamped, LoopRegion, ParseError, Time, validate_name};
 
-/// `TempoGrid::source` values: from the song analysis, or set by the user.
+/// `TempoGrid::source` value for a grid from the song analysis; a user grid has no source.
 const GRID_AUTO: &str = "auto";
-const GRID_MANUAL: &str = "manual";
 
 /// Seconds after a marker within which "previous" goes to the marker before it (SPEC-MARK-002 AC1).
 const PREV_WINDOW_S: f64 = 0.5;
@@ -373,7 +372,8 @@ impl Session {
             beats_per_bar: g.beats_per_bar().into(),
             snap,
             snap_unit,
-            source: Some(GRID_MANUAL.into()),
+            // Manual is the absent value, so a v1 session file saves unchanged (frozen format).
+            source: None,
             extra,
         });
     }
