@@ -93,6 +93,11 @@ fn analysis_fills_the_grid_unless_manual() {
     );
     assert!(v.apply_analysis(&a).is_some());
     assert!(v.session.tempo_is_auto());
+    let _ = lento_control::actions::plan(&mut v, lento_control::actions::Action::ToggleSnap);
+    assert!(
+        v.session.tempo_is_auto(),
+        "toggling snap keeps an auto grid auto"
+    );
     assert!(v.apply_analysis(&a).is_some(), "an auto grid is replaced");
     // The user edits the grid: it becomes manual and a new analysis leaves it alone.
     v.set_grid(TempoGrid::new(90.0, Time::ZERO, 4).value);
