@@ -16,3 +16,5 @@ mod qmltest;
 mod smoke;
 mod snapshot;
 mod tr_style;
+mod wave;
+mod wave_view;
