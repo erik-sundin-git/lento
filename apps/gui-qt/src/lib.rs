@@ -4,6 +4,8 @@
 //! its initializers into every target of the package).
 
 pub mod bridge;
+pub mod style;
+pub mod tr;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -44,10 +46,11 @@ pub fn run_qmltest(dir: &str, extra: &[String]) -> i32 {
 /// Start Qt, load the QML root at `url` and run the event loop. Returns the exit code:
 /// [`EXIT_QML_LOAD_FAILED`] when the root does not load, else what the app exits with.
 pub fn run(url: &str) -> i32 {
-    // Fusion by default (ADR 0012 O1: native styles come later); the user's
-    // `QT_QUICK_CONTROLS_STYLE` still wins.
-    if std::env::var_os("QT_QUICK_CONTROLS_STYLE").is_none() {
-        QQuickStyle::set_style(&QString::from("Fusion"));
+    // `org.kde.desktop` when installed, else Fusion; `[gui] style` overrides and the user's
+    // `QT_QUICK_CONTROLS_STYLE` always wins (`style::choose_style`).
+    if let Some(style) = style::startup_style() {
+        QQuickStyle::set_style(&QString::from(style.as_str()));
+        QQuickStyle::set_fallback_style(&QString::from(style::FALLBACK_STYLE));
     }
     let mut app = QGuiApplication::new();
     let mut engine = QQmlApplicationEngine::new();

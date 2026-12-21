@@ -19,6 +19,8 @@ path = "src/main.rs"
 # cxx-qt is pinned exactly: its API still moves between releases; upgrade on purpose (ADR 0012).
 [dependencies]
 cxx = "1.0.206"
+lento-config = { path = "../../crates/config" }
+lento-control = { path = "../../crates/control", default-features = false }
 cxx-qt = "=0.10.0"
 cxx-qt-lib = { version = "=0.10.0", features = ["qt_gui", "qt_qml", "qt_quickcontrols"] }
 

@@ -21,6 +21,7 @@ mod changed;
 mod flatpak;
 mod man;
 mod progress;
+mod qmlids;
 mod release;
 
 use std::io::BufRead;
@@ -254,6 +255,7 @@ fn check_qt(lint: bool, test: bool) -> Result<(), String> {
             "warnings",
         ])?;
         qmllint()?;
+        qml_ids()?;
     }
     if test {
         if nextest_available() {
@@ -264,6 +266,15 @@ fn check_qt(lint: bool, test: bool) -> Result<(), String> {
     }
     eprintln!("xtask check (qt): green");
     Ok(())
+}
+
+/// Every `Tr.t("id")` in the Qt GUI's QML exists in the en and sv `.ftl` files.
+fn qml_ids() -> Result<(), String> {
+    let root = root();
+    let qml = root.join(changed::QT_DIR).join("qml");
+    let mut files = Vec::new();
+    collect_ext(&qml, "qml", &mut files);
+    qmlids::check(&root.join("crates/control/i18n"), &files)
 }
 
 /// `qmllint` on every `.qml` file of the Qt GUI; any warning fails. The app's own QML module
@@ -280,13 +291,30 @@ fn qmllint() -> Result<(), String> {
     if !modules.join("org/lento/app/qmldir").is_file() {
         return Err("qmllint: no built `org.lento.app` module; build lento-gui-qt first".into());
     }
-    let mut args: Vec<String> = ["qmllint", "-E", "--max-warnings", "0", "-I"]
-        .map(String::from)
-        .into();
-    args.push(modules.to_string_lossy().into_owned());
-    args.extend(files.iter().map(|f| f.to_string_lossy().into_owned()));
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    run(&args)
+    // All warning categories stay on (unknown imports and types must fail). Singleton files
+    // (`pragma Singleton`) get a file-level false "not declared as singleton in qmldir" warning:
+    // qmllint reads the source dir, not cxx-qt's generated qmldir, and an in-file directive
+    // cannot silence a warning without a line. They are linted separately with only the
+    // `import` category off; their types are still checked by the main run's users.
+    let (singletons, rest): (Vec<PathBuf>, Vec<PathBuf>) = files.into_iter().partition(|f| {
+        std::fs::read_to_string(f).is_ok_and(|t| t.lines().any(|l| l.trim() == "pragma Singleton"))
+    });
+    let lint = |extra: &[&str], files: &[PathBuf]| -> Result<(), String> {
+        if files.is_empty() {
+            return Ok(());
+        }
+        let mut args: Vec<String> = ["qmllint", "-E", "--max-warnings", "0"]
+            .map(String::from)
+            .into();
+        args.extend(extra.iter().map(|a| (*a).to_owned()));
+        args.push("-I".into());
+        args.push(modules.to_string_lossy().into_owned());
+        args.extend(files.iter().map(|f| f.to_string_lossy().into_owned()));
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        run(&args)
+    };
+    lint(&[], &rest)?;
+    lint(&["--import", "disable"], &singletons)
 }
 
 /// Every file under `dir` with extension `ext`, recursively.

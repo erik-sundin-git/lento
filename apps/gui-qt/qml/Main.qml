@@ -5,7 +5,7 @@ import org.lento.app
 
 ApplicationWindow {
     id: root
-    title: "Lento"
+    title: Tr.t("qt-window-title")
     width: shotSize.width > 0 ? shotSize.width : 960
     height: shotSize.width > 0 ? shotSize.height : 600
     visible: true
@@ -31,6 +31,7 @@ ApplicationWindow {
         Label {
             anchors.centerIn: parent
             text: bridge.status
+            font.pixelSize: LentoStyle.fontSize
         }
     }
 

@@ -796,3 +796,6 @@ cli-analyze-cache-warning = analysen kunde inte sparas i cachen: { $e }
 cli-analyze-failed = { $e }
 cli-info-key = Tonart
 cli-info-bpm = BPM
+
+# Qt GUI (ADR 0012)
+qt-window-title = Lento

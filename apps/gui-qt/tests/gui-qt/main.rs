@@ -14,3 +14,4 @@ mod presenter;
 mod qmltest;
 mod smoke;
 mod snapshot;
+mod tr_style;

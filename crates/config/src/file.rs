@@ -42,6 +42,7 @@ fn apply(config: &mut Config, root: &Table, warnings: &mut Vec<Warning>) {
                 "playhead_offset_ms",
                 "theme",
                 "ui_scale",
+                "style",
                 "sidebar",
                 "drawer",
                 "drawer_tab",
@@ -136,6 +137,7 @@ fn set(
         }
         "theme" => config.gui.theme = Some(text),
         "language" => config.gui.language = Some(text),
+        "style" => config.gui.style = Some(text),
         "sidebar" => config.gui.sidebar = Some(text),
         "drawer" => config.gui.drawer = Some(text),
         "drawer_tab" => config.gui.drawer_tab = Some(text),
