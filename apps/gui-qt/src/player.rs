@@ -427,6 +427,7 @@ pub mod qobject {
             key: i32,
             modifiers: i32,
             text: &QString,
+            repeat: bool,
         ) -> QString;
     }
 
@@ -589,8 +590,15 @@ impl qobject::PlayerModel {
         self.with(|p| p.set_dragging(on));
     }
 
-    pub fn handle_key(self: Pin<&mut Self>, key: i32, modifiers: i32, text: &QString) -> QString {
-        match crate::keys::resolve(key, modifiers, &text.to_string()) {
+    pub fn handle_key(
+        self: Pin<&mut Self>,
+        key: i32,
+        modifiers: i32,
+        text: &QString,
+        repeat: bool,
+    ) -> QString {
+        match crate::keys::resolve_repeat(key, modifiers, &text.to_string(), repeat) {
+            crate::keys::Outcome::Swallow => QString::from("act"),
             crate::keys::Outcome::Unbound => QString::default(),
             crate::keys::Outcome::Act(a) => {
                 self.with(|p| p.apply_action(a));

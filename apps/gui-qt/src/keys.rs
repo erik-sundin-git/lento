@@ -11,6 +11,8 @@ pub mod modifier {
     pub const SHIFT: i32 = 0x0200_0000;
     pub const CTRL: i32 = 0x0400_0000;
     pub const ALT: i32 = 0x0800_0000;
+    /// Super / Windows: never ours (Super+Space is the desktop's).
+    pub const META: i32 = 0x1000_0000;
 }
 
 /// `Qt::Key` values that are not printable ASCII.
@@ -38,11 +40,16 @@ pub enum Outcome {
     Unbound,
     Act(Action),
     Ui(UiAction),
+    /// An auto-repeat of a toggle: consumed, nothing runs.
+    Swallow,
 }
 
 /// A Qt key press as a `control::Key`; `None` for keys the map has no name for.
 /// `key` is `QKeyEvent::key()`, `mods` its `modifiers()`, `text` its `text()`.
 pub fn to_key(key: i32, mods: i32, text: &str) -> Option<Key> {
+    if mods & modifier::META != 0 {
+        return None;
+    }
     let mut shift = mods & modifier::SHIFT != 0;
     let code = match key {
         qt::ESCAPE => Code::Esc,
@@ -94,7 +101,24 @@ pub fn to_key(key: i32, mods: i32, text: &str) -> Option<Key> {
     ))
 }
 
+/// Whether holding the key may repeat the action (a held `=` keeps stepping the speed; a held
+/// Space must not toggle play over and over).
+fn repeats(a: Action) -> bool {
+    matches!(
+        a,
+        Action::Seek(_) | Action::SpeedStep(_) | Action::PitchStep(_)
+    )
+}
+
 /// What the key press `key` / `mods` / `text` is bound to.
+pub fn resolve_repeat(key: i32, mods: i32, text: &str, repeat: bool) -> Outcome {
+    match resolve(key, mods, text) {
+        Outcome::Act(a) if repeat && !repeats(a) => Outcome::Swallow,
+        o => o,
+    }
+}
+
+/// The same for a first press (no auto-repeat).
 pub fn resolve(key: i32, mods: i32, text: &str) -> Outcome {
     let Some(k) = to_key(key, mods, text) else {
         return Outcome::Unbound;

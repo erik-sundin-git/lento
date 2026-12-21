@@ -153,3 +153,19 @@ fn help_table_json_lists_every_group() {
         }
     }
 }
+
+#[test]
+fn super_chords_are_not_ours_and_held_toggles_do_not_repeat() {
+    use lento_gui_qt::keys::resolve_repeat;
+    assert_eq!(to_key(KEY_SPACE, 0x1000_0000, " "), None);
+    assert_eq!(
+        resolve_repeat(KEY_SPACE, NONE, " ", false),
+        Outcome::Act(Action::TogglePlay)
+    );
+    assert_eq!(resolve_repeat(KEY_SPACE, NONE, " ", true), Outcome::Swallow);
+    // A held speed key keeps stepping.
+    assert_eq!(
+        resolve_repeat(KEY_PLUS, m::SHIFT, "+", true),
+        Outcome::Act(Action::SpeedStep(1.0))
+    );
+}

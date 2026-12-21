@@ -50,9 +50,24 @@ bool textFieldFocused()
     return q.value(Qt::ImEnabled).toBool();
 }
 
+// Whether the focused item sits in an open popup (Dialog, Menu, ComboBox list): there Tab, the
+// arrows, Space and Enter are for focus navigation, so only the help key is ours.
+bool focusInPopup()
+{
+    auto *item = qobject_cast<QQuickItem *>(QGuiApplication::focusObject());
+    for (; item; item = item->parentItem())
+        if (item->inherits("QQuickPopupItem"))
+            return true;
+    return false;
+}
+
 class KeyFilter : public QObject
 {
 public:
+    explicit KeyFilter(QObject *parent) : QObject(parent)
+    {
+        setObjectName(QStringLiteral("lentoKeyFilter"));
+    }
     bool eventFilter(QObject *obj, QEvent *ev) override
     {
         if (ev->type() != QEvent::KeyPress)
@@ -64,17 +79,26 @@ public:
         if (!model)
             return false;
         auto *ke = static_cast<QKeyEvent *>(ev);
+        if (focusInPopup() && ke->key() != Qt::Key_Question)
+            return false;
         QString answer;
         const bool called = QMetaObject::invokeMethod(
             model, "handleKey", Qt::DirectConnection, Q_RETURN_ARG(QString, answer),
-            Q_ARG(int, ke->key()), Q_ARG(int, int(ke->modifiers())), Q_ARG(QString, ke->text()));
+            Q_ARG(int, ke->key()), Q_ARG(int, int(ke->modifiers())), Q_ARG(QString, ke->text()), Q_ARG(bool, ke->isAutoRepeat()));
         if (!called || answer.isEmpty())
             return false;
+        if (answer == QLatin1String("act"))
+            return true;
+        // Only the window actions something handles consume the key; the rest (Esc closing a
+        // popup, ...) go on to the focused item.
         if (answer == QLatin1String("help")) {
-            if (QObject *help = findNamed(win, QStringLiteral("lentoHelp")))
-                QMetaObject::invokeMethod(help, "toggle");
+            if (QObject *help = findNamed(win, QStringLiteral("lentoHelp"))) {
+                if (!ke->isAutoRepeat())
+                    QMetaObject::invokeMethod(help, "toggle");
+                return true;
+            }
         }
-        return true;
+        return false;
     }
 };
 
@@ -82,10 +106,8 @@ public:
 
 extern "C" void lento_install_key_filter()
 {
-    static bool installed = false;
     QCoreApplication *app = QCoreApplication::instance();
-    if (installed || !app)
+    if (!app || app->findChild<QObject *>(QStringLiteral("lentoKeyFilter"), Qt::FindDirectChildrenOnly))
         return;
-    installed = true;
-    app->installEventFilter(new KeyFilter); // lives as long as the application
+    app->installEventFilter(new KeyFilter(app)); // owned by (and dies with) the application
 }
