@@ -10,6 +10,7 @@
 use lento_gui_qt as _;
 
 mod smoke;
+mod tr_style;
 
 use std::process::{Command, Output};
 use std::time::{Duration, Instant};

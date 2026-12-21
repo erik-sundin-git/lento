@@ -796,3 +796,6 @@ cli-analyze-cache-warning = the analysis could not be cached: { $e }
 cli-analyze-failed = { $e }
 cli-info-key = Key
 cli-info-bpm = BPM
+
+# Qt GUI (ADR 0012)
+qt-window-title = Lento

@@ -21,6 +21,7 @@ mod changed;
 mod flatpak;
 mod man;
 mod progress;
+mod qmlids;
 mod release;
 
 use std::io::BufRead;
@@ -254,6 +255,7 @@ fn check_qt(lint: bool, test: bool) -> Result<(), String> {
             "warnings",
         ])?;
         qmllint()?;
+        qml_ids()?;
     }
     if test {
         if nextest_available() {
@@ -264,6 +266,15 @@ fn check_qt(lint: bool, test: bool) -> Result<(), String> {
     }
     eprintln!("xtask check (qt): green");
     Ok(())
+}
+
+/// Every `Tr.t("id")` in the Qt GUI's QML exists in the en and sv `.ftl` files.
+fn qml_ids() -> Result<(), String> {
+    let root = root();
+    let qml = root.join(changed::QT_DIR).join("qml");
+    let mut files = Vec::new();
+    collect_ext(&qml, "qml", &mut files);
+    qmlids::check(&root.join("crates/control/i18n"), &files)
 }
 
 /// `qmllint` on every `.qml` file of the Qt GUI; any warning fails. The app's own QML module

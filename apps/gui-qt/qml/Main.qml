@@ -5,7 +5,7 @@ import org.lento.app
 
 ApplicationWindow {
     id: root
-    title: "Lento"
+    title: Tr.t("qt-window-title")
     width: 960
     height: 600
     visible: true
@@ -15,9 +15,13 @@ ApplicationWindow {
         status: "ready"
     }
 
+    color: LentoStyle.bg
+
     Label {
         anchors.centerIn: parent
         text: bridge.status
+        color: LentoStyle.text
+        font.pixelSize: LentoStyle.fontSize
     }
 
     // `--smoke` (tests): the window loads, the Rust property round-trips through QML, a few
