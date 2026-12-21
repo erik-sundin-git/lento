@@ -338,6 +338,29 @@ mod tests {
         assert!(m.get("z").unwrap().mute);
     }
 
+    /// M7-03 AC3: nested stem names (ADR 0011) round-trip in the mix and in presets.
+    #[test]
+    fn nested_stem_names_round_trip_in_mix_and_presets() {
+        let mut s = Session::default();
+        s.stems.set_gain("vocals", -3.0);
+        s.stems.set_mute("vocals/backing", true);
+        s.stems.set_solo("vocals/lead", true);
+        assert!(save_preset(&mut s.stems, "lead only"));
+        let back: Session = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back, s);
+        let p = back.stems.presets[0].clone();
+        let names: Vec<&str> = p.stems.iter().map(|x| x.name.as_str()).collect();
+        assert_eq!(names, ["vocals", "vocals/backing", "vocals/lead"]);
+        let mut m = StemMix::default();
+        apply_preset(&mut m, &p);
+        assert!(m.get("vocals/lead").unwrap().solo);
+        assert!(m.get("vocals/backing").unwrap().mute);
+        assert!(m.any_solo(&["vocals", "vocals/lead", "vocals/backing"]));
+        let r = back.restore(100.0);
+        assert!(r.stems.iter().any(|x| x.name == "vocals/lead" && x.solo));
+        assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+    }
+
     #[test]
     fn builtins_need_their_stem_names() {
         let names = |v: Vec<StemPreset>| v.into_iter().map(|p| p.name).collect::<Vec<_>>();

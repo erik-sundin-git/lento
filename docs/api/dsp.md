@@ -8,6 +8,7 @@ Real-time DSP with no I/O and no threads: time-stretch and pitch shift behind th
 - `Stretcher` trait; `RubberBand::new(cfg, RubberBandEngine::for_quality(q))`; `warm_up(&mut s)`; `stretch::build_live(rate, channels, quality)` is THE live and export stretcher.
 - `LoopReader<R: SeekSource>` crossfades loop wraps before the stretcher (never reset the stretcher on a wrap); `Source` / `SeekSource` are the input traits.
 - `StemMix` (M5-05, SPEC-DSP-041): a `SeekSource` summing N ≥ 1 16-bit stems (held in a shared, immutable `StemPcm`, one `Arc<[i16]>` per stem: live and export mixes share them, M5-16) with per-stem gain/mute/solo (20 ms glides, never clipped; gains below −150 dB are silence; a change mid-glide restarts the raised cosine from the current value, continuous but with a slope step); the source is `LoopReader<StemMix>`, setters via `chain.source_mut().inner_mut()`.
+- Nested stems (M7-03): `StemPcm::nested(names) -> Result<_, StemMixError::NameCount>` records parent indices, `parents()`, `resolve(&levels)` applies `lento_types::resolve_nested`; the mix itself only ever gets plain per-stem levels (the rule runs on the caller's thread).
 - `resample::resample(&[f32] interleaved, channels, from, to) -> Vec<f32>` (M5-18, moved from render): offline polyphase windowed sinc, `round(frames*to/from)` frames, allocates; used by render (Opus/MP3/out_rate) and the stem separator.
 - `Eq`, `Limiter`, `Matrix`, `ChannelMode`, `GapLen`, `loudness::integrated_lufs`.
 - Real-time: the `rt-critical` methods never allocate, lock or panic. `RubberBand::new`, `warm_up`, `configure`, `reset` and `Chain::new` allocate: do them off the RT thread, then swap in with `swap_stretcher` / `take_retired`.
@@ -109,7 +110,7 @@ fn inner(&self) -> &R;  fn inner_mut(&mut self) -> &mut R   // rt-critical; for 
 ## Public API (`lento_dsp::stem_mix`; `StemMix`, `StemMixError`, `StemPcm` at the root; M5-05, M5-16)
 ```rust
 pub const STEM_RAMP_MS: f64 = 20.0;  pub const MAX_STEM_GAIN_DB: f32 = 6.0;
-pub enum StemMixError { NoStems, InvalidConfig, PartialFrame { stem }, LengthMismatch { stem } }
+pub enum StemMixError { NoStems, InvalidConfig, PartialFrame { stem }, LengthMismatch { stem }, NameCount }
 pub struct StemMix;  impl Source, SeekSource;   // read/seek rt-critical; take_seam: default (never wraps)
 pub struct StemPcm;  impl Clone (shares the buffers, no sample copied), Debug   // M5-16
 StemPcm::new(stems: Vec<Vec<i16>>, sample_rate: u32, channels: usize) -> Result<Self, StemMixError>  // allocates; copies each Vec once into its Arc

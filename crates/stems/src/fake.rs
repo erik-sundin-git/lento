@@ -16,6 +16,7 @@ const CHUNK_FRAMES: usize = 4096;
 pub struct FakeSeparator {
     n: usize,
     delay: Duration,
+    nested: bool,
 }
 
 impl FakeSeparator {
@@ -23,6 +24,16 @@ impl FakeSeparator {
         Self {
             n: n.max(1),
             delay: Duration::ZERO,
+            nested: false,
+        }
+    }
+    /// Nested mode (ADR 0011, a second pass over a parent stem): the same split into `n`
+    /// children named `child1..childN`, model id `fake-nested`. The children sum exactly to
+    /// the parent stem they were split from.
+    pub fn nested(n: usize) -> Self {
+        Self {
+            nested: true,
+            ..Self::new(n)
         }
     }
     /// Artificial sleep per 4096-frame chunk (for job tests).
@@ -34,11 +45,12 @@ impl FakeSeparator {
 
 impl StemSeparator for FakeSeparator {
     fn model_id(&self) -> &str {
-        "fake"
+        if self.nested { "fake-nested" } else { "fake" }
     }
     fn stem_names(&self) -> Vec<StemName> {
+        let prefix = if self.nested { "child" } else { "stem" };
         (1..=self.n)
-            .map(|i| StemName::new(format!("stem{i}")))
+            .map(|i| StemName::new(format!("{prefix}{i}")))
             .collect()
     }
     fn separate(

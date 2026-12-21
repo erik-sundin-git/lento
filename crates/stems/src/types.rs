@@ -79,6 +79,11 @@ impl StemAudio {
     pub fn frames(&self) -> usize {
         self.samples.len() / usize::from(self.channels.max(1))
     }
+    /// The audio as a fully decoded [`Pcm`] (input of a second pass, ADR 0011). Copies the
+    /// samples. `None` for a zero rate or channel count.
+    pub fn to_pcm(&self) -> Option<Pcm> {
+        Pcm::from_interleaved(self.sample_rate, self.channels, &self.samples)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -128,6 +133,42 @@ impl Stems {
     }
     pub fn into_vec(self) -> Vec<Stem> {
         self.0
+    }
+
+    /// Nests `children` (a second pass over the stem `parent`, ADR 0011) under it: each child
+    /// is renamed `<parent>/<child>` and placed after the parent and its descendants. Earlier
+    /// children of `parent` (any `<parent>/...` stem) are replaced.
+    ///
+    /// # Errors
+    /// [`StemError::InvalidName`] if there is no stem `parent` (or a child name is empty);
+    /// [`StemError::Inconsistent`] if the children differ in rate, channels or length.
+    pub fn with_children(self, parent: &str, children: Stems) -> Result<Stems, StemError> {
+        if self.get(parent).is_none() {
+            return Err(StemError::InvalidName(parent.to_owned()));
+        }
+        let prefix = format!("{parent}/");
+        let mut v: Vec<Stem> = self
+            .0
+            .into_iter()
+            .filter(|s| !s.name.as_str().starts_with(&prefix))
+            .collect();
+        // After the parent and anything already nested deeper under it (none left here).
+        let at = v
+            .iter()
+            .position(|s| s.name.as_str() == parent)
+            .map_or(v.len(), |i| i + 1);
+        let mut kids = Vec::with_capacity(children.len());
+        for c in children.into_vec() {
+            if c.name.as_str().is_empty() {
+                return Err(StemError::InvalidName(c.name.to_string()));
+            }
+            kids.push(Stem {
+                name: StemName::new(format!("{prefix}{}", c.name)),
+                pcm: c.pcm,
+            });
+        }
+        v.splice(at..at, kids);
+        Stems::new(v)
     }
 }
 

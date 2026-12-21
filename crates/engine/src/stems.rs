@@ -39,6 +39,19 @@ impl StemTracks {
         })
     }
 
+    /// Names the stems (in order) so nested ones (`vocals/lead`, ADR 0011) nest under their
+    /// loaded parent: while a parent has children loaded it is not summed, and its gain, mute
+    /// and solo carry to the children. The engine and [`StemTracks::pcm`] (the export) apply
+    /// the same rule. Without this call every stem is a plain one. Allocates.
+    pub fn nested<S: AsRef<str>>(mut self, names: &[S]) -> Result<Self, EngineError> {
+        self.pcm = self
+            .pcm
+            .clone()
+            .nested(names)
+            .map_err(|_| EngineError::Stems("one name per stem is needed"))?;
+        Ok(self)
+    }
+
     /// The 16-bit stems the engine plays, the same buffers (cloning it copies no samples):
     /// pass them to `lento_render::mix_stems` to export the same mix. Valid also after
     /// `LoadStems` took the mix.

@@ -34,6 +34,8 @@ pub enum Backend {
     Fake(usize),
     /// Like `Fake(n)`, sleeping `ms` per 4096-frame chunk (tests that cancel a running split).
     FakeSlow(usize, u64),
+    /// `n` round-robin children `child1..childN`, for second-pass (nested stem) tests.
+    FakeNested(usize),
 }
 
 impl Backend {
@@ -45,6 +47,7 @@ impl Backend {
             Backend::Demucs(m) => format!("external-demucs-{}", path_safe(m)),
             Backend::AudioSeparator(m) => format!("external-audio-separator-{}", path_safe(m)),
             Backend::Fake(n) | Backend::FakeSlow(n, _) => format!("fake-{n}"),
+            Backend::FakeNested(n) => format!("fake-nested-{n}"),
         }
     }
 
@@ -65,6 +68,7 @@ impl Backend {
             Backend::FakeSlow(n, ms) => Ok(Box::new(
                 FakeSeparator::new(*n).with_chunk_delay(std::time::Duration::from_millis(*ms)),
             )),
+            Backend::FakeNested(n) => Ok(Box::new(FakeSeparator::nested(*n))),
         }
     }
 }
@@ -125,7 +129,8 @@ fn external(tool: ExternalTool, model: &str) -> Result<Box<dyn StemSeparator>, S
         .map_err(|e| error_text(&e))
 }
 
-/// A song's stems: names plus audio, in the model's order. Never assumes a stem count.
+/// A song's stems: names plus audio, in the model's order. Never assumes a stem count. Nested
+/// stems (ADR 0011) follow their parent, named `<parent>/<child>` (`vocals/lead`).
 #[derive(Clone, Debug)]
 pub struct SongStems {
     stems: Stems,
@@ -163,7 +168,9 @@ pub fn stem_tracks(stems: &Stems) -> Result<StemTracks, String> {
         .next()
         .ok_or_else(|| "There are no stems to play.".to_owned())?;
     let refs: Vec<&[f32]> = stems.iter().map(|s| s.pcm.samples.as_slice()).collect();
+    let names: Vec<&str> = stems.iter().map(|s| s.name.as_str()).collect();
     StemTracks::new(&refs, first.pcm.sample_rate, first.pcm.channels)
+        .and_then(|t| t.nested(&names))
         .map_err(|e| format!("The stems cannot be played: {e}"))
 }
 
@@ -172,6 +179,8 @@ pub fn stem_tracks(stems: &Stems) -> Result<StemTracks, String> {
 pub struct Split {
     job: SeparationJob,
     model: String,
+    /// A second pass: the song's stems and the parent stem the result nests under.
+    nest: Option<(Stems, String)>,
 }
 
 impl Split {
@@ -193,10 +202,13 @@ impl Split {
     /// Wait for the end. The second field is a cache-write warning: the stems are still good.
     pub fn finish(self) -> Result<(SongStems, Option<String>), String> {
         let r = self.job.join().map_err(|e| error_text(&e))?;
-        Ok((
-            SongStems { stems: r.stems },
-            r.cache_error.map(|e| error_text(&e)),
-        ))
+        let stems = match self.nest {
+            Some((song, parent)) => song
+                .with_children(&parent, r.stems)
+                .map_err(|e| error_text(&e))?,
+            None => r.stems,
+        };
+        Ok((SongStems { stems }, r.cache_error.map(|e| error_text(&e))))
     }
 }
 
@@ -209,10 +221,11 @@ pub enum Opened {
     Splitting(Split),
 }
 
-/// The cached stems of `fast_id` for `backend`, if any (no tool or model needed).
+/// The cached stems of `fast_id` for `backend`, if any (no tool or model needed), with their
+/// cached second passes nested (`vocals/lead`, ADR 0011).
 pub fn cached(cache: &StemCache, fast_id: &str, backend: &Backend) -> Option<SongStems> {
     cache
-        .load(&StemKey::new(fast_id, &backend.cache_model()))
+        .load_nested(&StemKey::new(fast_id, &backend.cache_model()))
         .map(|stems| SongStems { stems })
 }
 
@@ -295,6 +308,36 @@ pub fn start_in(
     Ok(Split {
         job: SeparationJob::spawn(sep, pcm, Some((cache.clone(), key))),
         model,
+        nest: None,
+    })
+}
+
+/// A second pass (ADR 0011): split the stem `parent` of `song` (the stems of `fast_id` cached
+/// for `song_backend`) again with `child`. The result is cached under the parent stem and
+/// `child`'s model (the parent split stays as it is), and `Split::finish` returns `song` with
+/// the children nested after `parent` as `<parent>/<child>`, replacing earlier ones. Copies
+/// the parent stem's audio and `song`. Errors: no such stem, the child backend is unavailable.
+pub fn start_nested(
+    cache: &StemCache,
+    fast_id: &str,
+    song_backend: &Backend,
+    song: &SongStems,
+    parent: &str,
+    child: &Backend,
+    models: Option<&ModelStore>,
+) -> Result<Split, String> {
+    let pcm = song
+        .stems
+        .get(parent)
+        .and_then(|s| s.pcm.to_pcm())
+        .ok_or_else(|| format!("There is no stem {parent} to split."))?;
+    let sep = child.separator(models)?;
+    let model = child.cache_model();
+    let key = StemKey::new(fast_id, &song_backend.cache_model()).resplit(parent, &model);
+    Ok(Split {
+        job: SeparationJob::spawn(sep, pcm, Some((cache.clone(), key))),
+        model,
+        nest: Some((song.stems.clone(), parent.to_owned())),
     })
 }
 

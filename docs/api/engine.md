@@ -16,6 +16,7 @@ The player engine: front ends send `Command`s and read `Event`s; a control threa
 - `Load` keeps the old song playing until the new one has its first chunk; a failed load with a song loaded is a warning, not an error. A newer `Load` supersedes an older one.
 - Without a tempo grid, gaps in beats and the count-in are off.
 - Stems (M5-07, SPEC-DSP-041): `StemTracks::new(&[&[f32]], rate, channels)` (16-bit, built by the caller off the engine's threads), `Command::LoadStems(tracks)` plays their mix through the one chain instead of the song; `SetStem{stem, level}`, `SetStemMix(Vec<StemLevel>)`, `UnloadStems`. Export the same mix with `lento_render::mix_stems(tracks.pcm(), levels)` (shared buffers, one copy of the stems).
+- Nested stems (M7-03, ADR 0011): `StemTracks::nested(&names) -> Result<_, EngineError>` names the stems; a `<parent>/<child>` stem nests under its loaded parent (parent silent, its level carries to the children). The rule runs on the control thread in `SetStemMix`/`SetStem` and in the export via `pcm()`; the DSP thread gets plain levels.
 - The snapshot is published before each event is sent. `Playback` is called only on the control thread; the audio and DSP threads are internal.
 - Depends on: dsp, decode, audio-out, analysis, types. Used by: CLI, GUI, control.
 

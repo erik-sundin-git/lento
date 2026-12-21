@@ -258,6 +258,86 @@ fn export_with_a_stem_mix_equals_live_playback() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// M7-03 (ADR 0011 §1): nested stems. `vocals` (fake stem 1 of 2) is split again into 3
+/// children (fake nested mode); with the children loaded the parent is not summed, so the
+/// neutral mix is the song (no double vocals), and muting the parent mutes its children. Live
+/// playback and the export apply the rule identically.
+#[test]
+fn nested_stems_play_and_export_the_same_without_the_parent() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let pcm = pcm_of(&signal::stereo_pattern(SR, 2.0));
+    let top = fake(&pcm, 2);
+    let children = FakeSeparator::nested(3)
+        .separate(&pcm_of(&top[0]), &|_| {}, &AtomicBool::new(false))
+        .unwrap();
+    let names: Vec<String> = ["vocals", "other"]
+        .into_iter()
+        .map(String::from)
+        .chain(children.iter().map(|c| format!("vocals/{}", c.name)))
+        .collect();
+    assert_eq!(
+        names[2..],
+        ["vocals/child1", "vocals/child2", "vocals/child3"]
+    );
+    let mut all = top.clone();
+    all.extend(children.into_vec().into_iter().map(|c| c.pcm.samples));
+    let t = tracks(&all).nested(&names).unwrap();
+    let neutral = vec![StemLevel::default(); 5];
+    let song16 = mix_stems(tracks(&top).pcm(), &neutral[..2]).unwrap();
+    let nested = mix_stems(t.pcm(), &neutral).unwrap();
+    let diff = song16
+        .to_interleaved()
+        .iter()
+        .zip(nested.to_interleaved())
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0f32, f32::max);
+    assert!(diff <= 4.0 / 32768.0, "no double vocals: max diff {diff}");
+    let mut muted = neutral.clone();
+    muted[0].mute = true;
+    let (mut report, mut failures) = (Vec::new(), Vec::new());
+    for (name, levels) in [("nested neutral", &neutral), ("parent muted", &muted)] {
+        let mixed = mix_stems(t.pcm(), levels).unwrap();
+        let mut rendered = render(
+            &mixed,
+            &Settings::default(),
+            &AtomicBool::new(false),
+            &mut |_| {},
+        )
+        .unwrap()
+        .samples;
+        play_fade_in(&mut rendered);
+        let setup = |pb: &mut super::AudioPlayback<_>| {
+            // Fresh tracks per run: a load takes the tracks' mix.
+            pb.set_stems(Some(&tracks(&all).nested(&names).unwrap()));
+            pb.set_stem_mix(levels);
+        };
+        let captured = live_with(&pcm, &Params::default(), None, setup, |_, _| false);
+        compare(
+            name,
+            &rendered,
+            &captured,
+            (-60.0, 0.1),
+            &mut report,
+            &mut failures,
+        );
+        if name == "parent muted" {
+            // Only `other` plays: the children of the muted parent are silent too.
+            let other = mix_stems(tracks(&top[1..]).pcm(), &neutral[..1]).unwrap();
+            let d = other
+                .to_interleaved()
+                .iter()
+                .zip(mixed.to_interleaved())
+                .map(|(a, b)| (a - b).abs())
+                .fold(0.0f32, f32::max);
+            assert!(d <= 1e-6, "muted parent: max diff {d}");
+        }
+    }
+    eprintln!("{}", report.join("\n"));
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 /// AC4 live: mute, gain, solo and back to neutral glide with no click; a seek with stems
 /// on carries the mix (it keeps playing); unloading them plays the song (here silence).
 #[test]

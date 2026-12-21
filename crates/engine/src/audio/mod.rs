@@ -143,6 +143,8 @@ struct Session<S: OutputStream> {
     /// The stem mix (`SPEC-DSP-041`), and the levels wanted and those sent to the DSP thread.
     stems: StemState,
     levels: (Vec<StemLevel>, Vec<StemLevel>),
+    /// Parent index per stem (nested names, ADR 0011), from the loaded `StemTracks`.
+    stem_parents: Vec<Option<usize>>,
 }
 
 /// Where the one stem mix of the song is: it moves from chain to chain, never copied.
@@ -284,6 +286,7 @@ where
             cue: None,
             stems: StemState::Off,
             levels: (Vec::new(), Vec::new()),
+            stem_parents: Vec::new(),
         };
         // The stream runs (silent) for as long as the song is attached, so the callback
         // drops stale audio and the ring is full when play starts.
@@ -776,6 +779,7 @@ where
         };
         let old = std::mem::replace(&mut s.stems, new);
         s.levels = (Vec::new(), Vec::new());
+        s.stem_parents = stems.map_or_else(Vec::new, |t| t.pcm().parents().to_vec());
         if matches!((&old, &s.stems), (StemState::Off, StemState::Off)) {
             return;
         }
@@ -794,7 +798,9 @@ where
 
     fn set_stem_mix(&mut self, levels: &[StemLevel]) {
         if let Some(s) = self.session.as_mut() {
-            s.levels.0 = levels.to_vec();
+            // The nested-stem rule (ADR 0011) is applied here, on the control thread: the DSP
+            // thread only gets plain per-stem levels (a parent with children is silent).
+            s.levels.0 = lento_types::resolve_nested(levels, &s.stem_parents);
         }
         self.service();
     }

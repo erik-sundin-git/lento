@@ -455,3 +455,51 @@ fn list_shows_stems_cached_under_an_unknown_model_dir() {
     let j = f.run(&["--json", "stems", "list", &f.song]);
     assert!(out(&j).contains("my-custom-model"), "{}", out(&j));
 }
+
+/// M7-03 AC4: `render --stems` takes nested names from a cached second pass (here a copy of the
+/// parent split stored as the re-split of `stem1`), and the nested mix rule applies: the parent
+/// is not summed while its children are loaded, and its mute and solo carry to them.
+#[test]
+fn render_stems_accepts_nested_names_from_a_cached_second_pass() {
+    let f = Fx::new();
+    assert_eq!(f.split("fake:2").status.code(), Some(0));
+    let root = f.dir.path().join("cache/lento/stems");
+    let id_dir = std::fs::read_dir(&root)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let kids = id_dir.join("fake-2/stem1/m");
+    std::fs::create_dir_all(&kids).unwrap();
+    for e in std::fs::read_dir(id_dir.join("fake-2")).unwrap().flatten() {
+        if e.path().is_file() {
+            std::fs::copy(e.path(), kids.join(e.file_name())).unwrap();
+        }
+    }
+    let ok = |name: &str, spec: &str| {
+        let o = f.render(name, spec, "fake:2");
+        assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+        rms(&f.out(name))
+    };
+    // Loaded: stem1/stem1 (even frames), stem1/stem2 (odd), stem2 (odd); stem1 is not summed.
+    // Energies (song = 1): even 0.5, odd frames twice the amplitude 2.0, so all = 2.5.
+    let all = ok("all.wav", "stem2=0dB");
+    let share = |x: f64| (x / all).powi(2);
+    let child = ok("child.wav", "stem1/stem1=solo");
+    let parent = ok("parent.wav", "STEM1=solo");
+    let off = ok("off.wav", "stem1=off,stem2=off");
+    assert!(
+        (share(child) - 0.2).abs() < 0.05 && (share(parent) - 0.4).abs() < 0.05,
+        "shares: child {:.3} parent {:.3}",
+        share(child),
+        share(parent)
+    );
+    assert!(
+        off < 1e-3,
+        "muted parent leaves its children playing: {off}"
+    );
+    let o = f.render("bad.wav", "stem1/nope=off", "fake:2");
+    assert_eq!(o.status.code(), Some(2), "{}", err(&o));
+    assert!(err(&o).contains("stem1/stem2"), "{}", err(&o));
+}
