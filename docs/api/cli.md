@@ -21,3 +21,7 @@ Notes only: `lento-cli` (binary `lento`) has no library API. It uses engine, ren
 - Text: lines `File`, `BPM` (value and confidence), `Beats per bar`, `Downbeat` (seconds), `Key` (name and confidence); `none` where nothing was detected. Exit 0 either way; decode errors use the normal CLI errors (exit 3/4).
 - `--json` fields (schema 1, stable): `schema`, `file`, `bpm`, `bpm_confidence`, `beats_per_bar`, `downbeat_s` (all `null` without a tempo), `key` (`null` or `{name, tonic 0-11 (C=0), mode "major"|"minor", confidence}`).
 - Cached in `$XDG_CACHE_HOME/lento/analysis` (`lento_control::analysis`), so a second run does not decode or analyse. `render --snap bar|beat` uses the stored grid, auto or manual.
+
+## M7-07b / M7-08 (CLI)
+- `play` starts `lento_control::analysis` once the song is decoded, applies the result with `View::apply_analysis` (never over a manual grid; marks the session dirty so the auto grid is saved) and drops the job with the run.
+- `info` adds `BPM:` and `Key:` lines (text) and `analysis: {bpm, key}` (JSON) only when a cached analysis exists; it never runs one.

@@ -198,3 +198,29 @@ fn render_snap_bar_works_on_an_auto_grid() {
         "snapped to whole bars of the auto grid"
     );
 }
+
+#[test]
+fn info_shows_key_and_bpm_only_from_a_cached_analysis() {
+    let home = tempfile::tempdir().unwrap();
+    let song = home.path().join("c.wav");
+    clicks(&song, 24);
+    let s = song.to_str().unwrap();
+    let before = run_in(home.path(), &["info", s]);
+    assert_eq!(before.status.code(), Some(0), "{}", err(&before));
+    assert!(!out(&before).contains("BPM:") && !out(&before).contains("Key:"));
+    assert!(
+        !home.path().join("cache/lento/analysis").exists(),
+        "info runs no analysis"
+    );
+    let j = run_in(home.path(), &["--json", "info", s]);
+    let v: serde_json::Value = serde_json::from_slice(&j.stdout).unwrap();
+    assert!(v.get("analysis").is_none());
+    assert_eq!(run_in(home.path(), &["analyze", s]).status.code(), Some(0));
+    let after = run_in(home.path(), &["info", s]);
+    let t = out(&after);
+    assert!(t.contains("BPM:") && t.contains("Key:"), "{t}");
+    let j = run_in(home.path(), &["--json", "info", s]);
+    let v: serde_json::Value = serde_json::from_slice(&j.stdout).unwrap();
+    assert!(v["analysis"]["bpm"].is_number(), "{v}");
+    assert!(v["analysis"].get("key").is_some());
+}

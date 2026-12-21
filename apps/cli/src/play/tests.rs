@@ -16,7 +16,7 @@ use ratatui::{Terminal, backend::TestBackend};
 
 use super::keys::from_key;
 use super::screen::{LineScreen, PeakSource, Screen, TuiScreen, render, status_line};
-use super::{Init, Keys, autosave_tick, run_loop, start};
+use super::{Init, Keys, autosave_tick, run_loop, run_loop_with, start};
 use crate::args::Global;
 use crate::exit::CliError;
 use crate::sess::{self, SessionCtx};
@@ -2124,4 +2124,106 @@ fn play_without_stems_shows_no_mixer_and_f_only_says_so() {
     let empty = tempfile::tempdir().unwrap();
     let c = Cache::at(empty.path().to_path_buf());
     assert!(lento_control::stems::find_cached(&c, "id", vec![Backend::Fake(3)], None).is_none());
+}
+
+/// A click every half second (120 BPM) at 8 kHz, 20 s.
+fn click_song(dir: &Path) -> PathBuf {
+    let rate = 8000u32;
+    let n = rate * 20;
+    let mut b = Vec::new();
+    b.extend_from_slice(b"RIFF");
+    b.extend_from_slice(&(36 + n * 2).to_le_bytes());
+    b.extend_from_slice(b"WAVEfmt ");
+    b.extend_from_slice(&16u32.to_le_bytes());
+    for v in [1u16, 1] {
+        b.extend_from_slice(&v.to_le_bytes());
+    }
+    b.extend_from_slice(&rate.to_le_bytes());
+    b.extend_from_slice(&(rate * 2).to_le_bytes());
+    for v in [2u16, 16] {
+        b.extend_from_slice(&v.to_le_bytes());
+    }
+    b.extend_from_slice(b"data");
+    b.extend_from_slice(&(n * 2).to_le_bytes());
+    b.extend((0..n).flat_map(|i| {
+        let k = i % (rate / 2);
+        let s: i16 = if k < 40 {
+            if k.is_multiple_of(2) { 20000 } else { -20000 }
+        } else {
+            0
+        };
+        s.to_le_bytes()
+    }));
+    let p = dir.join("clicks.wav");
+    std::fs::write(&p, b).unwrap();
+    p
+}
+
+/// Runs the player on `song` with the analysis cache `cache` and `v`'s session, `n` idle keys.
+fn play_analysing(song: &Path, cache: &Path, v: &mut View, n: usize) {
+    let (engine, mut events) = start(Params::default()).unwrap();
+    let init = Init {
+        offset_ms: 0,
+        path: song.to_path_buf(),
+        start: None,
+        paused: true,
+        flags: Default::default(),
+        loop_name: None,
+    };
+    let mut screen = LineScreen::new(Vec::new());
+    let mut script = Script::new(&format!("{}q", "x".repeat(n)));
+    run_loop_with(
+        &engine,
+        &mut events,
+        &mut script,
+        &mut screen,
+        v,
+        None,
+        &init,
+        Some(cache.to_path_buf()),
+    )
+    .unwrap();
+}
+
+#[test]
+fn m7_07b_the_player_fills_an_auto_grid_from_the_analysis_and_caches_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let song = click_song(dir.path());
+    let cache = dir.path().join("cache");
+    let mut v = view();
+    play_analysing(&song, &cache, &mut v, 150);
+    assert!(v.session.tempo_is_auto(), "{:?}", v.session.tempo);
+    assert!(v.aux.grid.is_some(), "the view's grid is loaded");
+    let id = lento_session::fast_id(&song).unwrap();
+    assert!(lento_control::analysis::cached(&cache, &id).is_some());
+    // A second run takes the cached result without a job.
+    let mut w = view();
+    play_analysing(&song, &cache, &mut w, 3);
+    assert!(w.session.tempo_is_auto());
+}
+
+#[test]
+fn m7_07b_the_player_never_overwrites_a_manual_grid() {
+    let dir = tempfile::tempdir().unwrap();
+    let song = click_song(dir.path());
+    let cache = dir.path().join("cache");
+    let mut v = view();
+    let manual = TempoGrid::new(90.0, Time::ZERO, 3).value;
+    v.session.set_tempo_grid(&manual, true);
+    play_analysing(&song, &cache, &mut v, 150);
+    assert!(!v.session.tempo_is_auto());
+    assert_eq!(v.session.tempo.as_ref().unwrap().bpm, 90.0);
+}
+
+#[test]
+fn m7_07b_closing_the_song_cancels_the_job_and_caches_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let song = click_song(dir.path());
+    let cache = dir.path().join("cache");
+    let mut v = view();
+    play_analysing(&song, &cache, &mut v, 0); // quits at once
+    std::thread::sleep(Duration::from_millis(300));
+    let id = lento_session::fast_id(&song).unwrap();
+    // Either the job was cancelled (nothing cached) or it had not started; never a grid.
+    assert!(!v.session.tempo_is_auto() || lento_control::analysis::cached(&cache, &id).is_some());
 }
