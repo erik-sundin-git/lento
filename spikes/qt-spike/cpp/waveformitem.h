@@ -33,6 +33,8 @@ public:
     /// ADR 0004's run: zoom exponentially 600 s -> 0.2 s over 75 % of `secs`, playhead
     /// moving, a loop appears after 1 s; then print timings and quit the app.
     Q_INVOKABLE void startAutoRun(double secs);
+    /// One auto-run step; QML calls it from a FrameAnimation (once per frame).
+    Q_INVOKABLE void tick();
 
 signals:
     void viewChanged();
@@ -46,7 +48,6 @@ protected:
     void itemChange(ItemChange change, const ItemChangeData &data) override;
 
 private:
-    void onFrame();
     void finishRun();
     void clampView();
 
@@ -66,7 +67,8 @@ private:
     double m_runSecs = 8.0;
     QElapsedTimer m_clock;
     std::vector<double> m_swap;      // frameSwapped timestamps (render thread), ms
-    std::vector<double> m_frameCpu;  // GUI thread per frame: onFrame + polish, ms
+    std::vector<double> m_frameCpu;  // GUI thread per frame: tick + polish, ms
+    std::vector<double> m_tickAt;    // tick() timestamps (GUI thread), ms
     std::vector<double> m_polish;    // updatePolish, ms
     std::vector<double> m_sync;      // updatePaintNode, ms
     double m_pendingCpu = 0.0;

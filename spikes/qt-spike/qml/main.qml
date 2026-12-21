@@ -11,6 +11,11 @@ ApplicationWindow {
     height: 420
     visible: true
     title: "Lento Qt spike"
+    // Fixed size in the measured runs, so tiling compositors float it at 1920x420.
+    minimumWidth: mode === "zoom" ? width : 0
+    maximumWidth: mode === "zoom" ? width : 100000
+    minimumHeight: mode === "zoom" ? height : 0
+    maximumHeight: mode === "zoom" ? height : 100000
 
     readonly property string mode: Qt.application.arguments.length > 1 ? Qt.application.arguments[1] : ""
 
@@ -59,10 +64,26 @@ ApplicationWindow {
         }
     }
 
+    FrameAnimation {
+        running: win.mode === "zoom"
+        onTriggered: wave.tick()
+    }
+
+    Timer {
+        id: shotTimer
+        interval: 500
+        onTriggered: win.contentItem.grabToImage(r => {
+            r.saveToFile(Qt.application.arguments[2]);
+            Qt.quit();
+        })
+    }
+
     Component.onCompleted: {
         if (mode === "zoom")
             wave.startAutoRun(8);
         else if (mode === "s2")
             backend.startWork(2000);
+        else if (mode === "shot")
+            shotTimer.start();
     }
 }

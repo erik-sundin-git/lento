@@ -18,9 +18,11 @@ pub mod qobject {
 
         /// Start a worker that posts `steps` progress updates, then emits `work_done`.
         #[qinvokable]
+        #[cxx_name = "startWork"]
         fn start_work(self: Pin<&mut Backend>, steps: i32);
 
         #[qsignal]
+        #[cxx_name = "workDone"]
         fn work_done(self: Pin<&mut Backend>, total: i32);
     }
 

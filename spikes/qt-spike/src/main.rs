@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Qt 6 spike (M7 S0). Modes, by env `SPIKE_MODE`:
-//! - unset: interactive window;
-//! - `zoom`: ADR 0004's 8 s zoom run (`SECS`), prints frame stats and quits;
+//! Qt 6 spike (M7 S0). Modes, by the first argument:
+//! - none: interactive window;
+//! - `zoom`: ADR 0004's 8 s zoom run, prints frame stats and quits;
 //! - `s2`: starts the worker, quits with code 0 when `workDone` arrives with the right total;
-//! - `shot`: waits for the full pyramid, saves a window screenshot to `SPIKE_SHOT`, quits.
+//! - `shot <file.png>`: waits for the full pyramid, saves a window screenshot, quits.
 
 mod bridge;
 mod peaks;
@@ -13,7 +13,7 @@ use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QUrl};
 
 fn main() {
     let fill = wave::init();
-    if std::env::var("SPIKE_MODE").as_deref() == Ok("shot") {
+    if std::env::args().nth(1).as_deref() == Some("shot") {
         fill.join().expect("pyramid fill");
     }
     let mut app = QGuiApplication::new();

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "waveformitem.h"
+#include "qt-spike/cpp/waveformitem.h"
 
 #include "qt-spike/src/wave.cxx.h"
 
@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 
 namespace {
 double nowMs(const QElapsedTimer &t) { return t.nsecsElapsed() / 1e6; }
@@ -135,11 +136,10 @@ void WaveformItem::startAutoRun(double secs)
         return;
     m_runSecs = std::min(secs, 10.0);
     const size_t cap = size_t(m_runSecs * 300) + 64;  // no reallocation during the run
-    for (auto *v : {&m_swap, &m_frameCpu, &m_polish, &m_sync})
+    for (auto *v : {&m_swap, &m_frameCpu, &m_tickAt, &m_polish, &m_sync})
         v->reserve(cap);
     m_running = true;
     m_clock.restart();
-    connect(window(), &QQuickWindow::afterAnimating, this, &WaveformItem::onFrame);
     // Render thread: timestamp each presented frame (vector is preallocated; the GUI thread
     // only reads it after the run, once the window is gone).
     connect(window(), &QQuickWindow::frameSwapped, this,
@@ -147,14 +147,17 @@ void WaveformItem::startAutoRun(double secs)
             Qt::DirectConnection);
 }
 
-void WaveformItem::onFrame()
+void WaveformItem::tick()
 {
+    if (!m_running)
+        return;
     QElapsedTimer t;
     t.start();
     if (m_pendingCpu > 0.0 || !m_frameCpu.empty())
         m_frameCpu.push_back(m_pendingCpu);
     m_pendingCpu = 0.0;
-    const double el = nowMs(m_clock) / 1e3;
+    m_tickAt.push_back(nowMs(m_clock));
+    const double el = m_tickAt.back() / 1e3;
     // Exponential zoom from 600 s to 0.2 s over the first 75 % of the run, centred on the
     // playhead; same as the egui spike (ADR 0004).
     const double k = std::min(1.0, el / (m_runSecs * 0.75));
@@ -175,8 +178,6 @@ void WaveformItem::onFrame()
     m_pendingCpu += nowMs(t);
     if (el > m_runSecs)
         finishRun();
-    else
-        window()->update();  // keep frames coming
 }
 
 static void printStats(const char *name, std::vector<double> v)
@@ -201,14 +202,23 @@ void WaveformItem::finishRun()
     std::vector<double> iv;
     for (size_t i = 1; i < m_swap.size(); ++i)
         iv.push_back(m_swap[i] - m_swap[i - 1]);
+    std::vector<double> ti;
+    for (size_t i = 1; i < m_tickAt.size(); ++i)
+        ti.push_back(m_tickAt[i] - m_tickAt[i - 1]);
     const double span = m_swap.size() > 1 ? (m_swap.back() - m_swap.front()) / 1e3 : 0.0;
     size_t late = std::count_if(iv.begin(), iv.end(), [](double x) { return x > 20.0; });
+    const char *rhi = std::getenv("QSG_RHI_BACKEND");
+    std::printf("rhi: %s\n", rhi ? rhi : "default");
     std::printf("platform: %s, dpr %.2f, %d columns, peaks %.0f%%\n",
                 qPrintable(QGuiApplication::platformName()), m_dpr, m_colCount,
                 100.0 * m_lastValid);
-    std::printf("frames: %zu, avg fps %.1f, later than 20 ms: %zu\n", m_swap.size(),
-                span > 0 ? (m_swap.size() - 1) / span : 0.0, late);
-    printStats("frame interval (frameSwapped)", iv);
+    size_t missed = std::count_if(iv.begin(), iv.end(), [](double x) { return x > 25.0; });
+    size_t early = std::count_if(iv.begin(), iv.end(), [](double x) { return x < 12.0; });
+    std::printf("frames: %zu, avg fps %.1f, later than 20 ms: %zu, >25 ms (missed vsync): "
+                "%zu, <12 ms: %zu\n",
+                m_swap.size(), span > 0 ? (m_swap.size() - 1) / span : 0.0, late, missed, early);
+    printStats("frame interval (frameSwapped, render thread)", iv);
+    printStats("tick interval (FrameAnimation, GUI thread)", ti);
     printStats("GUI thread per frame (tick + polish)", m_frameCpu);
     printStats("updatePolish (columns)", m_polish);
     printStats("updatePaintNode (render thread, GUI blocked)", m_sync);
