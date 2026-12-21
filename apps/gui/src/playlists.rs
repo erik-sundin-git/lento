@@ -15,6 +15,8 @@ use crate::theme::MIN_CONTROL;
 /// What a playlist helper thread reports back.
 pub enum PlMsg {
     Add(PathBuf),
+    /// A recent file, with the title the Recent list shows.
+    AddTitled(PathBuf, Option<String>),
     Loaded(Playlist, PathBuf),
     Saved(PathBuf),
     Status(String),
@@ -56,6 +58,7 @@ pub fn done(files: &mut Files, m: PlMsg) {
     match m {
         PlMsg::Add(p) if is_m3u(&p) => import(files, p),
         PlMsg::Add(p) => _ = files.view.aux.nav.add(&p),
+        PlMsg::AddTitled(p, t) => _ = files.view.aux.nav.add_titled(&p, t),
         PlMsg::Loaded(list, file) => {
             let nav = &mut files.view.aux.nav;
             let current = nav
@@ -140,42 +143,50 @@ fn name_of(p: &str) -> String {
 pub fn show(ui: &mut egui::Ui, files: &mut Files) {
     let focus_id = egui::Id::NULL.with("playlist_row_focus");
     ui.strong(tr!("playlist-heading"));
-    let w = ui.available_width();
-    ui.horizontal_wrapped(|ui| {
-        let b = |ui: &mut egui::Ui, t: &str| {
-            ui.add(egui::Button::new(t).min_size(egui::vec2((w - 8.0) / 2.0, MIN_CONTROL)))
-        };
-        if b(ui, &tr!("playlist-add-song")).clicked() {
-            pick(files, false);
-        }
-        if b(ui, &tr!("playlist-open-playlist")).clicked() {
-            pick(files, true);
-        }
-        let nav = &files.view.aux.nav;
-        let (file, has) = (nav.file.clone(), nav.active());
-        if ui
-            .add_enabled_ui(has, |ui| b(ui, &tr!("playlist-save")))
-            .inner
-            .clicked()
-        {
-            save(files, file);
-        }
-        if ui
-            .add_enabled_ui(has, |ui| b(ui, &tr!("playlist-export")))
-            .inner
-            .clicked()
-        {
-            save(files, None);
-        }
-        if ui
+    // Two fixed-width, truncating buttons per row. A wrapped row of buttons sized from the
+    // text grew past the panel, and the panel stores its content width (the sidebar snapped
+    // back to that width when a drag ended).
+    let gap = ui.spacing().item_spacing.x;
+    let half = ((ui.available_width() - gap) / 2.0 - 0.5).floor();
+    let b = |ui: &mut egui::Ui, t: &str| {
+        ui.add_sized([half, MIN_CONTROL], egui::Button::new(t).truncate())
+    };
+    let nav = &files.view.aux.nav;
+    let (file, has) = (nav.file.clone(), nav.active());
+    let (mut add, mut open, mut save_it, mut export, mut batch) =
+        (false, false, false, false, false);
+    ui.horizontal(|ui| {
+        add = b(ui, &tr!("playlist-add-song")).clicked();
+        open = b(ui, &tr!("playlist-open-playlist")).clicked();
+    });
+    ui.horizontal(|ui| {
+        ui.add_enabled_ui(has, |ui| {
+            save_it = b(ui, &tr!("playlist-save")).clicked();
+            export = b(ui, &tr!("playlist-export")).clicked();
+        });
+    });
+    ui.horizontal(|ui| {
+        batch = ui
             .add_enabled_ui(has, |ui| b(ui, &tr!("playlist-batch-export")))
             .inner
             .on_hover_text(tr!("playlist-batch-export-tip"))
-            .clicked()
-        {
-            files.batch_request = true;
-        }
+            .clicked();
     });
+    if add {
+        pick(files, false);
+    }
+    if open {
+        pick(files, true);
+    }
+    if save_it {
+        save(files, file);
+    }
+    if export {
+        save(files, None);
+    }
+    if batch {
+        files.batch_request = true;
+    }
     let nav = &mut files.view.aux.nav;
     let mut changed = false;
     changed |= ui
@@ -194,11 +205,8 @@ pub fn show(ui: &mut egui::Ui, files: &mut Files) {
         ui.horizontal(|ui| {
             let now = nav.current == Some(i);
             let sel = nav.sel == Some(i);
-            let label = if now {
-                format!("> {}", name_of(&t.path))
-            } else {
-                name_of(&t.path)
-            };
+            let name = t.title.clone().unwrap_or_else(|| name_of(&t.path));
+            let label = if now { format!("> {name}") } else { name };
             let b = egui::Button::new(label)
                 .selected(sel)
                 .truncate()

@@ -18,6 +18,31 @@ pub const MAIN_QML: &str = "qrc:/qt/qml/org/lento/app/qml/Main.qml";
 /// Exit code when the QML root fails to load.
 pub const EXIT_QML_LOAD_FAILED: i32 = 2;
 
+/// Run the Qt Quick Test cases (`tst_*.qml`) in `dir` and return the number of failures (tests
+/// only; the hidden `--qmltest <dir> [qttest args]` flag). Qt makes its own application object.
+pub fn run_qmltest(dir: &str, extra: &[String]) -> i32 {
+    use std::ffi::CString;
+    unsafe extern "C" {
+        fn lento_qmltest(
+            argc: i32,
+            argv: *mut *mut std::ffi::c_char,
+            dir: *const std::ffi::c_char,
+        ) -> i32;
+    }
+    let mut owned: Vec<CString> = vec![c"lento-gui-qt".to_owned()];
+    owned.extend(extra.iter().filter_map(|a| CString::new(a.as_str()).ok()));
+    let mut argv: Vec<*mut std::ffi::c_char> =
+        owned.iter().map(|a| a.as_ptr().cast_mut()).collect();
+    argv.push(std::ptr::null_mut());
+    let Ok(dir) = CString::new(dir) else {
+        return EXIT_QML_LOAD_FAILED;
+    };
+    let argc = i32::try_from(owned.len()).unwrap_or(1);
+    // SAFETY: `argv` is a null-terminated array of `argc` valid C strings that outlive the call;
+    // `dir` is a valid C string; Qt copies what it keeps.
+    unsafe { lento_qmltest(argc, argv.as_mut_ptr(), dir.as_ptr()) }
+}
+
 /// Start Qt, load the QML root at `url` and run the event loop. Returns the exit code:
 /// [`EXIT_QML_LOAD_FAILED`] when the root does not load, else what the app exits with.
 pub fn run(url: &str) -> i32 {

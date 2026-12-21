@@ -24,6 +24,10 @@ lento-control = { path = "../../crates/control", default-features = false }
 cxx-qt = "=0.10.0"
 cxx-qt-lib = { version = "=0.10.0", features = ["qt_gui", "qt_qml", "qt_quickcontrols"] }
 
+# Snapshot tests decode PNGs; `png` is already in Cargo.lock (egui side), no new crate.
+[dev-dependencies]
+png = "0.18"
+
 [build-dependencies]
 cxx-qt-build = { version = "=0.10.0", features = ["link_qt_object_files"] }
 

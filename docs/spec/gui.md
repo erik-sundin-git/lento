@@ -44,6 +44,7 @@ Hides sidebar and drawer and scales waveform, transport and readouts to about 2Ã
 - AC6: [v1] Shift-click on two markers makes a loop between them.
 - AC7: the transport has **A** and **B** buttons beside Loop; they set A / B at the playhead exactly as `[` / `]` do (same action, same estimated playhead, same rules as `SPEC-LOOP-001`). (Owner, 2026-11-16.)
 - AC8: [v1] while looping is off, the loop region and its flags are drawn greyed out (not in the accent colour); a double-click inside the loop region on the detail waveform toggles looping (same action as the Loop button). (Owner, 2026-12-21.)
+- AC9: [v1] moving or resizing an existing loop (flag drag, Shift+drag, nudges, typed A/B, halve/double, A to start / B to end, undo) keeps looping on or off as it was; only a new loop turns looping on. (Owner, 2026-12-21.)
 
 ### SPEC-GUI-011 [MVP] Value controls
 Every speed and pitch control accepts drag, wheel, arrow keys when focused, Â± buttons, double-click (reset to default) and typed entry (click the number; any value syntax from `playback.md`). A value differing from its default shows a coloured ring *and* a text badge.

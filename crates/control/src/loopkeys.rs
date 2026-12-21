@@ -80,7 +80,7 @@ impl View {
             (None, Sel::B) => r.nudge_b(d, dur),
             _ => r.nudge_whole(d, dur),
         };
-        vec![self.set_region(moved.a().secs(), moved.b().secs())]
+        vec![self.edit_region(moved.a().secs(), moved.b().secs())]
     }
 
     /// Halves (`factor` 0.5) or doubles (2.0) the loop: B moves, A stays (SPEC-LOOP-031's
@@ -91,7 +91,7 @@ impl View {
             return vec![];
         };
         let (a, len) = (r.a().secs(), r.len_secs());
-        vec![self.set_region(a, a + len * factor)]
+        vec![self.edit_region(a, a + len * factor)]
     }
 
     /// Moves the whole loop by `N` beats (default), `Nbar` bars or `Ns` seconds; negative is
@@ -129,8 +129,9 @@ impl View {
         };
         let m = r.nudge_whole(d, self.dur());
         self.msg = tr!("msg-loop-moved", "n" => format!("{n:+}"), "what" => what);
-        let mut cmds = vec![self.set_region(m.a().secs(), m.b().secs())];
-        if self.pos < m.a().secs() || self.pos >= m.b().secs() {
+        let mut cmds = vec![self.edit_region(m.a().secs(), m.b().secs())];
+        // A loop that is off does not move the playhead.
+        if self.looping && (self.pos < m.a().secs() || self.pos >= m.b().secs()) {
             cmds.push(if self.state == lento_engine::PlayState::Playing {
                 Command::PlayFromA
             } else {
@@ -160,7 +161,7 @@ impl View {
         self.msg = c
             .warning
             .map_or_else(|| tr!("msg-loop-beats", "n" => n), |w| w.to_string());
-        vec![self.set_region(c.value.a().secs(), c.value.b().secs())]
+        vec![self.edit_region(c.value.a().secs(), c.value.b().secs())]
     }
 
     /// Halves or doubles the BPM (SPEC-LOOP-030 AC3).

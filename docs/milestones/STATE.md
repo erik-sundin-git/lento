@@ -12,7 +12,7 @@ _Updated 2026-12-21 (session 20): 4 agents running (S0, M7-03, M7-06 review, M7-
 | # | Item | Where | Next step |
 |---|---|---|---|
 | 4 | Owner decisions pending | — | none (ADR 0010 wording, deny all-features, CLAUDE.md test layout approved 2026-12-17) |
-| 19 | Public repo (D1) | — | public 2026-12-17; ruleset `main`: no deletion, no force push, CI `linux (lint|test)` required, admin bypass (direct pushes OK) |
+| 19 | Public repo (D1) | — | public 2026-12-17; ruleset `main`: no deletion, no force push, CI `linux (lint|test|qt)` required (qt added 2026-12-21, owner), admin bypass (direct pushes OK) |
 | 5 | M6-01 version 0.3.0 + CHANGELOG | main | done 2026-12-13 |
 | 6 | batch checks | main | **m7b4 green** 2026-12-21 (host; incl. M7-13 forward-port) |
 | 9 | M6-09a user guide | main | merged 2026-12-17 (docs/user/, 10 pages) |
@@ -35,10 +35,10 @@ _Updated 2026-12-21 (session 20): 4 agents running (S0, M7-03, M7-06 review, M7-
 | 37 | M7-07 analysis on open | main | control/session merged 2026-12-21 (review: merge); next M7-07b frontend wiring; spec line `tempo.source` added (owner OK) |
 | 38 | M7-04 lead/backing backend | main | merged 2026-12-21 (review: merge; owner OK `--stem`); GUI start of second pass → M7-10; batch check `m7b2` next |
 | 39 | M7-09 `lento analyze` + M7-07b CLI wiring | main | merged 2026-12-21 (owner OK on analyze flag lines); GUI half of M7-07b open |
-| 40 | M7-13 rc1 GUI notes (owner 2026-12-21) | `release/1.0` 73a123b + main | merged (own review, 2 small fixes); forward-ported to main. Session **"Lento 1.0.0-rc1 notes"** owns `release/1.0` + rc2 only (owner 2026-12-21; starts no other agents); the M7/Qt leader owns main. Next: rc2 release commit → owner tags `v1.0.0-rc2` |
+| 40 | M7-13 rc GUI notes (owner 2026-12-21) | `release/1.0` 2fb2574 (`release: 1.0.0-rc3`) + main b91a62c | rc2 exit test: 3 findings → M7-13b (sidebar width, playlist titles), M7-13c (`SetLoopRegion`, owner OK) merged; rc3 dry-run build; owner exit test (M7.md) → owner tags `v1.0.0-rc3` at 2fb2574. Session **"Lento 1.0.0-rc1 notes"** owns `release/1.0` only; the M7/Qt leader owns main |
 | 32 | `release/1.0` branch | origin | cut from v1.0.0-rc1 for 1.0 fixes; owner evaluating rc1 |
 | 33 | M7-04 prep: vps measurement | main (M7.md) | done 2026-12-21: default aufr33_viperx RoFormer, MDX-Net KARA_2 fast profile; next M7-04 backend (Sonnet) |
-| 34 | **Qt 6 GUI rewrite (owner: M7 priority 1)** | main | ADR 0012 accepted; Q1 scaffold merged 2026-12-21; next W1: Q2 engine bridge (Opus), Q5 Tr/style (Sonnet), Q14 test infra (Sonnet); owner: CLAUDE.md edits + `linux (qt)` required? |
+| 34 | **Qt 6 GUI rewrite (owner: M7 priority 1)** | main | ADR 0012 accepted; Q1 merged 2026-12-21; W1 running: Q2 bridge (Opus, `agent/Q2-qt-engine-bridge`), Q5 Tr/style (Sonnet, `agent/Q5-qt-tr-style`), Q14 test infra merged |
 | 15 | M6-07e CLI error texts | main | merged 2026-12-17 (review: merge); owner: sv wording of `cli-err-*`; needs batch check `m6b8` |
 | 16 | M6-04b onnxruntime from source (Flatpak) | `agent/M6-04b-onnxruntime-src` (pushed) | **deferred to M8+** (owner 2026-12-18); vps run `m6-04b-fp2` cancelled at step ~825/1181 (owner 2026-12-18) |
 | 17 | M6-10 AUR | main | PKGBUILD merged; publishing **deferred to M8+** (owner 2026-12-18) |

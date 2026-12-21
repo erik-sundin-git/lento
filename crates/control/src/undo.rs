@@ -90,7 +90,7 @@ impl Undo {
         self.last = to;
         v.aux.dirty = true;
         match to {
-            Some((a, b)) => vec![v.set_region(a, b)],
+            Some((a, b)) => vec![v.edit_region(a, b)],
             None => {
                 (v.a, v.b, v.region, v.looping) = (None, None, None, false);
                 vec![Command::SetLoop(None)]

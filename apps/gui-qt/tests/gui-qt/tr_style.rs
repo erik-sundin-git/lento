@@ -4,7 +4,7 @@
 
 use lento_gui_qt::style::{FALLBACK_STYLE, KDE_STYLE, choose_style, kde_style_in};
 
-use super::run_app;
+use crate::harness::run_app;
 
 /// Runs `body` as the root object's `Component.onCompleted`; the script calls `fail(n)` for a
 /// failed check (exit code n) and the app exits 0 when it returns normally.

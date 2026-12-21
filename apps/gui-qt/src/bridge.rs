@@ -9,6 +9,14 @@ pub mod qobject {
         type QString = cxx_qt_lib::QString;
     }
 
+    // Creating a QObject from Rust (presenter tests, `tests/gui-qt/presenter.rs`).
+    #[namespace = "rust::cxxqtlib1"]
+    unsafe extern "C++" {
+        include!("cxx-qt-lib/common.h");
+        #[cxx_name = "make_unique"]
+        fn new_app_bridge() -> UniquePtr<AppBridge>;
+    }
+
     extern "RustQt" {
         /// Application state seen by QML as `AppBridge { }`.
         #[qobject]

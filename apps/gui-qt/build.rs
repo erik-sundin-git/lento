@@ -9,11 +9,14 @@ fn main() {
             .qml_file(QmlFile::from("qml/Tr.qml").singleton(true)),
     )
     .qt_module("Quick")
+    .qt_module("QuickTest")
+    .qt_module("Test")
     // Never the crate dir: cxx-qt-build prints `rerun-if-changed=<include root>/` and Cargo
     // scans it recursively, `target/` included, so every build dirtied the next one (spike
     // S1, no-op rebuild 11 s instead of 0.1 s). Hand-written headers go in `cpp/` and are
     // included as `lento-gui-qt/<name>.h`.
     .crate_include_root(Some("cpp".to_owned()))
     .files(["src/bridge.rs", "src/style.rs", "src/tr.rs"])
+    .cpp_file("cpp/qmltest.cpp")
     .build();
 }
