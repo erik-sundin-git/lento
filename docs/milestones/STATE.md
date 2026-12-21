@@ -14,7 +14,7 @@ _Updated 2026-12-21 (session 20): 4 agents running (S0, M7-03, M7-06 review, M7-
 | 4 | Owner decisions pending | — | none (ADR 0010 wording, deny all-features, CLAUDE.md test layout approved 2026-12-17) |
 | 19 | Public repo (D1) | — | public 2026-12-17; ruleset `main`: no deletion, no force push, CI `linux (lint|test)` required, admin bypass (direct pushes OK) |
 | 5 | M6-01 version 0.3.0 + CHANGELOG | main | done 2026-12-13 |
-| 6 | batch checks | main | **m7b3 green** 2026-12-21 (host; M7-09 + M7-07b) |
+| 6 | batch checks | main | **m7b4 green** 2026-12-21 (host; incl. M7-13 forward-port) |
 | 9 | M6-09a user guide | main | merged 2026-12-17 (docs/user/, 10 pages) |
 | 10 | M6-09d architecture docs | main | merged 2026-12-17 |
 | 12 | M6-05 release tooling (ADR 0009) | main | merged 2026-12-17 (owner OK on release.yml); needs a batch check after m6b2 (`m6b3`) |
