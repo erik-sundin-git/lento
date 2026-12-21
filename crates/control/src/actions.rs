@@ -257,6 +257,9 @@ impl View {
                 }
             }
             Command::SetLoop(r) => self.aux.hold_loop = Some((*r, r.is_some(), until)),
+            Command::SetLoopRegion(r) => {
+                self.aux.hold_loop = Some((Some(*r), self.looping, until));
+            }
             Command::SetLooping(on) => self.aux.hold_loop = Some((self.region, *on, until)),
             _ => {}
         }
@@ -299,6 +302,22 @@ impl View {
         (self.a, self.b) = (Some(r.a().secs()), Some(r.b().secs()));
         (self.region, self.looping) = (Some(r), true);
         Command::SetLoop(Some(r))
+    }
+
+    /// Moves or resizes the existing loop to `p`..`q`, keeping looping on or off
+    /// (SPEC-GUI-010 AC9). No loop yet: a new one, looping on (as `set_region`).
+    pub fn edit_region(&mut self, p: f64, q: f64) -> Command {
+        let keep = self.looping;
+        if self.region.is_none() {
+            return self.set_region(p, q);
+        }
+        match self.set_region(p, q) {
+            Command::SetLoop(Some(r)) => {
+                self.looping = keep;
+                Command::SetLoopRegion(r)
+            }
+            c => c,
+        }
     }
 
     /// `[` / `]`: sets the point at the playhead; when that makes a loop the playhead is
@@ -346,8 +365,8 @@ impl View {
                 let (p, q) = if is_a { (t, o) } else { (o, t) };
                 vec![self.snapped_region(p, q)]
             }
-            Some(o) if is_a => vec![self.set_region(t, o)],
-            Some(o) => vec![self.set_region(o, t)],
+            Some(o) if is_a => vec![self.edit_region(t, o)],
+            Some(o) => vec![self.edit_region(o, t)],
             None => {
                 self.msg = tr!(
                     "msg-point-set",
@@ -369,13 +388,13 @@ impl View {
     /// A region of whole snap units, at least one (SPEC-LOOP-031 AC2).
     fn snapped_region(&mut self, p: f64, q: f64) -> Command {
         let Some((g, u)) = self.snap_grid() else {
-            return self.set_region(p, q);
+            return self.edit_region(p, q);
         };
         // Unknown while the song loads: `dur()` keeps the loop at the points asked for.
         let r = g
             .snap_loop(Time::from_secs(p), Time::from_secs(q), u, self.dur())
             .value;
-        self.set_region(r.a().secs(), r.b().secs())
+        self.edit_region(r.a().secs(), r.b().secs())
     }
 
     /// Adopts a tempo grid: kept in the session, sent to the engine.
