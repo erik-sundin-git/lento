@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Maintainer: Erik Sundin
 pkgname=lento
-pkgver=1.0.0-rc2
+pkgver=1.0.0-rc3
 pkgrel=1
 pkgdesc='Practice player: slow down, speed up and pitch-shift music, loops and markers (CLI and GUI)'
 arch=('x86_64' 'aarch64')
