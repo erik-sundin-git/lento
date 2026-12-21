@@ -243,14 +243,18 @@ fn sidebar_buttons_are_add_song_and_open_playlist() {
 fn right_click_on_a_recent_file_adds_it_to_the_playlist() {
     let d = tempfile::tempdir().unwrap();
     let a = wav(d.path(), "a.wav");
-    let mut h = harness(&d.path().join("sessions"));
-    h.state().open_file(a);
+    let sessions = d.path().join("sessions");
+    // The song has a title (a tag, say): the Recent list shows it, and so must the playlist.
+    lento_session::Store::new(&sessions)
+        .touch_recent(&a, Some("Blue Moon"))
+        .unwrap();
+    let mut h = harness(&sessions);
     until(&mut h, "the recent list", |s| {
         !s.files().recent().is_empty()
     });
     h.run_steps(3);
     assert!(names(&h).is_empty());
-    h.get_all_by_label("a.wav")
+    h.get_all_by_label("Blue Moon")
         .last()
         .unwrap()
         .click_secondary();
@@ -258,4 +262,7 @@ fn right_click_on_a_recent_file_adds_it_to_the_playlist() {
     h.get_by_label("Add to playlist").click();
     h.run_steps(3);
     assert_eq!(names(&h), ["a.wav"]);
+    // The row shows the title (the Recent list has one too), not the file name.
+    assert_eq!(h.get_all_by_label("Blue Moon").count(), 2);
+    assert!(h.query_by_label("a.wav").is_none());
 }

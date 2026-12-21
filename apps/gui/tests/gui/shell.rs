@@ -68,3 +68,42 @@ fn the_sidebar_has_no_folders_section() {
     assert!(h.query_by_label("Folders").is_none());
     assert!(h.query_by_label("No folders yet").is_none());
 }
+
+/// M7-13b: dragging the sidebar's right edge keeps the new width after the release.
+#[test]
+fn sidebar_resize_sticks_after_release() {
+    use egui::{Event, PointerButton, pos2};
+    let mut h = harness(ThemeChoice::Dark);
+    let mut s = h.state().shell();
+    s.sidebar = true;
+    h.state_mut().set_shell(s);
+    h.run();
+    let w0 = h.state().panel_widths()[0];
+    let y = 300.0;
+    let from = pos2(w0, y);
+    h.event(Event::PointerMoved(from));
+    h.run();
+    h.event(Event::PointerButton {
+        pos: from,
+        button: PointerButton::Primary,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.run();
+    for k in 1..=4 {
+        h.event(Event::PointerMoved(from + egui::vec2(25.0 * k as f32, 0.0)));
+        h.run();
+    }
+    let to = from + egui::vec2(100.0, 0.0);
+    h.event(Event::PointerButton {
+        pos: to,
+        button: PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    for _ in 0..5 {
+        h.run();
+    }
+    let w1 = h.state().panel_widths()[0];
+    assert!((w1 - (w0 + 100.0)).abs() < 10.0, "width {w0} -> {w1}");
+}

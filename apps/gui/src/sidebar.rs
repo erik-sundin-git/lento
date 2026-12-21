@@ -28,47 +28,54 @@ pub fn show(ui: &mut egui::Ui, files: &mut Files, width: f32) -> f32 {
         .size_range(WIDTH_RANGE)
         .show(ui, |ui| {
             crate::playlists::note_rect(files, ui.max_rect());
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                ui.strong(tr!("playlist-recent-files"));
-                if files.recent().is_empty() {
-                    ui.weak(tr!("playlist-no-recent"));
-                }
-                let mut add = None;
-                for r in files.recent() {
-                    let name = r.title.clone().unwrap_or_else(|| {
-                        Path::new(&r.path)
-                            .file_name()
-                            .map_or_else(|| r.path.clone(), |n| n.to_string_lossy().into_owned())
-                    });
-                    let b = egui::Button::new(name)
-                        .truncate()
-                        .min_size(egui::vec2(ui.available_width(), MIN_CONTROL));
-                    let resp = ui.add_enabled(!r.missing, b).on_hover_text(&r.path);
-                    if resp.clicked() {
-                        files.open(PathBuf::from(&r.path));
+            // Fill the panel: a shrunk scroll area would store its content width as the panel width.
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.strong(tr!("playlist-recent-files"));
+                    if files.recent().is_empty() {
+                        ui.weak(tr!("playlist-no-recent"));
                     }
-                    // A disabled button senses no clicks, so its menu hangs off the row.
-                    let row = if r.missing {
-                        ui.interact(resp.rect, resp.id.with("menu"), egui::Sense::click())
-                    } else {
-                        resp
-                    };
-                    row.context_menu(|ui| {
-                        if ui
-                            .add_enabled(!r.missing, egui::Button::new(tr!("playlist-add-recent")))
-                            .clicked()
-                        {
-                            add = Some(PathBuf::from(&r.path));
-                            ui.close();
+                    let mut add = None;
+                    for r in files.recent() {
+                        let name = r.title.clone().unwrap_or_else(|| {
+                            Path::new(&r.path).file_name().map_or_else(
+                                || r.path.clone(),
+                                |n| n.to_string_lossy().into_owned(),
+                            )
+                        });
+                        let b = egui::Button::new(name)
+                            .truncate()
+                            .min_size(egui::vec2(ui.available_width(), MIN_CONTROL));
+                        let resp = ui.add_enabled(!r.missing, b).on_hover_text(&r.path);
+                        if resp.clicked() {
+                            files.open(PathBuf::from(&r.path));
                         }
-                    });
-                }
-                if let Some(p) = add {
-                    crate::playlists::done(files, PlMsg::Add(p));
-                }
-                ui.add_space(8.0);
-                crate::playlists::show(ui, files);
-            });
+                        // A disabled button senses no clicks, so its menu hangs off the row.
+                        let row = if r.missing {
+                            ui.interact(resp.rect, resp.id.with("menu"), egui::Sense::click())
+                        } else {
+                            resp
+                        };
+                        row.context_menu(|ui| {
+                            if ui
+                                .add_enabled(
+                                    !r.missing,
+                                    egui::Button::new(tr!("playlist-add-recent")),
+                                )
+                                .clicked()
+                            {
+                                add = Some((PathBuf::from(&r.path), r.title.clone()));
+                                ui.close();
+                            }
+                        });
+                    }
+                    if let Some((p, t)) = add {
+                        crate::playlists::done(files, PlMsg::AddTitled(p, t));
+                    }
+                    ui.add_space(8.0);
+                    crate::playlists::show(ui, files);
+                });
         })
         .response
         .rect
