@@ -38,6 +38,8 @@ fn main() -> ExitCode {
                 // CI runs the two halves as parallel jobs.
                 ["--part", "lint"] => check_parts(true, false),
                 ["--part", "test"] => check_parts(false, true),
+                // The Qt GUI alone (its own CI job, under Xvfb).
+                ["--part", "qt"] => check_qt(true, true),
                 _ => check_changed(&rest),
             }
         }
@@ -232,7 +234,81 @@ fn failure_lines(text: &str) -> Vec<&str> {
 }
 
 fn check() -> Result<(), String> {
-    check_parts(true, true)
+    check_parts(true, true)?;
+    check_qt(true, true)
+}
+
+/// The Qt GUI (ADR 0012): `qmllint` over its QML, clippy and tests. Kept out of the
+/// `--workspace` steps so the main CI jobs and Qt-free `--changed` runs never build Qt.
+fn check_qt(lint: bool, test: bool) -> Result<(), String> {
+    use changed::QT_PKG;
+    if lint {
+        run(&[
+            "cargo",
+            "clippy",
+            "-p",
+            QT_PKG,
+            "--all-targets",
+            "--",
+            "-D",
+            "warnings",
+        ])?;
+        qmllint()?;
+    }
+    if test {
+        if nextest_available() {
+            run(&["cargo", "nextest", "run", "-p", QT_PKG, "--no-fail-fast"])?;
+        } else {
+            run(&["cargo", "test", "-p", QT_PKG])?;
+        }
+    }
+    eprintln!("xtask check (qt): green");
+    Ok(())
+}
+
+/// `qmllint` on every `.qml` file of the Qt GUI; any warning fails. The app's own QML module
+/// (`org.lento.app`) is the one cxx-qt-build exports to `target/cxxqt/qml_modules`, so run this
+/// after a build (or clippy) of `lento-gui-qt`.
+fn qmllint() -> Result<(), String> {
+    let root = root();
+    let mut files = Vec::new();
+    collect_ext(&root.join(changed::QT_DIR).join("qml"), "qml", &mut files);
+    files.sort();
+    let target =
+        std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), PathBuf::from);
+    let modules = target.join("cxxqt").join("qml_modules");
+    if !modules.join("org/lento/app/qmldir").is_file() {
+        return Err("qmllint: no built `org.lento.app` module; build lento-gui-qt first".into());
+    }
+    let mut args: Vec<String> = ["qmllint", "-E", "--max-warnings", "0", "-I"]
+        .map(String::from)
+        .into();
+    args.push(modules.to_string_lossy().into_owned());
+    args.extend(files.iter().map(|f| f.to_string_lossy().into_owned()));
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    run(&args)
+}
+
+/// Every file under `dir` with extension `ext`, recursively.
+fn collect_ext(dir: &Path, ext: &str, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for e in entries.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            collect_ext(&p, ext, out);
+        } else if p.extension().is_some_and(|x| x == ext) {
+            out.push(p);
+        }
+    }
+}
+
+fn nextest_available() -> bool {
+    Command::new("cargo")
+        .args(["nextest", "--version"])
+        .output()
+        .is_ok_and(|o| o.status.success())
 }
 
 /// `lint`: fmt, clippy, deny, desktop file, names. `test`: nextest (or `cargo test`) and doctests.
@@ -243,6 +319,8 @@ fn check_parts(lint: bool, test: bool) -> Result<(), String> {
             "cargo",
             "clippy",
             "--workspace",
+            "--exclude",
+            changed::QT_PKG,
             "--all-targets",
             "--",
             "-D",
@@ -274,12 +352,30 @@ fn check_parts(lint: bool, test: bool) -> Result<(), String> {
             .is_ok()
         {
             run_env(
-                &["cargo", "nextest", "run", "--workspace", "--no-fail-fast"],
+                &[
+                    "cargo",
+                    "nextest",
+                    "run",
+                    "--workspace",
+                    "--exclude",
+                    changed::QT_PKG,
+                    "--no-fail-fast",
+                ],
                 &env,
             )?;
-            run(&["cargo", "test", "--workspace", "--doc"])?;
+            run(&[
+                "cargo",
+                "test",
+                "--workspace",
+                "--exclude",
+                changed::QT_PKG,
+                "--doc",
+            ])?;
         } else {
-            run_env(&["cargo", "test", "--workspace"], &env)?;
+            run_env(
+                &["cargo", "test", "--workspace", "--exclude", changed::QT_PKG],
+                &env,
+            )?;
         }
         // Only the code the MP3 feature changes: the library's unit tests and the MP3 test file.
         run(&[
@@ -403,10 +499,18 @@ fn check_changed(args: &[String]) -> Result<(), String> {
     eprintln!("{}", changed::describe(&plan));
     match plan {
         changed::Plan::Full => {
+            let qt = changed::touches_qt(&files);
+            if !qt {
+                eprintln!("check --changed: Qt GUI untouched, skipping it");
+            }
             if dry {
                 return Ok(());
             }
-            check()
+            check_parts(true, true)?;
+            if qt {
+                check_qt(true, true)?;
+            }
+            Ok(())
         }
         changed::Plan::Light => {
             if dry {
@@ -423,10 +527,7 @@ fn check_changed(args: &[String]) -> Result<(), String> {
                 sel.push("-p");
                 sel.push(p);
             }
-            let nextest = Command::new("cargo")
-                .args(["nextest", "--version"])
-                .output()
-                .is_ok_and(|o| o.status.success());
+            let nextest = nextest_available();
             let mut clippy = vec!["cargo", "clippy"];
             clippy.extend(&sel);
             clippy.extend(["--all-targets", "--", "-D", "warnings"]);
@@ -448,6 +549,9 @@ fn check_changed(args: &[String]) -> Result<(), String> {
             run(&["cargo", "fmt", "--all", "--check"])?;
             run(&clippy)?;
             run_env(&test, &lavapipe_env())?;
+            if direct.iter().any(|p| p == changed::QT_PKG) {
+                qmllint()?;
+            }
             names()?;
             eprintln!("xtask check --changed: all green");
             Ok(())

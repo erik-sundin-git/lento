@@ -16,3 +16,6 @@ spikes/symphonia/fixtures/
 
 # direnv cache
 .direnv/
+
+# Written by cxx-qt-build (machine-local build dir for the QML language server)
+.qmlls.ini

@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! `lento-gui-qt`: the Qt 6 / QML desktop GUI (ADR 0012). The binary is `src/main.rs`; the code
+//! lives in this library so the integration tests link the same C++ objects (cxx-qt-build links
+//! its initializers into every target of the package).
+
+pub mod bridge;
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QQuickStyle, QString, QUrl};
+
+/// The root QML file, compiled into the binary by `build.rs`.
+pub const MAIN_QML: &str = "qrc:/qt/qml/org/lento/app/qml/Main.qml";
+
+/// Exit code when the QML root fails to load.
+pub const EXIT_QML_LOAD_FAILED: i32 = 2;
+
+/// Start Qt, load the QML root at `url` and run the event loop. Returns the exit code:
+/// [`EXIT_QML_LOAD_FAILED`] when the root does not load, else what the app exits with.
+pub fn run(url: &str) -> i32 {
+    // Fusion by default (ADR 0012 O1: native styles come later); the user's
+    // `QT_QUICK_CONTROLS_STYLE` still wins.
+    if std::env::var_os("QT_QUICK_CONTROLS_STYLE").is_none() {
+        QQuickStyle::set_style(&QString::from("Fusion"));
+    }
+    let mut app = QGuiApplication::new();
+    let mut engine = QQmlApplicationEngine::new();
+    let Some(mut engine_pin) = engine.as_mut() else {
+        eprintln!("lento-gui-qt: could not create the QML engine");
+        return EXIT_QML_LOAD_FAILED;
+    };
+    // Local and qrc URLs load synchronously, so the flag is final once `load` returns.
+    let failed = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&failed);
+    let _guard = engine_pin
+        .as_mut()
+        .on_object_creation_failed(move |_, url| {
+            eprintln!("lento-gui-qt: failed to load QML root {url}");
+            flag.store(true, Ordering::Relaxed);
+        });
+    engine_pin.as_mut().load(&QUrl::from(url));
+    if failed.load(Ordering::Relaxed) {
+        return EXIT_QML_LOAD_FAILED;
+    }
+    app.as_mut().map_or(EXIT_QML_LOAD_FAILED, |a| a.exec())
+}

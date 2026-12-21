@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[package]
+name = "lento-gui-qt"
+description = "Desktop GUI for lento in Qt 6 / QML (ADR 0012)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+# The library holds the code; tests link it (see src/lib.rs).
+[[bin]]
+name = "lento-gui-qt"
+path = "src/main.rs"
+
+# cxx-qt is pinned exactly: its API still moves between releases; upgrade on purpose (ADR 0012).
+[dependencies]
+cxx = "1.0.206"
+cxx-qt = "=0.10.0"
+cxx-qt-lib = { version = "=0.10.0", features = ["qt_gui", "qt_qml", "qt_quickcontrols"] }
+
+[build-dependencies]
+cxx-qt-build = { version = "=0.10.0", features = ["link_qt_object_files"] }
+
+[lints]
+workspace = true

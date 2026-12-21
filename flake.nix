@@ -83,6 +83,14 @@
       devShells = forAll (pkgs:
         let
           runtimeLibs = runtimeLibsOf pkgs;
+          # Qt 6 for `apps/gui-qt` (ADR 0012). Build inputs only: the KDE style packages
+          # (kirigami, qqc2 styles, kguiaddons) stay out, they add ~100 `-isystem` dirs to every
+          # C++ compile; they are runtime-only.
+          qtPkgs = with pkgs.qt6; [ qtbase qtdeclarative qtwayland qtsvg ];
+          # qtbase's qmake reports only qtbase's prefix, so cxx-qt-build would not find the .prl
+          # files of Quick/QuickControls2; qt6.env merges the modules under one qmake (also
+          # gives qmllint).
+          qtEnv = pkgs.qt6.env "lento-qt" qtPkgs;
         in {
           default = pkgs.mkShell {
             packages = with pkgs; [
@@ -111,10 +119,24 @@
               mold cargo-nextest
               # Compiler cache shared by every worktree: dependencies compile once (owner, 2026-12-02).
               sccache
-            ] ++ runtimeLibs;
+              # Qt GUI (ADR 0012) and its headless tests: Xvfb, software GL/Vulkan (mesa above).
+              xvfb-run
+            ] ++ qtPkgs ++ [ qtEnv ] ++ runtimeLibs;
+
+            # Qt in nixpkgs finds plugins and QML modules only through these paths
+            # (wrapQtAppsHook does this for packages).
+            QT_PLUGIN_PATH = pkgs.lib.concatMapStringsSep ":" (p: "${p}/lib/qt-6/plugins") qtPkgs;
+            QML_IMPORT_PATH = pkgs.lib.concatMapStringsSep ":" (p: "${p}/lib/qt-6/qml") qtPkgs;
+            QML2_IMPORT_PATH = pkgs.lib.concatMapStringsSep ":" (p: "${p}/lib/qt-6/qml") qtPkgs;
 
             shellHook = ''
               export LAVAPIPE_ICD=$(echo ${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.*.json)
+              # qtbase's setup hook exports QMAKE itself, so override it after the hooks ran.
+              export QMAKE=${qtEnv}/bin/qmake
+              # Qt tests only (apps/gui-qt sets them on its child processes, not shell-wide): one
+              # pinned font and mesa's EGL for host/vps-identical renders (spike S5).
+              export LENTO_QT_TEST_FONTCONFIG=${pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; }}
+              export LENTO_QT_TEST_EGL_VENDOR=${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json
               # Agent worktrees and CI start cold: incremental output cannot be cached by sccache,
               # so turn it off there; the owner's long-lived checkout keeps fast incremental rebuilds.
               case "$PWD" in */.claude/worktrees/*) export CARGO_INCREMENTAL=0 ;; esac

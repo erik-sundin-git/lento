@@ -77,6 +77,20 @@ pub fn plan(files: &[String], pkgs: &[Pkg]) -> Plan {
     }
 }
 
+/// The Qt GUI package: built only when asked, its cold C++ build costs minutes (ADR 0012).
+pub const QT_PKG: &str = "lento-gui-qt";
+/// Its directory, relative to the workspace root.
+pub const QT_DIR: &str = "apps/gui-qt";
+
+/// Whether a full `check --changed` must include the Qt GUI: its own files, or the inputs
+/// that change its build (the flake's Qt, the lockfile's cxx-qt). Other root files (workspace
+/// manifest, xtask, nextest config) keep the full check Qt-free.
+pub fn touches_qt(files: &[String]) -> bool {
+    files.iter().any(|f| {
+        f.starts_with(&format!("{QT_DIR}/")) || f.starts_with("flake.") || f == "Cargo.lock"
+    })
+}
+
 /// The `check --changed: ...` selection line.
 pub fn describe(plan: &Plan) -> String {
     match plan {
@@ -316,6 +330,16 @@ pub fn packages_from_metadata(meta: &Json, root: &str) -> Vec<Pkg> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn qt_gui_is_checked_only_when_its_files_or_build_inputs_change() {
+        let f = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(touches_qt(&f(&["apps/gui-qt/qml/Main.qml"])));
+        assert!(touches_qt(&f(&["flake.lock"])));
+        assert!(touches_qt(&f(&["Cargo.lock", "crates/dsp/src/lib.rs"])));
+        assert!(!touches_qt(&f(&["Cargo.toml", "xtask/src/main.rs"])));
+        assert!(!touches_qt(&f(&["apps/gui/src/app.rs", "apps/gui-qtx/a"])));
+    }
 
     fn pkg(name: &str, dir: &str, deps: &[&str]) -> Pkg {
         Pkg {

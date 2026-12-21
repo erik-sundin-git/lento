@@ -1,7 +1,9 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "apps/*", "xtask"]
-default-members = ["crates/*", "apps/*"]
+# `apps/gui-qt` builds only when asked (`-p lento-gui-qt`, `cargo xtask check`): cold, its
+# Qt C++ costs minutes (ADR 0012).
+default-members = ["crates/*", "apps/cli", "apps/gui"]
 exclude = ["spikes"]
 
 [workspace.package]
@@ -35,6 +37,11 @@ opt-level = 2
 # Song analysis (STFTs over whole songs) in tests is about 20x slower at opt-level 0.
 [profile.dev.package.lento-analysis]
 opt-level = 2
+
+# The Qt GUI's own C++ (moc, qmlcachegen, bridges) follows this package's profile; at -O0
+# glibc warns `_FORTIFY_SOURCE requires compiling with optimization` for every unit.
+[profile.dev.package.lento-gui-qt]
+opt-level = 1
 
 [profile.release]
 lto = "thin"
