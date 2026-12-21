@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.0-rc3 (2026-12-21)
+Fixes from testing rc2.
+
+- The library sidebar keeps the width it is dragged to (it snapped back on release).
+- A song added to the playlist from Recent files shows its title, not only the file name.
+- Moving or resizing a loop (flags, Shift+drag, nudges, typed A/B, halve/double, undo) keeps
+  looping on or off as it was; only a new loop switches looping on.
+
 ## 1.0.0-rc2 (2026-12-21)
 Fixes from testing rc1.
 
