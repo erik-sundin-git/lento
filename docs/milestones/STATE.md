@@ -32,7 +32,7 @@ _Updated 2026-12-21 (session 20): 4 agents running (S0, M7-03, M7-06 review, M7-
 | 31 | ADR 0011 lead/backing | main | Accepted 2026-12-18; MODELS.md external table added |
 | 35 | M7-03 nested stems | main | merged 2026-12-21 (owner OK on `StemTracks::nested`); follow-ups in M7.md → M7-04; batch check `m7b1` (host) after M7-06 + M7-03 |
 | 36 | M7-06 beat/key analysis | main | merged 2026-12-21 (Opus review: fix then merge; bpm range guard fixed by leader); next: M7-07, M7-08 |
-| 37 | M7-07 analysis on open | `agent/M7-07-analysis-on-open` | Sonnet agent running 2026-12-21; Opus review (threading) next |
+| 37 | M7-07 analysis on open | `agent/M7-07-analysis-on-open` | control/session part done (leader fix: `tempo.source` only written for auto; v1 fixture unchanged); Opus review running; spec line for `tempo.source` needs owner OK; frontend wiring = follow-up M7-07b |
 | 32 | `release/1.0` branch | origin | cut from v1.0.0-rc1 for 1.0 fixes; owner evaluating rc1 |
 | 33 | M7-04 prep: vps measurement of lead/backing models | vps `~/m7` | first attempt gave no output; Sonnet agent restarted 2026-12-21 (holds `~/vps.lock`) |
 | 34 | **Qt 6 GUI rewrite (owner: M7 priority 1)** | main | plan merged; owner O1–O9 approved 2026-12-18; spike S0 resumed 2026-12-21 (Opus, `agent/M7-S0-qt-spike`) → REPORT.md → ADR 0012 (owner) |
