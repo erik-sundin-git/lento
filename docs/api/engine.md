@@ -62,7 +62,7 @@ a seek or pause cancels it; `SPEC-LOOP-013` AC1), `SetFormant(bool)` (M4-13b, `S
 engine every step and on each swapped-in spare; an engine without the option ignores it),
 `SetLoopCount(Option<u32>)` (1–999 passes then
 pause exactly at B, `None` forever; in `LoopSettings::count`, echoed by `LoopChanged`; AC2) (dB values clamped and rounded to 0.5 dB, warning only when out of range or NaN → 0), `SetLoop(Option<LoopRegion>)` (Some turns looping on,
-None clears A/B), `SetLooping(bool)`, `SetLoopCrossfade(f64 ms, clamped 5–20)`,
+None clears A/B), `SetLoopRegion(LoopRegion)` (moves A/B, looping unchanged; M7-13c), `SetLooping(bool)`, `SetLoopCrossfade(f64 ms, clamped 5–20)`,
 `SetTempoGrid(Option<TempoGrid>)`, `SetPreRoll{secs: f64 (0–10), every_pass}`,
 `SetGap(Option<GapLen>)` (seconds 0–10, beats 0–256), `SetCountIn{beats: u8 (0–8, 0 = off),
 every_pass}`, `PlayFromA` (needs a region; turns looping on; starts at A − pre-roll, clamped to

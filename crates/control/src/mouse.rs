@@ -77,7 +77,7 @@ impl View {
         };
         let t = self.mouse_time(t, free);
         let other = if is_a { r.b() } else { r.a() }.secs();
-        vec![self.set_region(t.min(other), t.max(other))]
+        vec![self.edit_region(t.min(other), t.max(other))]
     }
 
     /// Shift+drag: extends the loop to `t`: past an edge moves that edge, inside moves the
@@ -183,5 +183,31 @@ mod tests {
         assert_eq!(v.pos, 1.1);
         assert!(matches!(c[..], [Command::Seek { .. }]));
         assert!(v.region.is_none());
+    }
+
+    /// SPEC-GUI-010 AC9: moving or resizing a loop keeps looping as it was; a new loop
+    /// turns it on.
+    #[test]
+    fn editing_a_loop_keeps_looping_off() {
+        let mut v = view(100.0);
+        let _ = v.drag_loop(10.0, 20.0, true);
+        assert!(v.looping, "a new loop turns looping on");
+        v.looping = false;
+        let c = v.drag_flag(true, 12.0, true);
+        assert!(matches!(c[..], [Command::SetLoopRegion(_)]), "{c:?}");
+        assert_eq!((ab(&v), v.looping), ((12.0, 20.0), false));
+        let c = v.extend_loop(30.0, true);
+        assert!(matches!(c[..], [Command::SetLoopRegion(_)]), "{c:?}");
+        assert_eq!((ab(&v), v.looping), ((12.0, 30.0), false));
+        let _ = v.scale_loop(0.5);
+        let _ = v.reset_loop_start();
+        assert_eq!((ab(&v), v.looping), ((0.0, 21.0), false));
+        v.note_sent(&c[0]);
+        assert_eq!(v.aux.hold_loop.map(|h| h.1), Some(false));
+        v.looping = true;
+        let _ = v.drag_flag(false, 50.0, true);
+        assert_eq!((ab(&v), v.looping), ((0.0, 50.0), true));
+        let _ = v.drag_loop(60.0, 70.0, true);
+        assert!(v.looping);
     }
 }

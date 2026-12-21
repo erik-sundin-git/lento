@@ -338,6 +338,9 @@ pub enum Command {
     /// a loop plays, a changed region applies from the next pass; a B now behind the
     /// playhead wraps at once (`SPEC-LOOP-003` AC4).
     SetLoop(Option<LoopRegion>),
+    /// Set A and B, keeping looping on or off as it is (moving or resizing a loop,
+    /// SPEC-GUI-010 AC9). Like `SetLoop`, a changed region applies from the next pass.
+    SetLoopRegion(LoopRegion),
     /// Looping on or off, keeping A and B.
     SetLooping(bool),
     /// The wrap crossfade in ms, clamped to 5–20.
@@ -431,6 +434,7 @@ impl Command {
             Command::SetLoopCount(_) => "set-loop-count",
             Command::SetFormant(_) => "set-formant",
             Command::SetLoop(_) => "set-loop",
+            Command::SetLoopRegion(_) => "set-loop-region",
             Command::SetLooping(_) => "set-looping",
             Command::SetLoopCrossfade(_) => "set-loop-crossfade",
             Command::SetTempoGrid(_) => "set-tempo-grid",
