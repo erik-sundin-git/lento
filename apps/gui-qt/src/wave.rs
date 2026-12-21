@@ -204,6 +204,7 @@ pub mod qobject {
     }
 
     // Creating a QObject from Rust (presenter tests).
+    // SAFETY: cxx-qt-lib's `make_unique` takes no arguments and returns an owned object.
     #[namespace = "rust::cxxqtlib1"]
     unsafe extern "C++" {
         include!("cxx-qt-lib/common.h");
