@@ -6,8 +6,8 @@ import org.lento.app
 ApplicationWindow {
     id: root
     title: "Lento"
-    width: 960
-    height: 600
+    width: shotSize.width > 0 ? shotSize.width : 960
+    height: shotSize.width > 0 ? shotSize.height : 600
     visible: true
 
     AppBridge {
@@ -15,9 +15,23 @@ ApplicationWindow {
         status: "ready"
     }
 
-    Label {
-        anchors.centerIn: parent
-        text: bridge.status
+    // The scene root: `--shot` grabs this item (the window's own content item has no QML
+    // engine, so it cannot be grabbed). Window-wide content goes inside it; ApplicationWindow
+    // `header`/`footer`/`menuBar` sit outside it and would be missing from snapshots, so the
+    // transport bar and menus belong inside `scene` too.
+    Item {
+        id: scene
+        anchors.fill: parent
+
+        Rectangle {
+            anchors.fill: parent
+            color: root.palette.window
+        }
+
+        Label {
+            anchors.centerIn: parent
+            text: bridge.status
+        }
     }
 
     // `--smoke` (tests): the window loads, the Rust property round-trips through QML, a few
@@ -45,6 +59,40 @@ ApplicationWindow {
 
     Timer {
         running: root.smoke
+        interval: 20000
+        onTriggered: Qt.exit(4)
+    }
+
+    // `--shot <png> [--size WxH] [--frames N]` (tests; defaults 1920x420 and 5
+    // frames, the only place they are defined): after N rendered
+    // frames save the scene item to <png> and exit 0; save failure exits 5, no grab in
+    // 20 s exits 4. Needs the RHI scene graph (Xvfb + lavapipe).
+    function argAfter(name) {
+        const a = Qt.application.arguments
+        const i = a.indexOf(name)
+        return i >= 0 && i + 1 < a.length ? a[i + 1] : ""
+    }
+    readonly property string shotPath: argAfter("--shot")
+    readonly property size shotSize: {
+        const m = /^(\d+)x(\d+)$/.exec(shotPath ? (argAfter("--size") || "1920x420") : "")
+        return m ? Qt.size(parseInt(m[1]), parseInt(m[2])) : Qt.size(0, 0)
+    }
+    readonly property int shotFrames: parseInt(argAfter("--frames") || "5")
+
+    FrameAnimation {
+        running: root.shotPath !== ""
+        onTriggered: {
+            if (currentFrame < root.shotFrames)
+                return
+            running = false
+            scene.grabToImage(function(result) {
+                Qt.exit(result.saveToFile(root.shotPath) ? 0 : 5)
+            })
+        }
+    }
+
+    Timer {
+        running: root.shotPath !== ""
         interval: 20000
         onTriggered: Qt.exit(4)
     }

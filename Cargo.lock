@@ -2843,6 +2843,7 @@ dependencies = [
  "cxx-qt",
  "cxx-qt-build",
  "cxx-qt-lib",
+ "png",
 ]
 
 [[package]]
