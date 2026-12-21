@@ -14,7 +14,8 @@ use lento_gui_qt::player::{Player, Setup};
 use lento_gui_qt::tick::{Changed, FrameTick, Shown};
 use lento_gui_qt::worker::{Done, Job, Worker};
 
-/// A mono 8 kHz WAV of `secs` seconds (a 100 Hz saw), written to `dir`.
+/// A mono 8 kHz WAV of `secs` seconds written to `dir`: a quiet 100 Hz saw with a loud
+/// 25 ms click every 0.5 s (120 BPM), so the analysis finds a tempo.
 fn wav(dir: &Path, secs: u32) -> PathBuf {
     let spec = hound::WavSpec {
         channels: 1,
@@ -25,7 +26,8 @@ fn wav(dir: &Path, secs: u32) -> PathBuf {
     let p = dir.join("song.wav");
     let mut w = hound::WavWriter::create(&p, spec).expect("create wav");
     for i in 0..8000 * secs {
-        w.write_sample(((i % 80) as i16 - 40) * 100)
+        let gain = if i % 4000 < 200 { 700 } else { 30 };
+        w.write_sample(((i % 80) as i16 - 40) * gain)
             .expect("write sample");
     }
     w.finalize().expect("finish wav");
@@ -190,21 +192,63 @@ fn frame_driven_while_playing_or_dragging_else_idle_timer() {
 #[test]
 fn analysis_runs_on_the_worker_after_decode() {
     let dir = temp_dir("analysis");
-    let song = wav(&dir, 4);
-    let cache = dir.join("cache");
+    let song = wav(&dir, 12);
     let mut r = Rig::new(Setup {
         store: None,
-        analysis_cache: Some(cache.clone()),
+        analysis_cache: Some(dir.join("cache")),
     });
     r.player.open(song);
-    r.until("loaded", |p| p.shown().duration > 3.9);
-    // The worker writes the analysis to the cache when it finishes.
-    let end = Instant::now() + Duration::from_secs(30);
-    while std::fs::read_dir(&cache).map_or(true, |mut d| d.next().is_none()) {
-        assert!(Instant::now() < end, "no analysis cached");
-        r.until("tick", |_| true);
-        std::thread::sleep(Duration::from_millis(20));
+    r.until("loaded", |p| p.shown().duration > 11.9);
+    assert!(r.player.view().aux.grid.is_none());
+    // `Done::Analysed` came back through the channel and set the auto tempo grid.
+    r.until("analysed grid in the view", |p| {
+        p.view().aux.grid.is_some() && p.view().session.tempo_is_auto()
+    });
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_failed_open_does_not_cancel_the_running_analysis() {
+    let dir = temp_dir("keep");
+    let song = wav(&dir, 12);
+    let bad = dir.join("not-audio.wav");
+    std::fs::write(&bad, b"nothing here").expect("write");
+    let mut r = Rig::new(Setup {
+        store: None,
+        analysis_cache: Some(dir.join("cache")),
+    });
+    r.player.open(song);
+    r.until("loaded", |p| p.shown().duration > 11.9);
+    // Decoded has started the analysis; a bad file's probe fails meanwhile.
+    r.player.open(bad);
+    r.until("status", |p| p.shown().status.contains("Cannot open"));
+    r.until("analysis still applied", |p| p.view().aux.grid.is_some());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_panicking_job_is_reported_and_the_worker_keeps_going() {
+    let dir = temp_dir("panic");
+    let song = wav(&dir, 1);
+    let (tx, rx) = mpsc::channel();
+    let w = Worker::new(move |d| {
+        let _ = tx.send(d);
+    });
+    assert!(w.submit(Job::Call {
+        what: "test job".into(),
+        f: Box::new(|| panic!("boom")),
+    }));
+    assert!(w.submit(Job::Open {
+        path: song,
+        store: None,
+    }));
+    let wait = || rx.recv_timeout(Duration::from_secs(10)).expect("a result");
+    match wait() {
+        Done::Failed(e) => assert!(e.contains("test job") && e.contains("boom"), "{e}"),
+        d => panic!("expected Failed, got {d:?}"),
     }
+    assert!(matches!(wait(), Done::Opened { result: Ok(_), .. }));
+    drop(w);
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -224,12 +268,13 @@ fn dropping_the_worker_cancels_its_jobs() {
         lento_engine::Event::Decoded { .. }
     ) {}
     let pcm = engine.song_pcm().expect("pcm");
-    w.submit(Job::Analyse {
+    let queued = w.submit(Job::Analyse {
         song: 1,
         path: song,
         pcm,
         cache: dir.join("cache"),
     });
+    assert!(queued);
     std::thread::sleep(Duration::from_millis(50));
     let t = Instant::now();
     drop(w);

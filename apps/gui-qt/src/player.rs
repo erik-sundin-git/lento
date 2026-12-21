@@ -9,6 +9,7 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
+use lento_control::i18n::now_args;
 use lento_control::session::{
     Init, SessionCtx, apply, new_view, param_commands, restore, send_counted,
 };
@@ -78,14 +79,23 @@ impl Player {
         let cfg = EngineConfig::default();
         match Engine::live(cfg.clone(), None) {
             Ok((e, r)) => Some((e, r, String::new())),
-            Err(err) => Engine::new(cfg)
-                .ok()
-                .map(|(e, r)| (e, r, format!("No audio output: {err}"))),
+            Err(err) => Engine::new(cfg).ok().map(|(e, r)| {
+                (
+                    e,
+                    r,
+                    now_args("app-no-device", &[("error", err.to_string())]),
+                )
+            }),
         }
     }
 
     pub fn engine(&self) -> &Engine {
         &self.engine
+    }
+
+    /// The player view (loop, grid, session); tests read it.
+    pub fn view(&self) -> &View {
+        &self.view
     }
 
     pub fn shown(&self) -> &Shown {
@@ -104,7 +114,8 @@ impl Player {
     /// Opens `path`: probe and session lookup on the worker, then `Load` from [`Player::done`].
     pub fn open(&mut self, path: PathBuf) {
         let store = self.setup.store.clone();
-        self.worker.submit(Job::Open { path, store });
+        let ok = self.worker.submit(Job::Open { path, store });
+        self.worker_alive(ok);
     }
 
     /// A worker result, on the GUI thread.
@@ -121,7 +132,11 @@ impl Player {
                 path,
                 result: Err(e),
             } => {
-                self.status = format!("Cannot open {}: {e}", path.display());
+                let name = path.file_name().map_or_else(
+                    || path.display().to_string(),
+                    |n| n.to_string_lossy().into_owned(),
+                );
+                self.status = now_args("files-cannot-open", &[("name", name), ("why", e)]);
             }
             Done::Analysed { song, apply } if song == self.engine.snapshot().song => {
                 if let Some(c) = apply(&mut self.view) {
@@ -130,6 +145,7 @@ impl Player {
                 }
             }
             Done::Analysed { .. } => {} // a song replaced meanwhile
+            Done::Failed(e) => self.status = now_args("qt-job-failed", &[("error", e)]),
         }
     }
 
@@ -253,7 +269,7 @@ impl Player {
             Event::Loaded { .. } if pending_path.is_some() => return,
             Event::Warning(EngineWarning::LoadFailed(w)) if pending_path.is_some() => {
                 self.pending = None;
-                self.status = format!("{w:?}");
+                self.status = now_args("warn-load-failed", &[("error", w.to_string())]);
             }
             Event::Error(e) => {
                 self.pending = None;
@@ -305,12 +321,20 @@ impl Player {
             return;
         };
         if let Some(pcm) = self.engine.song_pcm() {
-            self.worker.submit(Job::Analyse {
+            let ok = self.worker.submit(Job::Analyse {
                 song: self.engine.snapshot().song,
                 path: path.clone(),
                 pcm,
                 cache: cache.clone(),
             });
+            self.worker_alive(ok);
+        }
+    }
+
+    /// A job could not be queued (the worker thread is gone): say so on the status line.
+    fn worker_alive(&mut self, ok: bool) {
+        if !ok {
+            self.status = now_args("qt-job-failed", &[("error", "no worker thread".into())]);
         }
     }
 

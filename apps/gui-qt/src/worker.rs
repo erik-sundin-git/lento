@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The one `worker` thread for slow jobs (song open with its session lookup, song analysis),
-//! so the GUI thread never does file I/O or waits on a job. Results go back through the
-//! `deliver` callback: in the app that is `CxxQtThread::queue`, in tests a channel.
+//! The one `worker` thread for slow jobs (song open with its session lookup, song analysis,
+//! any other blocking call), so the GUI thread never does file I/O or waits on a job. Results
+//! go back through the `deliver` callback: in the app that is `CxxQtThread::queue`, in tests a
+//! channel.
 //!
-//! Dropping the [`Worker`] cancels: the running analysis stops, queued jobs are dropped and
-//! nothing is delivered after the drop returns.
+//! The analysis itself runs on its own `analysis` thread; the worker polls it between jobs, so
+//! other jobs (a failed open, a call) do not wait for it or cancel it. A newer `Analyse` or a
+//! successful `Open` supersedes it. A panicking job becomes a [`Done::Failed`] (or the open's
+//! error) and the worker keeps going. Dropping the [`Worker`] cancels: the running analysis
+//! stops, queued jobs are dropped and nothing is delivered after the drop returns.
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -20,7 +25,6 @@ use lento_engine::{Command, Pcm};
 use lento_session::Store;
 
 /// A slow job.
-#[derive(Debug)]
 pub enum Job {
     /// Probe `path` and look up its session (`store` of `None`: no session).
     Open { path: PathBuf, store: Option<Store> },
@@ -31,6 +35,25 @@ pub enum Job {
         pcm: Pcm,
         cache: PathBuf,
     },
+    /// Any other blocking call; `what` names it in the error if it panics.
+    Call {
+        what: String,
+        f: Box<dyn FnOnce() -> Option<Done> + Send>,
+    },
+}
+
+impl std::fmt::Debug for Job {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Job::Open { path, .. } => f.debug_struct("Open").field("path", path).finish(),
+            Job::Analyse { song, path, .. } => f
+                .debug_struct("Analyse")
+                .field("song", song)
+                .field("path", path)
+                .finish(),
+            Job::Call { what, .. } => f.debug_struct("Call").field("what", what).finish(),
+        }
+    }
 }
 
 /// Applies an analysis to the view on the GUI thread; the command to send, if any.
@@ -47,6 +70,8 @@ pub enum Done {
         song: u64,
         apply: ApplyAnalysis,
     },
+    /// A job failed without a result of its own (a panic, a failed analysis): show the text.
+    Failed(String),
 }
 
 impl std::fmt::Debug for Done {
@@ -58,6 +83,7 @@ impl std::fmt::Debug for Done {
                 .field("ok", &result.is_ok())
                 .finish(),
             Done::Analysed { song, .. } => f.debug_struct("Analysed").field("song", song).finish(),
+            Done::Failed(e) => f.debug_tuple("Failed").field(e).finish(),
         }
     }
 }
@@ -87,11 +113,12 @@ impl Worker {
         }
     }
 
-    /// Queues `job`. Never blocks.
-    pub fn submit(&self, job: Job) {
-        if let Some(tx) = &self.tx {
-            let _ = tx.send(job);
-        }
+    /// Queues `job`. Never blocks. False when the worker thread is not running (it could not
+    /// be started); the job is dropped.
+    #[must_use]
+    pub fn submit(&self, job: Job) -> bool {
+        self.thread.as_ref().is_some_and(|t| !t.is_finished())
+            && self.tx.as_ref().is_some_and(|tx| tx.send(job).is_ok())
     }
 }
 
@@ -105,31 +132,112 @@ impl Drop for Worker {
     }
 }
 
+/// `Done::Analysed` for an analysis `$a` (its type is not exported by `lento-control`).
+macro_rules! analysed {
+    ($song:expr, $a:expr) => {{
+        let a = $a;
+        Done::Analysed {
+            song: $song,
+            apply: Box::new(move |v: &mut View| v.apply_analysis(&a)),
+        }
+    }};
+}
+
+/// The analysis in flight: the song it is for and its job (dropping it cancels).
+type Running = Option<(u64, analysis::Job)>;
+
 fn run(rx: &Receiver<Job>, cancel: &AtomicBool, deliver: &dyn Fn(Done)) {
-    let mut next = None;
-    while let Some(job) = next.take().or_else(|| rx.recv().ok()) {
+    let mut running: Running = None;
+    let send = |d: Done| {
+        if !cancel.load(Ordering::Relaxed) {
+            deliver(d);
+        }
+    };
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return; // dropping `running` cancels the analysis
+        }
+        if running.as_ref().is_some_and(|(_, j)| j.is_finished())
+            && let Some((song, job)) = running.take()
+        {
+            send(finished(song, job));
+        }
+        let job = if running.is_some() {
+            match rx.recv_timeout(Duration::from_millis(20)) {
+                Ok(j) => j,
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
+        } else {
+            match rx.recv() {
+                Ok(j) => j,
+                Err(_) => return,
+            }
+        };
         if cancel.load(Ordering::Relaxed) {
             return;
         }
-        let done = match job {
-            Job::Open { path, store } => Some(open(path, store)),
-            Job::Analyse {
-                song,
-                path,
-                pcm,
-                cache,
-            } => analyse(song, &path, pcm, &cache, rx, cancel, &mut next),
-        };
-        if let Some(d) = done.filter(|_| !cancel.load(Ordering::Relaxed)) {
-            deliver(d);
+        if let Some(d) = handle(job, &mut running) {
+            send(d);
         }
     }
 }
 
-fn open(path: PathBuf, store: Option<Store>) -> Done {
-    let result = match lento_engine::probe(&path) {
+/// Runs one job, catching a panic.
+fn handle(job: Job, running: &mut Running) -> Option<Done> {
+    match job {
+        Job::Open { path, store } => {
+            let p = path.clone();
+            let result = catch_unwind(AssertUnwindSafe(|| open(&p, store)))
+                .unwrap_or_else(|e| Err(panic_text("open", &*e)));
+            // A song that opens replaces the one being analysed.
+            if result.is_ok() {
+                *running = None;
+            }
+            Some(Done::Opened { path, result })
+        }
+        Job::Analyse {
+            song,
+            path,
+            pcm,
+            cache,
+        } => {
+            *running = None; // a newer analysis supersedes the old one
+            let id = lento_session::fast_id(&path).ok()?;
+            match catch_unwind(AssertUnwindSafe(|| analysis::open(Some(&cache), &id, pcm))) {
+                Ok(Analysed::Cached(a)) => Some(analysed!(song, *a)),
+                Ok(Analysed::Running(job)) => {
+                    *running = Some((song, job));
+                    None
+                }
+                Err(e) => Some(Done::Failed(panic_text("analysis", &*e))),
+            }
+        }
+        Job::Call { what, f } => catch_unwind(AssertUnwindSafe(f))
+            .unwrap_or_else(|e| Some(Done::Failed(panic_text(&what, &*e)))),
+    }
+}
+
+fn panic_text(what: &str, e: &(dyn std::any::Any + Send)) -> String {
+    let msg = e
+        .downcast_ref::<&str>()
+        .map(|s| (*s).to_owned())
+        .or_else(|| e.downcast_ref::<String>().cloned())
+        .unwrap_or_default();
+    format!("{what} failed: {msg}")
+}
+
+fn finished(song: u64, job: analysis::Job) -> Done {
+    match job.finish() {
+        Ok((a, _warning)) => analysed!(song, a),
+        Err(e) => Done::Failed(e),
+    }
+}
+
+fn open(path: &std::path::Path, store: Option<Store>) -> Result<Option<Box<SessionCtx>>, String> {
+    match lento_engine::probe(path) {
         Err(e) => Err(e.to_string()),
-        Ok(_) => match store.map(|s| open_song(&s, &path)).transpose() {
+        Ok(_) => match store.map(|s| open_song(&s, path)).transpose() {
             Ok(None) => Ok(None),
             Ok(Some(Opened::Ready(ctx))) => Ok(Some(ctx)),
             // The relink question has no dialog yet: start a fresh session.
@@ -137,43 +245,5 @@ fn open(path: PathBuf, store: Option<Store>) -> Done {
             // A broken store must not stop the song: play without a session.
             Err(_) => Ok(None),
         },
-    };
-    Done::Opened { path, result }
-}
-
-/// Analyses one song; a newer job arriving meanwhile (or the drop) cancels it, and the newer
-/// job goes to `next`.
-fn analyse(
-    song: u64,
-    path: &std::path::Path,
-    pcm: Pcm,
-    cache: &std::path::Path,
-    rx: &Receiver<Job>,
-    cancel: &AtomicBool,
-    next: &mut Option<Job>,
-) -> Option<Done> {
-    let id = lento_session::fast_id(path).ok()?;
-    let a = match analysis::open(Some(cache), &id, pcm) {
-        Analysed::Cached(a) => *a,
-        Analysed::Running(job) => loop {
-            if cancel.load(Ordering::Relaxed) {
-                return None; // dropping `job` cancels it
-            }
-            if job.is_finished() {
-                break job.finish().ok()?.0;
-            }
-            match rx.recv_timeout(Duration::from_millis(20)) {
-                Ok(j) => {
-                    *next = Some(j);
-                    return None;
-                }
-                Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => return None,
-            }
-        },
-    };
-    Some(Done::Analysed {
-        song,
-        apply: Box::new(move |v| v.apply_analysis(&a)),
-    })
+    }
 }
