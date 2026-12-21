@@ -166,6 +166,7 @@ arg lento stems list <file>
 arg lento stems split --backend
 arg lento stems split --force
 arg lento stems split --model
+arg lento stems split --stem
 arg lento stems split <file>
 cmd lento
 cmd lento batch

@@ -503,3 +503,77 @@ fn render_stems_accepts_nested_names_from_a_cached_second_pass() {
     assert_eq!(o.status.code(), Some(2), "{}", err(&o));
     assert!(err(&o).contains("stem1/stem2"), "{}", err(&o));
 }
+
+/// M7-04 AC6: `stems split --stem` runs the lead/backing second pass on a cached stem with the
+/// user's `audio-separator` (a fake script here) and lists `<stem>/lead` and `<stem>/backing`.
+#[cfg(unix)]
+#[test]
+fn stem_option_runs_the_lead_backing_second_pass() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fx::new();
+    assert_eq!(f.split("fake:2").status.code(), Some(0));
+    let bin = f.dir.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let tool = bin.join("audio-separator");
+    std::fs::write(
+        &tool,
+        r#"#!/bin/sh
+in="$1"; out=; for a in "$@"; do if [ "$p" = --output_dir ]; then out="$a"; fi; p="$a"; done
+cp "$in" "$out/song_(Instrumental)_m.wav"; cp "$in" "$out/song_(Vocals)_m.wav"
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let run = |extra: &[&str]| {
+        let mut args = vec![
+            "stems",
+            "split",
+            f.song.as_str(),
+            "--stem",
+            "stem1",
+            "--backend",
+            "fake:2",
+        ];
+        args.extend(extra);
+        Command::new(env!("CARGO_BIN_EXE_lento"))
+            .args(args)
+            .env_clear()
+            .env(
+                "PATH",
+                std::env::join_paths(
+                    std::iter::once(bin.clone())
+                        .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+                )
+                .unwrap(),
+            )
+            .env("HOME", f.dir.path())
+            .env("XDG_CONFIG_HOME", f.dir.path().join("config"))
+            .env("XDG_DATA_HOME", f.dir.path().join("data"))
+            .env("XDG_CACHE_HOME", f.dir.path().join("cache"))
+            .env("LENTO_SESSION_DIR", f.dir.path().join("sessions"))
+            .output()
+            .unwrap()
+    };
+    let o = run(&["--model", "UVR_MDXNET_KARA_2.onnx"]);
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    let names: Vec<_> = out(&o).lines().map(str::to_owned).collect();
+    assert_eq!(names, ["stem1", "stem1/backing", "stem1/lead", "stem2"]);
+    // Second run: cached, no tool needed.
+    std::fs::remove_file(&tool).unwrap();
+    let o = run(&["--model", "UVR_MDXNET_KARA_2.onnx"]);
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    assert!(err(&o).contains("already cached"), "{}", err(&o));
+    // Without cached stems: a readable error.
+    let g = Fx::new();
+    let o = g.run(&[
+        "stems",
+        "split",
+        &g.song,
+        "--stem",
+        "vocals",
+        "--backend",
+        "fake:2",
+    ]);
+    assert_ne!(o.status.code(), Some(0));
+    assert!(err(&o).contains("no cached stems"), "{}", err(&o));
+}

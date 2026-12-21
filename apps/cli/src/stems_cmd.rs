@@ -89,21 +89,54 @@ fn decode(file: &Path) -> Result<Pcm, CliError> {
 }
 
 fn split(g: &Global, a: &StemsSplitArgs) -> Result<Exit, CliError> {
-    let backend = parse_backend(a.backend.as_deref(), a.model.as_deref())?;
     let cache = cache()?;
     let id = fast_id(&a.file)?;
     crate::signal::install();
-    let hit = (!a.force)
-        .then(|| st::cached(&cache, &id, &backend))
-        .flatten();
+    // The backend of the split that is shown, and either a first split or a second pass.
+    let (backend, hit, parent) = match a.stem.as_deref() {
+        Some(stem) => {
+            let mut from = candidates();
+            if a.backend.is_some() {
+                from = vec![parse_backend(a.backend.as_deref(), None)?];
+            }
+            let song = from
+                .into_iter()
+                .find_map(|b| st::cached(&cache, &id, &b).map(|s| (b, s)))
+                .ok_or_else(|| {
+                    CliError::Usage(tr!("cli-err-no-cached-stems", "path" => a.file.display()))
+                })?;
+            let model = a.model.clone().unwrap_or_else(|| {
+                st::lead_backing_profiles()
+                    .first()
+                    .map_or_else(String::new, |p| p.model.to_owned())
+            });
+            let child = Backend::LeadBacking(model);
+            let hit = (!a.force && st::has_second_pass(&cache, &id, &song.0, stem, &child))
+                .then(|| st::cached(&cache, &id, &song.0))
+                .flatten();
+            (child, hit, Some((song, stem)))
+        }
+        None => {
+            let backend = parse_backend(a.backend.as_deref(), a.model.as_deref())?;
+            let hit = (!a.force)
+                .then(|| st::cached(&cache, &id, &backend))
+                .flatten();
+            (backend, hit, None)
+        }
+    };
     let stems = if let Some(s) = hit {
         if g.quiet == 0 {
             eprintln!("{}", tr!("cli-stems-cached"));
         }
         s
     } else {
-        let pcm = decode(&a.file)?;
-        let job = st::start(&cache, &id, &backend, pcm).map_err(CliError::Other)?;
+        let job = match &parent {
+            Some(((song_backend, song), stem)) => {
+                st::start_nested(&cache, &id, song_backend, song, stem, &backend, None)
+            }
+            None => st::start(&cache, &id, &backend, decode(&a.file)?),
+        }
+        .map_err(CliError::Other)?;
         let human = !g.json
             && g.quiet == 0
             && match g.progress {

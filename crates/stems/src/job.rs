@@ -28,9 +28,32 @@ impl SeparationJob {
     /// Start `separator` on its own thread. With `cache`, the stems are stored under `key`
     /// on success; a cancelled job writes nothing.
     pub fn spawn(
+        separator: Box<dyn StemSeparator>,
+        pcm: Pcm,
+        cache: Option<(StemCache, StemKey)>,
+    ) -> Self {
+        Self::spawn_inner(separator, pcm, cache, None)
+    }
+
+    /// Like [`spawn`](Self::spawn) for a second pass: `key` is a re-split and `parent_stamp`
+    /// is [`StemCache::stamp`] of its parent split taken now. If the parent changed by the end,
+    /// nothing is stored and the result carries a `cache_error` (see
+    /// [`StemCache::store_resplit`]).
+    pub fn spawn_resplit(
+        separator: Box<dyn StemSeparator>,
+        pcm: Pcm,
+        cache: StemCache,
+        key: StemKey,
+        parent_stamp: Option<String>,
+    ) -> Self {
+        Self::spawn_inner(separator, pcm, Some((cache, key)), Some(parent_stamp))
+    }
+
+    fn spawn_inner(
         mut separator: Box<dyn StemSeparator>,
         pcm: Pcm,
         cache: Option<(StemCache, StemKey)>,
+        guard: Option<Option<String>>,
     ) -> Self {
         let cancel = Arc::new(AtomicBool::new(false));
         let progress = Arc::new(AtomicU32::new(0f32.to_bits()));
@@ -48,10 +71,16 @@ impl SeparationJob {
                     return Err(StemError::Cancelled);
                 }
                 let cache_error = match cache {
-                    Some((cache, key)) => match cache.store(&key, &stems, &c) {
-                        Err(StemError::Cancelled) => return Err(StemError::Cancelled),
-                        r => r.err(),
-                    },
+                    Some((cache, key)) => {
+                        let r = match &guard {
+                            Some(stamp) => cache.store_resplit(&key, stamp.as_deref(), &stems, &c),
+                            None => cache.store(&key, &stems, &c),
+                        };
+                        match r {
+                            Err(StemError::Cancelled) => return Err(StemError::Cancelled),
+                            r => r.err(),
+                        }
+                    }
                     None => None,
                 };
                 Ok(JobResult { stems, cache_error })

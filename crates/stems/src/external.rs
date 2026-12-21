@@ -38,6 +38,48 @@ impl ExternalTool {
     }
 }
 
+/// A lead/backing second-pass profile (ADR 0011): an `audio-separator` model run on the
+/// `vocals` stem, whose `Vocals` / `Instrumental` outputs become `lead` / `backing`.
+/// User-installed only: no weights are fetched or bundled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LeadBackingProfile {
+    /// Model file name passed as `-m`.
+    pub model: &'static str,
+    /// Extra command-line arguments.
+    pub extra_args: &'static [&'static str],
+}
+
+/// The default profile: mel-band RoFormer karaoke (about 12 min per audio-minute on 4 CPU
+/// cores, so a cached background job; a GPU is recommended).
+pub const LEAD_BACKING_DEFAULT: LeadBackingProfile = LeadBackingProfile {
+    model: "mel_band_roformer_karaoke_aufr33_viperx_sdr_10.1956.ckpt",
+    extra_args: &["--mdxc_overlap", "2"],
+};
+
+/// "Fast, lower quality": about real time on CPU.
+pub const LEAD_BACKING_FAST: LeadBackingProfile = LeadBackingProfile {
+    model: "UVR_MDXNET_KARA_2.onnx",
+    extra_args: &[],
+};
+
+/// All lead/backing profiles, the default first.
+pub const LEAD_BACKING_PROFILES: &[LeadBackingProfile] = &[LEAD_BACKING_DEFAULT, LEAD_BACKING_FAST];
+
+/// The profile for model file name `model`.
+pub fn lead_backing_profile(model: &str) -> Option<&'static LeadBackingProfile> {
+    LEAD_BACKING_PROFILES.iter().find(|p| p.model == model)
+}
+
+/// Output name to the stem name it gets in a lead/backing split (matched by name, never by
+/// file order). Anything else is an error.
+fn lead_backing_name(name: &str) -> Option<&'static str> {
+    match name {
+        "vocals" => Some("lead"),
+        "instrumental" => Some("backing"),
+        _ => None,
+    }
+}
+
 /// Runs an external separation tool. The stem list is only known after a run, so
 /// `stem_names()` is empty.
 #[derive(Debug)]
@@ -46,6 +88,8 @@ pub struct ExternalSeparator {
     model: String,
     program: PathBuf,
     id: String,
+    extra_args: Vec<String>,
+    lead_backing: bool,
 }
 
 impl ExternalSeparator {
@@ -73,7 +117,29 @@ impl ExternalSeparator {
             model: model.to_owned(),
             program,
             id: format!("external-{name}-{model}"),
+            extra_args: Vec::new(),
+            lead_backing: false,
         })
+    }
+
+    /// A lead/backing second-pass separator (`audio-separator` with a [`LeadBackingProfile`]).
+    /// Its stems are named `lead` and `backing`; any other output name is an error.
+    pub fn lead_backing(model: &str) -> Result<Self, StemError> {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        Self::lead_backing_with_search_path(model, &path)
+    }
+
+    /// Like [`lead_backing`](Self::lead_backing) with an explicit search path.
+    pub fn lead_backing_with_search_path(
+        model: &str,
+        search_path: &OsStr,
+    ) -> Result<Self, StemError> {
+        let profile =
+            lead_backing_profile(model).ok_or_else(|| StemError::UnknownModel(model.to_owned()))?;
+        let mut s = Self::with_search_path(ExternalTool::AudioSeparator, model, search_path)?;
+        s.extra_args = profile.extra_args.iter().map(|a| (*a).to_owned()).collect();
+        s.lead_backing = true;
+        Ok(s)
     }
 
     fn command(&self, input: &Path, out_dir: &Path) -> Command {
@@ -90,6 +156,7 @@ impl ExternalSeparator {
                 if !self.model.is_empty() {
                     cmd.arg("-m").arg(&self.model);
                 }
+                cmd.args(&self.extra_args);
             }
         }
         cmd.stdin(Stdio::null())
@@ -257,6 +324,7 @@ fn write_input(pcm: &Pcm, path: &Path) -> Result<(), StemError> {
 
 fn read_stems(
     tool: ExternalTool,
+    lead_backing: bool,
     out_dir: &Path,
     rate: u32,
     channels: u16,
@@ -266,7 +334,16 @@ fn read_stems(
     collect_audio(out_dir, &mut files)?;
     let mut stems = Vec::new();
     for f in files {
-        let name = stem_name(tool, &f);
+        let mut name = stem_name(tool, &f);
+        if lead_backing {
+            name = lead_backing_name(&name)
+                .ok_or_else(|| {
+                    StemError::Model(format!(
+                        "unexpected stem `{name}` from the tool (expected Vocals and Instrumental)"
+                    ))
+                })?
+                .to_owned();
+        }
         let bad = |why: &str| StemError::Model(format!("stem `{name}` from the tool: {why}"));
         let src = lento_decode::open(&f).map_err(|e| bad(&e.to_string()))?;
         let pcm = src.decode(|_| {}).map_err(|e| bad(&e.to_string()))?;
@@ -294,6 +371,15 @@ fn read_stems(
     }
     if stems.is_empty() {
         return Err(StemError::Model("the tool wrote no audio files".into()));
+    }
+    if lead_backing {
+        for want in ["lead", "backing"] {
+            if stems.iter().filter(|s| s.name.as_str() == want).count() != 1 {
+                return Err(StemError::Model(format!(
+                    "the tool did not write exactly one {want} stem"
+                )));
+            }
+        }
     }
     stems.sort_by(|a, b| a.name.cmp(&b.name));
     Stems::new(stems)
@@ -383,6 +469,7 @@ impl StemSeparator for ExternalSeparator {
         let frames = pcm.to_interleaved().len() / usize::from(pcm.channels().max(1));
         let stems = read_stems(
             self.tool,
+            self.lead_backing,
             &out_dir,
             pcm.sample_rate(),
             pcm.channels(),

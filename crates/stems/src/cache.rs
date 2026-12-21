@@ -29,6 +29,12 @@ impl StemKey {
             segments: vec![fast_id.into(), model.into()],
         }
     }
+    /// The split this re-split belongs to (`None` for a top-level split).
+    pub fn parent(&self) -> Option<Self> {
+        (self.segments.len() > 2).then(|| Self {
+            segments: self.segments[..self.segments.len() - 2].to_vec(),
+        })
+    }
     /// A re-split of `parent_stem` (a stem of this split) by `model`.
     pub fn resplit(&self, parent_stem: &str, model: &str) -> Self {
         let mut segments = self.segments.clone();
@@ -45,6 +51,12 @@ pub struct StemCache {
 
 fn valid(seg: &str) -> bool {
     !seg.is_empty() && !seg.starts_with('.') && !seg.contains(['/', '\\', '\0'])
+}
+
+/// The marker's modification time in nanoseconds since the epoch.
+fn marker_time(marker: &Path) -> Option<u128> {
+    let t = std::fs::metadata(marker).ok()?.modified().ok()?;
+    Some(t.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos())
 }
 
 fn enc(e: impl std::fmt::Display) -> StemError {
@@ -125,6 +137,41 @@ impl StemCache {
         result
     }
 
+    /// A token for the completed split at `key` (its marker's content and time), or `None` if
+    /// there is none. It changes whenever the split is stored again.
+    pub fn stamp(&self, key: &StemKey) -> Option<String> {
+        let marker = self.dir(key).ok()?.join(MARKER);
+        let t = marker_time(&marker)?;
+        let names = std::fs::read_to_string(&marker).ok()?;
+        Some(format!("{t}\n{names}"))
+    }
+
+    /// [`store`](Self::store) a re-split `key` only if its parent split still has the stamp
+    /// `parent_stamp` (taken with [`stamp`](Self::stamp) when the second pass started). A parent
+    /// that was re-split or removed meanwhile gives an error and writes nothing, so no stale
+    /// children are left. The check and the write are not atomic: a split of the parent that
+    /// lands in between is still missed (rare, and costs only a re-run).
+    pub fn store_resplit(
+        &self,
+        key: &StemKey,
+        parent_stamp: Option<&str>,
+        stems: &Stems,
+        cancel: &AtomicBool,
+    ) -> Result<(), StemError> {
+        let parent = key
+            .parent()
+            .ok_or_else(|| StemError::InvalidName("not a re-split".into()))?;
+        // A missing parent (stamp `None`) never matches: no children under a removed split.
+        let now = self.stamp(&parent);
+        if now.is_none() || now.as_deref() != parent_stamp {
+            return Err(StemError::Model(
+                "the stems were split again while the second pass ran; its result was not saved"
+                    .into(),
+            ));
+        }
+        self.store(key, stems, cancel)
+    }
+
     /// Delete the split `key` and its re-splits. A missing split is not an error.
     pub fn remove(&self, key: &StemKey) -> Result<(), StemError> {
         match std::fs::remove_dir_all(self.dir(key)?) {
@@ -154,12 +201,25 @@ impl StemCache {
 
     /// [`load`](Self::load) plus the cached re-splits, nested (ADR 0011): the children of stem
     /// `vocals` come right after it, named `vocals/<child>`; re-splits of children nest
-    /// further (`vocals/lead/<x>`). Per parent stem the first model in name order whose
-    /// re-split loads is used; a re-split that does not load or match is skipped.
+    /// further (`vocals/lead/<x>`). Per parent stem the newest re-split (by the time its
+    /// marker was stored, then model name) that loads and matches is used; others are skipped.
     pub fn load_nested(&self, key: &StemKey) -> Option<Stems> {
         let mut stems = self.load(key)?;
+        let mut cands: Vec<(String, String, Option<std::time::SystemTime>)> = self
+            .resplits(key)
+            .into_iter()
+            .map(|(p, m)| {
+                let t = self
+                    .dir(&key.resplit(&p, &m))
+                    .ok()
+                    .and_then(|d| std::fs::metadata(d.join(MARKER)).ok()?.modified().ok());
+                (p, m, t)
+            })
+            .collect();
+        // Newest first; equal or unknown times fall back to the model name.
+        cands.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.1.cmp(&b.1)));
         let mut done: Vec<String> = Vec::new();
-        for (parent, model) in self.resplits(key) {
+        for (parent, model, _) in cands {
             let Some(p) = stems.get(&parent).filter(|_| !done.contains(&parent)) else {
                 continue;
             };

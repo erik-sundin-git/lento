@@ -505,6 +505,11 @@ pub struct StemsSplitArgs {
     /// Model name (builtin default: htdemucs)
     #[arg(long, value_name = "NAME")]
     pub model: Option<String>,
+    /// Second pass: split this stem of the cached stems again (`vocals` into lead and backing).
+    /// --model then names the profile (default: the RoFormer one; needs `audio-separator`) and
+    /// --backend the cached split to start from (default: the first one cached)
+    #[arg(long, value_name = "STEM")]
+    pub stem: Option<String>,
     /// Split again even when the stems are cached
     #[arg(long)]
     pub force: bool,

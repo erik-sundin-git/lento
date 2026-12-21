@@ -197,3 +197,85 @@ fn mismatched_resplit_is_skipped() {
         .unwrap();
     assert_eq!(cache.load_nested(&key).unwrap().len(), 2);
 }
+
+/// M7-03 follow-up (a): a second pass is stored only while its parent split is unchanged.
+#[test]
+fn store_resplit_refuses_when_the_parent_was_stored_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = StemCache::at(dir.path().join("c"));
+    let no = AtomicBool::new(false);
+    let key = StemKey::new("abc", "fake");
+    let stems = split(dir.path(), 2);
+    cache.store(&key, &stems, &no).unwrap();
+    let stamp = cache.stamp(&key);
+    assert!(stamp.is_some());
+    // Unchanged parent: stored.
+    let child = key.resplit("stem1", "m1");
+    cache
+        .store_resplit(&child, stamp.as_deref(), &stems, &no)
+        .unwrap();
+    assert_eq!(cache.resplits(&key).len(), 1);
+    // The parent is split again (children dropped); the late result is not stored.
+    cache.store(&key, &stems, &no).unwrap();
+    assert!(cache.resplits(&key).is_empty());
+    let e = cache
+        .store_resplit(&key.resplit("stem1", "m2"), stamp.as_deref(), &stems, &no)
+        .unwrap_err();
+    assert!(e.to_string().contains("split again"), "{e}");
+    assert!(cache.resplits(&key).is_empty());
+    // The parent removed: also refused.
+    let stamp = cache.stamp(&key);
+    cache.remove(&key).unwrap();
+    assert!(
+        cache
+            .store_resplit(&key.resplit("stem1", "m2"), stamp.as_deref(), &stems, &no)
+            .is_err()
+    );
+    assert!(!dir.path().join("c/abc").join("fake").exists());
+}
+
+fn set_marker_age(cache: &StemCache, key: &StemKey, age: std::time::Duration) {
+    let marker = cache.dir(key).unwrap().join(".complete");
+    let f = std::fs::File::options().write(true).open(marker).unwrap();
+    f.set_modified(std::time::SystemTime::now() - age).unwrap();
+}
+
+/// M7-03 follow-up (b): the newest second pass wins, not the first model by name.
+#[test]
+fn load_nested_prefers_the_newest_second_pass() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = StemCache::at(dir.path().join("c"));
+    let no = AtomicBool::new(false);
+    let key = StemKey::new("abc", "fake");
+    cache.store(&key, &split(dir.path(), 2), &no).unwrap();
+    let pcm = cache
+        .load(&key)
+        .unwrap()
+        .get("stem1")
+        .unwrap()
+        .pcm
+        .to_pcm()
+        .unwrap();
+    let two = FakeSeparator::nested(2)
+        .separate(&pcm, &|_| {}, &no)
+        .unwrap();
+    let three = FakeSeparator::nested(3)
+        .separate(&pcm, &|_| {}, &no)
+        .unwrap();
+    let (a, z) = (
+        key.resplit("stem1", "a-model"),
+        key.resplit("stem1", "z-model"),
+    );
+    cache.store(&a, &two, &no).unwrap();
+    cache.store(&z, &three, &no).unwrap();
+    let hour = std::time::Duration::from_secs(3600);
+    let count = |c: &StemCache| c.load_nested(&key).unwrap().len();
+    // z stored later: its three children win although `a-model` sorts first.
+    set_marker_age(&cache, &a, hour);
+    set_marker_age(&cache, &z, std::time::Duration::ZERO);
+    assert_eq!(count(&cache), 2 + 3);
+    // Now a is the newer one.
+    set_marker_age(&cache, &a, std::time::Duration::ZERO);
+    set_marker_age(&cache, &z, hour);
+    assert_eq!(count(&cache), 2 + 2);
+}
