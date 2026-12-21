@@ -4,6 +4,9 @@
 //! its initializers into every target of the package).
 
 pub mod bridge;
+pub mod player;
+pub mod tick;
+pub mod worker;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
