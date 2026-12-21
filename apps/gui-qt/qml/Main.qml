@@ -6,8 +6,8 @@ import org.lento.app
 ApplicationWindow {
     id: root
     title: "Lento"
-    width: 960
-    height: 600
+    width: shotSize.width > 0 ? shotSize.width : 960
+    height: shotSize.width > 0 ? shotSize.height : 600
     visible: true
 
     AppBridge {
@@ -45,6 +45,39 @@ ApplicationWindow {
 
     Timer {
         running: root.smoke
+        interval: 20000
+        onTriggered: Qt.exit(4)
+    }
+
+    // `--shot <png> [--size WxH] [--frames N]` (tests, see src/shot.rs): after N rendered
+    // frames save the content item to <png> and exit 0; save failure exits 5, no grab in
+    // 20 s exits 4. Needs the RHI scene graph (Xvfb + lavapipe).
+    function argAfter(name) {
+        const a = Qt.application.arguments
+        const i = a.indexOf(name)
+        return i >= 0 && i + 1 < a.length ? a[i + 1] : ""
+    }
+    readonly property string shotPath: argAfter("--shot")
+    readonly property size shotSize: {
+        const m = /^(\d+)x(\d+)$/.exec(shotPath ? (argAfter("--size") || "1920x420") : "")
+        return m ? Qt.size(parseInt(m[1]), parseInt(m[2])) : Qt.size(0, 0)
+    }
+    readonly property int shotFrames: parseInt(argAfter("--frames") || "5")
+
+    FrameAnimation {
+        running: root.shotPath !== ""
+        onTriggered: {
+            if (currentFrame < root.shotFrames)
+                return
+            running = false
+            root.contentItem.grabToImage(function(result) {
+                Qt.exit(result.saveToFile(root.shotPath) ? 0 : 5)
+            })
+        }
+    }
+
+    Timer {
+        running: root.shotPath !== ""
         interval: 20000
         onTriggered: Qt.exit(4)
     }

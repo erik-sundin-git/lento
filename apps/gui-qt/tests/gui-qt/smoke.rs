@@ -2,7 +2,7 @@
 //! Q1 smoke tests: the window loads headless, the bridge property round-trips, and a QML
 //! root that fails to load gives a non-zero exit code.
 
-use super::run_app;
+use crate::harness::run_app;
 
 #[test]
 fn window_loads_headless_and_bridge_property_round_trips() {
