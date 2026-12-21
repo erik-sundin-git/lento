@@ -48,6 +48,8 @@ fn apply(config: &mut Config, root: &Table, warnings: &mut Vec<Warning>) {
                 "trainer_strip",
                 "language",
                 "first_run_hint",
+                "sidebar_width",
+                "drawer_width",
             ],
             "practice" => &["crossfade_ms", "nudge_ms", "pre_roll", "count_in"],
             "playback" => &["rewind_on_stop"],
@@ -142,6 +144,15 @@ fn set(
             Value::Boolean(b) => config.gui.first_run_hint = Some(*b),
             _ => return Err("expected true or false".into()),
         },
+        "sidebar_width" | "drawer_width" => {
+            let v: f64 = text.parse().map_err(|_| "expected a number".to_string())?;
+            let v = Some(v.clamp(100.0, 2000.0));
+            if key == "sidebar_width" {
+                config.gui.sidebar_width = v;
+            } else {
+                config.gui.drawer_width = v;
+            }
+        }
         "ui_scale" => {
             let v: f64 = text.parse().map_err(|_| "expected a number".to_string())?;
             config.gui.ui_scale = Some(clamped(v, 0.75, 2.0, dotted, warnings));

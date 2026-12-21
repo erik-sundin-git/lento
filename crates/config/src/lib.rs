@@ -131,6 +131,9 @@ pub struct Gui {
     /// `first_run_hint`: `false` once the first-run hint is dismissed for good (M6-14).
     /// `None` means not dismissed (the hint shows).
     pub first_run_hint: Option<bool>,
+    /// `sidebar_width` and `drawer_width` in logical px (M7-13); the window clamps them.
+    pub sidebar_width: Option<f64>,
+    pub drawer_width: Option<f64>,
 }
 
 /// The `[practice]` section: defaults for new songs.

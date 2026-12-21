@@ -35,6 +35,9 @@ pub enum Change {
     TrainerStrip(bool),
     /// "Don't show again" on the first-run hint (M6-14): saved as `gui.first_run_hint = false`.
     DismissFirstRunHint,
+    /// Panel widths in logical px, saved when a resize ends (M7-13).
+    SidebarWidth(f32),
+    DrawerWidth(f32),
     /// A user EQ preset stored in slot 1..=10 (SPEC-DSP-012 AC2): `[eq.presets.<slot>]`.
     Preset(u8, lento_control::mix::UserPreset),
 }
@@ -66,6 +69,16 @@ impl Change {
                 "gui",
                 "trainer_strip",
                 EditValue::Str(if *on { "shown" } else { "hidden" }.into()),
+            ),
+            Change::SidebarWidth(w) => (
+                "gui",
+                "sidebar_width",
+                EditValue::Float(f64::from(w.round())),
+            ),
+            Change::DrawerWidth(w) => (
+                "gui",
+                "drawer_width",
+                EditValue::Float(f64::from(w.round())),
             ),
             Change::DismissFirstRunHint => ("gui", "first_run_hint", EditValue::Bool(false)),
             Change::DrawerTab(t) => ("gui", "drawer_tab", EditValue::Str(t.name().into())),

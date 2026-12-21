@@ -63,6 +63,9 @@ pub struct App {
     help: bool,
     /// Sidebar and drawer (M4-14); saved to the config when they change.
     shell: Shell,
+    /// Side panel widths (sidebar, drawer) as drawn, and as last saved (M7-13).
+    widths: [f32; 2],
+    saved_widths: [f32; 2],
     /// Stage mode (M4-19): draws the shell closed without changing it.
     stage: lento_control::Stage,
 }
@@ -140,6 +143,8 @@ impl App {
             help: false,
             stage: lento_control::Stage::default(),
             shell: Shell::default(),
+            widths: [crate::sidebar::WIDTH, crate::drawer::WIDTH],
+            saved_widths: [crate::sidebar::WIDTH, crate::drawer::WIDTH],
             first_run: crate::first_run::FirstRun::default(),
         }
     }
@@ -236,6 +241,13 @@ impl App {
                 .and_then(Tab::from_name)
                 .unwrap_or(self.shell.tab),
         };
+        if let Some(w) = c.gui.sidebar_width {
+            self.widths[0] = crate::sidebar::clamp_width(w as f32);
+        }
+        if let Some(w) = c.gui.drawer_width {
+            self.widths[1] = crate::drawer::clamp_width(w as f32);
+        }
+        self.saved_widths = self.widths;
         if c.gui.first_run_hint != Some(false) {
             self.first_run.show_hint();
         }
@@ -307,6 +319,8 @@ impl App {
             | Change::DrawerTab(_)
             | Change::TrainerStrip(_)
             | Change::DismissFirstRunHint
+            | Change::SidebarWidth(_)
+            | Change::DrawerWidth(_)
             | Change::Preset(..) => {}
         }
     }
@@ -487,7 +501,7 @@ impl App {
                 transport::show_deck(ui, &mut self.files.view, &self.engine, &tokens);
             });
         if self.shell.sidebar {
-            crate::sidebar::show(ui, &mut self.files);
+            self.widths[0] = crate::sidebar::show(ui, &mut self.files, self.widths[0]);
         }
         let mut panels = crate::drawer::Panels {
             view: &mut self.files.view,
@@ -502,7 +516,15 @@ impl App {
             stems_setup: &self.files.stems,
             song: self.files.song.as_deref(),
         };
-        crate::drawer::show(ui, &mut self.shell, screen.width(), &mut panels);
+        if let Some(w) = crate::drawer::show(
+            ui,
+            &mut self.shell,
+            screen.width(),
+            self.widths[1],
+            &mut panels,
+        ) {
+            self.widths[1] = w;
+        }
         egui::CentralPanel::default().show(ui, |ui| {
             let rect = ui.available_rect_before_wrap();
             self.wave.show_detail(ui, rect, &tokens);
@@ -603,7 +625,7 @@ impl App {
         if let Some(ch) = change {
             self.settings.persist(&[ch]);
         }
-        self.save_shell(shell);
+        self.save_shell(shell, ctx.input(|i| i.pointer.any_down()));
         if let Some(g) = self.wave.take_gesture() {
             self.apply(g);
         }
@@ -696,7 +718,7 @@ impl App {
     }
 
     /// Saves the panel state when it differs from `before`.
-    fn save_shell(&mut self, before: Shell) {
+    fn save_shell(&mut self, before: Shell, pointer_down: bool) {
         let s = self.shell;
         let mut changes = Vec::new();
         if s.sidebar != before.sidebar {
@@ -710,6 +732,17 @@ impl App {
         }
         if s.trainer_strip != before.trainer_strip {
             changes.push(Change::TrainerStrip(s.trainer_strip));
+        }
+        // Widths are saved when the drag ends, not every frame.
+        if !pointer_down {
+            if self.widths[0] != self.saved_widths[0] {
+                changes.push(Change::SidebarWidth(self.widths[0]));
+                self.saved_widths[0] = self.widths[0];
+            }
+            if self.widths[1] != self.saved_widths[1] {
+                changes.push(Change::DrawerWidth(self.widths[1]));
+                self.saved_widths[1] = self.widths[1];
+            }
         }
         self.settings.persist(&changes);
     }
@@ -831,6 +864,7 @@ impl App {
         self.files.view.take_pos(self.head.at(now));
         self.wave.playhead = self.files.view.pos;
         self.wave.loop_ab = self.files.view.region.map(|r| (r.a().secs(), r.b().secs()));
+        self.wave.looping = self.files.view.looping;
         if self.source.is_filling() {
             ctx.request_repaint(); // the overview fills in while decoding
         }
@@ -859,6 +893,11 @@ impl App {
     /// loop starts a new one (SPEC-LOOP-001 AC2).
     fn apply(&mut self, g: Gesture) {
         self.files.view.aux.clock = self.files.clock();
+        if g == Gesture::ToggleLoop {
+            crate::transport::dispatch(&mut self.files.view, &self.engine, Action::ToggleLoop);
+            self.wave.looping = self.files.view.looping;
+            return;
+        }
         // Ctrl (free) turns snapping off.
         let g = match g {
             Gesture::NewLoop {
@@ -902,6 +941,7 @@ impl App {
                 v.delete_marker_id(&id);
                 vec![]
             }
+            Gesture::ToggleLoop => vec![], // handled above
             Gesture::Click(t) => v.click_seek(t),
             Gesture::RecallLoop(id) => v.recall_loop_id(&id),
             Gesture::NewLoop { from, to, free } => v.drag_loop(from, to, free),
@@ -913,6 +953,7 @@ impl App {
             self.engine.send(c);
         }
         self.wave.loop_ab = v.region.map(|r| (r.a().secs(), r.b().secs()));
+        self.wave.looping = v.looping;
         self.wave.playhead = v.pos;
     }
 }

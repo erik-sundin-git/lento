@@ -25,8 +25,15 @@ pub struct Panels<'a> {
     pub song: Option<&'a std::path::Path>,
 }
 
-/// Width of the side drawer in logical px.
+/// Default (and smallest) width of the side drawer in logical px.
 pub const WIDTH: f32 = 340.0;
+/// The widest the side drawer can be dragged.
+pub const MAX_WIDTH: f32 = 600.0;
+
+/// `w` limited to the drawer's width range.
+pub fn clamp_width(w: f32) -> f32 {
+    w.clamp(WIDTH, MAX_WIDTH)
+}
 /// The bottom sheet's height in logical px. It is a layout region below the practice controls
 /// and the transport, which stay visible (SPEC-GUI-001 AC2).
 pub const SHEET_HEIGHT: f32 = 116.0;
@@ -38,20 +45,34 @@ pub fn sheet_open(shell: &Shell, width: f32) -> bool {
 
 /// Draws the drawer when open, in its place for the window width `width`. Call it after the
 /// bottom panels it must sit above and before the central panel.
-pub fn show(ui: &mut egui::Ui, shell: &mut Shell, width: f32, p: &mut Panels) {
+/// The side drawer is resizable from `side_width`; returns its width as drawn (`None` when
+/// closed or a bottom sheet).
+pub fn show(
+    ui: &mut egui::Ui,
+    shell: &mut Shell,
+    width: f32,
+    side_width: f32,
+    p: &mut Panels,
+) -> Option<f32> {
     if !shell.drawer {
-        return;
+        return None;
     }
     match placement(width) {
-        Placement::Side => {
+        Placement::Side => Some(
             egui::Panel::right("drawer")
-                .exact_size(WIDTH)
-                .show(ui, |ui| content(ui, shell, p));
-        }
+                .resizable(true)
+                .default_size(side_width)
+                .size_range(WIDTH..=MAX_WIDTH)
+                .show(ui, |ui| content(ui, shell, p))
+                .response
+                .rect
+                .width(),
+        ),
         Placement::BottomSheet => {
             egui::Panel::bottom("drawer_sheet")
                 .exact_size(SHEET_HEIGHT)
                 .show(ui, |ui| content(ui, shell, p));
+            None
         }
     }
 }

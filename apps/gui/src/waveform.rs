@@ -20,6 +20,8 @@ const FLAG_GRAB_PX: f32 = 6.0;
 /// A marker's diamond is grabbed within this many points of its line, in the bottom strip.
 const MARKER_GRAB_PX: f32 = 8.0;
 const MARKER_STRIP_PX: f32 = 26.0;
+/// The A/B flag tab is this many points square.
+const FLAG_TAB_PX: f32 = 18.0;
 
 /// What a pointer gesture on the waveform asks for. Times are seconds of the song; `free`
 /// is Ctrl held (no grid snapping). The app applies it through `control::View`.
@@ -45,6 +47,9 @@ pub enum Gesture {
         id: String,
         to: f64,
     },
+    /// Double-click inside the loop region: switch the loop on or off (the app maps it to
+    /// `Action::ToggleLoop`).
+    ToggleLoop,
     /// Double-click on a marker: ask for a new label.
     MarkerRename(String),
     /// Context menu: delete.
@@ -92,6 +97,8 @@ pub struct WaveView {
     pub playhead: f64,
     /// Active loop `(a, b)` in seconds.
     pub loop_ab: Option<(f64, f64)>,
+    /// The loop is switched on; when off it is drawn dim.
+    pub looping: bool,
     /// Pre-roll length in seconds, shown before A.
     pub pre_roll: f64,
     /// Tempo grid lines in seconds.
@@ -120,6 +127,7 @@ impl Default for WaveView {
             viewport: Viewport::new(0.0, 1.0),
             playhead: 0.0,
             loop_ab: None,
+            looping: true,
             pre_roll: 0.0,
             grid: Vec::new(),
             cols: Vec::new(),
@@ -216,21 +224,43 @@ impl WaveView {
             .map(|(m, _)| m)
     }
 
-    /// The flag under `x` (points from the left edge): `true` is A.
-    fn flag_at(&self, x: f32) -> Option<bool> {
+    /// The flag under `p` (points from the top left of the detail view): `true` is A. The
+    /// line band or the 18x18 tab at the top counts (A's tab hangs right, B's left).
+    fn flag_at(&self, p: egui::Vec2) -> Option<bool> {
         let (a, b) = self.loop_ab?;
-        let (da, db) = (
-            (self.viewport.x_at(a) - x).abs(),
-            (self.viewport.x_at(b) - x).abs(),
-        );
-        (da.min(db) <= FLAG_GRAB_PX).then_some(da <= db)
+        let (xa, xb) = (self.viewport.x_at(a), self.viewport.x_at(b));
+        let (da, db) = ((xa - p.x).abs(), (xb - p.x).abs());
+        if da.min(db) <= FLAG_GRAB_PX {
+            return Some(da <= db);
+        }
+        let in_tab =
+            |x0: f32| (x0..=x0 + FLAG_TAB_PX).contains(&p.x) && (0.0..=FLAG_TAB_PX).contains(&p.y);
+        if in_tab(xa) {
+            Some(true)
+        } else if in_tab(xb - FLAG_TAB_PX) {
+            Some(false)
+        } else {
+            None
+        }
+    }
+
+    /// The colour of the loop: the accent while it is on (or being drawn), dim when off.
+    fn loop_color(&self, t: &Tokens) -> Color32 {
+        let drawing = self
+            .drag
+            .is_some_and(|d| matches!(d.kind, Kind::New | Kind::Extend));
+        if self.looping || drawing {
+            t.accent
+        } else {
+            t.text_dim
+        }
     }
 
     /// Pointer input on the detail view: press, drag (with a live preview of the loop),
     /// release. The press position is the pointer's press origin, not where egui decided
     /// a drag began, so the loop starts exactly where the button went down.
     fn detail_input(&mut self, ui: &egui::Ui, rect: Rect) {
-        let (pressed, down, pos, origin, mods, delta) = ui.input(|i| {
+        let (pressed, down, pos, origin, mods, delta, double) = ui.input(|i| {
             (
                 i.pointer.primary_pressed(),
                 i.pointer.primary_down(),
@@ -238,6 +268,8 @@ impl WaveView {
                 i.pointer.press_origin(),
                 i.modifiers,
                 i.pointer.delta().x,
+                i.pointer
+                    .button_double_clicked(egui::PointerButton::Primary),
             )
         });
         let free = mods.ctrl || mods.command;
@@ -254,7 +286,7 @@ impl WaveView {
             } else if hit.is_some() {
                 self.grab = hit;
                 Kind::Marker
-            } else if let Some(is_a) = self.flag_at(x0) {
+            } else if let Some(is_a) = self.flag_at(o - rect.min) {
                 Kind::Flag(is_a)
             } else if mods.shift && self.loop_ab.is_some() {
                 Kind::Extend
@@ -273,7 +305,7 @@ impl WaveView {
         let hover = pos.filter(|p| rect.contains(*p));
         let Some(d) = self.drag else {
             if hover.is_some_and(|p| {
-                self.flag_at(p.x - rect.left()).is_some()
+                self.flag_at(p - rect.min).is_some()
                     || self.marker_at(p - rect.min, rect.height()).is_some()
             }) {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
@@ -329,8 +361,10 @@ impl WaveView {
                         _ => Some((d.t0.min(t), d.t0.max(t))),
                     };
                 }
+                let in_loop = self.loop_ab.is_some_and(|(a, b)| (a..=b).contains(&d.t0));
                 if done {
                     self.gesture = Some(match (moved, d.kind) {
+                        (false, Kind::New) if double && in_loop => Gesture::ToggleLoop,
                         (false, _) => Gesture::Click(d.t0), // the press, not the drift
                         (true, Kind::Extend) => Gesture::Extend { to: t, free },
                         (true, _) => Gesture::NewLoop {
@@ -424,7 +458,7 @@ impl WaveView {
             p.rect_filled(
                 Rect::from_x_y_ranges(x(a)..=x(b), rect.y_range()),
                 0.0,
-                alpha(t.accent, 70),
+                alpha(self.loop_color(t), 70),
             );
         }
         for m in &self.markers {
@@ -577,15 +611,16 @@ impl WaveView {
             p.rect_filled(
                 Rect::from_x_y_ranges(xa..=xb, rect.y_range()),
                 0.0,
-                alpha(t.accent, 45),
+                alpha(self.loop_color(t), 45),
             );
         }
         let ppp = ui.pixels_per_point();
         let mesh = self.column_mesh(&vp, rect, ppp, t.text_dim);
         p.add(Shape::mesh(mesh));
         if let Some((a, b)) = self.loop_ab {
-            flag(&p, pos2(x(a), rect.top()), "A", false, t);
-            flag(&p, pos2(x(b), rect.top()), "B", true, t);
+            let c = self.loop_color(t);
+            flag(&p, pos2(x(a), rect.top()), "A", false, (c, t));
+            flag(&p, pos2(x(b), rect.top()), "B", true, (c, t));
         }
         let xp = x(self.playhead);
         p.line_segment(
@@ -626,24 +661,24 @@ fn time_info(name: &str, secs: f64, text: String) -> egui::WidgetInfo {
 
 /// A line plus a labelled tab. A hangs to the right of its line, B to the left: the
 /// loop is never shown by colour alone.
-fn flag(p: &egui::Painter, top: Pos2, label: &str, left: bool, t: &Tokens) {
-    let size = vec2(18.0, 18.0);
+fn flag(p: &egui::Painter, top: Pos2, label: &str, left: bool, (c, t): (Color32, &Tokens)) {
+    let size = vec2(FLAG_TAB_PX, FLAG_TAB_PX);
     p.line_segment(
         [top, pos2(top.x, p.clip_rect().bottom())],
-        Stroke::new(2.0, t.accent),
+        Stroke::new(2.0, c),
     );
     let tab = if left {
         Rect::from_min_size(top - vec2(size.x, 0.0), size)
     } else {
         Rect::from_min_size(top, size)
     };
-    p.rect_filled(tab, 2.0, t.accent);
+    p.rect_filled(tab, 2.0, c);
     p.text(
         tab.center(),
         Align2::CENTER_CENTER,
         label,
         FontId::proportional(12.0),
-        t.on_accent,
+        if c == t.accent { t.on_accent } else { t.bg },
     );
 }
 
