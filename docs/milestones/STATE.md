@@ -38,7 +38,7 @@ _Updated 2026-12-21 (session 20): 4 agents running (S0, M7-03, M7-06 review, M7-
 | 40 | M7-13 rc GUI notes (owner 2026-12-21) | `release/1.0` 2fb2574 (`release: 1.0.0-rc3`) + main b91a62c | rc2 exit test: 3 findings → M7-13b (sidebar width, playlist titles), M7-13c (`SetLoopRegion`, owner OK) merged; rc3 dry-run build; owner exit test (M7.md) → owner tags `v1.0.0-rc3` at 2fb2574. Session **"Lento 1.0.0-rc1 notes"** owns `release/1.0` only; the M7/Qt leader owns main |
 | 32 | `release/1.0` branch | origin | cut from v1.0.0-rc1 for 1.0 fixes; owner evaluating rc1 |
 | 33 | M7-04 prep: vps measurement | main (M7.md) | done 2026-12-21: default aufr33_viperx RoFormer, MDX-Net KARA_2 fast profile; next M7-04 backend (Sonnet) |
-| 34 | **Qt 6 GUI rewrite (owner: M7 priority 1)** | main | ADR 0012 accepted; Q1 merged 2026-12-21; W1 running: Q2 bridge (Opus, `agent/Q2-qt-engine-bridge`), Q5 Tr/style (Sonnet, `agent/Q5-qt-tr-style`), Q14 test infra (Sonnet, `agent/Q14-qt-test-infra`) |
+| 34 | **Qt 6 GUI rewrite (owner: M7 priority 1)** | main | ADR 0012 accepted; Q1 merged 2026-12-21; W1 running: Q2 bridge (Opus, `agent/Q2-qt-engine-bridge`), Q5 Tr/style (Sonnet, `agent/Q5-qt-tr-style`), Q14 test infra merged |
 | 15 | M6-07e CLI error texts | main | merged 2026-12-17 (review: merge); owner: sv wording of `cli-err-*`; needs batch check `m6b8` |
 | 16 | M6-04b onnxruntime from source (Flatpak) | `agent/M6-04b-onnxruntime-src` (pushed) | **deferred to M8+** (owner 2026-12-18); vps run `m6-04b-fp2` cancelled at step ~825/1181 (owner 2026-12-18) |
 | 17 | M6-10 AUR | main | PKGBUILD merged; publishing **deferred to M8+** (owner 2026-12-18) |
