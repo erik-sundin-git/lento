@@ -35,7 +35,7 @@ A session stores the following (MVP unless marked):
 - Named loops: id, name, slot, A, B, stored speed; [v1] pitch and EQ when "loop owns settings" is on.
 - Markers: id, time, label, colour.
 - Pre-roll, gap and count-in settings, including the "every pass" switches.
-- The tempo grid (BPM, downbeat, beats per bar) and the snap setting (`SPEC-LOOP-030/031`).
+- The tempo grid (BPM, downbeat, beats per bar) and the snap setting (`SPEC-LOOP-030/031`); `tempo.source` is `"auto"` when the grid came from the song analysis, absent when the user set it (M7-07, additive).
 - Trainer settings; [v1] per-loop trainer progress and personal best.
 - [v1] Balance, channel mode, EQ (bypass, preamp, band gains).
 - [v1] Free-text song notes.
