@@ -32,6 +32,12 @@ ApplicationWindow {
             id: shell
             anchors.fill: parent
             player: playerModel
+            onHelpRequested: help.open()
+        }
+
+        // Keyboard shortcut list (Q6); the window-level key filter toggles it, the Help menu opens it.
+        Help {
+            id: help
         }
     }
 

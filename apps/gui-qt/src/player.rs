@@ -342,6 +342,11 @@ impl Player {
         self.view.aux.clock = self.t0.elapsed().as_secs_f64();
     }
 
+    /// Run a player action through the planner (a key, a button).
+    pub fn apply_action(&mut self, a: Action) {
+        self.act(a);
+    }
+
     fn act(&mut self, a: Action) {
         self.clock();
         for c in plan(&mut self.view, a).commands {
@@ -412,6 +417,18 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "setDragging"]
         fn set_dragging(self: Pin<&mut PlayerModel>, on: bool);
+        /// A key press (`QKeyEvent` key, modifiers, text) from the window-level filter: runs
+        /// the bound player action and returns "act"; a window-level action returns its name
+        /// (`keys::ui_name`); "" when the key is not bound (SPEC-GUI-020).
+        #[qinvokable]
+        #[cxx_name = "handleKey"]
+        fn handle_key(
+            self: Pin<&mut PlayerModel>,
+            key: i32,
+            modifiers: i32,
+            text: &QString,
+            repeat: bool,
+        ) -> QString;
     }
 
     impl cxx_qt::Threading for PlayerModel {}
@@ -462,6 +479,7 @@ impl Default for PlayerModelRust {
 
 impl cxx_qt::Initialize for qobject::PlayerModel {
     fn initialize(mut self: Pin<&mut Self>) {
+        crate::keys::install();
         let qt = self.qt_thread();
         // Worker results come back as queued calls on the GUI thread; after the model is
         // gone `queue` fails and the result is dropped.
@@ -570,5 +588,23 @@ impl qobject::PlayerModel {
 
     pub fn set_dragging(self: Pin<&mut Self>, on: bool) {
         self.with(|p| p.set_dragging(on));
+    }
+
+    pub fn handle_key(
+        self: Pin<&mut Self>,
+        key: i32,
+        modifiers: i32,
+        text: &QString,
+        repeat: bool,
+    ) -> QString {
+        match crate::keys::resolve_repeat(key, modifiers, &text.to_string(), repeat) {
+            crate::keys::Outcome::Swallow => QString::from("act"),
+            crate::keys::Outcome::Unbound => QString::default(),
+            crate::keys::Outcome::Act(a) => {
+                self.with(|p| p.apply_action(a));
+                QString::from("act")
+            }
+            crate::keys::Outcome::Ui(u) => QString::from(crate::keys::ui_name(u)),
+        }
     }
 }
