@@ -2845,6 +2845,7 @@ dependencies = [
  "cxx-qt-lib",
  "hound",
  "lento-audio-out",
+ "lento-config",
  "lento-control",
  "lento-engine",
  "lento-session",

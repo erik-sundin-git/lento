@@ -14,7 +14,7 @@ _Updated 2026-12-21 (session 20): 4 agents running (S0, M7-03, M7-06 review, M7-
 | 4 | Owner decisions pending | — | none (ADR 0010 wording, deny all-features, CLAUDE.md test layout approved 2026-12-17) |
 | 19 | Public repo (D1) | — | public 2026-12-17; ruleset `main`: no deletion, no force push, CI `linux (lint|test|qt)` required (qt added 2026-12-21, owner), admin bypass (direct pushes OK) |
 | 5 | M6-01 version 0.3.0 + CHANGELOG | main | done 2026-12-13 |
-| 6 | batch checks | main | **m7b4 green** 2026-12-21 (host; incl. M7-13 forward-port) |
+| 6 | batch checks | main | **m7b5 green** 2026-12-21 (vps; Q14 + release merges); next after Q5 + Q2 |
 | 9 | M6-09a user guide | main | merged 2026-12-17 (docs/user/, 10 pages) |
 | 10 | M6-09d architecture docs | main | merged 2026-12-17 |
 | 12 | M6-05 release tooling (ADR 0009) | main | merged 2026-12-17 (owner OK on release.yml); needs a batch check after m6b2 (`m6b3`) |
@@ -38,7 +38,7 @@ _Updated 2026-12-21 (session 20): 4 agents running (S0, M7-03, M7-06 review, M7-
 | 40 | M7-13 rc GUI notes (owner 2026-12-21) | `release/1.0` 2fb2574 (`release: 1.0.0-rc3`) + main b91a62c | rc2 exit test: 3 findings → M7-13b (sidebar width, playlist titles), M7-13c (`SetLoopRegion`, owner OK) merged; rc3 dry-run build; owner exit test (M7.md) → owner tags `v1.0.0-rc3` at 2fb2574. Session **"Lento 1.0.0-rc1 notes"** owns `release/1.0` only; the M7/Qt leader owns main |
 | 32 | `release/1.0` branch | origin | cut from v1.0.0-rc1 for 1.0 fixes; owner evaluating rc1 |
 | 33 | M7-04 prep: vps measurement | main (M7.md) | done 2026-12-21: default aufr33_viperx RoFormer, MDX-Net KARA_2 fast profile; next M7-04 backend (Sonnet) |
-| 34 | **Qt 6 GUI rewrite (owner: M7 priority 1)** | main | ADR 0012 accepted; Q1 merged 2026-12-21; W1 running: Q2 bridge (Opus, `agent/Q2-qt-engine-bridge`), Q5 Tr/style (Sonnet, `agent/Q5-qt-tr-style`), Q14 test infra merged |
+| 34 | **Qt 6 GUI rewrite (owner: M7 priority 1)** | main | ADR 0012 accepted; Q1, Q14, Q5 merged 2026-12-21; Q2 bridge done (`agent/Q2-qt-engine-bridge`, ~1120 lines), Opus review next; then W2: Q3 waveform (Opus), Q6 keys, Q7 shell |
 | 15 | M6-07e CLI error texts | main | merged 2026-12-17 (review: merge); owner: sv wording of `cli-err-*`; needs batch check `m6b8` |
 | 16 | M6-04b onnxruntime from source (Flatpak) | `agent/M6-04b-onnxruntime-src` (pushed) | **deferred to M8+** (owner 2026-12-18); vps run `m6-04b-fp2` cancelled at step ~825/1181 (owner 2026-12-18) |
 | 17 | M6-10 AUR | main | PKGBUILD merged; publishing **deferred to M8+** (owner 2026-12-18) |

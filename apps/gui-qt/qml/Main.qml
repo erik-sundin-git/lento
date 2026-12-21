@@ -5,7 +5,7 @@ import org.lento.app
 
 ApplicationWindow {
     id: root
-    title: "Lento"
+    title: Tr.t("qt-window-title")
     width: shotSize.width > 0 ? shotSize.width : 960
     height: shotSize.width > 0 ? shotSize.height : 600
     visible: true
@@ -31,6 +31,18 @@ ApplicationWindow {
         Label {
             anchors.centerIn: parent
             text: bridge.status
+            font.pixelSize: LentoStyle.fontSize
+        }
+
+        // Debug line until the transport views land (Q2). No `status`: it depends on the
+        // machine's audio output, and this line is in the snapshots.
+        Label {
+            anchors.bottom: parent.bottom
+            anchors.left: parent.left
+            anchors.margins: 8
+            font.pixelSize: LentoStyle.fontSize
+            text: player.state + "  " + Math.round(player.position * 100) / 100 + " / "
+                  + Math.round(player.duration * 100) / 100 + " s  " + Math.round(player.speed) + " %"
         }
     }
 
@@ -49,16 +61,6 @@ ApplicationWindow {
         repeat: true
         running: !player.frameDriven
         onTriggered: player.tick()
-    }
-
-    // Debug line until the transport views land.
-    Label {
-        anchors.bottom: parent.bottom
-        anchors.left: parent.left
-        anchors.margins: 8
-        text: player.state + "  " + Math.round(player.position * 100) / 100 + " / "
-              + Math.round(player.duration * 100) / 100 + " s  " + Math.round(player.speed)
-              + " %  " + player.status
     }
 
     // `--smoke` (tests): the window loads, the Rust property round-trips through QML, a few

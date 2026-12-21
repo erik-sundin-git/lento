@@ -118,6 +118,9 @@ pub struct Gui {
     pub theme: Option<String>,
     /// `ui_scale` as a factor, 0.75..=2.0.
     pub ui_scale: Option<f64>,
+    /// `style`: the Qt Quick Controls style of the Qt GUI (`auto` or `None`: `org.kde.desktop`
+    /// when installed, else `Fusion`; or a style name such as `Fusion`). Unchecked string.
+    pub style: Option<String>,
     /// `sidebar` and `drawer`: `open` or `closed` (M4-14). `drawer_tab`: `loops`, `eq`,
     /// `trainer` or `export`. Unchecked strings; the window ignores values it does not know.
     pub sidebar: Option<String>,
