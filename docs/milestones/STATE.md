@@ -5,7 +5,7 @@ One row per open branch or run. The orchestrator edits a row on every state chan
 session (after a usage limit, a reboot or a break) resumes from this table alone. Milestone goals,
 owner decisions and design notes: `M5.md`. Closed work: `M5-archive.md` / `M4-archive.md`.
 
-_Updated 2026-12-18 (session 19). Batch check `m6b11` green (deps, sv wording); vps `m6-04b-fp2` running (rebuild after vps reboot)._ M4 done (`v0.2.0`). **M5 done (`v0.3.0`, 2026-12-13).** Milestone **M6** (packaging + 1.0): `M6.md` (draft).
+_Updated 2026-12-21 (session 20): 4 agents running (S0, M7-03, M7-06 review, M7-04 measure). Prev: session 19. Batch check `m6b11` green (deps, sv wording); vps `m6-04b-fp2` running (rebuild after vps reboot)._ M4 done (`v0.2.0`). **M5 done (`v0.3.0`, 2026-12-13).** Milestone **M6** (packaging + 1.0): `M6.md` (draft).
 
 **Session 15 (2026-12-09/10):** merged M5-05, 07, 08a/b/c, 11, 12, 15, 16 (all reviewed; owner approved the M5-07 API, SPEC-CLI-023, retry entry). Batch checks m5b2, m5b3 green; m5b4/m5b5 red on the control cancel test (fake separator: whole-song copy, then `vec![v; n]` memcpy of 212 MB per stem; both fixed on main) + engine neutral flake. Owner: merge on a `merge` verdict without asking.
 
@@ -28,14 +28,13 @@ _Updated 2026-12-18 (session 19). Batch check `m6b11` green (deps, sv wording); 
 | 26 | M7 plan | main | `M7.md` approved 2026-12-18 (D1–D5, D7 as recommended; no spectrogram/chord lane) |
 | 27 | M7-01 lead/backing vocal research | main | merged (`docs/research/vocals-lead-backing.md`); next: vps measurement, ADR 0011 draft |
 | 28 | M7-05 beat/key analysis research | main | merged (`docs/research/beat-key-analysis.md`); decisions in M7.md; M7-06 after v1.0.0 |
-| 29 | M7-06 beat/key analysis in `crates/analysis` | `agent/M7-06-analysis` | Opus agent running |
 | 30 | M7-12 M5 follow-ups | main | merged 2026-12-18 (cancel 10–21 ms with the real model; bound 250 ms) |
 | 31 | ADR 0011 lead/backing | main | Accepted 2026-12-18; MODELS.md external table added |
-| 35 | M7-03 nested stems | `agent/M7-03-nested-stems` | PAUSED at usage limit (WIP on branch); restart fresh Opus agent |
-| 36 | M7-06 beat/key analysis | `agent/M7-06-analysis` (8c01f34) | done, 21 tests green; Opus review was stopped at usage limit: rerun review, then merge (test-binary layout finding: move tests/pyramid.rs into tests/analysis) |
+| 35 | M7-03 nested stems | `agent/M7-03-nested-stems` | resumed 2026-12-21 (fresh Opus agent, same worktree) |
+| 36 | M7-06 beat/key analysis | `agent/M7-06-analysis` (8c01f34) | Opus review rerun 2026-12-21; then merge |
 | 32 | `release/1.0` branch | origin | cut from v1.0.0-rc1 for 1.0 fixes; owner evaluating rc1 |
-| 33 | M7-04 prep: vps measurement of karaoke models (audio-separator in ~/m7 venv on the vps) | `agent/M7-04m-measure` | Sonnet agent running |
-| 34 | **Qt 6 GUI rewrite (owner: M7 priority 1)** | main | plan merged; owner O1–O9 approved 2026-12-18; spike S0 PAUSED at usage limit (Opus, `agent/M7-S0-qt-spike`, WIP on branch; restart) → REPORT.md → ADR 0012 (owner) |
+| 33 | M7-04 prep: vps measurement of lead/backing models | vps `~/m7` | first attempt gave no output; Sonnet agent restarted 2026-12-21 (holds `~/vps.lock`) |
+| 34 | **Qt 6 GUI rewrite (owner: M7 priority 1)** | main | plan merged; owner O1–O9 approved 2026-12-18; spike S0 resumed 2026-12-21 (Opus, `agent/M7-S0-qt-spike`) → REPORT.md → ADR 0012 (owner) |
 | 15 | M6-07e CLI error texts | main | merged 2026-12-17 (review: merge); owner: sv wording of `cli-err-*`; needs batch check `m6b8` |
 | 16 | M6-04b onnxruntime from source (Flatpak) | `agent/M6-04b-onnxruntime-src` (pushed) | **deferred to M8+** (owner 2026-12-18); vps run `m6-04b-fp2` cancelled at step ~825/1181 (owner 2026-12-18) |
 | 17 | M6-10 AUR | main | PKGBUILD merged; publishing **deferred to M8+** (owner 2026-12-18) |
