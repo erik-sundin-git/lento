@@ -69,14 +69,14 @@ fn cache() -> Result<st::Cache, CliError> {
     st::default_cache().ok_or_else(|| CliError::Other(tr!("cli-err-no-stem-cache")))
 }
 
-fn fast_id(file: &Path) -> Result<String, CliError> {
+pub fn fast_id(file: &Path) -> Result<String, CliError> {
     lento_session::fast_id(file).map_err(|e| {
         CliError::Usage(tr!("cli-err-cannot-read", "path" => file.display(), "e" => e))
     })
 }
 
 /// Decodes the whole file, polling for Ctrl-C.
-fn decode(file: &Path) -> Result<Pcm, CliError> {
+pub fn decode(file: &Path) -> Result<Pcm, CliError> {
     let (_, job) = lento_engine::start_decode(file)?;
     while !job.is_finished() {
         if INTERRUPTED.load(Ordering::Relaxed) {

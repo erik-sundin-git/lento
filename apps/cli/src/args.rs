@@ -98,6 +98,8 @@ pub enum Command {
     /// Render a file with speed, pitch and loop settings applied
     #[command(visible_alias = "export")]
     Render(Box<RenderArgs>),
+    /// Detect the tempo, downbeat and key of a file
+    Analyze(AnalyzeArgs),
     /// Split a song into stems (vocals, drums, ...) or list its cached stems
     #[command(subcommand)]
     Stems(StemsCmd),
@@ -196,6 +198,13 @@ pub enum SessionCmd {
         #[arg(value_name = "FILE")]
         file: PathBuf,
     },
+}
+
+#[derive(Debug, Args)]
+pub struct AnalyzeArgs {
+    /// Audio file to analyse
+    #[arg(value_name = "FILE")]
+    pub file: PathBuf,
 }
 
 #[derive(Debug, Args)]

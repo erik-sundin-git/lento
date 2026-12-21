@@ -8,6 +8,7 @@ arg lento --quiet -q
 arg lento --relink
 arg lento --session
 arg lento --verbose -v
+arg lento analyze <file>
 arg lento batch --balance
 arg lento batch --beats-per-bar
 arg lento batch --beats-per-loop
@@ -169,6 +170,7 @@ arg lento stems split --model
 arg lento stems split --stem
 arg lento stems split <file>
 cmd lento
+cmd lento analyze
 cmd lento batch
 cmd lento info
 cmd lento play

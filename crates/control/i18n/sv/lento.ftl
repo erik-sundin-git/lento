@@ -784,3 +784,16 @@ first-run-back = Tillbaka
 first-run-next = Nästa
 first-run-dont-show = Visa inte igen
 first-run-close = Stäng
+
+# `lento analyze` (M7-09)
+cli-analyze-file = Fil
+cli-analyze-bpm = BPM
+cli-analyze-bar = Taktslag per takt
+cli-analyze-downbeat = Taktens första slag
+cli-analyze-key = Tonart
+cli-analyze-none = ingen
+cli-analyze-confidence = säkerhet { $c }
+cli-analyze-cache-warning = analysen kunde inte sparas i cachen: { $e }
+cli-analyze-failed = { $e }
+cli-info-key = Tonart
+cli-info-bpm = BPM

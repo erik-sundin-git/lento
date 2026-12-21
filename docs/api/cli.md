@@ -3,7 +3,7 @@ Binary `lento`. Package `lento-cli`; uses engine, render, session, config, contr
 
 ## Summary
 Notes only: `lento-cli` (binary `lento`) has no library API. It uses engine, render, session, config and control, never dsp or audio-out.
-- Commands: `render`, `batch`, `play` (terminal player), `session export|import|edit`.
+- Commands: `analyze FILE`, `render`, `batch`, `play` (terminal player), `session export|import|edit`.
 - Render and batch flags cover format (`-t`, `--bitrate`, `--vbr-quality`), effects (`--eq`, `--gain`, fades, `--normalize`, `--loudness`), loops and trainer export, and `--speed a,b,c` (needs `-o DIR`).
 - `--quality` is the global stretch quality; the encoder quality flag is `--vbr-quality`.
 - `batch`: each file uses its own session (`--session` is refused); a failing file never stops the others; any failure gives exit 8, Ctrl-C gives 130 with no partial files.
@@ -16,3 +16,8 @@ Notes only: `lento-cli` (binary `lento`) has no library API. It uses engine, ren
 - **`lento batch INPUTS... --out-dir DIR [-j N] [render flags]`**: `*`/`?` in the file name only; each file uses its own session (`--session` is refused); a failing file never stops the others. An existing output without `-y` is that file's failure. Any failure gives exit 8 (also when all fail), Ctrl-C gives 130 with no partial files; `--json` prints one summary document. Two inputs with the same stem need `{n}` in `--name-template`. Prints `[0/N] starting` once the Ctrl-C handler is installed, then `[k/N] file: ...` per file.
 - `session export FILE` / `import FILE PACK|-` (loop packs of `lento-session`), `session edit FILE` ($VISUAL/$EDITOR; invalid JSON is refused).
 - `session reset FILE` (speed, pitch, volume, balance, channel mode, EQ back to defaults; loops and markers stay) and `--all` (deletes the session; asks `y/N` on a terminal, `-y` skips it, no terminal without `-y` = exit 2). No session = success.
+
+## M7-09 `lento analyze FILE`
+- Text: lines `File`, `BPM` (value and confidence), `Beats per bar`, `Downbeat` (seconds), `Key` (name and confidence); `none` where nothing was detected. Exit 0 either way; decode errors use the normal CLI errors (exit 3/4).
+- `--json` fields (schema 1, stable): `schema`, `file`, `bpm`, `bpm_confidence`, `beats_per_bar`, `downbeat_s` (all `null` without a tempo), `key` (`null` or `{name, tonic 0-11 (C=0), mode "major"|"minor", confidence}`).
+- Cached in `$XDG_CACHE_HOME/lento/analysis` (`lento_control::analysis`), so a second run does not decode or analyse. `render --snap bar|beat` uses the stored grid, auto or manual.

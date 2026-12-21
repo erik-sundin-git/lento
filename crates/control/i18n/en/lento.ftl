@@ -784,3 +784,16 @@ first-run-back = Back
 first-run-next = Next
 first-run-dont-show = Don't show again
 first-run-close = Close
+
+# `lento analyze` (M7-09)
+cli-analyze-file = File
+cli-analyze-bpm = BPM
+cli-analyze-bar = Beats per bar
+cli-analyze-downbeat = Downbeat
+cli-analyze-key = Key
+cli-analyze-none = none
+cli-analyze-confidence = confidence { $c }
+cli-analyze-cache-warning = the analysis could not be cached: { $e }
+cli-analyze-failed = { $e }
+cli-info-key = Key
+cli-info-bpm = BPM
