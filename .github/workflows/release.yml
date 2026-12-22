@@ -89,7 +89,7 @@ jobs:
             test -s /t/out.wav
             soxi -D /t/tone.wav /t/out.wav
           '
-      - name: Smoke test lento-gui-qt on Debian 12
+      - name: Smoke test lento-gui on Debian 12
         run: |
           out="$RUNNER_TEMP/qt-smoke"
           mkdir -p "$out"

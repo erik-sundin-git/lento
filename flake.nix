@@ -7,14 +7,21 @@
     let
       systems = [ "x86_64-linux" "aarch64-linux" ];
       forAll = f: nixpkgs.lib.genAttrs systems (s: f nixpkgs.legacyPackages.${s});
-      # Libraries loaded at runtime by winit/wgpu/cpal (dlopen'd, so they must be on LD_LIBRARY_PATH).
+      # Libraries loaded at runtime by cpal and Qt's platform plugins (dlopen'd, so they must be on LD_LIBRARY_PATH).
+      # Qt 6 for `apps/gui` (ADR 0012). Build inputs only: the KDE style packages (kirigami, qqc2
+      # styles, kguiaddons) stay out, they add ~100 `-isystem` dirs to every C++ compile.
+      qtPkgsOf = pkgs: with pkgs.qt6; [ qtbase qtdeclarative qtwayland qtsvg ];
+      # qtbase's qmake reports only qtbase's prefix, so cxx-qt-build would not find the .prl
+      # files of Quick/QuickControls2; qt6.env merges the modules under one qmake (also
+      # gives qmllint).
+      qtEnvOf = pkgs: pkgs.qt6.env "lento-qt" (qtPkgsOf pkgs);
       runtimeLibsOf = pkgs: with pkgs; [
         alsa-lib pipewire libjack2 dbus
         libxkbcommon wayland vulkan-loader libGL
         libx11 libxcursor libxi libxrandr
       ];
     in {
-      # `nix build` / `nix run .#lento-gui` (release 0.1; binaries wrapped with the GUI runtime libs).
+      # `nix build` / `nix run .#lento-gui`: the CLI and the Qt 6 GUI, wrapped with the runtime libs.
       packages = forAll (pkgs:
         let
           lento = pkgs.rustPlatform.buildRustPackage {
@@ -29,15 +36,19 @@
             cargoLock.lockFile = ./Cargo.lock;
             cargoBuildFlags = [ "-p" "lento-cli" "-p" "lento-gui" "--features" "lento-cli/mp3" ]; # MP3 export on in the package (ADR 0007)
             doCheck = false; # `cargo xtask check` is the test gate
-            nativeBuildInputs = [ pkgs.pkg-config pkgs.cmake pkgs.rustPlatform.bindgenHook pkgs.makeWrapper ];
+            nativeBuildInputs = [ pkgs.pkg-config pkgs.cmake pkgs.rustPlatform.bindgenHook pkgs.qt6.wrapQtAppsHook ];
             dontUseCmakeConfigure = true; # cmake is only for a -sys crate build script
-            buildInputs = [ pkgs.rubberband pkgs.alsa-lib pkgs.pipewire pkgs.libjack2 ];
+            buildInputs = [ pkgs.rubberband pkgs.alsa-lib pkgs.pipewire pkgs.libjack2 ] ++ qtPkgsOf pkgs;
+            # cxx-qt-build finds the merged Qt modules through this qmake (see qtEnvOf).
+            QMAKE = "${qtEnvOf pkgs}/bin/qmake";
+            # wrapQtAppsHook wraps every binary in bin/ (Qt plugin and QML paths) with these too.
+            preFixup = ''
+              qtWrapperArgs+=(
+                --prefix LD_LIBRARY_PATH : ${pkgs.lib.makeLibraryPath (runtimeLibsOf pkgs)}
+                --set-default ORT_DYLIB_PATH ${pkgs.onnxruntime}/lib/libonnxruntime.so
+              )
+            '';
             postInstall = ''
-              for b in lento lento-gui; do
-                wrapProgram $out/bin/$b \
-                  --prefix LD_LIBRARY_PATH : ${pkgs.lib.makeLibraryPath (runtimeLibsOf pkgs)} \
-                  --set-default ORT_DYLIB_PATH ${pkgs.onnxruntime}/lib/libonnxruntime.so
-              done
               install -Dm644 packaging/linux/io.github.erik_sundin_git.Lento.desktop $out/share/applications/io.github.erik_sundin_git.Lento.desktop
               install -Dm644 packaging/linux/io.github.erik_sundin_git.Lento.metainfo.xml $out/share/metainfo/io.github.erik_sundin_git.Lento.metainfo.xml
               install -Dm644 packaging/icons/lento.svg $out/share/icons/hicolor/scalable/apps/io.github.erik_sundin_git.Lento.svg
@@ -83,14 +94,8 @@
       devShells = forAll (pkgs:
         let
           runtimeLibs = runtimeLibsOf pkgs;
-          # Qt 6 for `apps/gui-qt` (ADR 0012). Build inputs only: the KDE style packages
-          # (kirigami, qqc2 styles, kguiaddons) stay out, they add ~100 `-isystem` dirs to every
-          # C++ compile; they are runtime-only.
-          qtPkgs = with pkgs.qt6; [ qtbase qtdeclarative qtwayland qtsvg ];
-          # qtbase's qmake reports only qtbase's prefix, so cxx-qt-build would not find the .prl
-          # files of Quick/QuickControls2; qt6.env merges the modules under one qmake (also
-          # gives qmllint).
-          qtEnv = pkgs.qt6.env "lento-qt" qtPkgs;
+          qtPkgs = qtPkgsOf pkgs;
+          qtEnv = qtEnvOf pkgs;
         in {
           default = pkgs.mkShell {
             packages = with pkgs; [
@@ -110,8 +115,8 @@
               git git-lfs reuse jq
               # Test-fixture generation only (spikes, xtask fixtures). Never linked.
               ffmpeg fdk-aac-encoder
-              # Software Vulkan (lavapipe) for headless egui_kittest snapshots. Not forced:
-              # set VK_DRIVER_FILES=$LAVAPIPE_ICD to use only it (ADR 0004).
+              # Software Vulkan (lavapipe) for the headless Qt goldens. Not forced:
+              # set VK_DRIVER_FILES=$LAVAPIPE_ICD to use only it.
               mesa
               # Release 0.1 packaging: dist tarball (patchelf) and .desktop validation.
               desktop-file-utils appstream patchelf
@@ -133,7 +138,7 @@
               export LAVAPIPE_ICD=$(echo ${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.*.json)
               # qtbase's setup hook exports QMAKE itself, so override it after the hooks ran.
               export QMAKE=${qtEnv}/bin/qmake
-              # Qt tests only (apps/gui-qt sets them on its child processes, not shell-wide): one
+              # Qt tests only (apps/gui sets them on its child processes, not shell-wide): one
               # pinned font and mesa's EGL for host/vps-identical renders (spike S5).
               export LENTO_QT_TEST_FONTCONFIG=${pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; }}
               export LENTO_QT_TEST_EGL_VENDOR=${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json

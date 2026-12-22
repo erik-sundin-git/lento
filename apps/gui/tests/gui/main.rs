@@ -1,26 +1,32 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! One integration-test binary per crate (fewer link steps); see CLAUDE.md.
+//! Integration tests for `lento-gui`: the binary runs as a child process (Qt wants its
+//! application object on the main thread), headless.
+//!
+//! Shared helpers are in `harness`. Platform: `offscreen` by default, so `cargo xtask check` opens no window on a desktop. The
+//! Qt CI job runs under Xvfb with `LENTO_QT_TEST_PLATFORM=xcb` and lavapipe (the RHI path the
+//! snapshots need, spike S5).
+
+// Links the library, and with it the cxx-qt C++ objects the test binary must resolve.
+use lento_gui as _;
+
 mod a11y;
-mod export_panel;
 mod files;
-mod first_run;
+mod harness;
 mod keys;
-mod loops_panel;
-mod markers;
-mod menu;
-mod mix;
-mod mouse;
-mod panels;
-mod playlists;
-mod scenario;
-mod scenario_m4;
-mod settings;
-mod shell;
-mod slots;
+mod loops;
+mod pages;
+mod player;
+mod presenter;
+mod q11;
+mod q11_view;
+mod q15;
+mod q21;
+mod qmltest;
+mod smoke;
+mod snapshot;
 mod stage;
-mod stems_panel;
-mod trainer;
-mod trainer_panel;
-mod transport;
-mod values;
-mod waveform;
+mod stems;
+mod tr_style;
+mod wave;
+mod wave_input;
+mod wave_view;

@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Translated text for errors and warnings that other crates report as typed values or
-//! English strings (ADR 0010, M6-07c). Known variants map to ids here, in the GUI; anything
-//! else keeps the English text of its `Display`.
+//! Translated text for errors and warnings that other crates report as typed values or English
+//! strings (ADR 0010; the same mapping as the egui window's `errtext`, Q11). Known variants map
+//! to Fluent ids here, in the GUI, in the current locale (`lento_control::i18n::set_current`);
+//! anything else keeps the English text of its `Display`.
 
+use lento_control::ExportFmt;
+use lento_control::i18n::{now, now_args};
 use lento_engine::EngineWarning;
 use lento_render::RenderError;
 use lento_types::{ParseError, RangeWarning};
@@ -39,70 +42,51 @@ fn reason_id(reason: &str) -> Option<&'static str> {
 }
 
 fn known(id: Option<&'static str>, fallback: &str) -> String {
-    id.map_or_else(|| fallback.to_owned(), crate::i18n::tr)
+    id.map_or_else(|| fallback.to_owned(), now)
 }
 
 /// "invalid speed `x`: expected ...", translated.
 pub fn parse_error(e: &ParseError) -> String {
-    tr!(
+    now_args(
         "err-invalid",
-        "what" => known(what_id(e.what), e.what),
-        "input" => &e.input,
-        "reason" => known(reason_id(e.reason), e.reason),
+        &[
+            ("what", known(what_id(e.what), e.what)),
+            ("input", e.input.clone()),
+            ("reason", known(reason_id(e.reason), e.reason)),
+        ],
     )
 }
 
 /// "speed 500% is out of range; using 400%", translated.
 pub fn range_warning(w: &RangeWarning) -> String {
-    tr!(
+    now_args(
         "err-out-of-range",
-        "what" => known(what_id(w.what), w.what),
-        "requested" => &w.requested,
-        "used" => &w.used,
+        &[
+            ("what", known(what_id(w.what), w.what)),
+            ("requested", w.requested.clone()),
+            ("used", w.used.clone()),
+        ],
     )
 }
 
-/// A stem's display name; names the models do not know (and user presets) stay as they are.
-pub fn stem_name(name: &str) -> String {
-    match name {
-        "vocals" => tr!("stem-vocals"),
-        "drums" => tr!("stem-drums"),
-        "bass" => tr!("stem-bass"),
-        "other" => tr!("stem-other"),
-        _ => name.to_owned(),
-    }
-}
-
-/// A built-in stem preset's display name.
-pub fn stem_preset(name: &str) -> String {
-    match name {
-        "no bass" => tr!("stem-preset-no-bass"),
-        "bass only" => tr!("stem-preset-bass-only"),
-        "no drums" => tr!("stem-preset-no-drums"),
-        "drums + bass" => tr!("stem-preset-drums-bass"),
-        _ => name.to_owned(),
-    }
-}
-
-/// The text on an export format button.
-pub fn export_fmt(f: lento_control::ExportFmt) -> String {
-    use lento_control::ExportFmt as F;
-    match f {
-        F::Wav16 => tr!("export-fmt-wav16"),
-        F::Wav24 => tr!("export-fmt-wav24"),
-        F::Wav32f => tr!("export-fmt-wav32f"),
-        F::Flac16 => tr!("export-fmt-flac16"),
-        F::Flac24 => tr!("export-fmt-flac24"),
-        F::Ogg => tr!("export-fmt-ogg"),
-        F::Opus => tr!("export-fmt-opus"),
-        F::Mp3 => tr!("export-fmt-mp3"),
-    }
+/// The text of an export format.
+pub fn export_fmt(f: ExportFmt) -> String {
+    now(match f {
+        ExportFmt::Wav16 => "export-fmt-wav16",
+        ExportFmt::Wav24 => "export-fmt-wav24",
+        ExportFmt::Wav32f => "export-fmt-wav32f",
+        ExportFmt::Flac16 => "export-fmt-flac16",
+        ExportFmt::Flac24 => "export-fmt-flac24",
+        ExportFmt::Ogg => "export-fmt-ogg",
+        ExportFmt::Opus => "export-fmt-opus",
+        ExportFmt::Mp3 => "export-fmt-mp3",
+    })
 }
 
 /// A bad file-name template; other render errors keep their English text.
 pub fn render_error(e: &RenderError) -> String {
     match e {
-        RenderError::Template(d) => tr!("err-bad-template", "detail" => d),
+        RenderError::Template(d) => now_args("err-bad-template", &[("detail", d.to_string())]),
         other => other.to_string(),
     }
 }
@@ -111,7 +95,7 @@ pub fn render_error(e: &RenderError) -> String {
 /// translated, anything else keeps its English wording.
 pub fn export_failure(text: &str) -> String {
     match text {
-        "the export thread stopped" => tr!("err-export-thread-stopped"),
+        "the export thread stopped" => now("err-export-thread-stopped"),
         other => other.to_owned(),
     }
 }
@@ -120,45 +104,21 @@ pub fn export_failure(text: &str) -> String {
 pub fn engine_warning(w: &EngineWarning) -> String {
     match w {
         EngineWarning::Clamped(r) => range_warning(r),
-        EngineWarning::Rejected { command, state } => {
-            tr!("warn-rejected", "command" => command, "state" => format!("{state:?}"))
-        }
-        EngineWarning::LoadFailed(e) => tr!("warn-load-failed", "error" => e),
-        EngineWarning::Truncated { at, error } => {
-            tr!("warn-truncated", "at" => format!("{:.1}", at.secs()), "error" => error)
-        }
+        EngineWarning::Rejected { command, state } => now_args(
+            "warn-rejected",
+            &[
+                ("command", (*command).to_owned()),
+                ("state", format!("{state:?}")),
+            ],
+        ),
+        EngineWarning::LoadFailed(e) => now_args("warn-load-failed", &[("error", e.to_string())]),
+        EngineWarning::Truncated { at, error } => now_args(
+            "warn-truncated",
+            &[
+                ("at", format!("{:.1}", at.secs())),
+                ("error", error.to_string()),
+            ],
+        ),
         other => format!("{other:?}"),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    #![allow(clippy::unwrap_used)]
-    use super::*;
-
-    #[test]
-    fn english_text_matches_the_display_of_the_error() {
-        for input in ["abc", "", "-"] {
-            let e = lento_types::Speed::parse(input).unwrap_err();
-            assert_eq!(parse_error(&e), e.to_string());
-        }
-        let e = lento_types::Pitch::parse("1.5x").unwrap_err();
-        assert_eq!(parse_error(&e), e.to_string());
-        let w = lento_types::Speed::parse("9999").unwrap().warning.unwrap();
-        assert_eq!(range_warning(&w), w.to_string());
-    }
-
-    #[test]
-    fn every_known_reason_resolves() {
-        for r in [
-            "expected e.g. 75%, 0.75 or 0.75x",
-            "must not end in `+` or `-`",
-        ] {
-            assert!(reason_id(r).is_some());
-        }
-        assert_eq!(
-            known(reason_id("something new"), "something new"),
-            "something new"
-        );
     }
 }

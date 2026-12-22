@@ -10,11 +10,11 @@ A Flatpak on Flathub is planned for a later release. It is not published yet.
 Each release on the project's releases page carries:
 - `lento-<version>-linux-x86_64.tar.gz`: the `lento` and `lento-gui` binaries, licence and
   third-party notices;
-- `lento-gui-qt-<version>-linux-x86_64.tar.gz`: the new Qt window program (preview, see below)
+- `lento-gui-<version>-linux-x86_64.tar.gz`: the new Qt window program (preview, see below)
   with its own copy of Qt;
 - `lento-<version>-src.tar.gz`: the full source with all vendored crates, as the GPL requires;
-- `lento-gui-qt-<version>-qt-src.tar`: the source of the bundled Qt (LGPL);
-- `lento-<version>.cdx.json`, `lento-gui-qt-<version>.cdx.json`: software bills of materials;
+- `lento-gui-<version>-qt-src.tar`: the source of the bundled Qt (LGPL);
+- `lento-<version>.cdx.json`, `lento-gui-<version>.cdx.json`: software bills of materials;
 - `SHA256SUMS`: checksums of the files above.
 
 1. Download the binary tarball and `SHA256SUMS`, then check it:
@@ -29,9 +29,9 @@ PipeWire's PulseAudio server (`pipewire-pulse`) or its ALSA plugin (`pipewire-al
 distributions install one of them by default. The Nix flake build uses PipeWire directly.
 
 ### Qt window program (preview)
-`lento-gui-qt-<version>-linux-x86_64.tar.gz` holds the Qt 6 version of the window program
-that will replace `lento-gui`. Unpack it and run `./lento-gui-qt` (a small launcher script
-that starts `bin/lento-gui-qt` with the Qt in `lib/`, `plugins/` and `qml/`). It needs the
+`lento-gui-<version>-linux-x86_64.tar.gz` holds the Qt 6 version of the window program
+that will replace `lento-gui`. Unpack it and run `./lento-gui` (a small launcher script
+that starts `bin/lento-gui` with the Qt in `lib/`, `plugins/` and `qml/`). It needs the
 same glibc and sound setup as above, plus the X11/Wayland, OpenGL, font and D-Bus libraries
 that every desktop installs. On a minimal Debian 12 or Ubuntu 22.04 system install:
 ```

@@ -39,12 +39,6 @@ allow-wildcard-paths = true
 unknown-registry = "deny"
 unknown-git = "deny"
 
-# egui's bundled fonts (Ubuntu-Light, Hack, emoji) are font data under free font licences.
-# Allowed for this crate only (owner, 2026-11-14; ADR 0006).
-[[licenses.exceptions]]
-crate = "epaint_default_fonts"
-allow = ["OFL-1.1", "Ubuntu-font-1.0"]
-
 # ADR 0007 (owner, 2026-11-25): the LAME wrappers behind render's optional `mp3` feature.
 # LGPL-3.0 combines with GPL-3.0-or-later; libmp3lame itself is LGPL-2.0-or-later.
 [[licenses.exceptions]]

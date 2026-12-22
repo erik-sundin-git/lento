@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The `lento-gui-qt` release tarball with a bundled Qt (ADR 0012, amendment Q17).
+//! The `lento-gui` release tarball with a bundled Qt (ADR 0012, amendment Q17).
 //!
 //! Built natively against the official aqtinstall Qt on the release image (ubuntu-22.04,
 //! glibc 2.35), never against the Nix Qt: `LENTO_QT_DIR` is the aqt prefix
 //! (`<dir>/<version>/gcc_64`), `LENTO_QT_SRC` the directory with the Qt source tarballs listed
 //! in `packaging/qt/sources.sha256` (both printed by `packaging/qt/fetch.sh`). Layout:
-//! `lento-gui-qt` (launcher), `bin/lento-gui-qt` + `bin/qt.conf`, `lib/` (only the Qt libraries
+//! `lento-gui` (launcher), `bin/lento-gui` + `bin/qt.conf`, `lib/` (only the Qt libraries
 //! the binary and the bundled plugins need), `plugins/`, `qml/`, `licenses/`, notices.
 
 use std::collections::BTreeSet;
@@ -414,7 +414,7 @@ fn check_bundled_libs(
 
 const LAUNCHER: &str = r#"#!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Starts lento-gui-qt with the Qt bundled next to this script (lib/, plugins/, qml/; see
+# Starts lento-gui with the Qt bundled next to this script (lib/, plugins/, qml/; see
 # bin/qt.conf). Qt plugins or QML modules from the system Qt cannot load into it, so their
 # search paths are cleared. Only the Fusion and Basic styles are bundled (LENTO_QT_STYLE picks
 # one); desktop styles such as org.kde.desktop need a system Qt build of Lento.
@@ -424,7 +424,7 @@ QT_QUICK_CONTROLS_STYLE=${LENTO_QT_STYLE:-Fusion}
 # File dialogs through the XDG desktop portal when one runs, else Qt's own dialog.
 QT_QPA_PLATFORMTHEME=${LENTO_QT_PLATFORMTHEME:-xdgdesktopportal}
 export QT_QUICK_CONTROLS_STYLE QT_QPA_PLATFORMTHEME
-exec "$here/bin/lento-gui-qt" "$@"
+exec "$here/bin/lento-gui" "$@"
 "#;
 
 /// Licence texts (union of the Qt sources' `LICENSES/`) into `dest`, and the attribution list
@@ -434,7 +434,7 @@ fn qt_licences(root: &Path, src: &Path, dest: &Path, work: &Path) -> Result<Stri
         .map_err(|e| e.to_string())?;
     let sources = parse_sources(&sums);
     std::fs::create_dir_all(dest).map_err(|e| e.to_string())?;
-    let mut table = String::from("\nQt sources (lento-gui-qt-<version>-qt-src.tar)\n");
+    let mut table = String::from("\nQt sources (lento-gui-<version>-qt-src.tar)\n");
     let mut attributions = String::from(
         "Third-party components in the bundled Qt, from the qt_attribution.json files of the\n\
          Qt sources listed in THIRD-PARTY.txt. Not every component is used by the bundled\n\
@@ -594,27 +594,27 @@ pub fn build(
             "--release",
             "--locked",
             "-p",
-            "lento-gui-qt",
+            "lento-gui",
             "-p",
             "lento-dsp",
         ])
         .args(["--no-default-features", "--features"])
-        .arg("lento-dsp/static,lento-gui-qt/pulseaudio")
+        .arg("lento-dsp/static,lento-gui/pulseaudio")
         .env("QMAKE", &qmake)
         .envs(linker_env())
         .current_dir(root))?;
-    let name = format!("lento-gui-qt-{v}-linux-{arch}");
+    let name = format!("lento-gui-{v}-linux-{arch}");
     let b = stage.join(&name);
     let _ = std::fs::remove_dir_all(&b);
-    let exe = b.join("bin/lento-gui-qt");
-    copy(&root.join("target/release/lento-gui-qt"), &exe)?;
+    let exe = b.join("bin/lento-gui");
+    copy(&root.join("target/release/lento-gui"), &exe)?;
     sh(Command::new("strip").arg("--strip-all").arg(&exe))?;
     std::fs::write(
         b.join("bin/qt.conf"),
         "[Paths]\nPrefix = ..\nLibraries = lib\nPlugins = plugins\nQml2Imports = qml\n",
     )
     .map_err(|e| e.to_string())?;
-    let launcher = b.join("lento-gui-qt");
+    let launcher = b.join("lento-gui");
     std::fs::write(&launcher, LAUNCHER).map_err(|e| e.to_string())?;
     {
         use std::os::unix::fs::PermissionsExt;
@@ -641,7 +641,7 @@ pub fn build(
         .collect();
     allowed.extend(system.iter().cloned());
     release::check_portable(
-        "lento-gui-qt",
+        "lento-gui",
         print("--print-interpreter")?.trim(),
         print("--print-rpath")?.trim(),
         &print("--print-needed")?,
@@ -680,7 +680,7 @@ pub fn build(
     std::fs::write(&qa, head + &attributions).map_err(|e| e.to_string())?;
     let libs: Vec<&str> = system.iter().map(String::as_str).collect();
     let notice = format!(
-        "{notice_head}\n{qt_notice}{table}{native}\nSystem libraries lento-gui-qt loads (not \
+        "{notice_head}\n{qt_notice}{table}{native}\nSystem libraries lento-gui loads (not \
          bundled): {}\n",
         libs.join(" ")
     );
@@ -690,7 +690,7 @@ pub fn build(
     // The Corresponding Source of the bundled Qt: the pinned tarballs, uncompressed tar.
     let sums = std::fs::read_to_string(root.join("packaging/qt/sources.sha256"))
         .map_err(|e| e.to_string())?;
-    let src_asset = out.join(format!("lento-gui-qt-{v}-qt-src.tar"));
+    let src_asset = out.join(format!("lento-gui-{v}-qt-src.tar"));
     let mut cmd = Command::new("tar");
     cmd.args([
         "--sort=name",

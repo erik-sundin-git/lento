@@ -13,9 +13,9 @@
 //!   (needs flatpak-builder-tools).
 //! - `dist`: release tarball, Corresponding Source tarball, SBOM and `SHA256SUMS` into `dist/`
 //!   (needs patchelf, cargo-cyclonedx, jq). With `LENTO_QT_DIR`/`LENTO_QT_SRC` set (from
-//!   `packaging/qt/fetch.sh`) also the `lento-gui-qt` tarball with a bundled Qt, its Qt source
+//!   `packaging/qt/fetch.sh`) also the `lento-gui` tarball with a bundled Qt, its Qt source
 //!   asset and SBOM (ADR 0012 amendment Q17); required in CI.
-//! - `dist-qt`: only the `lento-gui-qt` tarball, Qt source asset and SBOM (scripts/qt-dist.sh).
+//! - `dist-qt`: only the `lento-gui` tarball, Qt source asset and SBOM (scripts/qt-dist.sh).
 //! - `release <version>`: validate CHANGELOG/metainfo, bump versions, commit; prints the tag
 //!   command, never tags (ADR 0009).
 //! - `fixtures`: encode the format fixture set into `target/fixtures/` (needs ffmpeg).
@@ -288,7 +288,7 @@ fn qml_ids() -> Result<(), String> {
 
 /// `qmllint` on every `.qml` file of the Qt GUI; any warning fails. The app's own QML module
 /// (`org.lento.app`) is the one cxx-qt-build exports to `target/cxxqt/qml_modules`, so run this
-/// after a build (or clippy) of `lento-gui-qt`.
+/// after a build (or clippy) of `lento-gui`.
 fn qmllint() -> Result<(), String> {
     let root = root();
     let mut files = Vec::new();
@@ -298,7 +298,7 @@ fn qmllint() -> Result<(), String> {
         std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), PathBuf::from);
     let modules = target.join("cxxqt").join("qml_modules");
     if !modules.join("org/lento/app/qmldir").is_file() {
-        return Err("qmllint: no built `org.lento.app` module; build lento-gui-qt first".into());
+        return Err("qmllint: no built `org.lento.app` module; build lento-gui first".into());
     }
     // All warning categories stay on (unknown imports and types must fail). Singleton files
     // (`pragma Singleton`) get a file-level false "not declared as singleton in qmldir" warning:
@@ -802,7 +802,7 @@ fn native_sources(root: &Path, dest: &Path) -> Result<String, String> {
     Ok(table)
 }
 
-/// `cargo xtask dist`: the CLI/GUI tarball (Nix-built, interpreter reset to the system loader;
+/// `cargo xtask dist`: the CLI tarball (the Qt GUI tarball comes from `qtdist`) (Nix-built, interpreter reset to the system loader;
 /// ADR 0006 item 7) and the Corresponding Source tarball with `cargo vendor` output.
 fn dist() -> Result<(), String> {
     let v = version()?;
@@ -823,14 +823,12 @@ fn dist() -> Result<(), String> {
             "-p",
             "lento-cli",
             "-p",
-            "lento-gui",
-            "-p",
             "lento-dsp",
             "--no-default-features",
         ])
         .args([
             "--features",
-            "lento-dsp/static,lento-cli/pulseaudio,lento-gui/pulseaudio",
+            "lento-dsp/static,lento-cli/pulseaudio",
         ])
         .current_dir(&root))?;
     let (arch, loader) = match std::env::consts::ARCH {
@@ -842,7 +840,7 @@ fn dist() -> Result<(), String> {
     let table = native_sources(&root, &third)?;
     let name = format!("lento-{v}-linux-{arch}");
     let bin = stage.join(&name);
-    for exe in ["lento", "lento-gui"] {
+    for exe in ["lento"] {
         let dst = bin.join(exe);
         copy(&root.join("target/release").join(exe), &dst)?;
         sh(Command::new("strip").arg("--strip-all").arg(&dst))?;
@@ -905,12 +903,6 @@ fn dist() -> Result<(), String> {
     let notice =
         std::fs::read_to_string(lic.join("THIRD-PARTY.txt")).map_err(|e| e.to_string())? + &table;
     std::fs::write(bin.join("THIRD-PARTY.txt"), &notice).map_err(|e| e.to_string())?;
-    for f in std::fs::read_dir(lic.join("fonts"))
-        .map_err(|e| e.to_string())?
-        .flatten()
-    {
-        copy(&f.path(), &bin.join("fonts").join(f.file_name()))?;
-    }
     man::generate(&bin.join("man/man1"))?;
     let bin_tar = out.join(format!("{name}.tar.gz"));
     tar_gz(&stage, &name, &bin_tar)?;
@@ -933,7 +925,7 @@ fn dist() -> Result<(), String> {
         ));
     } else {
         eprintln!(
-            "dist: {} not set, no lento-gui-qt tarball (scripts/qt-dist.sh builds it)",
+            "dist: {} not set, no lento-gui tarball (scripts/qt-dist.sh builds it)",
             qtdist::QT_DIR_ENV
         );
     }
@@ -992,12 +984,12 @@ fn dist() -> Result<(), String> {
     Ok(())
 }
 
-/// The part of `THIRD-PARTY.txt` that applies to every binary (before the egui fonts section).
+/// The part of `THIRD-PARTY.txt` that applies to every binary (the whole file).
 fn notice_head(notice: &str) -> &str {
     notice.split("\nFonts\n-----").next().unwrap_or(notice)
 }
 
-/// `cargo xtask dist-qt`: only the `lento-gui-qt` tarball, its Qt source asset and SBOM, plus
+/// `cargo xtask dist-qt`: only the `lento-gui` tarball, its Qt source asset and SBOM, plus
 /// `SHA256SUMS` over `dist/` (the local container build in scripts/qt-dist.sh).
 fn dist_qt() -> Result<(), String> {
     let v = version()?;

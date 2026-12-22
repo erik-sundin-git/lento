@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Smoke test of the lento-gui-qt tarball on a bare Debian 12 (ADR 0012 amendment Q17). Runs as
+# Smoke test of the lento-gui tarball on a bare Debian 12 (ADR 0012 amendment Q17). Runs as
 # root INSIDE a debian:12 container (release workflow: docker; locally: scripts/qt-dist.sh):
 #   smoke.sh <dist-dir> <repo-checkout> <out-dir>
 # Installs only packaging/qt/debian-12-packages.txt plus the test display and Mesa's software
 # drivers (Xvfb, headless Weston, llvmpipe, lavapipe; a real desktop has its GPU driver instead),
 # then: ldd over every bundled ELF; `--smoke` offscreen, under Xvfb (xcb) and under a headless
 # Weston (Wayland, plus a `--shot`); `--shot` of the
-#   window with the OpenGL RHI; the waveform test root (tests/gui-qt/qml/wave/WaveRoot.qml) shot
+#   window with the OpenGL RHI; the waveform test root (tests/gui/qml/wave/WaveRoot.qml) shot
 #   with OpenGL, Vulkan and the software scenegraph. The host then runs shot-check.py on
 #   <out-dir>/wave-*.png (the GPU shots must show the waveform the software one lacks).
 set -euo pipefail
@@ -19,13 +19,13 @@ apt-get update -q >/dev/null
 apt-get install -y -q --no-install-recommends $(grep -v '^#' "$repo/packaging/qt/debian-12-packages.txt") \
   xvfb xauth weston libgl1-mesa-dri mesa-vulkan-drivers libvulkan1 sox >/dev/null
 mkdir -p /t && cd /t
-cp "$dist"/lento-gui-qt-*-linux-*.tar.gz "$dist/SHA256SUMS" .
-grep -E "lento-gui-qt-.*-linux-[a-z0-9_]+\.tar\.gz$" SHA256SUMS | sha256sum -c -
-tar -xzf lento-gui-qt-*-linux-*.tar.gz
-cd lento-gui-qt-*-linux-*/
+cp "$dist"/lento-gui-*-linux-*.tar.gz "$dist/SHA256SUMS" .
+grep -E "lento-gui-.*-linux-[a-z0-9_]+\.tar\.gz$" SHA256SUMS | sha256sum -c -
+tar -xzf lento-gui-*-linux-*.tar.gz
+cd lento-gui-*-linux-*/
 du -sh . | sed 's/^/bundle size: /'
 
-missing=$(find bin lib plugins qml -type f \( -name '*.so*' -o -path bin/lento-gui-qt \) \
+missing=$(find bin lib plugins qml -type f \( -name '*.so*' -o -path bin/lento-gui \) \
   -exec ldd {} \; 2>/dev/null | grep "not found" | sort -u || true)
 if [ -n "$missing" ]; then echo "UNRESOLVED:"; echo "$missing"; exit 1; fi
 echo "ldd: every bundled ELF resolves"
@@ -52,25 +52,25 @@ run() {
     echo "RUN $name: PASS $seen"
   fi
 }
-wave=(--qml "file://$repo/apps/gui-qt/tests/gui-qt/qml/wave/WaveRoot.qml" --song /t/tone.wav)
-run smoke-offscreen - env QT_QPA_PLATFORM=offscreen ./lento-gui-qt --smoke
-run smoke-xcb - "${X[@]}" env QT_QPA_PLATFORM=xcb ./lento-gui-qt --smoke
+wave=(--qml "file://$repo/apps/gui/tests/gui/qml/wave/WaveRoot.qml" --song /t/tone.wav)
+run smoke-offscreen - env QT_QPA_PLATFORM=offscreen ./lento-gui --smoke
+run smoke-xcb - "${X[@]}" env QT_QPA_PLATFORM=xcb ./lento-gui --smoke
 # Wayland: a headless Weston (pixman); the client renders with llvmpipe into wl_shm buffers.
 weston --backend=headless-backend.so --socket=wl-smoke --idle-time=0 >"$out/weston.log" 2>&1 &
 weston_pid=$!
 for _ in $(seq 50); do [ -S "$XDG_RUNTIME_DIR/wl-smoke" ] && break; sleep 0.2; done
 W=(env QT_QPA_PLATFORM=wayland WAYLAND_DISPLAY=wl-smoke)
-run smoke-wayland - "${W[@]}" ./lento-gui-qt --smoke
-run shot-wayland - "${W[@]}" ./lento-gui-qt --shot "$out/window-wayland.png"
+run smoke-wayland - "${W[@]}" ./lento-gui --smoke
+run shot-wayland - "${W[@]}" ./lento-gui --shot "$out/window-wayland.png"
 kill "$weston_pid" 2>/dev/null || true; wait "$weston_pid" 2>/dev/null || true
 run shot-window-gl "backend.*opengl|opengl.*backend" "${X[@]}" env QT_QPA_PLATFORM=xcb \
-  QSG_RHI_BACKEND=opengl ./lento-gui-qt --shot "$out/window-gl.png"
+  QSG_RHI_BACKEND=opengl ./lento-gui --shot "$out/window-gl.png"
 run wave-gl "backend.*opengl|opengl.*backend" "${X[@]}" env QT_QPA_PLATFORM=xcb \
-  QSG_RHI_BACKEND=opengl ./lento-gui-qt "${wave[@]}" --shot "$out/wave-gl.png"
+  QSG_RHI_BACKEND=opengl ./lento-gui "${wave[@]}" --shot "$out/wave-gl.png"
 run wave-vulkan "backend.*vulkan|vulkan.*backend" "${X[@]}" env QT_QPA_PLATFORM=xcb \
-  QSG_RHI_BACKEND=vulkan ./lento-gui-qt "${wave[@]}" --shot "$out/wave-vulkan.png"
+  QSG_RHI_BACKEND=vulkan ./lento-gui "${wave[@]}" --shot "$out/wave-vulkan.png"
 run wave-software - "${X[@]}" env QT_QPA_PLATFORM=xcb QT_QUICK_BACKEND=software \
-  ./lento-gui-qt "${wave[@]}" --shot "$out/wave-software.png"
+  ./lento-gui "${wave[@]}" --shot "$out/wave-software.png"
 grep -hiE "GL_RENDERER|renderer|device name" "$out"/wave-gl.log "$out"/wave-vulkan.log | sort -u | head -4 || true
 chmod -R a+rw "$out"
 exit "$fails"
