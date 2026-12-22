@@ -31,6 +31,9 @@ libxcb-xfixes0
 libxcb-xinput0
 libxcb-xkb1
 libxcb1
+libsm6
+libice6
+libzstd1
 libxkbcommon-x11-0
 libxkbcommon0
 fonts-dejavu-core
