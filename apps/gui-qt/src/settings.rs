@@ -42,8 +42,12 @@ impl Values {
         let style = self.style.trim();
         Values {
             theme: pick(&self.theme, &THEMES, "system"),
-            scale: ((if self.scale.is_finite() { self.scale } else { 1.0 })
-                .clamp(SCALE_RANGE.0, SCALE_RANGE.1)
+            scale: ((if self.scale.is_finite() {
+                self.scale
+            } else {
+                1.0
+            })
+            .clamp(SCALE_RANGE.0, SCALE_RANGE.1)
                 * 100.0)
                 .round()
                 / 100.0,
@@ -81,12 +85,18 @@ pub fn dismiss_edit() -> Edit {
 
 /// Writes `edits` to `path` on a short-lived thread. Writes are serialised so two quick saves
 /// land in order. A failed save is reported through `on_error` (on that thread).
-pub fn write_async(path: PathBuf, edits: Vec<Edit>, on_error: impl FnOnce(String) + Send + 'static) {
+pub fn write_async(
+    path: PathBuf,
+    edits: Vec<Edit>,
+    on_error: impl FnOnce(String) + Send + 'static,
+) {
     static ORDER: Mutex<()> = Mutex::new(());
     let _ = std::thread::Builder::new()
         .name("settings-writer".into())
         .spawn(move || {
-            let _g = ORDER.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let _g = ORDER
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Err(e) = lento_config::write_edits(&path, &edits) {
                 on_error(e.to_string());
             }

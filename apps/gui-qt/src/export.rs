@@ -390,7 +390,11 @@ impl qobject::ExportModel {
 
     /// # Safety
     /// See the bridge.
-    pub unsafe fn start(mut self: Pin<&mut Self>, player: *mut qobject::PlayerModel, replace: bool) {
+    pub unsafe fn start(
+        mut self: Pin<&mut Self>,
+        player: *mut qobject::PlayerModel,
+        replace: bool,
+    ) {
         // SAFETY: as in `sync`.
         let Some(model) = (unsafe { player.as_ref() }) else {
             return;
@@ -400,7 +404,8 @@ impl qobject::ExportModel {
         };
         let o = self.opts();
         let r = p.start_export(&o, replace);
-        self.as_mut().set_needs_replace(r == Err(StartError::Exists));
+        self.as_mut()
+            .set_needs_replace(r == Err(StartError::Exists));
         match r {
             Ok(()) => {
                 self.as_mut().set_status(QString::default());

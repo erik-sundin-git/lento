@@ -34,11 +34,21 @@ fn export_settings_follow_the_view_and_the_scope() {
     let o = export::opts(0, 2, 3);
     assert_eq!((o.scope, o.passes), (ExportScope::Loop, 3));
     assert!(o.settings(&v).is_err(), "a loop export needs a loop");
-    let r = LoopRegion::new(Time::from_secs(1.0), Time::from_secs(3.0), Time::from_secs(10.0));
+    let r = LoopRegion::new(
+        Time::from_secs(1.0),
+        Time::from_secs(3.0),
+        Time::from_secs(10.0),
+    );
     v.region = Some(r.value);
-    assert_eq!(o.settings(&v).expect("loop").loop_export.map(|l| l.passes), Some(3));
+    assert_eq!(
+        o.settings(&v).expect("loop").loop_export.map(|l| l.passes),
+        Some(3)
+    );
     let range = export::opts(0, 1, 1).settings(&v).expect("range").range;
-    assert_eq!(range.map(|(a, b)| (a.secs(), b.map(Time::secs))), Some((1.0, Some(3.0))));
+    assert_eq!(
+        range.map(|(a, b)| (a.secs(), b.map(Time::secs))),
+        Some((1.0, Some(3.0)))
+    );
 }
 
 #[test]
@@ -71,7 +81,10 @@ fn the_report_follows_the_export_updates() {
     r.apply(Update::Progress(0.5));
     assert!(!r.decoding && (r.progress - 0.5).abs() < 1e-9);
     r.apply(Update::Done("/tmp/x.wav".into()));
-    assert!(!r.running && r.finished == 1 && r.message.contains("/tmp/x.wav"), "{r:?}");
+    assert!(
+        !r.running && r.finished == 1 && r.message.contains("/tmp/x.wav"),
+        "{r:?}"
+    );
     r.apply(Update::Cancelled);
     assert_eq!(r.finished, 2);
     r.apply(Update::Failed("the export thread stopped".into()));
@@ -105,21 +118,42 @@ fn settings_values_are_clamped_and_become_config_edits() {
     }
     .normalised();
     assert_eq!(
-        (v.theme.as_str(), v.scale, v.language.as_str(), v.style.as_str(), v.device.as_str()),
+        (
+            v.theme.as_str(),
+            v.scale,
+            v.language.as_str(),
+            v.style.as_str(),
+            v.device.as_str()
+        ),
         ("system", 2.0, "auto", "auto", "hw:1")
     );
-    let low = Values { scale: 0.1, ..v.clone() }.normalised();
+    let low = Values {
+        scale: 0.1,
+        ..v.clone()
+    }
+    .normalised();
     assert_eq!(low.scale, 0.75);
 
     let dir = std::env::temp_dir().join(format!("lento-gui-qt-q11-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("test io");
     let path = dir.join("config.toml");
     std::fs::write(&path, "# mine\n[gui]\nsidebar_width = 250\n").expect("test io");
-    let done = Values { theme: "dark".into(), language: "sv".into(), device: String::new(), ..v };
+    let done = Values {
+        theme: "dark".into(),
+        language: "sv".into(),
+        device: String::new(),
+        ..v
+    };
     lento_config::write_edits(&path, &done.edits()).expect("write");
     let text = std::fs::read_to_string(&path).expect("read");
-    assert!(text.contains("# mine") && text.contains("sidebar_width = 250"), "{text}");
-    assert!(text.contains("theme = \"dark\"") && text.contains("language = \"sv\""), "{text}");
+    assert!(
+        text.contains("# mine") && text.contains("sidebar_width = 250"),
+        "{text}"
+    );
+    assert!(
+        text.contains("theme = \"dark\"") && text.contains("language = \"sv\""),
+        "{text}"
+    );
     assert!(!text.contains("device"), "{text}");
 }
 
@@ -128,7 +162,9 @@ fn settings_save_on_a_thread_and_the_hint_is_dismissed_for_good() {
     let dir = std::env::temp_dir().join(format!("lento-gui-qt-q11b-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("test io");
     let path = dir.join("config.toml");
-    settings::write_async(path.clone(), vec![settings::dismiss_edit()], |e| panic!("{e}"));
+    settings::write_async(path.clone(), vec![settings::dismiss_edit()], |e| {
+        panic!("{e}")
+    });
     let end = Instant::now() + Duration::from_secs(10);
     loop {
         let text = std::fs::read_to_string(&path).unwrap_or_default();
@@ -162,9 +198,15 @@ fn error_texts_are_readable_and_follow_the_language() {
         let t = errtext::parse_error(&e);
         assert_ne!(t, e.to_string(), "not translated: {t}");
         assert!(t.contains("abc"), "{t}");
-        assert_ne!(errtext::export_failure("the export thread stopped"), "the export thread stopped");
+        assert_ne!(
+            errtext::export_failure("the export thread stopped"),
+            "the export thread stopped"
+        );
     });
-    let w = Speed::parse("9999").expect("clamped").warning.expect("warning");
+    let w = Speed::parse("9999")
+        .expect("clamped")
+        .warning
+        .expect("warning");
     with_scoped(std::sync::Arc::new(I18n::new("en")), || {
         assert_eq!(errtext::range_warning(&w), w.to_string());
     });

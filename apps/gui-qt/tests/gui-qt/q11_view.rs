@@ -12,7 +12,10 @@ fn root_url() -> String {
 
 #[test]
 fn settings_form_light_matches_golden() {
-    assert_snapshot("settings_light", &["--qml", &root_url(), "--theme", "light"]);
+    assert_snapshot(
+        "settings_light",
+        &["--qml", &root_url(), "--theme", "light"],
+    );
 }
 
 #[test]

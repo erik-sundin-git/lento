@@ -29,7 +29,10 @@ use lento_session::Store;
 /// A slow job.
 pub enum Job {
     /// Probe `path` and look up its session (`store` of `None`: no session).
-    Open { path: PathBuf, store: Option<Store> },
+    Open {
+        path: PathBuf,
+        store: Option<Store>,
+    },
     /// Analyse song number `song` (the engine's snapshot counter) at `path` into `cache`.
     Analyse {
         song: u64,

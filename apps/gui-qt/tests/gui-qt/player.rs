@@ -375,7 +375,9 @@ fn dropping_the_worker_cancels_its_jobs() {
 // Q11: the export runs on the worker.
 
 fn finished_export(r: &mut Rig, since: u64) {
-    r.until("the export finishes", |p| p.export_report().finished > since);
+    r.until("the export finishes", |p| {
+        p.export_report().finished > since
+    });
 }
 
 #[test]
@@ -432,7 +434,13 @@ fn export_can_be_cancelled_and_leaves_no_file() {
         .expect("start");
     r.player.cancel_export();
     finished_export(&mut r, 0);
-    assert!(r.player.export_report().message.to_lowercase().contains("cancel"));
+    assert!(
+        r.player
+            .export_report()
+            .message
+            .to_lowercase()
+            .contains("cancel")
+    );
     let wavs = std::fs::read_dir(&dir)
         .expect("dir")
         .filter_map(Result::ok)
