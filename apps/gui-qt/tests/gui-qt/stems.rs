@@ -316,3 +316,79 @@ fn stem_strip_matches_golden() {
 fn key_label_matches_golden() {
     assert_snapshot("key_label", &["--qml", &root_url(), "--item", "key"]);
 }
+
+#[test]
+fn a_loaded_result_already_queued_is_ignored_after_cancel() {
+    let dir = temp_dir("late");
+    let mut r = Rig::new(&dir, Backend::Fake(3), false);
+    r.open(wav(&dir, 6, false));
+    assert!(stems::apply(&mut r.player, "split", 0, 0.0));
+    // Collect results without applying them until the stems are queued.
+    let mut queued = Vec::new();
+    let end = Instant::now() + Duration::from_secs(30);
+    loop {
+        let d = r
+            .done
+            .recv_timeout(Duration::from_millis(50))
+            .ok()
+            .inspect(|d| assert!(!matches!(d, Done::Failed(_))));
+        if let Some(d) = d {
+            let loaded = matches!(&d, Done::Stems(_, _, stems::Update::Loaded(_)));
+            queued.push(d);
+            if loaded {
+                break;
+            }
+        }
+        assert!(Instant::now() < end, "the split did not finish");
+    }
+    assert!(stems::apply(&mut r.player, "cancel", 0, 0.0));
+    for d in queued {
+        r.player.done(d);
+    }
+    let settle = Instant::now() + Duration::from_millis(300);
+    r.until("settled", |_| Instant::now() >= settle);
+    assert!(
+        names(&r.player).is_empty(),
+        "a cancelled split must not load"
+    );
+    assert!(!r.player.stems_state().busy);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn dropping_a_run_waits_for_its_thread() {
+    let dir = temp_dir("join");
+    let mut r = Rig::new(&dir, Backend::FakeSlow(3, 250), false);
+    r.open(wav(&dir, 6, false));
+    let req = stems::Request {
+        song: 1,
+        run: 1,
+        path: dir.join("song.wav"),
+        pcm: r.player.engine().song_pcm(),
+        setup: r.player.stems_setup().expect("setup").clone(),
+        model: None,
+        kind: stems::Kind::Split {
+            backend: Backend::FakeSlow(3, 250),
+            download: false,
+        },
+    };
+    let mut run = stems::Run::start(req);
+    let ended = run.ended_flag();
+    let end = Instant::now() + Duration::from_secs(20);
+    while run
+        .poll()
+        .0
+        .iter()
+        .all(|u| !matches!(u.2, stems::Update::Progress(_)))
+    {
+        assert!(Instant::now() < end, "no progress");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!ended.load(std::sync::atomic::Ordering::SeqCst));
+    drop(run);
+    assert!(
+        ended.load(std::sync::atomic::Ordering::SeqCst),
+        "the thread was still running after the drop"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}

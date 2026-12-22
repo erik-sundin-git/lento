@@ -111,6 +111,8 @@ pub enum Kind {
 pub struct Request {
     /// The engine's song counter the request belongs to.
     pub song: u64,
+    /// The player's run id: results of another (cancelled, older) run are ignored.
+    pub run: u64,
     pub path: PathBuf,
     /// The decoded song (not needed for a look-up).
     pub pcm: Option<Pcm>,
@@ -167,10 +169,15 @@ impl std::fmt::Debug for Update {
     }
 }
 
-/// A running request. Dropping it cancels (the thread ends by itself, never joined here).
+/// A running request. Dropping it cancels and waits for the thread (at most one chunk of the
+/// separator, about 0.7 s): the worker thread waits, never the GUI thread, and two model runs
+/// never overlap.
 #[derive(Debug)]
 pub struct Run {
     song: u64,
+    run: u64,
+    /// Set by the thread when it has ended (tests).
+    ended: Arc<AtomicBool>,
     rx: Receiver<Update>,
     cancel: Arc<AtomicBool>,
     handle: Option<JoinHandle<()>>,
@@ -181,7 +188,9 @@ impl Run {
     pub fn start(req: Request) -> Self {
         let (tx, rx) = mpsc::channel();
         let cancel = Arc::new(AtomicBool::new(false));
-        let song = req.song;
+        let (song, run) = (req.song, req.run);
+        let ended = Arc::new(AtomicBool::new(false));
+        let e = ended.clone();
         let (c, tx2) = (cancel.clone(), tx.clone());
         let handle = std::thread::Builder::new()
             .name("stems".into())
@@ -189,6 +198,7 @@ impl Run {
                 if let Err(u) = work(&req, &tx2, &c) {
                     let _ = tx2.send(u);
                 }
+                e.store(true, Ordering::SeqCst);
             })
             .map_err(|e| {
                 let _ = tx.send(Update::Failed(now_args(
@@ -199,18 +209,29 @@ impl Run {
             .ok();
         Run {
             song,
+            run,
+            ended,
             rx,
             cancel,
             handle,
         }
     }
 
+    /// Whether the thread has ended: a flag that stays valid after the run is dropped.
+    pub fn ended_flag(&self) -> Arc<AtomicBool> {
+        self.ended.clone()
+    }
+
     /// The updates since the last call, and whether the thread has ended (then nothing more
     /// comes).
-    pub fn poll(&mut self) -> (Vec<(u64, Update)>, bool) {
+    pub fn poll(&mut self) -> (Vec<(u64, u64, Update)>, bool) {
         // Sampled first: a thread that ended before this drain has sent everything.
         let ended = self.handle.as_ref().is_none_or(JoinHandle::is_finished);
-        let v = self.rx.try_iter().map(|u| (self.song, u)).collect();
+        let v = self
+            .rx
+            .try_iter()
+            .map(|u| (self.song, self.run, u))
+            .collect();
         (v, ended)
     }
 }
@@ -218,6 +239,9 @@ impl Run {
 impl Drop for Run {
     fn drop(&mut self) {
         self.cancel.store(true, Ordering::Relaxed);
+        if let Some(h) = self.handle.take() {
+            let _ = h.join();
+        }
     }
 }
 
@@ -366,6 +390,8 @@ fn download_model(store: &Models, id: &str, tx: &Sender<Update>, cancel: &Atomic
 /// What the player shows of the stems job and the loaded stems.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct State {
+    /// The id of the current run; cancelling or starting another bumps it.
+    pub run: u64,
     pub busy: bool,
     pub stage: Stage,
     pub progress: f32,

@@ -96,7 +96,7 @@ pub enum Done {
     /// Q11: progress and the outcome of the export.
     Export(Update),
     /// Q10: an update of the stems job for song number `.0`.
-    Stems(u64, crate::stems::Update),
+    Stems(u64, u64, crate::stems::Update),
     /// A job failed without a result of its own (a panic, a failed analysis): show the text.
     Failed(String),
 }
@@ -112,7 +112,7 @@ impl std::fmt::Debug for Done {
             Done::Analysed { song, .. } => f.debug_struct("Analysed").field("song", song).finish(),
             Done::Failed(e) => f.debug_tuple("Failed").field(e).finish(),
             Done::Export(u) => f.debug_tuple("Export").field(u).finish(),
-            Done::Stems(s, u) => f.debug_tuple("Stems").field(s).field(u).finish(),
+            Done::Stems(s, r, u) => f.debug_tuple("Stems").field(s).field(r).field(u).finish(),
         }
     }
 }
@@ -208,8 +208,8 @@ fn run(rx: &Receiver<Job>, cancel: &AtomicBool, deliver: &dyn Fn(Done)) {
         // Q10:
         if let Some(r) = stems.as_mut() {
             let (updates, ended) = r.poll();
-            for (song, u) in updates {
-                send(Done::Stems(song, u));
+            for (song, run, u) in updates {
+                send(Done::Stems(song, run, u));
             }
             if ended {
                 stems = None;
@@ -246,6 +246,7 @@ fn run(rx: &Receiver<Job>, cancel: &AtomicBool, deliver: &dyn Fn(Done)) {
             }
             // Q10: a new request replaces the old one; dropping a run cancels it.
             Job::Stems(req) => {
+                stems = None; // joins the old run first: model runs never overlap
                 stems = Some(crate::stems::Run::start(*req));
                 continue;
             }

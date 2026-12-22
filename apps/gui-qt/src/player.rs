@@ -173,7 +173,11 @@ impl Player {
             // Q11:
             Done::Export(u) => self.export.get_mut().apply(u),
             // Q10:
-            Done::Stems(song, u) if song == self.engine.snapshot().song => self.stems_update(u),
+            Done::Stems(song, run, u)
+                if song == self.engine.snapshot().song && run == self.stems.run =>
+            {
+                self.stems_update(u)
+            }
             Done::Stems(..) => {} // a song replaced meanwhile
         }
     }
@@ -433,7 +437,10 @@ impl Player {
         self.worker_alive(ok);
         // Q10: nor are its stems job, its key or its panel state.
         let _ = self.worker.submit(Job::CancelStems);
-        self.stems = StemsState::default();
+        self.stems = StemsState {
+            run: self.stems.run + 1,
+            ..Default::default()
+        };
         self.key = None;
         if let Some(w) = ctx.as_ref().map(|c| c.warnings.join("; ")) {
             self.status = w;
@@ -540,6 +547,7 @@ impl Player {
         };
         let req = stems::Request {
             song: self.engine.snapshot().song,
+            run: self.stems.run + 1,
             path: path.clone(),
             pcm: if lookup { None } else { self.engine.song_pcm() },
             setup,
@@ -547,6 +555,7 @@ impl Player {
             kind,
         };
         if self.worker.submit(Job::Stems(Box::new(req))) {
+            self.stems.run += 1;
             // A look-up is quiet: the panel is not busy until the user asks for a split.
             if !lookup {
                 self.stems.begin(resplit);
@@ -559,6 +568,7 @@ impl Player {
     /// Stops the running stems job.
     pub fn cancel_stems(&mut self) {
         let _ = self.worker.submit(Job::CancelStems);
+        self.stems.run += 1; // a result already queued is ignored
         self.stems.busy = false;
     }
 
