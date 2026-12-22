@@ -72,8 +72,7 @@ pub fn run_app_env(args: &[&str], env: &[(&str, &std::ffi::OsStr)]) -> Output {
         std::process::id()
     ));
     cmd.env("LENTO_CONFIG", config);
-    let data =
-        std::env::temp_dir().join(format!("lento-gui-test-data-{}-{n}", std::process::id()));
+    let data = std::env::temp_dir().join(format!("lento-gui-test-data-{}-{n}", std::process::id()));
     cmd.env("LENTO_SESSION_DIR", data.join("sessions"))
         .env("LENTO_PLAYLIST_DIR", data.join("playlists"));
     for (k, v) in env {

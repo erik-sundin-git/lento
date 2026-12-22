@@ -826,10 +826,7 @@ fn dist() -> Result<(), String> {
             "lento-dsp",
             "--no-default-features",
         ])
-        .args([
-            "--features",
-            "lento-dsp/static,lento-cli/pulseaudio",
-        ])
+        .args(["--features", "lento-dsp/static,lento-cli/pulseaudio"])
         .current_dir(&root))?;
     let (arch, loader) = match std::env::consts::ARCH {
         "x86_64" => ("x86_64", "/lib64/ld-linux-x86-64.so.2"),
