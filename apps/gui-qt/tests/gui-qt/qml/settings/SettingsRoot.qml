@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Test root for the settings snapshots: `--theme light|dark` sets the theme, `--shot <png>`
-// saves the settings form after 5 frames (exit 0; 5 = save failed; 4 = no grab in 20 s).
+// saves the settings form after 30 frames (exit 0; 5 = save failed; 4 = no grab in 20 s).
 import QtQuick
 import QtQuick.Controls
 import org.lento.app
@@ -35,7 +35,7 @@ ApplicationWindow {
     FrameAnimation {
         running: true
         onTriggered: {
-            if (currentFrame < 5)
+            if (currentFrame < 30)
                 return
             running = false
             scene.grabToImage(function(result) {
