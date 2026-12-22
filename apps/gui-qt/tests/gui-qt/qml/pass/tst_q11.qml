@@ -29,6 +29,7 @@ TestCase {
         id: dialogComp
         SettingsDialog {
             parent: tc
+            player: model
         }
     }
 
@@ -91,6 +92,73 @@ TestCase {
         compare(Tr.language, "en")
         d.close()
         LentoStyle.uiScale = 1.0
+    }
+
+    // Q21: the playback section writes the model, and the values go to the config and player.
+    function test_playback_section_has_egui_ranges_and_updates_the_model() {
+        const d = createTemporaryObject(dialogComp, tc)
+        d.open()
+        tryVerify(() => d.visible)
+        const m = d.form.model
+        try {
+            const cf = find(d.form, "settingsCrossfade")
+            verify(cf !== null)
+            compare([cf.from, cf.to], [5, 20])
+            cf.value = 17
+            cf.valueModified()
+            compare(m.crossfadeMs, 17)
+            const nudge = find(d.form, "settingsNudge")
+            compare([nudge.from, nudge.to], [1, 100])
+            nudge.value = 40
+            nudge.valueModified()
+            compare(m.nudgeMs, 40)
+            const pre = find(d.form, "settingsPreRoll")
+            compare([pre.from, pre.to], [0, 100]) // tenths of a second: 0..10 s
+            pre.value = 25
+            pre.valueModified()
+            compare(m.preRoll, 2.5)
+            const ci = find(d.form, "settingsCountIn")
+            compare([ci.from, ci.to], [0, 8])
+            ci.value = 4
+            ci.valueModified()
+            compare(m.countIn, 4)
+            const off = find(d.form, "settingsOffset")
+            compare([off.from, off.to, off.stepSize], [-500, 500, 5])
+            off.value = -15
+            off.valueModified()
+            compare(m.offsetMs, -15)
+            const q = find(d.form, "settingsQuality")
+            compare(q.count, 2)
+            q.currentIndex = 1
+            q.activated(1)
+            compare(m.quality, 1)
+            const rw = find(d.form, "settingsRewind")
+            rw.value = 30
+            rw.valueModified()
+            compare(m.rewind, 3)
+        } finally {
+            // The config file is shared by the later cases of this run: put the defaults back
+            // even when a check above failed.
+            const set = (name, value) => {
+                const c = find(d.form, name)
+                if (c === null)
+                    return
+                c.value = value
+                c.valueModified()
+            }
+            set("settingsOffset", 0)
+            set("settingsPreRoll", 0)
+            set("settingsCountIn", 0)
+            set("settingsRewind", 0)
+            set("settingsCrossfade", 10)
+            set("settingsNudge", 10)
+            const q = find(d.form, "settingsQuality")
+            if (q !== null) {
+                q.currentIndex = 0
+                q.activated(0)
+            }
+            d.close()
+        }
     }
 
     function test_first_run_hint_steps_and_close_hides_it() {

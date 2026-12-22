@@ -9,6 +9,7 @@
 // Links the library, and with it the cxx-qt C++ objects the test binary must resolve.
 use lento_gui_qt as _;
 
+mod a11y;
 mod files;
 mod harness;
 mod keys;
@@ -19,6 +20,7 @@ mod presenter;
 mod q11;
 mod q11_view;
 mod q15;
+mod q21;
 mod qmltest;
 mod smoke;
 mod snapshot;
