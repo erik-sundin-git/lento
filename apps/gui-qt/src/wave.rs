@@ -294,7 +294,8 @@ impl qobject::WaveModel {
     /// See the bridge: `player` is null or live for the call.
     pub unsafe fn sync(mut self: Pin<&mut Self>, player: *mut qobject::PlayerModel) {
         // SAFETY: the caller guarantees null or a live object; only shared access, on the GUI
-        // thread, while no `&mut` to it exists (QML's call is synchronous, not re-entrant).
+        // thread. `PlayerModel` emits `ticked` (the only caller, via QML) from a queued call
+        // after `tick` returned, so no `Pin<&mut PlayerModel>` is live during this borrow.
         let Some(model) = (unsafe { player.as_ref() }) else {
             return;
         };

@@ -526,7 +526,7 @@ impl qobject::PlayerModel {
             ticked = (!c.is_empty()).then(|| (c, p.shown().clone()));
         });
         let Some((c, s)) = ticked else {
-            self.ticked();
+            self.emit_ticked_later();
             return;
         };
         // Copy only what changed, then emit its signal (QML re-reads nothing else).
@@ -554,7 +554,17 @@ impl qobject::PlayerModel {
                 signal(self.as_mut());
             }
         }
-        self.ticked();
+        self.emit_ticked_later();
+    }
+
+    /// `ticked` is emitted from a queued call, after `tick` has returned: its QML handler calls
+    /// `WaveModel::sync`, which reads this object through a shared reference, and no
+    /// `Pin<&mut Self>` may be live then. If queueing fails the model is being destroyed, and
+    /// nothing needs the signal.
+    fn emit_ticked_later(self: Pin<&mut Self>) {
+        let _ = self
+            .qt_thread()
+            .queue(|m: Pin<&mut qobject::PlayerModel>| m.ticked());
     }
 
     pub fn open(self: Pin<&mut Self>, path: &QString) {
