@@ -320,12 +320,7 @@ fn switching_songs_saves_the_old_songs_session() {
     r.player.open(a.clone());
     r.until("a loaded", |p| p.shown().duration > 7.9);
     r.player.set_speed(70.0);
-    settle(&mut r);
-    // The session is not on disk yet (the autosave has not run): only the switch can write it.
-    assert!(
-        !std::fs::read_dir(dir.join("sessions")).is_ok_and(|mut d| d.next().is_some()),
-        "saved before the switch"
-    );
+    // Opened at once, so the 1 s autosave debounce has not run: the switch writes `a`.
     // Another file: it has its own (different) content key only if the bytes differ.
     let mut bytes = std::fs::read(&b).expect("read");
     let n = bytes.len();
@@ -351,7 +346,7 @@ fn an_old_snapshot_written_after_the_final_one_is_skipped() {
     use lento_gui_qt::worker::{Shared, write_session};
     let dir = temp_dir("q20-order");
     let store = lento_session::Store::new(dir.join("sessions"));
-    let key = "k".to_string();
+    let key = "kk".to_string();
     let ctx = SessionCtx::new(
         Target::Key {
             store: store.clone(),

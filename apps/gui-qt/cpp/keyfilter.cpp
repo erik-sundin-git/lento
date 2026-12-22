@@ -4,7 +4,7 @@
 // else `PlayerModel::handleKey(key, modifiers, text)` decides. An empty answer means "not
 // bound" and the event goes on; "act" means a player action ran; any other answer is the name
 // of a window-level action: "help" calls `toggle()` on the object named `lentoHelp`, "open" calls
-// `trigger("open")` on `lentoActions` (Q11/Q12; the shell opens the file dialog).
+// `trigger("open")` on `lentoActions` (Q11/Q12; the shell opens the file dialog); "save" (Q20) too.
 #include <QtCore/QCoreApplication>
 #include <QtCore/QMetaObject>
 #include <QtCore/QObject>
@@ -114,7 +114,8 @@ public:
         // Q11: the window actions that open a dialog or a page go through `lentoActions`; Shell
         // owns the file dialog (Q12) and stage mode (Q13) and gets those names from it.
         if (answer == QLatin1String("settings") || answer == QLatin1String("export")
-            || answer == QLatin1String("open") || answer == QLatin1String("toggleStage")
+            || answer == QLatin1String("open") || answer == QLatin1String("save")
+            || answer == QLatin1String("toggleStage")
             || answer == QLatin1String("leaveStage")) {
             if (QObject *actions = findNamed(win, QStringLiteral("lentoActions"))) {
                 if (!ke->isAutoRepeat())
