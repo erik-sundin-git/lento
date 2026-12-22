@@ -7,6 +7,7 @@
 #include <QtCore/QCoreApplication>
 #include <QtCore/QMetaObject>
 #include <QtCore/QObject>
+#include <QtCore/QVariant>
 #include <QtGui/QGuiApplication>
 #include <QtGui/QInputMethodQueryEvent>
 #include <QtGui/QKeyEvent>
@@ -103,6 +104,14 @@ public:
             if (QObject *help = findNamed(win, QStringLiteral("lentoHelp"))) {
                 if (!ke->isAutoRepeat())
                     QMetaObject::invokeMethod(help, "toggle");
+                return true;
+            }
+        }
+        // Q11: the window actions that open a dialog or a page go through `lentoActions`.
+        if (answer == QLatin1String("settings") || answer == QLatin1String("export")) {
+            if (QObject *actions = findNamed(win, QStringLiteral("lentoActions"))) {
+                if (!ke->isAutoRepeat())
+                    QMetaObject::invokeMethod(actions, "trigger", Q_ARG(QVariant, QVariant(answer)));
                 return true;
             }
         }

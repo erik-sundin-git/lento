@@ -14,6 +14,8 @@ mod keys;
 mod pages;
 mod player;
 mod presenter;
+mod q11;
+mod q11_view;
 mod qmltest;
 mod smoke;
 mod snapshot;

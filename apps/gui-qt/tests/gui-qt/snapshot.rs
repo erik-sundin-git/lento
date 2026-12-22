@@ -96,11 +96,7 @@ pub fn compare(actual: &Rgba, golden: &Rgba) -> Option<Diff> {
     })
 }
 
-fn within_tolerance(d: &Diff) -> bool {
-    within(d, TOLERANCE)
-}
-
-fn within(d: &Diff, tolerance: f64) -> bool {
+fn within_tolerance(d: &Diff, tolerance: f64) -> bool {
     (d.differing as f64) <= (d.total as f64) * tolerance
 }
 
@@ -115,13 +111,6 @@ fn out_dir() -> PathBuf {
 /// Run the app with `args` (a `--shot` to `<name>.png` is appended) and compare with the golden
 /// `snapshots/<name>.png`. Skips with a message unless the platform is xcb.
 pub fn assert_snapshot(name: &str, args: &[&str]) {
-    assert_snapshot_tol(name, args, TOLERANCE);
-}
-
-/// [`assert_snapshot`] with a looser share of differing pixels, for small text-heavy scenes:
-/// glyph edges jitter by a few dozen pixels from run to run (the shell snapshot does too), which
-/// is over 0.01 % of a 360x760 image.
-pub fn assert_snapshot_tol(name: &str, args: &[&str], tolerance: f64) {
     if !is_xcb() {
         eprintln!(
             "SKIPPED snapshot `{name}`: needs the RHI path; run under Xvfb with \
@@ -170,7 +159,7 @@ pub fn assert_snapshot_tol(name: &str, args: &[&str], tolerance: f64) {
             actual_path.display()
         );
     };
-    if !within(&diff, tolerance) {
+    if !within_tolerance(&diff, TOLERANCE) {
         let diff_path = dir.join(format!("{name}.diff.png"));
         if let Some(img) = &diff.image {
             save_png(&diff_path, img);
@@ -179,7 +168,7 @@ pub fn assert_snapshot_tol(name: &str, args: &[&str], tolerance: f64) {
             "snapshot `{name}`: {} of {} pixels differ (limit {:.2} %); actual {}, diff {}",
             diff.differing,
             diff.total,
-            tolerance * 100.0,
+            TOLERANCE * 100.0,
             actual_path.display(),
             diff_path.display()
         );
@@ -200,16 +189,17 @@ fn compare_counts_differing_pixels_and_respects_tolerance() {
     };
     let same = compare(&blank(7), &blank(7)).expect("same size");
     assert_eq!(same.differing, 0);
-    assert!(within_tolerance(&same));
+    assert!(within_tolerance(&same, TOLERANCE));
     // 10_000 px: 0.01 % is 1 px.
     let mut one = blank(7);
     one.data[0] = 9;
     let d = compare(&one, &blank(7)).expect("same size");
     assert_eq!(d.differing, 1);
-    assert!(within_tolerance(&d));
+    assert!(within_tolerance(&d, TOLERANCE));
     one.data[4] = 9;
     assert!(!within_tolerance(
-        &compare(&one, &blank(7)).expect("same size")
+        &compare(&one, &blank(7)).expect("same size"),
+        TOLERANCE
     ));
     let small = Rgba {
         width: 1,

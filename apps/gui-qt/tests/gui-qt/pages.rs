@@ -14,10 +14,7 @@ use lento_gui_qt::player::{Player, Setup};
 use lento_gui_qt::trainer::{self, qobject as trainer_q};
 use lento_gui_qt::worker::Done;
 
-use crate::snapshot::assert_snapshot_tol;
-
-/// 0.03 %: about 80 of 273600 pixels (the observed glyph jitter is under 80).
-const PAGE_TOLERANCE: f64 = 0.0003;
+use crate::snapshot::assert_snapshot;
 
 fn rig() -> (Player, Receiver<Done>) {
     let clock = Arc::new(SystemClock::default());
@@ -197,20 +194,12 @@ fn page_url() -> String {
 
 #[test]
 fn trainer_page_matches_golden() {
-    assert_snapshot_tol(
-        "trainer_page",
-        &["--qml", &page_url(), "--page", "trainer"],
-        PAGE_TOLERANCE,
-    );
+    assert_snapshot("trainer_page", &["--qml", &page_url(), "--page", "trainer"]);
 }
 
 #[test]
 fn mix_page_matches_golden() {
-    assert_snapshot_tol(
-        "mix_page",
-        &["--qml", &page_url(), "--page", "mix"],
-        PAGE_TOLERANCE,
-    );
+    assert_snapshot("mix_page", &["--qml", &page_url(), "--page", "mix"]);
 }
 
 #[test]

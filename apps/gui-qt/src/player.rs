@@ -13,7 +13,7 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
-use lento_control::i18n::now_args;
+use lento_control::i18n::{now, now_args};
 use lento_control::session::{
     Init, SessionCtx, apply, new_view, param_commands, restore, send_counted,
 };
@@ -52,6 +52,8 @@ pub struct Player {
     drained: u64,
     driver: TrainerDriver,
     chimes_sent: u32,
+    // Q11: the export page's view of the running export (written by `done`, `start_export`).
+    export: std::cell::RefCell<crate::export::Report>,
 }
 
 impl Player {
@@ -79,6 +81,7 @@ impl Player {
             drained: 0,
             driver: TrainerDriver::default(),
             chimes_sent: 0,
+            export: Default::default(),
         }
     }
 
@@ -158,7 +161,58 @@ impl Player {
             }
             Done::Analysed { .. } => {} // a song replaced meanwhile
             Done::Failed(e) => self.status = now_args("qt-job-failed", &[("error", e)]),
+            // Q11:
+            Done::Export(u) => self.export.get_mut().apply(u),
         }
+    }
+
+    // Q11: export (the page is `export.rs`; the job runs on the worker, never on this thread).
+
+    /// The loaded song's path.
+    pub fn song_path(&self) -> Option<&std::path::Path> {
+        self.song.as_ref().map(|(p, _)| p.as_path())
+    }
+
+    /// The running export's progress, or the last outcome.
+    pub fn export_report(&self) -> crate::export::Report {
+        self.export.borrow().clone()
+    }
+
+    /// Queues an export of the loaded song with `o` and the view's speed, pitch and effects.
+    /// An existing target is refused unless `replace`.
+    pub fn start_export(
+        &self,
+        o: &lento_control::ExportOpts,
+        replace: bool,
+    ) -> Result<(), crate::export::StartError> {
+        use crate::export::StartError;
+        if self.export.borrow().running {
+            return Err(StartError::Other(now("qt-export-busy")));
+        }
+        let mut req =
+            crate::export::request(o, &self.view, self.song_path()).map_err(StartError::Other)?;
+        req.overwrite = replace;
+        if req.needs_confirm() {
+            return Err(StartError::Exists);
+        }
+        if !self.worker.submit(Job::Export(Box::new(req))) {
+            return Err(StartError::Other(now_args(
+                "qt-job-failed",
+                &[("error", "no worker thread".into())],
+            )));
+        }
+        let mut rep = self.export.borrow_mut();
+        *rep = crate::export::Report {
+            running: true,
+            finished: rep.finished,
+            ..Default::default()
+        };
+        Ok(())
+    }
+
+    /// Asks the running export to stop; the report says when it has.
+    pub fn cancel_export(&self) {
+        let _ = self.worker.submit(Job::CancelExport);
     }
 
     pub fn toggle_play(&mut self) {
@@ -315,6 +369,10 @@ impl Player {
             Event::Error(e) => {
                 self.pending = None;
                 self.status = e.to_string();
+            }
+            // Q11: readable texts for the other engine warnings (clamped values, rejections).
+            Event::Warning(w) if !matches!(w, EngineWarning::LoadFailed(_)) => {
+                self.status = crate::errtext::engine_warning(w);
             }
             Event::LoopWrapped { .. } => {
                 self.head.wrapped(now);

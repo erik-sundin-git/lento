@@ -73,10 +73,13 @@ pub struct TrBackendRust {
 impl Default for TrBackendRust {
     fn default() -> Self {
         let code = startup_locale();
+        let i18n = Arc::new(I18n::new(code));
+        // The texts control and the Rust presenters build (status lines, errors) follow it.
+        lento_control::i18n::set_current(Arc::clone(&i18n));
         Self {
             language: QString::from(code),
             revision: 0,
-            i18n: Arc::new(I18n::new(code)),
+            i18n,
         }
     }
 }
@@ -95,7 +98,9 @@ impl qobject::TrBackend {
         let code = code.to_string();
         // "auto" follows the environment locale, like start-up.
         let resolved = resolve_locale_env(Some(&code));
-        self.as_mut().rust_mut().i18n = Arc::new(I18n::new(resolved));
+        let i18n = Arc::new(I18n::new(resolved));
+        lento_control::i18n::set_current(Arc::clone(&i18n));
+        self.as_mut().rust_mut().i18n = i18n;
         self.as_mut().set_language(QString::from(resolved));
         let next = self.revision().wrapping_add(1);
         self.set_revision(next);
