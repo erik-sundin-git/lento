@@ -122,7 +122,10 @@ fn ac1_split_shows_progress_then_loads_the_stems() {
     let dir = temp_dir("split");
     let mut r = Rig::new(&dir, Backend::Fake(3), false);
     r.open(wav(&dir, 6, false));
-    assert!(r.player.stems_state().loaded.is_none(), "nothing cached yet");
+    assert!(
+        r.player.stems_state().loaded.is_none(),
+        "nothing cached yet"
+    );
     split_fake(&mut r);
     assert_eq!(names(&r.player), ["stem1", "stem2", "stem3"]);
     let s = r.player.stems_state();
@@ -146,7 +149,10 @@ fn ac1_cancel_stops_a_running_split_and_loads_nothing() {
     assert!(!r.player.stems_state().busy);
     let end = Instant::now() + Duration::from_millis(1500);
     r.until("quiet", |_| Instant::now() >= end);
-    assert!(names(&r.player).is_empty(), "a cancelled split loads nothing");
+    assert!(
+        names(&r.player).is_empty(),
+        "a cancelled split loads nothing"
+    );
     assert!(r.player.stems_state().error.is_none());
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -162,7 +168,9 @@ fn ac1_cached_stems_load_when_the_song_is_opened_again() {
     }
     let mut r = Rig::new(&dir, Backend::Fake(3), false);
     r.open(song);
-    r.until("stems from the cache", |p| !stems::rows(p.view()).is_empty());
+    r.until("stems from the cache", |p| {
+        !stems::rows(p.view()).is_empty()
+    });
     assert_eq!(names(&r.player).len(), 3);
     assert_eq!(
         r.player.stems_state().loaded.as_ref().map(|l| l.1),
@@ -184,7 +192,10 @@ fn ac1_one_stem_can_be_split_again_and_its_children_nest() {
         names(&r.player),
         ["stem1", "stem1/child1", "stem1/child2", "stem2", "stem3"]
     );
-    let depths: Vec<usize> = stems::rows(r.player.view()).iter().map(|r| r.depth).collect();
+    let depths: Vec<usize> = stems::rows(r.player.view())
+        .iter()
+        .map(|r| r.depth)
+        .collect();
     assert_eq!(depths, [0, 1, 1, 0, 0]);
     // A second-pass stem cannot be split again; unknown rows and profiles are refused.
     assert!(!stems::apply(&mut r.player, "resplit", 1, 0.0));
@@ -206,7 +217,11 @@ fn ac2_gain_mute_solo_and_presets_go_through_the_planner_incl_nested() {
     assert!(stems::apply(&mut r.player, "mute", 0, 0.0));
     assert!(stems::apply(&mut r.player, "solo", 2, 0.0)); // a nested stem
     let rows = stems::rows(r.player.view());
-    assert!((rows[3].gain_db + 6.0).abs() < 1e-6, "gain {}", rows[3].gain_db);
+    assert!(
+        (rows[3].gain_db + 6.0).abs() < 1e-6,
+        "gain {}",
+        rows[3].gain_db
+    );
     assert!(rows[0].mute && !rows[1].mute);
     assert!(rows[2].solo && rows[2].name == "stem1/child2");
     // Absolute: asking for -6 again changes nothing, below the range clamps to off.
@@ -234,7 +249,10 @@ fn commands_without_stems_or_setup_are_refused() {
     let mut r = Rig::new(&dir, Backend::Fake(3), false);
     assert!(!stems::apply(&mut r.player, "gain", 0, 0.0));
     assert!(!stems::apply(&mut r.player, "mute", 0, 0.0));
-    assert!(!stems::apply(&mut r.player, "split", 0, 5.0), "no such choice");
+    assert!(
+        !stems::apply(&mut r.player, "split", 0, 5.0),
+        "no such choice"
+    );
     assert!(stems::rows(r.player.view()).is_empty());
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -250,7 +268,10 @@ fn ac3_the_analysis_gives_the_key_and_the_label_follows_the_pitch() {
     let en = I18n::new("en");
     with_scoped(Arc::new(en), || {
         assert_eq!(stems::key_label(r.player.key(), 0.0), "Key: C major");
-        assert_eq!(stems::key_label(r.player.key(), 2.0), "Key: C major → D major");
+        assert_eq!(
+            stems::key_label(r.player.key(), 2.0),
+            "Key: C major → D major"
+        );
     });
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -259,14 +280,23 @@ fn ac3_the_analysis_gives_the_key_and_the_label_follows_the_pitch() {
 fn ac3_key_label_text_en_and_sv() {
     with_scoped(Arc::new(I18n::new("en")), || {
         assert_eq!(stems::key_label(None, 3.0), "");
-        assert_eq!(stems::key_label(Some((9, true)), -1.0), "Key: A minor → G# minor");
-        assert_eq!(stems::key_label(Some((11, false)), 1.0), "Key: B major → C major");
+        assert_eq!(
+            stems::key_label(Some((9, true)), -1.0),
+            "Key: A minor → G# minor"
+        );
+        assert_eq!(
+            stems::key_label(Some((11, false)), 1.0),
+            "Key: B major → C major"
+        );
         // An octave is the same key; a shift below half a semitone is none.
         assert_eq!(stems::key_label(Some((0, false)), 12.0), "Key: C major");
         assert_eq!(stems::key_label(Some((0, false)), 0.4), "Key: C major");
     });
     with_scoped(Arc::new(I18n::new("sv")), || {
-        assert_eq!(stems::key_label(Some((2, true)), 2.0), "Tonart: D-moll → E-moll");
+        assert_eq!(
+            stems::key_label(Some((2, true)), 2.0),
+            "Tonart: D-moll → E-moll"
+        );
     });
 }
 

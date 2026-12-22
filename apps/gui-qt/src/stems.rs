@@ -234,13 +234,11 @@ fn work(req: &Request, tx: &Sender<Update>, cancel: &AtomicBool) -> Out {
             Update::Failed(now("stems-no-cache"))
         });
     };
-    let id = lento_session::fast_id(&req.path).map_err(|e| {
-        Update::Failed(now_args("stems-cannot-read", &[("error", e.to_string())]))
-    })?;
+    let id = lento_session::fast_id(&req.path)
+        .map_err(|e| Update::Failed(now_args("stems-cannot-read", &[("error", e.to_string())])))?;
     let candidates = req.setup.candidates();
-    let found = |cache: &Cache| {
-        stems::find_cached(cache, &id, candidates.clone(), req.model.as_deref())
-    };
+    let found =
+        |cache: &Cache| stems::find_cached(cache, &id, candidates.clone(), req.model.as_deref());
     let loaded = |s: &stems::SongStems, model: String, from_cache, warning| {
         s.tracks().map_err(Update::Failed).map(|tracks| {
             Update::Loaded(Box::new(Loaded {
@@ -297,14 +295,22 @@ fn work(req: &Request, tx: &Sender<Update>, cancel: &AtomicBool) -> Out {
         }
         Kind::Resplit { parent, child } => {
             send(Update::Stage(Stage::Preparing));
-            let (song, model) = found(&cache).ok_or_else(|| Update::Failed(now("stems-no-split")))?;
+            let (song, model) =
+                found(&cache).ok_or_else(|| Update::Failed(now("stems-no-split")))?;
             let song_backend = candidates
                 .iter()
                 .find(|b| b.cache_model() == model)
                 .ok_or_else(|| Update::Failed(now("stems-no-split")))?;
-            let split =
-                stems::start_nested(&cache, &id, song_backend, &song, parent, child, models.as_ref())
-                    .map_err(Update::Failed)?;
+            let split = stems::start_nested(
+                &cache,
+                &id,
+                song_backend,
+                &song,
+                parent,
+                child,
+                models.as_ref(),
+            )
+            .map_err(Update::Failed)?;
             send(split_run(split, model, tx, cancel)?);
         }
     }
@@ -312,7 +318,12 @@ fn work(req: &Request, tx: &Sender<Update>, cancel: &AtomicBool) -> Out {
 }
 
 /// Follows `split` to its end (reporting progress, honouring `cancel`); the stems it gives.
-fn split_run(split: Split, model: String, tx: &Sender<Update>, cancel: &AtomicBool) -> Result<Update, Update> {
+fn split_run(
+    split: Split,
+    model: String,
+    tx: &Sender<Update>,
+    cancel: &AtomicBool,
+) -> Result<Update, Update> {
     let _ = tx.send(Update::Stage(Stage::Splitting));
     while !split.is_finished() {
         if cancel.load(Ordering::Relaxed) {
@@ -557,7 +568,9 @@ pub fn apply(p: &mut Player, name: &str, row: i32, value: f64) -> bool {
             p.start_stems(Kind::Resplit { parent, child });
         }
         "gain" | "mute" | "solo" => {
-            let Some(r) = rows(p.view()).get(usize::try_from(row).unwrap_or(usize::MAX)).cloned()
+            let Some(r) = rows(p.view())
+                .get(usize::try_from(row).unwrap_or(usize::MAX))
+                .cloned()
             else {
                 return false;
             };
@@ -596,7 +609,10 @@ const NOTES: [&str; 12] = [
 /// "C major", "F# minor" in the current language.
 pub fn key_name(tonic: u8, minor: bool) -> String {
     let note = NOTES[usize::from(tonic) % 12].to_owned();
-    now_args(if minor { "key-minor" } else { "key-major" }, &[("note", note)])
+    now_args(
+        if minor { "key-minor" } else { "key-major" },
+        &[("note", note)],
+    )
 }
 
 /// The key label for a detected `key` and the pitch shift in semitones (rounded): "Key: C

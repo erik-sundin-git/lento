@@ -21,8 +21,8 @@ use lento_control::{Action, PlayheadEstimator, TrainerDriver, View, plan};
 use lento_engine::{Command, Engine, EngineConfig, EngineWarning, Event, PlayState, Receiver};
 use lento_session::{Session, Store};
 
-use crate::tick::{Changed, FrameTick, Shown};
 use crate::stems::{self, Kind, State as StemsState, StemsSetup};
+use crate::tick::{Changed, FrameTick, Shown};
 use crate::worker::{Done, Job, Worker};
 
 /// Where the player keeps sessions and analyses; `None` turns each off (tests).
@@ -570,7 +570,13 @@ impl Player {
             return;
         };
         let l = *l;
-        lento_control::session::load_stems(&self.engine, &mut self.view, l.tracks, l.names, &l.model);
+        lento_control::session::load_stems(
+            &self.engine,
+            &mut self.view,
+            l.tracks,
+            l.names,
+            &l.model,
+        );
         self.view.aux.dirty = true;
         self.status = l.warning.unwrap_or_else(|| now("stems-ready"));
     }
