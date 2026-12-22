@@ -57,7 +57,7 @@ rm -rf \$R/tmp; echo \$rc > \$R/exit; echo done > \$R/status; rm -f \$HOME/runs/
 JOB
   rsh "echo queued > ~/runs/$tag/status
     flock -n ~/vps.lock true || echo \"queued behind: \$(cat ~/runs/current 2>/dev/null || echo unknown)\"
-    nohup setsid flock -w 7200 ~/vps.lock bash ~/runs/$tag/job.sh > ~/runs/$tag/log 2>&1 < /dev/null &
+    nohup setsid flock -o -w 7200 ~/vps.lock bash ~/runs/$tag/job.sh > ~/runs/$tag/log 2>&1 < /dev/null &
     sleep 0.2" || die "start failed"
   echo "started $kind $tag (scripts/vps wait $tag)"
 }

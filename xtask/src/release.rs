@@ -42,20 +42,49 @@ pub fn write_sha256sums(dir: &Path) -> Result<(), String> {
 /// Name of the per-crate files `cargo cyclonedx` writes next to each manifest.
 const PART: &str = "lento-sbom-part.json";
 
-/// Write the CycloneDX 1.5 SBOM `dir/lento-<v>.cdx.json`: the two app SBOMs (CLI, GUI) merged,
-/// all features on so the optional encoders are listed.
-pub fn write_sbom(dir: &Path, v: &str) -> Result<(), String> {
+/// Write the CycloneDX 1.5 SBOMs into `dir`: with `egui`, `lento-<v>.cdx.json` (the CLI and egui
+/// GUI SBOMs merged); with `qt`, `lento-gui-qt-<v>.cdx.json` (the Qt GUI's crates plus the
+/// bundled Qt modules, added by hand: cargo-cyclonedx does not see native libraries). All
+/// features on, so the optional encoders are listed.
+pub fn write_sbom(dir: &Path, v: &str, egui: bool, qt: bool) -> Result<(), String> {
     let root = root();
     sh(Command::new("cargo")
         .args(["cyclonedx", "--format", "json", "--spec-version", "1.5"])
         .args(["--all-features", "--override-filename", "lento-sbom-part"])
         .current_dir(&root))?;
-    let merged = Command::new("jq")
-        .args(["-s", MERGE_FILTER])
-        .arg(root.join("apps/gui").join(PART))
-        .arg(root.join("apps/cli").join(PART))
-        .output()
-        .map_err(|e| format!("jq: {e}"))?;
+    let jq = |args: &[&str], files: &[&str]| -> Result<Vec<u8>, String> {
+        let mut cmd = Command::new("jq");
+        cmd.args(args);
+        for f in files {
+            cmd.arg(root.join("apps").join(f).join(PART));
+        }
+        let o = cmd.output().map_err(|e| format!("jq: {e}"))?;
+        if o.status.success() {
+            Ok(o.stdout)
+        } else {
+            Err(format!(
+                "jq failed: {}",
+                String::from_utf8_lossy(&o.stderr).trim()
+            ))
+        }
+    };
+    let mut result = Ok(());
+    if egui {
+        result = jq(&["-s", MERGE_FILTER], &["gui", "cli"]).and_then(|json| {
+            std::fs::write(dir.join(format!("lento-{v}.cdx.json")), json).map_err(|e| e.to_string())
+        });
+    }
+    if qt && result.is_ok() {
+        result = (|| {
+            let qt_v = super::qtdist::pinned_version(&root)?;
+            let sums = std::fs::read_to_string(root.join("packaging/qt/sources.sha256"))
+                .map_err(|e| e.to_string())?;
+            let comps = super::qtdist::qt_components(&qt_v, &super::qtdist::parse_sources(&sums));
+            let json = jq(&["--argjson", "qt", &comps, QT_FILTER], &["gui-qt"])?;
+            std::fs::write(dir.join(format!("lento-gui-qt-{v}.cdx.json")), json)
+                .map_err(|e| e.to_string())
+        })();
+    }
     // Remove the per-crate files cargo-cyclonedx wrote next to each manifest.
     let mut dirs = vec![root.join("xtask")];
     for sub in ["apps", "crates"] {
@@ -65,12 +94,11 @@ pub fn write_sbom(dir: &Path, v: &str) -> Result<(), String> {
     for d in dirs {
         let _ = std::fs::remove_file(d.join(PART));
     }
-    if !merged.status.success() {
-        return Err("jq failed merging the SBOMs".into());
-    }
-    std::fs::write(dir.join(format!("lento-{v}.cdx.json")), merged.stdout)
-        .map_err(|e| e.to_string())
+    result
 }
+
+const QT_FILTER: &str = r#".components = ((.components + $qt) | unique_by(."bom-ref"))
+  | .metadata.component.name = "lento-gui-qt""#;
 
 const MERGE_FILTER: &str = r#".[0] as $g | .[1] as $c | $g
   | .components = ((.components + $c.components) | unique_by(."bom-ref"))

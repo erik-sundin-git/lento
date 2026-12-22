@@ -12,7 +12,10 @@
 //! - `flatpak-sources`: regenerate `packaging/flatpak/cargo-sources.json` from `Cargo.lock`
 //!   (needs flatpak-builder-tools).
 //! - `dist`: release tarball, Corresponding Source tarball, SBOM and `SHA256SUMS` into `dist/`
-//!   (needs patchelf, cargo-cyclonedx, jq).
+//!   (needs patchelf, cargo-cyclonedx, jq). With `LENTO_QT_DIR`/`LENTO_QT_SRC` set (from
+//!   `packaging/qt/fetch.sh`) also the `lento-gui-qt` tarball with a bundled Qt, its Qt source
+//!   asset and SBOM (ADR 0012 amendment Q17); required in CI.
+//! - `dist-qt`: only the `lento-gui-qt` tarball, Qt source asset and SBOM (scripts/qt-dist.sh).
 //! - `release <version>`: validate CHANGELOG/metainfo, bump versions, commit; prints the tag
 //!   command, never tags (ADR 0009).
 //! - `fixtures`: encode the format fixture set into `target/fixtures/` (needs ffmpeg).
@@ -22,6 +25,7 @@ mod flatpak;
 mod man;
 mod progress;
 mod qmlids;
+mod qtdist;
 mod release;
 
 use std::io::BufRead;
@@ -49,6 +53,7 @@ fn main() -> ExitCode {
         "golden-update" => golden_update(),
         "bench-check" => bench_check(),
         "dist" => dist(),
+        "dist-qt" => dist_qt(),
         "man" => man::run(std::env::args().nth(2)),
         "flatpak-sources" => flatpak::sources(),
         "aur-sums" => match std::env::args().nth(2) {
@@ -61,7 +66,7 @@ fn main() -> ExitCode {
         },
         _ => {
             eprintln!(
-                "usage: cargo xtask <check|names|fixtures|golden-update|bench-check|man|flatpak-sources|dist|release|aur-sums>"
+                "usage: cargo xtask <check|names|fixtures|golden-update|bench-check|man|flatpak-sources|dist|dist-qt|release|aur-sums>"
             );
             return ExitCode::from(2);
         }
@@ -243,6 +248,10 @@ fn check() -> Result<(), String> {
 /// `--workspace` steps so the main CI jobs and Qt-free `--changed` runs never build Qt.
 fn check_qt(lint: bool, test: bool) -> Result<(), String> {
     use changed::QT_PKG;
+    // The release tarball bundles exactly the flake's Qt (ADR 0012 amendment Q17).
+    if let Some(qmake) = std::env::var_os("QMAKE") {
+        qtdist::check_version(&qmake.to_string_lossy(), &qtdist::pinned_version(&root())?)?;
+    }
     if lint {
         run(&[
             "cargo",
@@ -905,6 +914,29 @@ fn dist() -> Result<(), String> {
     man::generate(&bin.join("man/man1"))?;
     let bin_tar = out.join(format!("{name}.tar.gz"));
     tar_gz(&stage, &name, &bin_tar)?;
+    let mut assets = vec![bin_tar.clone()];
+    let with_qt = std::env::var_os(qtdist::QT_DIR_ENV).is_some();
+    if with_qt {
+        assets.extend(qtdist::build(
+            &root,
+            &out,
+            &stage,
+            &v,
+            arch,
+            notice_head(&notice),
+            &table,
+        )?);
+    } else if std::env::var_os("CI").is_some() {
+        return Err(format!(
+            "dist: {} is not set; the release needs the Qt tarball (packaging/qt/fetch.sh)",
+            qtdist::QT_DIR_ENV
+        ));
+    } else {
+        eprintln!(
+            "dist: {} not set, no lento-gui-qt tarball (scripts/qt-dist.sh builds it)",
+            qtdist::QT_DIR_ENV
+        );
+    }
 
     // Corresponding Source: tracked files at HEAD plus every vendored crate.
     let src_name = format!("lento-{v}-src");
@@ -950,11 +982,44 @@ fn dist() -> Result<(), String> {
     let src_tar = out.join(format!("{src_name}.tar.gz"));
     tar_gz(&stage, &src_name, &src_tar)?;
     let _ = std::fs::remove_dir_all(&stage);
-    release::write_sbom(&out, &v)?;
+    release::write_sbom(&out, &v, true, with_qt)?;
     release::write_sha256sums(&out)?;
-    for t in [&bin_tar, &src_tar] {
+    assets.push(src_tar);
+    for t in &assets {
         let size = std::fs::metadata(t).map(|m| m.len()).unwrap_or(0);
         eprintln!("dist: {} ({} KiB)", t.display(), size / 1024);
+    }
+    Ok(())
+}
+
+/// The part of `THIRD-PARTY.txt` that applies to every binary (before the egui fonts section).
+fn notice_head(notice: &str) -> &str {
+    notice.split("\nFonts\n-----").next().unwrap_or(notice)
+}
+
+/// `cargo xtask dist-qt`: only the `lento-gui-qt` tarball, its Qt source asset and SBOM, plus
+/// `SHA256SUMS` over `dist/` (the local container build in scripts/qt-dist.sh).
+fn dist_qt() -> Result<(), String> {
+    let v = version()?;
+    let root = root();
+    let out = root.join("dist");
+    let stage = out.join("stage-qt");
+    let _ = std::fs::remove_dir_all(&stage);
+    std::fs::create_dir_all(&stage).map_err(|e| e.to_string())?;
+    let arch = match std::env::consts::ARCH {
+        "x86_64" | "aarch64" => std::env::consts::ARCH,
+        other => return Err(format!("dist-qt: unsupported architecture {other}")),
+    };
+    let table = native_sources(&root, &stage.join("third_party"))?;
+    let lic = root.join("packaging/licenses");
+    let notice = std::fs::read_to_string(lic.join("THIRD-PARTY.txt")).map_err(|e| e.to_string())?;
+    let assets = qtdist::build(&root, &out, &stage, &v, arch, notice_head(&notice), &table)?;
+    let _ = std::fs::remove_dir_all(&stage);
+    release::write_sbom(&out, &v, false, true)?;
+    release::write_sha256sums(&out)?;
+    for t in &assets {
+        let size = std::fs::metadata(t).map(|m| m.len()).unwrap_or(0);
+        eprintln!("dist-qt: {} ({} KiB)", t.display(), size / 1024);
     }
     Ok(())
 }

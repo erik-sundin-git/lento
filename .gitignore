@@ -19,3 +19,4 @@ spikes/symphonia/fixtures/
 
 # Written by cxx-qt-build (machine-local build dir for the QML language server)
 .qmlls.ini
+aqtinstall.log

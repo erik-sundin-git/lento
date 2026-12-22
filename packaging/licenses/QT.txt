@@ -1,0 +1,25 @@
+Qt
+--
+The lento-gui-qt program in this archive uses the Qt framework (Qt Core, Gui,
+DBus, Network, OpenGL, Qml, Quick, Quick Controls, Quick Dialogs, Quick Layouts,
+Wayland client, Svg), Copyright (C) The Qt Company Ltd. and other contributors.
+Qt is used under the GNU Lesser General Public License version 3
+(LGPL-3.0-only); its text is licenses/LGPL-3.0-only.txt, which refers to the
+GNU General Public License version 3 in licenses/GPL-3.0-only.txt. Some Qt
+files and the third-party code built into Qt are under the other licences in
+licenses/; licenses/QT-ATTRIBUTIONS.txt lists each component, its version,
+copyright and licence, as given in the Qt sources.
+
+These are the unmodified open-source Qt binaries published by the Qt Project
+(download.qt.io, installed with aqtinstall). Qt is linked dynamically: the
+libraries are the libQt6*.so* files in lib/, with their plugins in plugins/
+and their QML modules in qml/. You may replace them with your own build of the
+same Qt version (or a compatible one); bin/qt.conf and the launcher script
+lento-gui-qt tell the program where to find them. lento-gui-qt itself is free
+software under GPL-3.0-or-later, so its complete source is available as well
+(lento-<version>-src.tar.gz).
+
+Source code of Qt. The exact Qt sources these binaries were built from are
+published with every Lento release as lento-gui-qt-<version>-qt-src.tar (the
+tarballs listed below, with their SHA-256), and at the Qt Project:
+  https://download.qt.io/archive/qt/
