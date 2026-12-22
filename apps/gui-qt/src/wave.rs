@@ -574,7 +574,10 @@ impl qobject::WaveModel {
     }
 
     pub fn marker_at(&self, x: f64, y: f64) -> QString {
-        let id = self.wave.marker_at(x as f32, y as f32).map(|m| m.id.as_str());
+        let id = self
+            .wave
+            .marker_at(x as f32, y as f32)
+            .map(|m| m.id.as_str());
         QString::from(id.unwrap_or_default())
     }
 

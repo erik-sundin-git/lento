@@ -79,7 +79,10 @@ fn a_marker_drag_previews_then_moves_it_on_release() {
         }
     );
     let json = w.take_markers_json().expect("preview changes the markers");
-    assert!(json.contains("\"t\":22") && json.contains("\"t\":40"), "{json}");
+    assert!(
+        json.contains("\"t\":22") && json.contains("\"t\":40"),
+        "{json}"
+    );
     assert_eq!(
         w.release(220.0, false),
         Out::MarkerMove {
@@ -118,10 +121,20 @@ fn alt_drag_pans_and_never_makes_a_loop_or_seeks() {
     let mut w = wave();
     w.viewport_mut().zoom_at(300.0, 0.5);
     let s = w.viewport().start();
-    w.press_with(300.0, 100.0, Mods { shift: false, alt: true });
+    w.press_with(
+        300.0,
+        100.0,
+        Mods {
+            shift: false,
+            alt: true,
+        },
+    );
     assert_eq!(w.drag(301.0), Out::None, "under the threshold");
     let out = w.drag(350.0);
-    assert!(matches!(out, Out::Pan(dx) if (dx - 50.0).abs() < 1e-4), "{out:?}");
+    assert!(
+        matches!(out, Out::Pan(dx) if (dx - 50.0).abs() < 1e-4),
+        "{out:?}"
+    );
     assert!(
         w.viewport().start() < s,
         "dragging right shows earlier time (the content follows the pointer)"
@@ -160,10 +173,16 @@ fn rows_list_loops_and_markers_in_time_order_with_times_and_progress() {
     assert!(early < r.loops.find("Late").expect("late"), "{}", r.loops);
     assert!(r.loops.contains("\"aText\":\"0:01.0\"") && r.loops.contains("\"best\":\"90 %\""));
     let verse = r.markers.find("Verse").expect("verse");
-    assert!(r.markers.contains("\"number\":1") && verse < r.markers.find("\"number\":2").expect("2"));
+    assert!(
+        r.markers.contains("\"number\":1") && verse < r.markers.find("\"number\":2").expect("2")
+    );
     assert!(r.markers.contains("\"tText\":\"0:05.0\""));
     assert_eq!(r.suggested, "Loop 1");
-    assert_eq!(Rows::of(&v), r, "the same view gives the same rows (no change signal)");
+    assert_eq!(
+        Rows::of(&v),
+        r,
+        "the same view gives the same rows (no change signal)"
+    );
 }
 
 fn rig_with_song(name: &str, secs: u32) -> (Rig, PathBuf) {
@@ -187,8 +206,15 @@ fn snap_edge_takes_a_marker_then_a_zero_crossing_and_marks_the_session_changed()
     assert_eq!(r.player.snap_edge(m + 0.004, 0.005), m);
     // Away from it: the nearest zero crossing of the 100 Hz saw (every 10 ms), not `t`.
     let snapped = r.player.snap_edge(2.0013, 0.004);
-    assert!((snapped - 2.0).abs() < 2e-3 && snapped != 2.0013, "{snapped}");
-    assert_eq!(r.player.snap_edge(3.3, 0.0), 3.3, "no tolerance, nothing to snap to");
+    assert!(
+        (snapped - 2.0).abs() < 2e-3 && snapped != 2.0013,
+        "{snapped}"
+    );
+    assert_eq!(
+        r.player.snap_edge(3.3, 0.0),
+        3.3,
+        "no tolerance, nothing to snap to"
+    );
     assert!(r.player.view().aux.dirty && r.player.view().aux.keyed);
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -208,7 +234,9 @@ fn the_page_actions_edit_loops_and_markers_through_control() {
     assert_eq!((l.a, l.b), (3.0, 4.5));
     r.player.set_loop(0.5, 0.8);
     r.player.recall_loop(&id);
-    r.until("recalled", |p| p.shown().loop_a == 3.0 && p.shown().loop_b == 4.5);
+    r.until("recalled", |p| {
+        p.shown().loop_a == 3.0 && p.shown().loop_b == 4.5
+    });
 
     r.player.seek(1.0);
     r.player.apply_action(Action::AddMarker);
@@ -338,6 +366,9 @@ fn practice_settings_go_through_set_practice_and_show_in_the_rows() {
     assert!(rows.practice.contains("\"delay\":2") && rows.practice.contains("\"passes\":3"));
     assert!(rows.practice.contains("\"gapLoop\":true") && rows.practice.contains("\"rewind\":2.5"));
     r.player.set_practice("passes", "many");
-    assert!(r.player.view().aux.pr.loop_count == Some(3), "a bad value keeps the old one");
+    assert!(
+        r.player.view().aux.pr.loop_count == Some(3),
+        "a bad value keeps the old one"
+    );
     let _ = std::fs::remove_dir_all(dir);
 }

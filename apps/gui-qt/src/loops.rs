@@ -73,7 +73,11 @@ impl Rows {
             pr.gap_loop,
             json::num(pr.start_delay),
             pr.loop_count.unwrap_or(0),
-            json::num(if own > 0.0 { own } else { view.aux.mix.rewind_default }),
+            json::num(if own > 0.0 {
+                own
+            } else {
+                view.aux.mix.rewind_default
+            }),
         );
         Rows {
             practice,
@@ -274,9 +278,11 @@ impl qobject::LoopsModel {
             return;
         }
         let mut r = self.as_mut().rust_mut();
-        let (l, m, s) = (rows.loops != r.rows.loops, rows.markers != r.rows.markers, {
-            rows.suggested != r.rows.suggested
-        });
+        let (l, m, s) = (
+            rows.loops != r.rows.loops,
+            rows.markers != r.rows.markers,
+            { rows.suggested != r.rows.suggested },
+        );
         r.loops_json = QString::from(&rows.loops);
         r.markers_json = QString::from(&rows.markers);
         r.suggested_name = QString::from(&rows.suggested);

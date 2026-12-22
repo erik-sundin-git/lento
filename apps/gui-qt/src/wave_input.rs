@@ -82,9 +82,15 @@ pub enum Out {
     /// Alt+drag: scroll the view by this many logical px of pointer travel.
     Pan(f32),
     /// A marker being dragged: show it at `t` (nothing is saved yet).
-    MarkerPreview { id: String, t: f64 },
+    MarkerPreview {
+        id: String,
+        t: f64,
+    },
     /// Released after a marker drag: move it (`View::move_marker_id`).
-    MarkerMove { id: String, t: f64 },
+    MarkerMove {
+        id: String,
+        t: f64,
+    },
     /// Double-click on a marker: ask for a new name.
     MarkerRename(String),
 }
