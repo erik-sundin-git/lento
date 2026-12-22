@@ -524,7 +524,10 @@ impl Player {
         if let Some(w) = ctx.as_ref().map(|c| c.warnings.join("; ")) {
             self.status = w;
         }
-        self.song = Some((path, ctx.map(|c| std::sync::Arc::new(std::sync::Mutex::new(*c)))));
+        self.song = Some((
+            path,
+            ctx.map(|c| std::sync::Arc::new(std::sync::Mutex::new(*c))),
+        ));
         self.auto = Autosave::new(); // Q20
     }
 

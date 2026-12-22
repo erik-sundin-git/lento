@@ -292,7 +292,9 @@ fn ctrl_s_saves_the_session() {
     r.player.set_speed(70.0);
     settle(&mut r);
     r.player.save(true);
-    r.until("saved", |p| p.shown().status == lento_control::i18n::now("files-session-saved"));
+    r.until("saved", |p| {
+        p.shown().status == lento_control::i18n::now("files-session-saved")
+    });
     // The first player is still open: the file on disk is what a second one restores.
     let mut r2 = Rig::new(setup());
     r2.player.open(song);
@@ -325,7 +327,9 @@ fn switching_songs_saves_the_old_songs_session() {
     bytes[n - 1] ^= 0x55;
     std::fs::write(&b, bytes).expect("write");
     r.player.open(b.clone());
-    r.until("b loaded", |p| p.song_path() == Some(b.as_path()) && p.shown().duration > 7.9);
+    r.until("b loaded", |p| {
+        p.song_path() == Some(b.as_path()) && p.shown().duration > 7.9
+    });
     settle(&mut r);
     // The switch saved `a` without a close: a second player restores it from disk.
     let mut r2 = Rig::new(setup());

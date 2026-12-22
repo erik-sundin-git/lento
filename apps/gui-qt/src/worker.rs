@@ -32,7 +32,9 @@ pub type SharedCtx = Arc<std::sync::Mutex<SessionCtx>>;
 /// Q20: writes the session through `ctx` and clears what that write consumed (the relink and the
 /// set-aside of a corrupt file).
 pub fn write_session(ctx: &SharedCtx, session: &lento_session::Session) -> Result<(), String> {
-    let mut c = ctx.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut c = ctx
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     c.save(session)?;
     (c.relink, c.corrupt, c.existed) = (None, false, true);
     Ok(())
