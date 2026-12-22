@@ -435,7 +435,7 @@ pub struct State {
     /// The built-in model to download and its size in MB.
     pub needs_model: Option<(String, u64)>,
     /// Q25: the offer a running download came from; back after a failure.
-    offered: Option<(String, u64)>,
+    pub offered: Option<(String, u64)>,
 }
 
 impl State {
