@@ -171,6 +171,7 @@ Item {
     // Rename a marker (double-click or the context menu).
     Dialog {
         id: rename
+        objectName: "renameMarker"
         property string markerId: ""
         function open(id: string): void {
             markerId = id

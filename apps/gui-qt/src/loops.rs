@@ -23,6 +23,9 @@ pub struct Rows {
     /// `[{id, number, label, t, tText}]`, in time order.
     pub markers: String,
     pub suggested: String,
+    /// `{gap, gapLoop, delay, passes, rewind}`: the practice settings under the lists (gap in
+    /// seconds, start delay in seconds, loop count 0 = endless, rewind on stop in seconds).
+    pub practice: String,
 }
 
 impl Rows {
@@ -58,7 +61,22 @@ impl Rows {
                 )
             })
             .collect();
+        let pr = &view.aux.pr;
+        let gap = match pr.gap {
+            lento_control::train::Gap::Secs(s) => s,
+            lento_control::train::Gap::Beats(_) => 0.0,
+        };
+        let own = view.session.playback.rewind_on_stop_s;
+        let practice = format!(
+            "{{\"gap\":{},\"gapLoop\":{},\"delay\":{},\"passes\":{},\"rewind\":{}}}",
+            json::num(gap),
+            pr.gap_loop,
+            json::num(pr.start_delay),
+            pr.loop_count.unwrap_or(0),
+            json::num(if own > 0.0 { own } else { view.aux.mix.rewind_default }),
+        );
         Rows {
+            practice,
             loops: format!("[{}]", loops.join(",")),
             markers: format!("[{}]", markers.join(",")),
             suggested: view.default_loop_name(),
@@ -142,6 +160,28 @@ impl Player {
         });
     }
 
+    /// One practice value (`gap` seconds or `loop`, `delay`, `passes`; control's
+    /// `set_practice` keys), then the practice commands go to the engine. A bad value is the
+    /// status line.
+    pub fn set_practice(&mut self, key: &str, val: &str) {
+        self.edit(|v| {
+            if let Err(e) = v.set_practice(key, val) {
+                v.msg = e;
+            }
+            let mut cmds = v.practice_commands();
+            cmds.extend(v.sync_gap());
+            cmds
+        });
+    }
+
+    /// Rewind on stop in seconds (the config's default; the song's own value wins).
+    pub fn set_rewind_on_stop(&mut self, secs: f64) {
+        self.edit(|v| {
+            v.aux.mix.rewind_default = secs.clamp(0.0, 60.0);
+            vec![v.rewind_command()]
+        });
+    }
+
     /// A loop from this marker to the next one.
     pub fn loop_from_marker(&mut self, id: &str) {
         self.edit(|v| v.loop_from_marker(id));
@@ -179,6 +219,7 @@ pub mod qobject {
         #[qproperty(QString, loops_json, cxx_name = "loopsJson", READ, NOTIFY)]
         #[qproperty(QString, markers_json, cxx_name = "markersJson", READ, NOTIFY)]
         #[qproperty(QString, suggested_name, cxx_name = "suggestedName", READ, NOTIFY)]
+        #[qproperty(QString, practice_json, cxx_name = "practiceJson", READ, NOTIFY)]
         type LoopsModel = super::LoopsModelRust;
 
         /// Follow `player` (connect to its `ticked` signal). Null: ignored.
@@ -204,6 +245,7 @@ pub struct LoopsModelRust {
     loops_json: QString,
     markers_json: QString,
     suggested_name: QString,
+    practice_json: QString,
 }
 
 impl cxx_qt::Initialize for qobject::LoopsModel {
@@ -211,6 +253,7 @@ impl cxx_qt::Initialize for qobject::LoopsModel {
         let mut r = self.as_mut().rust_mut();
         r.loops_json = QString::from("[]");
         r.markers_json = QString::from("[]");
+        r.practice_json = QString::from("{}");
     }
 }
 
@@ -237,6 +280,8 @@ impl qobject::LoopsModel {
         r.loops_json = QString::from(&rows.loops);
         r.markers_json = QString::from(&rows.markers);
         r.suggested_name = QString::from(&rows.suggested);
+        let pr = rows.practice != r.rows.practice;
+        r.practice_json = QString::from(&rows.practice);
         r.rows = rows;
         if l {
             self.as_mut().loops_json_changed();
@@ -246,6 +291,9 @@ impl qobject::LoopsModel {
         }
         if s {
             self.as_mut().suggested_name_changed();
+        }
+        if pr {
+            self.as_mut().practice_json_changed();
         }
     }
 }

@@ -510,6 +510,12 @@ pub mod qobject {
         #[cxx_name = "deleteMarker"]
         fn delete_marker(self: Pin<&mut PlayerModel>, id: &QString);
         #[qinvokable]
+        #[cxx_name = "setPractice"]
+        fn set_practice(self: Pin<&mut PlayerModel>, key: &QString, value: &QString);
+        #[qinvokable]
+        #[cxx_name = "setRewindOnStop"]
+        fn set_rewind_on_stop(self: Pin<&mut PlayerModel>, secs: f64);
+        #[qinvokable]
         #[cxx_name = "loopFromMarker"]
         fn loop_from_marker(self: Pin<&mut PlayerModel>, id: &QString);
         /// A key press (`QKeyEvent` key, modifiers, text) from the window-level filter: runs
@@ -774,6 +780,14 @@ impl qobject::PlayerModel {
 
     pub fn delete_marker(self: Pin<&mut Self>, id: &QString) {
         self.with(|p| p.delete_marker(&id.to_string()));
+    }
+
+    pub fn set_practice(self: Pin<&mut Self>, key: &QString, value: &QString) {
+        self.with(|p| p.set_practice(&key.to_string(), &value.to_string()));
+    }
+
+    pub fn set_rewind_on_stop(self: Pin<&mut Self>, secs: f64) {
+        self.with(|p| p.set_rewind_on_stop(secs));
     }
 
     pub fn loop_from_marker(self: Pin<&mut Self>, id: &QString) {

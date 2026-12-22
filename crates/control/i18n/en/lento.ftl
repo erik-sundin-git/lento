@@ -811,3 +811,4 @@ qt-loop-saved-list = Saved loops
 qt-marker-list = Markers in the song
 qt-loop-time-a = Loop start time
 qt-loop-time-b = Loop end time
+qt-practice-heading = Practice

@@ -18,6 +18,7 @@ Item {
     readonly property bool hasLoop: root.player.loopA >= 0 && root.player.loopB > root.player.loopA
     readonly property var loopRows: JSON.parse(loops.loopsJson)
     readonly property var markerRows: JSON.parse(loops.markersJson)
+    readonly property var practice: JSON.parse(loops.practiceJson)
 
     LoopsModel {
         id: loops
@@ -260,6 +261,95 @@ Item {
                         Accessible.name: Tr.t("loops-marker-delete") + " " + mrow.modelData.label
                         onClicked: root.player.deleteMarker(mrow.modelData.id)
                     }
+                }
+            }
+
+            Label {
+                Layout.topMargin: LentoStyle.spacing
+                text: Tr.t("qt-practice-heading")
+                font.bold: true
+                font.pixelSize: LentoStyle.fontSize
+                color: LentoStyle.text
+                Accessible.role: Accessible.Heading
+                Accessible.name: text
+            }
+
+            GridLayout {
+                Layout.fillWidth: true
+                columns: 2
+                columnSpacing: LentoStyle.spacing
+
+                Label {
+                    text: Tr.t("loops-gap")
+                    color: LentoStyle.text
+                    font.pixelSize: LentoStyle.fontSize
+                }
+                RowLayout {
+                    TextField {
+                        objectName: "practiceGap"
+                        Layout.preferredWidth: 80
+                        Layout.minimumHeight: LentoStyle.minControl
+                        enabled: !root.practice.gapLoop
+                        text: String(root.practice.gap)
+                        font.pixelSize: LentoStyle.fontSize
+                        Accessible.name: Tr.t("loops-gap")
+                        onEditingFinished: root.player.setPractice("gap", text)
+                    }
+                    CheckBox {
+                        objectName: "practiceGapLoop"
+                        text: Tr.t("loops-gap-is-loop-length")
+                        checked: root.practice.gapLoop
+                        font.pixelSize: LentoStyle.fontSize
+                        Accessible.name: text
+                        onToggled: root.player.setPractice("gap", checked ? "loop" : String(root.practice.gap))
+                    }
+                }
+
+                Label {
+                    text: Tr.t("loops-start-delay")
+                    color: LentoStyle.text
+                    font.pixelSize: LentoStyle.fontSize
+                }
+                TextField {
+                    objectName: "practiceDelay"
+                    Layout.preferredWidth: 80
+                    Layout.minimumHeight: LentoStyle.minControl
+                    text: String(root.practice.delay)
+                    font.pixelSize: LentoStyle.fontSize
+                    Accessible.name: Tr.t("loops-start-delay")
+                    onEditingFinished: root.player.setPractice("delay", text)
+                }
+
+                Label {
+                    text: Tr.t("loops-loop-count")
+                    color: LentoStyle.text
+                    font.pixelSize: LentoStyle.fontSize
+                }
+                SpinBox {
+                    objectName: "practicePasses"
+                    from: 0
+                    to: 999
+                    editable: true
+                    value: root.practice.passes
+                    Layout.minimumHeight: LentoStyle.minControl
+                    font.pixelSize: LentoStyle.fontSize
+                    Accessible.name: Tr.t("loops-loop-count")
+                    onValueModified: root.player.setPractice("passes", String(value))
+                }
+
+                Label {
+                    text: Tr.t("settings-rewind")
+                    color: LentoStyle.text
+                    font.pixelSize: LentoStyle.fontSize
+                }
+                TextField {
+                    objectName: "practiceRewind"
+                    Layout.preferredWidth: 80
+                    Layout.minimumHeight: LentoStyle.minControl
+                    text: String(root.practice.rewind)
+                    font.pixelSize: LentoStyle.fontSize
+                    Accessible.name: Tr.t("settings-rewind")
+                    onEditingFinished: root.player.setRewindOnStop(parseFloat(text) || 0)
                 }
             }
         }

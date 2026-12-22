@@ -811,3 +811,4 @@ qt-loop-saved-list = Sparade loopar
 qt-marker-list = Markörer i låten
 qt-loop-time-a = Loopens starttid
 qt-loop-time-b = Loopens sluttid
+qt-practice-heading = Övning
