@@ -34,6 +34,7 @@ libxcb1
 libsm6
 libice6
 libzstd1
+libbrotli1
 libxkbcommon-x11-0
 libxkbcommon0
 fonts-dejavu-core

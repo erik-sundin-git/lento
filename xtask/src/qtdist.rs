@@ -72,6 +72,7 @@ const QT_SYSTEM_LIBS: &[&str] = &[
     "libasound.so",
     "libz.so",
     "libzstd.so",
+    "libbrotlidec.so",
     "libSM.so",
     "libICE.so",
     "libX11.so",
@@ -237,6 +238,7 @@ fn bundle_qt(qt: &Path, bundle: &Path) -> Result<BTreeSet<String>, String> {
     let mut todo = elves.clone();
     let mut system = BTreeSet::new();
     let mut seen = BTreeSet::new();
+    let mut unknown = Vec::new();
     while let Some(p) = todo.pop() {
         for lib in needed(&p)? {
             let dst = bundle.join("lib").join(&lib);
@@ -250,13 +252,17 @@ fn bundle_qt(qt: &Path, bundle: &Path) -> Result<BTreeSet<String>, String> {
             } else if is_system_lib(&lib) {
                 system.insert(lib);
             } else {
-                return Err(format!(
-                    "{} needs {lib}: not in Qt's lib/ and not an allowed system library \
-                     (QT_SYSTEM_LIBS in xtask/src/qtdist.rs and the documented packages)",
-                    p.display()
-                ));
+                let rel = p.strip_prefix(bundle).unwrap_or(&p).display().to_string();
+                unknown.push(format!("{lib} (for {rel})"));
             }
         }
+    }
+    if !unknown.is_empty() {
+        return Err(format!(
+            "not in Qt's lib/ and not allowed system libraries (QT_SYSTEM_LIBS in \
+             xtask/src/qtdist.rs and the documented packages): {}",
+            unknown.join(", ")
+        ));
     }
     let mut elves = Vec::new();
     files(bundle, &mut elves);
