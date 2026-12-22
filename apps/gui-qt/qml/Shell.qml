@@ -16,8 +16,9 @@ Item {
     // Same limits as the egui window (apps/gui sidebar.rs and drawer.rs).
     readonly property real sidebarMin: 160 * LentoStyle.scale
     readonly property real sidebarMax: 480 * LentoStyle.scale
-    readonly property real drawerMin: 340 * LentoStyle.scale * (1 + 0.2 * (LentoStyle.scale - 1)) // five tab labels
-    readonly property real drawerMax: 600 * LentoStyle.scale
+    // At least as wide as the five tab labels (any scale, any language), so none is cut off.
+    readonly property real drawerMin: Math.max(340 * LentoStyle.scale, Math.ceil(drawer.tabsNeed))
+    readonly property real drawerMax: Math.max(600 * LentoStyle.scale, drawerMin)
 
     property bool sidebarOpen: true
     property bool drawerOpen: true
