@@ -41,6 +41,7 @@ fn wave(width: f32) -> Wave {
         position: 0.0,
         duration: f64::from(SECS),
         playing: false,
+        ..Feed::default()
     });
     w
 }
@@ -156,6 +157,7 @@ fn redraw_only_when_the_view_or_the_song_changes() {
         position: 0.0,
         duration: 30.0,
         playing: false,
+        ..Feed::default()
     });
     assert!(w.take_redraw(), "other length");
 }
@@ -168,6 +170,7 @@ fn follow_keeps_the_playhead_at_a_third_until_the_user_zooms() {
         position,
         duration: f64::from(SECS),
         playing: true,
+        ..Feed::default()
     };
     w.follow(feed(30.0));
     let vp = *w.viewport();

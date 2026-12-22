@@ -211,6 +211,31 @@ impl Player {
         }
     }
 
+    // Q4: the waveform gestures, all through control's mouse methods (SPEC-GUI-010).
+    /// Drag from `p` to `q`: a new loop, looping on, play from A (grid snap unless `free`).
+    pub fn drag_loop(&mut self, p: f64, q: f64, free: bool) {
+        self.clock();
+        for c in self.view.drag_loop(p, q, free) {
+            self.send(c);
+        }
+    }
+
+    /// Move the A or B flag to `t`; looping stays on or off (SPEC-GUI-010 AC9).
+    pub fn drag_flag(&mut self, is_a: bool, t: f64, free: bool) {
+        self.clock();
+        for c in self.view.drag_flag(is_a, t, free) {
+            self.send(c);
+        }
+    }
+
+    /// Shift+drag release: extend the loop to `t`.
+    pub fn extend_loop(&mut self, t: f64, free: bool) {
+        self.clock();
+        for c in self.view.extend_loop(t, free) {
+            self.send(c);
+        }
+    }
+
     pub fn set_dragging(&mut self, on: bool) {
         self.drive.dragging = on;
     }
@@ -428,6 +453,22 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "setDragging"]
         fn set_dragging(self: Pin<&mut PlayerModel>, on: bool);
+        // Q4: waveform gestures and the Edit menu (control's mouse methods and `SetA`/`SetB`).
+        #[qinvokable]
+        #[cxx_name = "dragLoop"]
+        fn drag_loop(self: Pin<&mut PlayerModel>, from: f64, to: f64, free: bool);
+        #[qinvokable]
+        #[cxx_name = "dragFlag"]
+        fn drag_flag(self: Pin<&mut PlayerModel>, is_a: bool, t: f64, free: bool);
+        #[qinvokable]
+        #[cxx_name = "extendLoop"]
+        fn extend_loop(self: Pin<&mut PlayerModel>, t: f64, free: bool);
+        #[qinvokable]
+        #[cxx_name = "setAAtPlayhead"]
+        fn set_a_at_playhead(self: Pin<&mut PlayerModel>);
+        #[qinvokable]
+        #[cxx_name = "setBAtPlayhead"]
+        fn set_b_at_playhead(self: Pin<&mut PlayerModel>);
         /// A key press (`QKeyEvent` key, modifiers, text) from the window-level filter: runs
         /// the bound player action and returns "act"; a window-level action returns its name
         /// (`keys::ui_name`); "" when the key is not bound (SPEC-GUI-020).
@@ -624,6 +665,27 @@ impl qobject::PlayerModel {
 
     pub fn set_dragging(self: Pin<&mut Self>, on: bool) {
         self.with(|p| p.set_dragging(on));
+    }
+
+    // Q4:
+    pub fn drag_loop(self: Pin<&mut Self>, from: f64, to: f64, free: bool) {
+        self.with(|p| p.drag_loop(from, to, free));
+    }
+
+    pub fn drag_flag(self: Pin<&mut Self>, is_a: bool, t: f64, free: bool) {
+        self.with(|p| p.drag_flag(is_a, t, free));
+    }
+
+    pub fn extend_loop(self: Pin<&mut Self>, t: f64, free: bool) {
+        self.with(|p| p.extend_loop(t, free));
+    }
+
+    pub fn set_a_at_playhead(self: Pin<&mut Self>) {
+        self.with(|p| p.apply_action(Action::SetA));
+    }
+
+    pub fn set_b_at_playhead(self: Pin<&mut Self>) {
+        self.with(|p| p.apply_action(Action::SetB));
     }
 
     pub fn handle_key(
