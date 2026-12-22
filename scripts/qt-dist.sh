@@ -32,12 +32,12 @@ ct() {
       local rf="$W/rf-${image%%:*}"
       [ -d "$rf/bin" ] || pull "$image" "$rf"
       # --die-with-parent + own pid namespace: nothing started inside outlives the run.
-      nix shell nixpkgs#bubblewrap -c bwrap --die-with-parent --unshare-user --uid 0 --gid 0 \
+      nix shell nixpkgs#bubblewrap -c bwrap --die-with-parent --clearenv --unshare-user --uid 0 --gid 0 \
         --unshare-pid --unshare-ipc --bind "$rf" / --dev /dev --proc /proc --tmpfs /tmp \
         --tmpfs /run --bind "$W/work" /work --ro-bind /etc/resolv.conf /etc/resolv.conf \
         --setenv HOME /root --setenv DEBIAN_FRONTEND noninteractive \
         --setenv PATH /root/.cargo/bin:/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-        bash -euc "echo 'APT::Sandbox::User \"root\";' > /etc/apt/apt.conf.d/99sandbox; $script" ;;
+        bash -euc "echo 'APT::Sandbox::User \"root\";' > /etc/apt/apt.conf.d/99sandbox; dpkg --configure -a >/dev/null 2>&1 || true; $script" ;;
     *) echo "RUNNER must be docker, podman or bwrap" >&2; exit 2 ;;
   esac
 }
