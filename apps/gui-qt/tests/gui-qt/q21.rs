@@ -91,7 +91,8 @@ fn config_values_apply_at_startup() {
     .expect("load");
     let v = PlayValues::from_config(&loaded.config);
     assert_eq!((v.nudge_ms, v.count_in, v.offset_ms), (50, 2, -30));
-    r.player.init_playback(&v);
+    r.player
+        .init_playback(&v, loaded.config.file.quality.is_some());
     assert_eq!(r.player.view().aux.nudge_step, 0.05);
     assert_eq!(r.player.offset_ms(), -30);
     assert_eq!(

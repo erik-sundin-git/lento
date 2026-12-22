@@ -955,7 +955,11 @@ impl cxx_qt::Initialize for qobject::PlayerModel {
                 ..Default::default()
             }) {
                 p.init_rewind(c.config.playback.rewind_on_stop.unwrap_or(0.0));
-                p.init_playback(&crate::settings::PlayValues::from_config(&c.config)); // Q21
+                // Q21; quality only when the config names one (egui app.rs ~273).
+                p.init_playback(
+                    &crate::settings::PlayValues::from_config(&c.config),
+                    c.config.file.quality.is_some(),
+                );
             }
             self.as_mut().rust_mut().player = Some(p);
         }
@@ -1240,9 +1244,13 @@ impl Player {
     }
 
     /// The config's values at startup (egui's init path): every key once.
-    pub fn init_playback(&mut self, v: &crate::settings::PlayValues) {
+    /// The config's values at startup; `quality` is sent only when `quality_set` (the config
+    /// names one), as egui does, so the engine keeps its own default otherwise.
+    pub fn init_playback(&mut self, v: &crate::settings::PlayValues, quality_set: bool) {
         for key in crate::settings::PlayValues::KEYS {
-            self.apply_play_one(key, v);
+            if key != "quality" || quality_set {
+                self.apply_play_one(key, v);
+            }
         }
     }
 
