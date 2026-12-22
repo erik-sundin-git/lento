@@ -36,12 +36,17 @@
             cargoLock.lockFile = ./Cargo.lock;
             cargoBuildFlags = [ "-p" "lento-cli" "-p" "lento-gui" "--features" "lento-cli/mp3" ]; # MP3 export on in the package (ADR 0007)
             doCheck = false; # `cargo xtask check` is the test gate
-            nativeBuildInputs = [ pkgs.pkg-config pkgs.cmake pkgs.rustPlatform.bindgenHook pkgs.qt6.wrapQtAppsHook ];
+            nativeBuildInputs = [ pkgs.pkg-config pkgs.cmake pkgs.rustPlatform.bindgenHook pkgs.qt6.wrapQtAppsHook pkgs.mold ];
             dontUseCmakeConfigure = true; # cmake is only for a -sys crate build script
             buildInputs = [ pkgs.rubberband pkgs.alsa-lib pkgs.pipewire pkgs.libjack2 ] ++ qtPkgsOf pkgs;
             # cxx-qt-build finds the merged Qt modules through this qmake (see qtEnvOf).
             # qtbase's setup hook exports its own QMAKE, so set ours right before the build.
-            preBuild = "export QMAKE=${qtEnvOf pkgs}/bin/qmake";
+            preBuild = ''
+              export QMAKE=${qtEnvOf pkgs}/bin/qmake
+              # The cxx-qt initialiser archives are linked with --whole-archive, which rustc's
+              # default gold linker drops (undefined `cxx_qt_init_*`); mold links them.
+              export RUSTFLAGS="''${RUSTFLAGS:-} -C link-arg=-fuse-ld=mold"
+            '';
             # wrapQtAppsHook wraps every binary in bin/ (Qt plugin and QML paths) with these too.
             preFixup = ''
               qtWrapperArgs+=(
