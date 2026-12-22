@@ -16,6 +16,8 @@ fn main() {
             .qml_file("qml/ValueControl.qml")
             .qml_file("qml/Help.qml")
             .qml_file("qml/Waveform.qml")
+            .qml_file("qml/WaveInput.qml")
+            .qml_file("qml/Overview.qml")
             .qml_file(QmlFile::from("qml/LentoStyle.qml").singleton(true))
             .qml_file(QmlFile::from("qml/Tr.qml").singleton(true)),
     )

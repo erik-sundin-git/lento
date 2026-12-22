@@ -3,10 +3,10 @@ import QtQuick
 import QtQuick.Controls
 import org.lento.app
 
-// File, View, Playback and Help (SPEC-GUI-001). Every entry calls the same `PlayerModel`
+// File, View, Edit (set A/B at the playhead), Playback and Help (SPEC-GUI-001). Every entry calls the same `PlayerModel`
 // invokable as the transport; an entry that does not apply (no song) is greyed out
 // (SPEC-GUI-001 AC3). Shortcut texts come with the key map (Q6). Named `AppMenuBar` because
-// `MenuBar` is the Controls type it wraps. Edit and the loop entries wait for the loop views.
+// `MenuBar` is the Controls type it wraps. The other Edit entries wait for the loop drawer.
 MenuBar {
     id: root
 
@@ -48,6 +48,20 @@ MenuBar {
             checkable: true
             checked: root.drawerOpen
             onTriggered: root.toggleDrawer()
+        }
+    }
+
+    Menu {
+        title: Tr.t("menu-edit")
+        MenuItem {
+            text: Tr.t("menu-item-set-a")
+            enabled: root.hasSong
+            onTriggered: root.player.setAAtPlayhead()
+        }
+        MenuItem {
+            text: Tr.t("menu-item-set-b")
+            enabled: root.hasSong
+            onTriggered: root.player.setBAtPlayhead()
         }
     }
 

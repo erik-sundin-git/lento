@@ -18,4 +18,5 @@ mod smoke;
 mod snapshot;
 mod tr_style;
 mod wave;
+mod wave_input;
 mod wave_view;
