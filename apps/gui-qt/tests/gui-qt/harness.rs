@@ -60,6 +60,9 @@ pub fn run_app_env(args: &[&str], env: &[(&str, &std::ffi::OsStr)]) -> Output {
         .env("QT_FORCE_STDERR_LOGGING", "1")
         .env("LENTO_QT_NO_AUDIO", "1")
         .env("QML_DISABLE_DISTANCEFIELD", "1")
+        // lavapipe/llvmpipe picks its SIMD width from the CPU (AVX-512 on CI runners, AVX2 on
+        // the host), which changes rounding in the goldens: pin it so both render alike.
+        .env("LP_NATIVE_VECTOR_WIDTH", "256")
         .env(
             "XDG_CONFIG_HOME",
             std::env::temp_dir().join("lento-gui-qt-test-config"),
