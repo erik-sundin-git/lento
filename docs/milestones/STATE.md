@@ -10,7 +10,7 @@ Q16 merged; Q21 merged at handover. Last full batch check `m7b8` green (before Q
 | # | Item | Where | Next step |
 |---|---|---|---|
 | 34 | **Qt 6 GUI rewrite (M7 priority 1)** | main | Open: Q17 (row below); Q20 merged session 22. Then full batch check `m7b9` (vps), then Q18 switch (owner: parity audit, delete egui, docs, CLAUDE.md), Q19 Flatpak + M7-13 screenshots. Plan: `docs/research/qt6-rewrite-plan.md` §9 |
-| 42 | Q17 Qt release bundle (Opus) | `agent/Q17-qt-release`, worktree `agent-a303b559128f32e46` | q17k green end to end (abefda6). Independent Opus review running; then merge |
+| 42 | Q17 Qt release bundle (Opus) | `agent/Q17-qt-release`, worktree `agent-a303b559128f32e46` | q17k green (abefda6). Opus review: fix then merge (ICU notice/SBOM + minors); agent `q17` fixing, vps q17l; then leader checks the diff and merges |
 | 43 | Owner checks later | — | S4 Orca/Accerciser (`docs/research/qt-a11y-checklist.md`, approved for now); portal FileDialog on a real desktop; S7 native styles |
 | 6 | batch checks | main | `m7b8` green 2026-12-22; run `m7b9` after Q17 merges (Q20 merged) |
 | 19 | Public repo | — | ruleset `main`: CI `linux (lint|test|qt)` required; admin bypass (direct pushes OK) |
