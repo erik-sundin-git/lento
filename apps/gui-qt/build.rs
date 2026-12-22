@@ -12,6 +12,7 @@ fn main() {
             .qml_file("qml/Sidebar.qml")
             .qml_file("qml/Drawer.qml")
             .qml_file("qml/ResizeEdge.qml")
+            .qml_file("qml/MediaIcon.qml")
             .qml_file("qml/Transport.qml")
             .qml_file("qml/StageReadout.qml")
             .qml_file("qml/ValueControl.qml")
