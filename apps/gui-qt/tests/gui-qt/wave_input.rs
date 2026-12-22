@@ -33,7 +33,10 @@ fn pixel_maps_to_time_and_keeps_its_time_when_zooming_or_changing_dpr() {
     w.viewport_mut().zoom_at(300.0, 0.5);
     let z = *w.viewport();
     assert!((z.secs_per_px() - 0.05).abs() < 1e-9);
-    assert!((z.time_at(300.0) - 30.0).abs() < 1e-9, "zoom keeps the pointer's time");
+    assert!(
+        (z.time_at(300.0) - 30.0).abs() < 1e-9,
+        "zoom keeps the pointer's time"
+    );
     // Input is in logical px: the columns of a 2x display double, the mapping does not.
     let (_, c1) = w.columns(1.0, 4096);
     let n1 = c1.len();
@@ -57,7 +60,11 @@ fn drag_makes_a_loop_either_way_with_a_live_preview() {
     assert_eq!(w.drag(150.0, false), Out::Preview { a: 15.0, b: 25.0 });
     assert_eq!(
         w.release(100.0, true),
-        Out::NewLoop { from: 25.0, to: 10.0, free: true }
+        Out::NewLoop {
+            from: 25.0,
+            to: 10.0,
+            free: true
+        }
     );
 }
 
@@ -73,10 +80,18 @@ fn flags_have_a_wide_grab_area_line_band_and_tab() {
     let w = wave(true);
     // The line of A is at x 100, B at 200.
     assert_eq!(w.flag_at(100.0, 100.0), Some(true));
-    assert_eq!(w.flag_at(107.0, 100.0), Some(true), "8 px band on each side");
+    assert_eq!(
+        w.flag_at(107.0, 100.0),
+        Some(true),
+        "8 px band on each side"
+    );
     assert_eq!(w.flag_at(193.0, 100.0), Some(false));
     assert_eq!(w.flag_at(150.0, 100.0), None);
-    assert_eq!(w.flag_at(120.0, 100.0), None, "outside the band, below the tab");
+    assert_eq!(
+        w.flag_at(120.0, 100.0),
+        None,
+        "outside the band, below the tab"
+    );
     assert_eq!(w.flag_at(120.0, 10.0), Some(true), "A's tab hangs right");
     assert_eq!(w.flag_at(180.0, 10.0), Some(false), "B's tab hangs left");
     assert_eq!(w.flag_at(120.0, 40.0), None);
@@ -86,8 +101,22 @@ fn flags_have_a_wide_grab_area_line_band_and_tab() {
 fn flag_drag_moves_the_flag_and_does_not_seek() {
     let mut w = wave(true);
     w.press(103.0, 100.0, false);
-    assert_eq!(w.drag(130.0, false), Out::Flag { is_a: true, t: 13.0, free: false });
-    assert_eq!(w.release(130.0, false), Out::Flag { is_a: true, t: 13.0, free: false });
+    assert_eq!(
+        w.drag(130.0, false),
+        Out::Flag {
+            is_a: true,
+            t: 13.0,
+            free: false
+        }
+    );
+    assert_eq!(
+        w.release(130.0, false),
+        Out::Flag {
+            is_a: true,
+            t: 13.0,
+            free: false
+        }
+    );
     // A press and release on a flag without moving does nothing (no seek).
     w.press(200.0, 100.0, false);
     assert_eq!(w.release(200.0, false), Out::None);
@@ -98,7 +127,13 @@ fn shift_drag_extends_the_loop() {
     let mut w = wave(true);
     w.press(300.0, 100.0, true);
     assert_eq!(w.drag(400.0, false), Out::Preview { a: 10.0, b: 40.0 });
-    assert_eq!(w.release(400.0, false), Out::Extend { to: 40.0, free: false });
+    assert_eq!(
+        w.release(400.0, false),
+        Out::Extend {
+            to: 40.0,
+            free: false
+        }
+    );
 }
 
 #[test]
@@ -122,7 +157,10 @@ fn wheel_zooms_around_the_pointer_and_shift_or_horizontal_pans() {
     assert!(w.viewport().start() > s, "shift + wheel down pans later");
     let s = w.viewport().start();
     w.wheel(300.0, 120.0, 0.0, false);
-    assert!(w.viewport().start() < s, "horizontal wheel left pans earlier");
+    assert!(
+        w.viewport().start() < s,
+        "horizontal wheel left pans earlier"
+    );
 }
 
 #[test]

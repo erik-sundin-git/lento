@@ -24,13 +24,27 @@ pub enum Out {
     /// Click: seek (seconds).
     Seek(f64),
     /// Live preview of a new or extended loop (edit, looping untouched or turned on).
-    Preview { a: f64, b: f64 },
+    Preview {
+        a: f64,
+        b: f64,
+    },
     /// Move a flag to `t` (`View::drag_flag`; keeps looping on or off). Sent live and at the end.
-    Flag { is_a: bool, t: f64, free: bool },
+    Flag {
+        is_a: bool,
+        t: f64,
+        free: bool,
+    },
     /// Released after a drag: a new loop, play from A (`View::drag_loop`).
-    NewLoop { from: f64, to: f64, free: bool },
+    NewLoop {
+        from: f64,
+        to: f64,
+        free: bool,
+    },
     /// Released after a shift drag (`View::extend_loop`).
-    Extend { to: f64, free: bool },
+    Extend {
+        to: f64,
+        free: bool,
+    },
     /// Double-click inside the loop.
     ToggleLoop,
 }
@@ -92,7 +106,14 @@ impl Input {
 
     /// Button down at `(x, y)`. A flag wins over everything; Shift with a loop extends it;
     /// else a new loop or a click.
-    pub fn press(&mut self, vp: &Viewport, loop_ab: Option<(f64, f64)>, x: f32, y: f32, shift: bool) {
+    pub fn press(
+        &mut self,
+        vp: &Viewport,
+        loop_ab: Option<(f64, f64)>,
+        x: f32,
+        y: f32,
+        shift: bool,
+    ) {
         if vp.duration() <= 0.0 {
             return;
         }
