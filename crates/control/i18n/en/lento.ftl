@@ -822,3 +822,21 @@ qt-open-title = Open a song
 qt-add-song-title = Add songs to the playlist
 qt-open-playlist-title = Open a playlist
 qt-drop-here = Drop files to open them
+mix-preamp-badge = not 0 dB
+mix-balance-badge = off centre
+mix-volume-badge = not 0 dB
+
+# Q11: Qt export page, settings dialog
+qt-export-applied = Applied: speed { $speed } %, pitch { $pitch } st
+qt-export-busy = An export is already running
+qt-export-format = Format
+qt-export-scope = Range
+qt-export-progress = Export progress
+qt-export-target = File
+qt-export-song-needed = Open a song to export it.
+qt-settings-language = Language
+qt-settings-language-auto = Automatic (system language)
+qt-settings-style = Controls style
+qt-settings-style-hint = auto, Fusion, Material, ... Applies after a restart.
+qt-settings-saved-hint = Changes apply at once and are saved to the config file.
+qt-settings-scale-value = { $percent } %

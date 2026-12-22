@@ -4,10 +4,10 @@ import QtQuick
 import QtQuick.Controls
 import org.lento.app
 
-// File, View, Playback and Help (SPEC-GUI-001). Every entry calls the same `PlayerModel`
+// File, View, Edit (set A/B at the playhead), Playback and Help (SPEC-GUI-001). Every entry calls the same `PlayerModel`
 // invokable as the transport; an entry that does not apply (no song) is greyed out
 // (SPEC-GUI-001 AC3). Shortcut texts come with the key map (Q6). Named `AppMenuBar` because
-// `MenuBar` is the Controls type it wraps. Edit and the loop entries wait for the loop views.
+// `MenuBar` is the Controls type it wraps. The other Edit entries wait for the loop drawer.
 MenuBar {
     id: root
 
@@ -16,7 +16,6 @@ MenuBar {
     property bool sidebarOpen: true
     property bool drawerOpen: true
 
-    signal openRequested
     signal openPathRequested(string path)
     signal toggleSidebar
     signal toggleDrawer
@@ -29,7 +28,16 @@ MenuBar {
         title: Tr.t("menu-file")
         MenuItem {
             text: Tr.t("menu-item-open")
-            onTriggered: root.openRequested()
+            onTriggered: Actions.trigger("open")
+        }
+        MenuItem {
+            text: Tr.t("menu-item-export")
+            enabled: root.hasSong
+            onTriggered: Actions.trigger("export")
+        }
+        MenuItem {
+            text: Tr.t("menu-item-settings")
+            onTriggered: Actions.trigger("settings")
         }
         Menu {
             id: recentMenu
@@ -69,6 +77,20 @@ MenuBar {
             checkable: true
             checked: root.drawerOpen
             onTriggered: root.toggleDrawer()
+        }
+    }
+
+    Menu {
+        title: Tr.t("menu-edit")
+        MenuItem {
+            text: Tr.t("menu-item-set-a")
+            enabled: root.hasSong
+            onTriggered: root.player.setAAtPlayhead()
+        }
+        MenuItem {
+            text: Tr.t("menu-item-set-b")
+            enabled: root.hasSong
+            onTriggered: root.player.setBAtPlayhead()
         }
     }
 

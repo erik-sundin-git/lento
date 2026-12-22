@@ -822,3 +822,21 @@ qt-open-title = Öppna en låt
 qt-add-song-title = Lägg till låtar i spellistan
 qt-open-playlist-title = Öppna en spellista
 qt-drop-here = Släpp filer för att öppna dem
+mix-preamp-badge = inte 0 dB
+mix-balance-badge = inte i mitten
+mix-volume-badge = inte 0 dB
+
+# Q11: Qt export page, settings dialog
+qt-export-applied = Används: hastighet { $speed } %, tonhöjd { $pitch } halvtoner
+qt-export-busy = En export pågår redan
+qt-export-format = Format
+qt-export-scope = Område
+qt-export-progress = Exportens förlopp
+qt-export-target = Fil
+qt-export-song-needed = Öppna en låt för att exportera den.
+qt-settings-language = Språk
+qt-settings-language-auto = Automatiskt (systemspråk)
+qt-settings-style = Kontrollstil
+qt-settings-style-hint = auto, Fusion, Material, ... Gäller efter omstart.
+qt-settings-saved-hint = Ändringar gäller direkt och sparas i konfigurationsfilen.
+qt-settings-scale-value = { $percent } %

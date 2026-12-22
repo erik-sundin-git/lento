@@ -10,6 +10,7 @@ Rectangle {
     id: root
 
     property alias currentIndex: tabs.currentIndex
+    property PlayerModel player: null
 
     color: LentoStyle.panel
     Accessible.role: Accessible.Pane
@@ -56,9 +57,22 @@ Rectangle {
             currentIndex: tabs.currentIndex
 
             Item {}
-            Item {}
-            Item {}
-            Item {}
+            MixPage {
+                player: root.player
+            }
+            TrainerPage {
+                player: root.player
+            }
+            ExportPage {}
+        }
+    }
+
+    // Q11: the export key and menu entry select this tab (the shell opens the drawer).
+    Connections {
+        target: Actions
+        function onRequested(name) {
+            if (name === "export")
+                tabs.currentIndex = 3
         }
     }
 }

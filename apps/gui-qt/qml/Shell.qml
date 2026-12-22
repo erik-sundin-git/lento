@@ -55,15 +55,22 @@ Item {
         anchors.top: parent.top
         anchors.left: parent.left
         anchors.right: parent.right
-        onOpenRequested: openDialog.open()
         onToggleSidebar: root.sidebarOpen = !root.sidebarOpen
         onToggleDrawer: root.drawerOpen = !root.drawerOpen
         onHelpRequested: root.helpRequested()
     }
 
+    // File > Open and the `open` key both arrive as `Actions.trigger("open")`.
+    Connections {
+        target: Actions
+        function onRequested(name) {
+            if (name === "open")
+                openDialog.open()
+        }
+    }
+
     FileDialog {
         id: openDialog
-        objectName: "lentoOpen" // the window-level `open` key finds it by this name
         title: Tr.t("qt-open-title")
         nameFilters: [Tr.t("dialog-audio-files") + " (" + libraryModel.audioGlobs() + ")",
                       Tr.t("dialog-all-files") + " (*)"]
@@ -118,6 +125,7 @@ Item {
 
     Drawer {
         id: drawer
+        player: root.player
         visible: root.drawerOpen
         anchors.top: menu.bottom
         anchors.bottom: transport.top

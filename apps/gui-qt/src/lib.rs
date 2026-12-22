@@ -5,14 +5,20 @@
 
 pub mod bridge;
 pub mod files;
+pub mod errtext;
+pub mod export;
 pub mod keys;
 pub mod keys_help;
+pub mod mix;
 pub mod player;
 pub mod playlist;
+pub mod settings;
 pub mod style;
 pub mod tick;
 pub mod tr;
+pub mod trainer;
 pub mod wave;
+pub mod wave_input;
 pub mod worker;
 
 use std::sync::Arc;

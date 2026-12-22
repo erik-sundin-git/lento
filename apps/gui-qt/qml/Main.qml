@@ -39,11 +39,38 @@ ApplicationWindow {
         Help {
             id: help
         }
+
+        // Q11: settings dialog, first-run hint and the window-level requests.
+        SettingsDialog {
+            id: settingsDialog
+        }
+        FirstRun {
+            id: firstRun
+        }
+        QtObject {
+            objectName: "lentoActions" // the key filter calls `trigger(name)`
+            function trigger(name) { Actions.trigger(name) }
+        }
+        Connections {
+            target: Actions
+            function onRequested(name) {
+                if (name === "settings")
+                    settingsDialog.open()
+                else if (name === "export")
+                    shell.drawerOpen = true
+            }
+        }
+        Timer {
+            interval: 500
+            running: root.shotPath === "" && !root.smoke
+            onTriggered: firstRun.offer()
+        }
     }
 
     // The engine bridge (Q2). Ticks every frame while playing or dragging, else at 30 Hz.
     PlayerModel {
         id: playerModel
+        Component.onCompleted: Actions.player = playerModel
     }
 
     FrameAnimation {

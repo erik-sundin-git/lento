@@ -22,6 +22,16 @@ fn main() {
             .qml_file("qml/NameDialog.qml")
             .qml_file("qml/ConfirmDialog.qml")
             .qml_file("qml/FileDrop.qml")
+            .qml_file("qml/WaveInput.qml")
+            .qml_file("qml/Overview.qml")
+            .qml_file("qml/TrainerPage.qml")
+            .qml_file("qml/MixPage.qml")
+            .qml_file("qml/ToggleButton.qml")
+            .qml_file("qml/ExportPage.qml")
+            .qml_file("qml/SettingsForm.qml")
+            .qml_file("qml/SettingsDialog.qml")
+            .qml_file("qml/FirstRun.qml")
+            .qml_file(QmlFile::from("qml/Actions.qml").singleton(true))
             .qml_file(QmlFile::from("qml/LentoStyle.qml").singleton(true))
             .qml_file(QmlFile::from("qml/Tr.qml").singleton(true)),
     )
@@ -35,6 +45,8 @@ fn main() {
     .crate_include_root(Some("cpp".to_owned()))
     .files([
         "src/bridge.rs",
+        "src/export.rs",
+        "src/settings.rs",
         "src/keys_help.rs",
         "src/style.rs",
         "src/tr.rs",
@@ -44,6 +56,7 @@ fn main() {
     .file("src/player.rs")
     .file("src/wave.rs")
     .file("src/files.rs")
+    .files(["src/trainer.rs", "src/mix.rs"])
     .cpp_files(["cpp/waveformitem.h", "cpp/waveformitem.cpp"])
     .build();
 }

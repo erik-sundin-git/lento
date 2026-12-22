@@ -4,10 +4,11 @@
 // else `PlayerModel::handleKey(key, modifiers, text)` decides. An empty answer means "not
 // bound" and the event goes on; "act" means a player action ran; any other answer is the name
 // of a window-level action: "help" calls `toggle()` on the object named `lentoHelp`, "open" calls
-// `open()` on the one named `lentoOpen` (the file dialog).
+// `trigger("open")` on `lentoActions` (Q11/Q12; the shell opens the file dialog).
 #include <QtCore/QCoreApplication>
 #include <QtCore/QMetaObject>
 #include <QtCore/QObject>
+#include <QtCore/QVariant>
 #include <QtGui/QGuiApplication>
 #include <QtGui/QInputMethodQueryEvent>
 #include <QtGui/QKeyEvent>
@@ -107,10 +108,11 @@ public:
                 return true;
             }
         }
-        if (answer == QLatin1String("open")) {
-            if (QObject *dlg = findNamed(win, QStringLiteral("lentoOpen"))) {
+        // Q11: the window actions that open a dialog or a page go through `lentoActions`.
+        if (answer == QLatin1String("settings") || answer == QLatin1String("export") || answer == QLatin1String("open")) {
+            if (QObject *actions = findNamed(win, QStringLiteral("lentoActions"))) {
                 if (!ke->isAutoRepeat())
-                    QMetaObject::invokeMethod(dlg, "open");
+                    QMetaObject::invokeMethod(actions, "trigger", Q_ARG(QVariant, QVariant(answer)));
                 return true;
             }
         }

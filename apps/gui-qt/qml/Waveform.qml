@@ -13,8 +13,14 @@ Item {
     required property PlayerModel playerModel
     readonly property WaveModel model: wave
     readonly property bool hasSong: root.playerModel.duration > 0
-    readonly property bool hasLoop: hasSong && root.playerModel.loopA >= 0 && root.playerModel.loopB > root.playerModel.loopA
-    readonly property color loopColor: root.playerModel.loopOn ? LentoStyle.accent : LentoStyle.textDim
+    // The loop as drawn: the one being dragged (preview), else the player's.
+    readonly property bool previewing: wave.previewA >= 0
+    readonly property real shownA: root.previewing ? wave.previewA : root.playerModel.loopA
+    readonly property real shownB: root.previewing ? wave.previewB : root.playerModel.loopB
+    readonly property bool hasLoop: hasSong && root.shownA >= 0 && root.shownB > root.shownA
+    readonly property real tabSize: 24 // logical px, same as `wave_input::TAB_PX`
+    readonly property real overviewHeight: 44
+    readonly property color loopColor: root.playerModel.loopOn || root.previewing ? LentoStyle.accent : LentoStyle.textDim
 
     // Song seconds to x in this item (may lie outside it).
     function xAt(t: real): real {
@@ -35,37 +41,86 @@ Item {
         function onTicked() { wave.sync(root.playerModel) }
     }
 
-    // Loop shading, behind the bars.
-    Rectangle {
-        visible: root.hasLoop
-        x: root.xAt(root.playerModel.loopA)
-        width: root.xAt(root.playerModel.loopB) - x
-        height: root.height
-        color: Qt.rgba(root.loopColor.r, root.loopColor.g, root.loopColor.b, 0.18)
+    Overview {
+        id: overview
+        player: root.playerModel
+        detail: wave
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.right: parent.right
+        height: root.overviewHeight
     }
 
-    WaveformItem {
-        anchors.fill: root
-        model: wave
-        color: LentoStyle.waveFill
-    }
+    // The detail view.
+    Item {
+        id: detail
+        anchors.top: overview.bottom
+        anchors.topMargin: 2
+        anchors.bottom: parent.bottom
+        anchors.left: parent.left
+        anchors.right: parent.right
+        clip: true
 
-    Repeater {
-        model: root.hasLoop ? [root.playerModel.loopA, root.playerModel.loopB] : []
+        // Loop shading, behind the bars.
         Rectangle {
-            required property real modelData
-            x: Math.round(root.xAt(modelData)) - width / 2
-            width: 2
-            height: root.height
-            color: root.loopColor
+            visible: root.hasLoop
+            x: root.xAt(root.shownA)
+            width: root.xAt(root.shownB) - x
+            height: detail.height
+            color: Qt.rgba(root.loopColor.r, root.loopColor.g, root.loopColor.b, 0.18)
         }
-    }
 
-    Rectangle {
-        visible: root.hasSong
-        x: Math.round(root.xAt(root.playerModel.position)) - width / 2
-        width: 2
-        height: root.height
-        color: LentoStyle.playhead
+        WaveformItem {
+            anchors.fill: parent
+            model: wave
+            color: LentoStyle.waveFill
+        }
+
+        Repeater {
+            model: root.hasLoop ? [root.shownA, root.shownB] : []
+            Rectangle {
+                required property real modelData
+                x: Math.round(root.xAt(modelData)) - width / 2
+                width: 2
+                height: detail.height
+                color: root.loopColor
+            }
+        }
+
+        Rectangle {
+            visible: root.hasSong
+            x: Math.round(root.xAt(root.playerModel.position)) - width / 2
+            width: 2
+            height: detail.height
+            color: LentoStyle.playhead
+        }
+
+        // A/B tabs: the grab area is the tab and a band around the line, not only the line.
+        Repeater {
+            model: root.hasLoop ? [true, false] : []
+            Rectangle {
+                id: tab
+                required property bool modelData
+                readonly property real edge: Math.round(root.xAt(modelData ? root.shownA : root.shownB))
+                x: modelData ? edge : edge - width
+                width: root.tabSize
+                height: root.tabSize
+                radius: 2
+                color: root.loopColor
+                Text {
+                    anchors.centerIn: parent
+                    text: tab.modelData ? "A" : "B"
+                    color: LentoStyle.onAccent
+                    font.pixelSize: LentoStyle.fontSize
+                    font.bold: true
+                }
+            }
+        }
+
+        WaveInput {
+            anchors.fill: parent
+            wave: root.model
+            player: root.playerModel
+        }
     }
 }

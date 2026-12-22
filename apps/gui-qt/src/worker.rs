@@ -23,12 +23,16 @@ use lento_control::View;
 use lento_control::analysis::{self, Opened as Analysed};
 use lento_control::session::{Opened, SessionCtx, open_song};
 use lento_engine::{Command, Pcm};
+use lento_render::background::{Request, Running as ExportRun, Update};
 use lento_session::Store;
 
 /// A slow job.
 pub enum Job {
     /// Probe `path` and look up its session (`store` of `None`: no session).
-    Open { path: PathBuf, store: Option<Store> },
+    Open {
+        path: PathBuf,
+        store: Option<Store>,
+    },
     /// Analyse song number `song` (the engine's snapshot counter) at `path` into `cache`.
     Analyse {
         song: u64,
@@ -38,6 +42,11 @@ pub enum Job {
     },
     /// Stop the running analysis, if any (another song is loaded).
     StopAnalysis,
+    // Q11: an export on its own thread (`render::background`); the worker polls it between
+    // jobs and delivers `Done::Export` updates. Cancel with `CancelExport`; dropping the
+    // worker cancels it too.
+    Export(Box<Request>),
+    CancelExport,
     /// Any other blocking call; `what` names it in the error if it panics.
     Call {
         what: String,
@@ -55,6 +64,8 @@ impl std::fmt::Debug for Job {
                 .field("path", path)
                 .finish(),
             Job::StopAnalysis => f.write_str("StopAnalysis"),
+            Job::Export(r) => f.debug_struct("Export").field("out", &r.out).finish(),
+            Job::CancelExport => f.write_str("CancelExport"),
             Job::Call { what, .. } => f.debug_struct("Call").field("what", what).finish(),
         }
     }
@@ -81,6 +92,8 @@ pub enum Done {
         yes: Box<SessionCtx>,
         no: Box<SessionCtx>,
     },
+    /// Q11: progress and the outcome of the export.
+    Export(Update),
     /// A job failed without a result of its own (a panic, a failed analysis): show the text.
     Failed(String),
 }
@@ -96,6 +109,7 @@ impl std::fmt::Debug for Done {
             Done::Analysed { song, .. } => f.debug_struct("Analysed").field("song", song).finish(),
             Done::Relink { path, .. } => f.debug_struct("Relink").field("path", path).finish(),
             Done::Failed(e) => f.debug_tuple("Failed").field(e).finish(),
+            Done::Export(u) => f.debug_tuple("Export").field(u).finish(),
         }
     }
 }
@@ -160,6 +174,8 @@ type Running = Option<(u64, analysis::Job)>;
 
 fn run(rx: &Receiver<Job>, cancel: &AtomicBool, deliver: &dyn Fn(Done)) {
     let mut running: Running = None;
+    // Q11: the export in flight.
+    let mut export: Option<ExportRun> = None;
     let send = |d: Done| {
         if !cancel.load(Ordering::Relaxed) {
             deliver(d);
@@ -174,7 +190,16 @@ fn run(rx: &Receiver<Job>, cancel: &AtomicBool, deliver: &dyn Fn(Done)) {
         {
             send(finished(song, job));
         }
-        let job = if running.is_some() {
+        // Q11:
+        if let Some(e) = export.as_mut() {
+            for u in e.poll() {
+                send(Done::Export(u));
+            }
+            if e.finished() {
+                export = None;
+            }
+        }
+        let job = if running.is_some() || export.is_some() {
             match rx.recv_timeout(Duration::from_millis(20)) {
                 Ok(j) => j,
                 Err(RecvTimeoutError::Timeout) => continue,
@@ -188,6 +213,22 @@ fn run(rx: &Receiver<Job>, cancel: &AtomicBool, deliver: &dyn Fn(Done)) {
         };
         if cancel.load(Ordering::Relaxed) {
             return;
+        }
+        // Q11:
+        match job {
+            Job::Export(req) => {
+                if export.is_none() {
+                    export = Some(ExportRun::start(*req));
+                }
+                continue;
+            }
+            Job::CancelExport => {
+                if let Some(e) = &export {
+                    e.cancel();
+                }
+                continue;
+            }
+            _ => {}
         }
         if let Some(d) = handle(job, &mut running) {
             send(d);
@@ -239,6 +280,7 @@ fn handle(job: Job, running: &mut Running) -> Option<Done> {
             *running = None;
             None
         }
+        Job::Export(_) | Job::CancelExport => None, // handled by `run` (Q11)
         Job::Call { what, f } => catch_unwind(AssertUnwindSafe(f))
             .unwrap_or_else(|e| Some(Done::Failed(panic_text(&what, &*e)))),
     }

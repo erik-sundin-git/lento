@@ -2848,7 +2848,9 @@ dependencies = [
  "lento-config",
  "lento-control",
  "lento-engine",
+ "lento-render",
  "lento-session",
+ "lento-types",
  "png",
 ]
 
