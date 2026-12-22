@@ -18,6 +18,7 @@ mod q11;
 mod q11_view;
 mod qmltest;
 mod smoke;
+mod stems;
 mod snapshot;
 mod tr_style;
 mod wave;

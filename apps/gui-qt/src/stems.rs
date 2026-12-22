@@ -730,10 +730,14 @@ fn cache_text(s: &State) -> String {
     }
 }
 
-fn set<T: PartialEq>(cur: &T, new: T, f: impl FnOnce(T)) {
-    if *cur != new {
-        f(new);
-    }
+/// Sets a property only when it changed (the setters would emit anyway).
+macro_rules! upd {
+    ($s:expr, $get:ident, $set:ident, $v:expr) => {{
+        let v = $v;
+        if *$s.$get() != v {
+            $s.as_mut().$set(v);
+        }
+    }};
 }
 
 impl qobject::StemsModel {
@@ -753,28 +757,28 @@ impl qobject::StemsModel {
         self.as_mut().set_busy(s.busy);
         self.as_mut().set_progress(f64::from(s.progress));
         let t = QString::from(&if s.busy { stage_text(s) } else { String::new() });
-        set(self.stage(), t, |v| self.as_mut().set_stage(v));
+        upd!(self, stage, set_stage, t);
         let e = QString::from(s.error.as_deref().unwrap_or_default());
-        set(self.error(), e, |v| self.as_mut().set_error(v));
+        upd!(self, error, set_error, e);
         self.as_mut().set_loaded(!rows.is_empty());
         let t = QString::from(&cache_text(s));
-        set(self.cache_text(), t, |v| self.as_mut().set_cache_text(v));
+        upd!(self, cache_text, set_cache_text, t);
         let d = s.needs_model.as_ref().map_or_else(String::new, |(_, mb)| {
             now_args("stems-download-model", &[("mb", mb.to_string())])
         });
         let d = QString::from(&d);
-        set(self.download_text(), d, |v| self.as_mut().set_download_text(v));
+        upd!(self, download_text, set_download_text, d);
         let r = QString::from(&rows_json(&rows));
-        set(self.rows(), r, |v| self.as_mut().set_rows(v));
+        upd!(self, rows, set_rows, r);
         let pr = QString::from(&strings_json(&preset_names(p.view())));
-        set(self.presets(), pr, |v| self.as_mut().set_presets(v));
+        upd!(self, presets, set_presets, pr);
         if let Some(setup) = p.stems_setup() {
             let b: Vec<String> = setup.backends.iter().map(backend_label).collect();
             let b = QString::from(&strings_json(&b));
-            set(self.backends(), b, |v| self.as_mut().set_backends(v));
+            upd!(self, backends, set_backends, b);
             let pf: Vec<String> = setup.profiles.iter().map(|i| i.label.clone()).collect();
             let pf = QString::from(&strings_json(&pf));
-            set(self.profiles(), pf, |v| self.as_mut().set_profiles(v));
+            upd!(self, profiles, set_profiles, pf);
         }
     }
 }
@@ -792,6 +796,6 @@ impl qobject::KeyModel {
             return;
         };
         let t = QString::from(&key_label(p.key(), p.shown().pitch));
-        set(self.label(), t, |v| self.as_mut().set_label(v));
+        upd!(self, label, set_label, t);
     }
 }
