@@ -40,7 +40,8 @@
             dontUseCmakeConfigure = true; # cmake is only for a -sys crate build script
             buildInputs = [ pkgs.rubberband pkgs.alsa-lib pkgs.pipewire pkgs.libjack2 ] ++ qtPkgsOf pkgs;
             # cxx-qt-build finds the merged Qt modules through this qmake (see qtEnvOf).
-            QMAKE = "${qtEnvOf pkgs}/bin/qmake";
+            # qtbase's setup hook exports its own QMAKE, so set ours right before the build.
+            preBuild = "export QMAKE=${qtEnvOf pkgs}/bin/qmake";
             # wrapQtAppsHook wraps every binary in bin/ (Qt plugin and QML paths) with these too.
             preFixup = ''
               qtWrapperArgs+=(

@@ -379,7 +379,7 @@ fn check_parts(lint: bool, test: bool) -> Result<(), String> {
         ])?;
     }
     if test {
-        // GUI snapshots render in software Vulkan when the dev shell provides lavapipe.
+        // Qt GUI goldens render in software Vulkan when the dev shell provides lavapipe.
         let env = lavapipe_env();
         // nextest (dev shell) runs every test in its own process, in parallel across binaries;
         // it skips doctests, so those run separately. Plain `cargo test` without nextest.
@@ -469,7 +469,7 @@ fn check_parts(lint: bool, test: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// Env for steps that render GUI snapshots: software Vulkan when the shell has lavapipe.
+/// Env for steps that render the Qt goldens: software Vulkan when the shell has lavapipe.
 fn lavapipe_env() -> Vec<(&'static str, std::ffi::OsString)> {
     let mut env = Vec::new();
     if let Some(icd) = std::env::var_os("LAVAPIPE_ICD") {

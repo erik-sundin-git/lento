@@ -24,7 +24,7 @@ This plan combines 15 research drafts written by 5 agent teams. The drafts are i
 | Layer | Choice | Fallback / notes |
 |---|---|---|
 | Language | **Rust** (Cargo workspace) | Two independent teams picked it (`t3-a1` scored it 91/95; `t4-a3` chose it for the waveform). Its type system rules out data races on the audio thread, and everything tests headless with `cargo test`. |
-| GUI | **egui / eframe (wgpu)**, tested with `egui_kittest` | Runner-up: GTK4/libadwaita via gtk-rs. Only `apps/gui` would change. Rejected JUCE (AGPL on Linux, X11 only, no portals) and Slint (no custom drawing). |
+| GUI | **Qt 6 / QML through cxx-qt** (ADR 0012; was egui/eframe) | Only `apps/gui` changes with the toolkit. Rejected JUCE (AGPL on Linux, X11 only, no portals) and Slint (no custom drawing). |
 | CLI | `clap` + `ratatui` for the terminal player | `t4-a2` |
 | Time-stretch | **Rubber Band v3**, using the R3 "finer" engine for playback and export | **R3 short-window** while dragging the speed slider and in low-CPU mode. R2 is optional, and only with TransientsMixed, because its default "crisp" mode shifts sustained pitch by up to 34 cents. Instances are warmed up off the audio thread (R3 allocates heavily on its first calls). Signalsmith Stretch (MIT) is a second engine behind the `Stretcher` trait. See ADR 0001. |
 | Decoding | **Symphonia 0.6** (pure Rust) by default, plus `symphonia-adapter-libopus` for Opus | We apply the AAC/MP4 edit-list trim and the Matroska end padding ourselves, and correct libopus's seek offset ourselves. **The optional FFmpeg feature** covers HE-AAC, WMA and rare formats. See ADR 0002. |
@@ -201,7 +201,7 @@ Frontends talk only to `engine` and `render`. `dsp` has no I/O and starts no thr
 | R3 delay (~0.1–0.2 s) makes the speed slider feel slow | Switch to R2 while dragging, then cross over to R3 after release |
 | The drawn playhead drifts from what is heard | Latency-compensated estimator, a nightly loopback test, a manual offset |
 | Symphonia format gaps | Optional FFmpeg feature, measured in M0 spike 2 |
-| egui doesn't look native | Careful theming. GTK4 fallback; only the GUI crate changes. |
+| The GUI doesn't look native | Qt 6 with a careful style (ADR 0012); only the GUI crate changes. |
 | AI-written code copies licensed code it has memorised, or touches trademarks | Clean-room spec, provenance checkbox, vendor-name grep, licence checks in CI |
 | Stem-separation model licences | Download models on demand, track them in `docs/legal/MODELS.md`, legal review |
 

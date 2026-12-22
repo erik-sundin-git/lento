@@ -1,10 +1,10 @@
 # `lento-control` context pack
 
 Toolkit-free control layer shared by the GUI and the terminal player (ADR 0006, SPEC-INPUT-001).
-No egui, crossterm or ratatui here: each frontend converts its keys into `control::Key`.
+No GUI toolkit, crossterm or ratatui here: each frontend converts its keys into `control::Key`.
 
 ## Summary
-Toolkit-free control layer shared by the GUI and the terminal player (ADR 0006): actions, view state, key maps and pure frontend logic. No egui, crossterm or ratatui here.
+Toolkit-free control layer shared by the GUI and the terminal player (ADR 0006): actions, view state, key maps and pure frontend logic. No GUI toolkit, crossterm or ratatui here.
 - `Action`, `View`, `plan(&mut View, Action) -> Plan { commands, save, quit }`: pure; the frontend sends the `commands` to the engine and calls `note_sent` for each.
 - `Key { code, mods }`, `tui_map`, `gui_map`, `prompt_key`: each frontend converts its own key events to `Key`.
 - `session` module: `SessionCtx`, `open_song`, `restore`, `sync`, `save` wire a song's session to a `View`.
@@ -121,9 +121,9 @@ v.follow_playhead(t)       // keeps t at 1/3 of the width when follow is active
 
 - `gui_map(Key) -> Option<Action>`: player actions (play, seek, loop, markers, speed/pitch, `Ctrl+L`, `1`-`9`, `0`, `T`, `C`, pedals PgUp/PgDn). `gui_ui(Key) -> Option<UiAction>`: window things that are not `Action`s (`Open`, `Save`, `Settings`, `ZoomLoop`, `ZoomSong`, `ZoomIn`/`ZoomOut` (`Ctrl+=` / `Ctrl+-`, about the playhead), `ToggleFollow`, `Help`).
 - `gui_help() -> Vec<(group_id, Vec<(keys, what_id)>)>` (the GUI translates the ids) for the `?` overlay. Letters are lower case; Shift is part of the key (`Shift+-` is -1 point), except for `?`.
-- GUI adapter: `apps/gui/src/keys.rs` (egui to `Key`, `Key::Plus` is shifted `=`, AltGr symbols are plain). `Ctrl+,` calls `App::open_settings()` (M3-11). `Aux::nudge_step` (seconds, default 0.01) is the plain-arrow nudge of a selected loop edge; the GUI sets it from the settings (Shift stays 100 ms, Ctrl 1 ms). `View::recall_loop_id(id)` recalls a saved loop by id.
+- GUI adapter: `apps/gui/src/keys.rs` (Qt key events to `Key`, `Key::Plus` is shifted `=`, AltGr symbols are plain). `Ctrl+,` calls the settings dialog (M3-11). `Aux::nudge_step` (seconds, default 0.01) is the plain-arrow nudge of a selected loop edge; the GUI sets it from the settings (Shift stays 100 ms, Ctrl 1 ms). `View::recall_loop_id(id)` recalls a saved loop by id.
 - `B`/`E` are mapped since M4-12 (`Action::Mix`, see "EQ & Mix").
-- Focus (`apps/gui/src/keys.rs::take`): only a focused text field blocks shortcuts; a focused button or value field keeps its plain arrows. Taken keys cancel egui's Tab/arrow focus move; Tab also drops focus. `+` is read as Shift+`=` (US layout); on layouts with a separate `+` key it steps ±1, not ±5.
+- Focus (`apps/gui/src/keys.rs::take`): only a focused text field blocks shortcuts; a focused button or value field keeps its plain arrows. Tab also drops focus. `+` is read as Shift+`=` (US layout); on layouts with a separate `+` key it steps ±1, not ±5.
 
 ## Window shell and menu
 

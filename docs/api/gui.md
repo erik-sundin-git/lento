@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 # `lento-gui` context pack
 
-Qt 6 / QML desktop GUI (ADR 0012), beside the egui `apps/gui` until the switch.
+Qt 6 / QML desktop GUI (ADR 0012), it replaced the egui GUI (Q18).
 
 ## Summary
 Binary `lento-gui`: a QML `ApplicationWindow` titled "Lento" plus Rust QObjects built with cxx-qt (pinned `=0.10.0`). Depends on `lento-control`, `lento-engine`, `lento-session` (dev: `lento-audio-out` for the null backend, `hound`).

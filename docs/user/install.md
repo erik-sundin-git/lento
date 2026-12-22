@@ -8,16 +8,16 @@ A Flatpak on Flathub is planned for a later release. It is not published yet.
 
 ## Release tarball
 Each release on the project's releases page carries:
-- `lento-<version>-linux-x86_64.tar.gz`: the `lento` and `lento-gui` binaries, licence and
+- `lento-<version>-linux-x86_64.tar.gz`: the `lento` terminal program, licence and
   third-party notices;
-- `lento-gui-<version>-linux-x86_64.tar.gz`: the new Qt window program (preview, see below)
-  with its own copy of Qt;
+- `lento-gui-<version>-linux-x86_64.tar.gz`: the `lento-gui` window program (Qt 6) with its
+  own copy of Qt;
 - `lento-<version>-src.tar.gz`: the full source with all vendored crates, as the GPL requires;
 - `lento-gui-<version>-qt-src.tar`: the source of the bundled Qt (LGPL);
 - `lento-<version>.cdx.json`, `lento-gui-<version>.cdx.json`: software bills of materials;
 - `SHA256SUMS`: checksums of the files above.
 
-1. Download the binary tarball and `SHA256SUMS`, then check it:
+1. Download the tarball you want and `SHA256SUMS`, then check it:
    `sha256sum --ignore-missing -c SHA256SUMS`.
 2. Unpack it and run `lento-gui` (window) or `lento` (terminal). Put them on your `PATH` if
    you like.
@@ -28,9 +28,8 @@ directly; it has no native PipeWire output. On a PipeWire system sound plays thr
 PipeWire's PulseAudio server (`pipewire-pulse`) or its ALSA plugin (`pipewire-alsa`); most
 distributions install one of them by default. The Nix flake build uses PipeWire directly.
 
-### Qt window program (preview)
-`lento-gui-<version>-linux-x86_64.tar.gz` holds the Qt 6 version of the window program
-that will replace `lento-gui`. Unpack it and run `./lento-gui` (a small launcher script
+### The window program
+`lento-gui-<version>-linux-x86_64.tar.gz` holds the Qt 6 window program. Unpack it and run `./lento-gui` (a small launcher script
 that starts `bin/lento-gui` with the Qt in `lib/`, `plugins/` and `qml/`). It needs the
 same glibc and sound setup as above, plus the X11/Wayland, OpenGL, font and D-Bus libraries
 that every desktop installs. On a minimal Debian 12 or Ubuntu 22.04 system install:
