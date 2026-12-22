@@ -45,6 +45,18 @@ pub struct StemsSetup {
     pub backends: Vec<Backend>,
     /// The choices for a second pass on one stem (ADR 0011).
     pub profiles: Vec<ProfileInfo>,
+    /// Q25 test seam: a download that touches no network (see [`FakeDownload`]).
+    pub fake_download: Option<FakeDownload>,
+}
+
+/// Q25: a model download of `steps` steps of `step_ms` each that then succeeds (and splits
+/// with `then`) or fails with `error`. For tests; the real download is `ModelDownload`.
+#[derive(Debug, Clone)]
+pub struct FakeDownload {
+    pub steps: u32,
+    pub step_ms: u64,
+    pub error: Option<String>,
+    pub then: Backend,
 }
 
 impl Default for StemsSetup {
@@ -60,6 +72,7 @@ impl Default for StemsSetup {
             models: None,
             backends,
             profiles: stems::lead_backing_profiles(),
+            fake_download: None,
         }
     }
 }
@@ -286,6 +299,7 @@ fn work(req: &Request, tx: &Sender<Update>, cancel: &AtomicBool) -> Out {
             send(u);
         }
         Kind::Split { backend, download } => {
+            let mut backend = backend;
             send(Update::Stage(Stage::Preparing));
             let pcm = req
                 .pcm
@@ -305,7 +319,12 @@ fn work(req: &Request, tx: &Sender<Update>, cancel: &AtomicBool) -> Out {
                 if !*download {
                     return Err(Update::NeedsModel(m.clone(), mb));
                 }
-                download_model(store, m, tx, cancel)?;
+                if let Some(f) = &req.setup.fake_download {
+                    fake_download(f, tx, cancel)?; // Q25
+                    backend = &f.then;
+                } else {
+                    download_model(store, m, tx, cancel)?;
+                }
             }
             match stems::open_in(&cache, &id, backend, pcm, models.as_ref())
                 .map_err(Update::Failed)?
@@ -372,6 +391,19 @@ fn split_run(
     })))
 }
 
+// Q25
+fn fake_download(f: &FakeDownload, tx: &Sender<Update>, cancel: &AtomicBool) -> Out {
+    let _ = tx.send(Update::Stage(Stage::Downloading));
+    for i in 1..=f.steps {
+        std::thread::sleep(Duration::from_millis(f.step_ms));
+        if cancel.load(Ordering::Relaxed) {
+            return Err(Update::Cancelled);
+        }
+        let _ = tx.send(Update::Progress(i as f32 / f.steps as f32));
+    }
+    f.error.clone().map_or(Ok(()), |e| Err(Update::Failed(e)))
+}
+
 fn download_model(store: &Models, id: &str, tx: &Sender<Update>, cancel: &AtomicBool) -> Out {
     let _ = tx.send(Update::Stage(Stage::Downloading));
     let d = ModelDownload::start(store.clone(), id).map_err(Update::Failed)?;
@@ -402,6 +434,8 @@ pub struct State {
     pub error: Option<String>,
     /// The built-in model to download and its size in MB.
     pub needs_model: Option<(String, u64)>,
+    /// Q25: the offer a running download came from; back after a failure.
+    pub offered: Option<(String, u64)>,
 }
 
 impl State {
@@ -412,7 +446,7 @@ impl State {
         self.progress = 0.0;
         self.resplit = resplit;
         self.error = None;
-        self.needs_model = None;
+        self.offered = self.needs_model.take().or(self.offered.take());
     }
 
     /// Applies one update of the running job; the stems to load, if it brought some.
@@ -425,6 +459,7 @@ impl State {
             Update::Progress(p) => self.progress = p.clamp(0.0, 1.0),
             Update::Loaded(l) => {
                 self.busy = false;
+                self.offered = None;
                 self.loaded = Some((l.model.clone(), l.from_cache));
                 return Some(l);
             }
@@ -435,6 +470,9 @@ impl State {
             }
             Update::Failed(e) => {
                 self.busy = false;
+                if self.stage == Stage::Downloading {
+                    self.needs_model = self.offered.take(); // Q25: offer it again
+                }
                 self.error = Some(e);
             }
         }

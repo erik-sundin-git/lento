@@ -37,6 +37,8 @@ pulseaudio = ["lento-engine/pulseaudio", "lento-control/pulseaudio"]
 # Tests drive the engine on the null audio backend (a wall clock, no sound card; CLAUDE.md).
 [dev-dependencies]
 hound = "3.5.1"
+# Decodes exported FLAC and Ogg files in the S14 test (test-only; the app never decodes).
+lento-decode = { path = "../../crates/decode" }
 lento-audio-out = { path = "../../crates/audio-out" }
 # Snapshot tests decode PNGs; `png` is already in Cargo.lock (egui side), no new crate.
 png = "0.18"

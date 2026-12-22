@@ -23,12 +23,12 @@ Names are abbreviated; "tst_x" is a QML file under `tests/gui-qt/qml/`.
 | mouse | `wave_input.rs`, `tst_wave_input`, `wave.rs` | `control::mouse` | cursor shape, pinch (egui touch) | - |
 | panels | `tst_shell` regions, resize, widths; `presenter.rs` widths saved | - | sheet/drawer 800 px layout (egui adaptive) | user EQ presets file: left |
 | playlists | `files.rs` list ops, `player.rs` auto-advance, missing grey, step; `tst_sidebar` | `control::playlist` | - | - |
-| scenario / scenario_m4 | pieces: `player.rs`, `files.rs`, `loops.rs`, `stems.rs` | - | whole-window scripts | S14 loop x4 export: **ported (wav)**; S1-S7 and S9-S13 reopen: **gap** (no session save) |
+| scenario / scenario_m4 | pieces: `player.rs`, `files.rs`, `loops.rs`, `stems.rs` | - | whole-window scripts | S14 loop x4 export: **ported (wav, FLAC, Ogg)**; S1-S7 and S9-S13 reopen: **gap** (no session save) |
 | settings | `q11.rs` values clamped, config edits, async save; `tst_pages` dialog | `config` crate | - | quality, crossfade, pre-roll, count-in, nudge step, offset **reach the engine**: **gap** (no Qt path; see Gaps) |
 | shell | `tst_shell`, `smoke.rs`, goldens | - | header buttons removed (egui) | - |
 | slots | `loops.rs` named loops; `tst_loops` 7 | `control::slots` | - | empty-slot recall, save without loop, slot key recall: **ported** |
 | stage | `stage.rs` golden; `tst_shell` stage tests (F11/Esc, 64 px) | `control::stage` | snapshots | Ctrl+B / Ctrl+D inert in stage, Esc ignored with settings open, loop name: `tst_shell`, `tst_loops::test_zz2` (Q23) |
-| stems_panel | `stems.rs` ac1-ac3 (split, cancel, cached, resplit, mixer, key), `tst_stems` | `control::stems`, `mixer` | snapshots | missing built-in model offer, download progress/cancel/failure text, stem export: left (see Left) |
+| stems_panel | `stems.rs` ac1-ac3 (split, cancel, cached, resplit, mixer, key), `tst_stems` | `control::stems`, `mixer` | snapshots | missing built-in model offer, download progress/cancel/failure text, stem-mix export: **ported** (Q25) |
 | trainer / trainer_panel | `pages.rs` ranges, options, runs, gate steps + chime; `tst_pages` | `control::trainer_ui` | - | settings survive a reopen: **gap** (no session save) |
 | transport | `player.rs` open/play/seek/speed/loop; `tst_shell` transport names | - | 44 px targets (QML sizes) | loop toggle without a region message, seek keys: **ported** |
 | values | `tst_pages` (speed steps, clamp, typed, reset, badge) | `control::practice` | dial drag log scale (egui) | BPM typed / tap: **ported** (Q24: `player.rs` bpm tests, `tst_value_control`) |
@@ -66,5 +66,4 @@ Names are abbreviated; "tst_x" is a QML file under `tests/gui-qt/qml/`.
 
 ## Left (not ported, in value order)
 
-stems: model download offer/progress/cancel/failure and stem-mix export, user EQ presets
-(config file), mix meter and clip light, FLAC/Ogg length of S14, sheet layout at 800 px (egui-specific).
+user EQ presets (config file), mix meter and clip light, sheet layout at 800 px (egui-specific).
