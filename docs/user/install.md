@@ -39,8 +39,9 @@ sudo apt install libasound2 libdbus-1-3 libegl1 libfontconfig1 libfreetype6 libg
   libglib2.0-0 libgssapi-krb5-2 libopengl0 libwayland-client0 libwayland-cursor0 \
   libwayland-egl1 libx11-6 libx11-xcb1 libxcb-cursor0 libxcb-glx0 libxcb-icccm4 \
   libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-render0 \
-  libxcb-shape0 libxcb-shm0 libxcb-sync1 libxcb-xfixes0 libxcb-xinput0 libxcb-xkb1 \
-  libxcb1 libxkbcommon-x11-0 libxkbcommon0 fonts-dejavu-core
+  libxcb-shape0 libxcb-shm0 libxcb-sync1 libxcb-util1 libxcb-xfixes0 libxcb-xinput0 \
+  libxcb-xkb1 libxcb1 libsm6 libice6 libzstd1 libbrotli1 libxkbcommon-x11-0 libxkbcommon0 \
+  fonts-dejavu-core
 ```
 (`libxcb-cursor0` is the one most often missing.) The bundled Qt draws its own Fusion style
 with your desktop's colours, not the native KDE or GNOME look; `LENTO_QT_STYLE=Basic` picks

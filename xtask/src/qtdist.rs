@@ -657,7 +657,7 @@ pub fn build(
     for x in &extras {
         copy(&lic.join(x.licence), &b.join("licenses").join(x.licence))?;
         table.push_str(&format!(
-            "  {} {} ({}; Qt's build, unmodified)  {}, see licenses/{}\n    {}  sha256 {}\n",
+            "  {} {} ({}; as shipped in Qt's lib/)  {}, see licenses/{}\n    {}  sha256 {}\n",
             x.name,
             x.version,
             x.sonames.join(" "),

@@ -71,7 +71,8 @@ build() {
       ninja -C build install >/dev/null
     fi
     command -v cargo-cyclonedx >/dev/null || cargo install -q --locked cargo-cyclonedx --version $CYCLONEDX_VERSION
-    export \$(bash /work/src/packaging/qt/fetch.sh /work/qt | tail -2 | xargs)
+    bash /work/src/packaging/qt/fetch.sh /work/qt | tail -2 > /work/qt.env
+    while IFS='=' read -r k v; do export \"\$k=\$v\"; done < /work/qt.env
     export PKG_CONFIG_PATH=/work/rb/prefix/lib/pkgconfig LENTO_RUBBERBAND_SRC=/work/rb/\$f
     cd /work/src && rm -rf dist && cargo xtask dist-qt 2>&1 | tail -6"
   rm -rf "$W/dist"; cp -a "$W/work/src/dist" "$W/dist"
