@@ -526,7 +526,7 @@ fn list_rig(tracks: &[PathBuf]) -> (Rig, lento_gui_qt::files::Shared) {
 
 fn current_title(set: &lento_gui_qt::files::Shared) -> String {
     let j = set.lock().expect("lock").tracks_json();
-    let at = j.find("\"current\":true").map_or(0, |i| i);
+    let at = j.find("\"current\":true").unwrap_or(0);
     j[..at]
         .rsplit("\"title\":\"")
         .next()
@@ -584,7 +584,7 @@ fn a_failed_open_greys_the_track() {
     let dir = temp_dir("q12-fail");
     let bad = dir.join("bad.wav");
     std::fs::write(&bad, b"not audio").expect("write");
-    let (mut r, set) = list_rig(&[bad.clone()]);
+    let (mut r, set) = list_rig(std::slice::from_ref(&bad));
     r.player.open(bad);
     r.until("the failure", |p| p.shown().status.contains("bad.wav"));
     assert!(

@@ -321,11 +321,13 @@ impl qobject::LibraryModel {
         let (r, p, t, a) = {
             let this = self.as_ref();
             let l = &this.rust().lib;
+            // One lock for all three (a second `sets()` in the same expression would deadlock).
+            let sets = l.sets();
             (
                 recent.then(|| l.recent_json()),
-                l.sets().lists_json(),
-                l.sets().tracks_json(),
-                l.sets().active().map_or(-1, |a| a as i32),
+                sets.lists_json(),
+                sets.tracks_json(),
+                sets.active().map_or(-1, |a| a as i32),
             )
         };
         if let Some(r) = r {
