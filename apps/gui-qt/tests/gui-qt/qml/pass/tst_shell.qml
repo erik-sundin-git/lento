@@ -60,7 +60,10 @@ TestCase {
         const s = shell()
         compare(s.clampWidth(10, s.sidebarMin, s.sidebarMax), 160)
         compare(s.clampWidth(9999, s.sidebarMin, s.sidebarMax), 480)
-        compare(s.clampWidth(10, s.drawerMin, s.drawerMax), 340)
+        // The drawer's minimum is 340 px or the tab labels' width, whichever is larger (Q27).
+        verify(s.drawerMin >= 340)
+        verify(s.drawerMin >= find(s, "drawer").tabsNeed)
+        compare(s.clampWidth(10, s.drawerMin, s.drawerMax), s.drawerMin)
         compare(s.clampWidth(9999, s.drawerMin, s.drawerMax), 600)
     }
 
