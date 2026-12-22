@@ -59,45 +59,116 @@ const QML_DROP: &[&str] = &[
     "QtQuick/LocalStorage",
 ];
 
-/// Libraries the bundle may take from the user's system. Each one is in a package listed in
+/// Libraries the bundle may take from the user's system, by soname (`*` ends a glibc-family
+/// prefix whose sonames vary by architecture). Each one is in a package listed in
 /// `packaging/qt/debian-12-packages.txt` and docs/user/install.md; anything else must be bundled.
 const QT_SYSTEM_LIBS: &[&str] = &[
-    "libc.so",
-    "libm.so",
-    "libdl.so",
-    "libpthread.so",
-    "librt.so",
-    "ld-linux",
-    "libgcc_s.so",
-    "libstdc++.so",
-    "libasound.so",
-    "libz.so",
-    "libzstd.so",
-    "libbrotli",
-    "libresolv.so",
-    "libSM.so",
-    "libICE.so",
-    "libX11.so",
-    "libX11-xcb.so",
-    "libxcb",
-    "libxkbcommon.so",
-    "libxkbcommon-x11.so",
-    "libGL.so",
-    "libEGL.so",
-    "libOpenGL.so",
-    "libGLX.so",
-    "libfontconfig.so",
-    "libfreetype.so",
-    "libglib-2.0.so",
-    "libgthread-2.0.so",
-    "libdbus-1.so",
-    "libgssapi_krb5.so",
-    "libwayland-client.so",
-    "libwayland-cursor.so",
-    "libwayland-egl.so",
-    "libdrm.so",
-    "libgbm.so",
+    "libc.so.6",
+    "libm.so.6",
+    "libdl.so.2",
+    "libpthread.so.0",
+    "librt.so.1",
+    "libresolv.so.2",
+    "ld-linux*",
+    "libgcc_s.so.1",
+    "libstdc++.so.6",
+    "libasound.so.2",
+    "libz.so.1",
+    "libzstd.so.1",
+    "libbrotlicommon.so.1",
+    "libbrotlidec.so.1",
+    "libSM.so.6",
+    "libICE.so.6",
+    "libX11.so.6",
+    "libX11-xcb.so.1",
+    "libxcb.so.1",
+    "libxcb-cursor.so.0",
+    "libxcb-glx.so.0",
+    "libxcb-icccm.so.4",
+    "libxcb-image.so.0",
+    "libxcb-keysyms.so.1",
+    "libxcb-randr.so.0",
+    "libxcb-render-util.so.0",
+    "libxcb-render.so.0",
+    "libxcb-shape.so.0",
+    "libxcb-shm.so.0",
+    "libxcb-sync.so.1",
+    "libxcb-util.so.1",
+    "libxcb-xfixes.so.0",
+    "libxcb-xinput.so.0",
+    "libxcb-xkb.so.1",
+    "libxkbcommon.so.0",
+    "libxkbcommon-x11.so.0",
+    "libGL.so.1",
+    "libEGL.so.1",
+    "libOpenGL.so.0",
+    "libGLX.so.0",
+    "libfontconfig.so.1",
+    "libfreetype.so.6",
+    "libglib-2.0.so.0",
+    "libgthread-2.0.so.0",
+    "libdbus-1.so.3",
+    "libgssapi_krb5.so.2",
+    "libwayland-client.so.0",
+    "libwayland-cursor.so.0",
+    "libwayland-egl.so.1",
+    "libdrm.so.2",
+    "libgbm.so.1",
 ];
+
+/// A non-Qt library that Qt's `lib/` ships and the bundle carries, with what its licence and
+/// SBOM entries need. The soname's real file must end in `.so.<version>`.
+pub struct ExtraLib {
+    pub sonames: &'static [&'static str],
+    pub name: &'static str,
+    pub version: &'static str,
+    pub spdx: &'static str,
+    /// Licence text in `packaging/licenses/`, copied into the bundle's `licenses/`.
+    pub licence: &'static str,
+    pub url: &'static str,
+    pub sha256: &'static str,
+}
+
+pub const QT_EXTRA_LIBS: &[ExtraLib] = &[ExtraLib {
+    sonames: &["libicudata.so.73", "libicui18n.so.73", "libicuuc.so.73"],
+    name: "icu4c",
+    version: "73.2",
+    spdx: "Unicode-DFS-2016 AND ICU",
+    licence: "ICU-73.txt",
+    url: "https://github.com/unicode-org/icu/releases/download/release-73-2/icu4c-73_2-src.tgz",
+    sha256: "818a80712ed3caacd9b652305e01afc7fa167e6f2e94996da44b90c2ab604ce1",
+}];
+
+/// The Qt source module (`packaging/qt/sources.sha256`) a bundled `libQt6*` library is built from.
+pub fn qt_module(lib: &str) -> Option<&'static str> {
+    let stem = lib.strip_prefix("libQt6")?.split(".so").next()?;
+    const BASE: &[&str] = &[
+        "Core",
+        "DBus",
+        "Gui",
+        "Network",
+        "OpenGL",
+        "Test",
+        "XcbQpa",
+        "Widgets",
+        "Concurrent",
+        "Xml",
+        "Sql",
+        "PrintSupport",
+        "OpenGLWidgets",
+    ];
+    if BASE.contains(&stem) {
+        Some("qtbase")
+    } else if stem.starts_with("Qml") || stem.starts_with("Quick") || stem.starts_with("Labs") {
+        Some("qtdeclarative")
+    } else if stem.starts_with("Wayland") || stem.starts_with("Wl") {
+        Some("qtwayland")
+    } else if stem.starts_with("Svg") {
+        Some("qtsvg")
+    } else {
+        None
+    }
+}
 
 /// `KEY=value` from `packaging/qt/bundle.env` text.
 pub fn env_value<'a>(text: &'a str, key: &str) -> Option<&'a str> {
@@ -151,7 +222,10 @@ pub fn rpath_to_lib(rel: &Path) -> String {
 
 /// Whether `lib` (a `NEEDED` entry) may come from the user's system.
 pub fn is_system_lib(lib: &str) -> bool {
-    QT_SYSTEM_LIBS.iter().any(|s| lib.starts_with(s))
+    QT_SYSTEM_LIBS.iter().any(|s| match s.strip_suffix('*') {
+        Some(prefix) => lib.starts_with(prefix),
+        None => lib == *s,
+    })
 }
 
 fn is_elf(p: &Path) -> bool {
@@ -277,6 +351,65 @@ fn bundle_qt(qt: &Path, bundle: &Path) -> Result<BTreeSet<String>, String> {
         .count();
     eprintln!("dist-qt: {n} Qt libraries bundled");
     Ok(system)
+}
+
+/// Every library in the bundle's `lib/` is accounted for: a `libQt6*` maps to a Qt source module
+/// in `packaging/qt/sources.sha256` (the LGPL source offer), anything else is in
+/// [`QT_EXTRA_LIBS`] with the version its real file in Qt's `lib/` carries. Returns the extras
+/// bundled.
+fn check_bundled_libs(
+    qt: &Path,
+    bundle: &Path,
+    sources: &[(String, String)],
+) -> Result<Vec<&'static ExtraLib>, String> {
+    let mut bad = Vec::new();
+    let mut extras: Vec<&'static ExtraLib> = Vec::new();
+    let entries = std::fs::read_dir(bundle.join("lib")).map_err(|e| e.to_string())?;
+    let mut names: Vec<String> = entries
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    for lib in names {
+        if lib.starts_with("libQt6") {
+            let covered = qt_module(&lib).is_some_and(|m| {
+                sources
+                    .iter()
+                    .any(|(_, f)| f.starts_with(&format!("{m}-everywhere-src-")))
+            });
+            if !covered {
+                bad.push(format!(
+                    "{lib} (no Qt source module in packaging/qt/sources.sha256)"
+                ));
+            }
+            continue;
+        }
+        let Some(x) = QT_EXTRA_LIBS
+            .iter()
+            .find(|x| x.sonames.contains(&lib.as_str()))
+        else {
+            bad.push(format!(
+                "{lib} (not in QT_EXTRA_LIBS: no licence or SBOM entry)"
+            ));
+            continue;
+        };
+        let real = std::fs::canonicalize(qt.join("lib").join(&lib)).map_err(|e| e.to_string())?;
+        let real = real.file_name().unwrap_or_default().to_string_lossy();
+        if !real.ends_with(&format!(".so.{}", x.version)) {
+            bad.push(format!("{lib} is {real}, QT_EXTRA_LIBS says {}", x.version));
+        }
+        if !extras.iter().any(|e| e.name == x.name) {
+            extras.push(x);
+        }
+    }
+    if bad.is_empty() {
+        Ok(extras)
+    } else {
+        Err(format!(
+            "bundled libraries not accounted for: {}",
+            bad.join(", ")
+        ))
+    }
 }
 
 const LAUNCHER: &str = r#"#!/bin/sh
@@ -408,6 +541,17 @@ pub fn qt_components(version: &str, sources: &[(String, String)]) -> String {
             )
         })
         .collect();
+    let extras = QT_EXTRA_LIBS.iter().map(|x| {
+        format!(
+            r#"{{"type":"library","bom-ref":"pkg:generic/{n}@{v}","name":"{n}","version":"{v}","licenses":[{{"expression":"{l}"}}],"purl":"pkg:generic/{n}@{v}","externalReferences":[{{"type":"distribution","url":"{u}","hashes":[{{"alg":"SHA-256","content":"{h}"}}]}}]}}"#,
+            n = x.name,
+            v = x.version,
+            l = x.spdx,
+            u = x.url,
+            h = x.sha256
+        )
+    });
+    let items: Vec<String> = items.into_iter().chain(extras).collect();
     format!("[{}]", items.join(","))
 }
 
@@ -478,6 +622,9 @@ pub fn build(
             .map_err(|e| e.to_string())?;
     }
     let system = bundle_qt(&qt, &b)?;
+    let sums = std::fs::read_to_string(root.join("packaging/qt/sources.sha256"))
+        .map_err(|e| e.to_string())?;
+    let extras = check_bundled_libs(&qt, &b, &parse_sources(&sums))?;
     // The binary itself: system loader, RUNPATH into lib/, nothing unknown.
     let print = |flag: &str| -> Result<String, String> {
         let o = Command::new("patchelf")
@@ -505,7 +652,32 @@ pub fn build(
     }
     let lic = root.join("packaging/licenses");
     let qt_notice = std::fs::read_to_string(lic.join("QT.txt")).map_err(|e| e.to_string())?;
-    let table = qt_licences(root, &src, &b.join("licenses"), &stage.join("qt-licences"))?;
+    let mut table = qt_licences(root, &src, &b.join("licenses"), &stage.join("qt-licences"))?;
+    let mut attributions = String::new();
+    for x in &extras {
+        copy(&lic.join(x.licence), &b.join("licenses").join(x.licence))?;
+        table.push_str(&format!(
+            "  {} {} ({}; Qt's build, unmodified)  {}, see licenses/{}\n    {}  sha256 {}\n",
+            x.name,
+            x.version,
+            x.sonames.join(" "),
+            x.spdx,
+            x.licence,
+            x.url,
+            x.sha256
+        ));
+        attributions.push_str(&format!(
+            "\n{} {} (bundled: {})\n  Licence: {}\n  Text: {}\n",
+            x.name,
+            x.version,
+            x.sonames.join(" "),
+            x.spdx,
+            x.licence
+        ));
+    }
+    let qa = b.join("licenses/QT-ATTRIBUTIONS.txt");
+    let head = std::fs::read_to_string(&qa).map_err(|e| e.to_string())?;
+    std::fs::write(&qa, head + &attributions).map_err(|e| e.to_string())?;
     let libs: Vec<&str> = system.iter().map(String::as_str).collect();
     let notice = format!(
         "{notice_head}\n{qt_notice}{table}{native}\nSystem libraries lento-gui-qt loads (not \
@@ -608,6 +780,7 @@ mod tests {
         }
         let json = qt_components(&v, &sources);
         assert!(json.contains("\"name\":\"qtbase\"") && json.contains("LGPL-3.0-only"));
+        assert!(json.contains("\"name\":\"icu4c\"") && json.contains("Unicode-DFS-2016"));
     }
 
     #[test]
@@ -616,5 +789,38 @@ mod tests {
         assert!(is_system_lib("libgssapi_krb5.so.2"));
         assert!(!is_system_lib("libicuuc.so.73"));
         assert!(!is_system_lib("libQt6Core.so.6"));
+        // Exact sonames: a new libxcb-* or libGL* dependency fails the build.
+        assert!(!is_system_lib("libxcb-composite.so.0"));
+        assert!(!is_system_lib("libGLESv2.so.2"));
+        assert!(is_system_lib("ld-linux-x86-64.so.2"));
+    }
+
+    #[test]
+    fn every_bundled_qt_library_maps_to_a_pinned_source_module() {
+        let sums =
+            std::fs::read_to_string(crate::root().join("packaging/qt/sources.sha256")).unwrap();
+        let sources = parse_sources(&sums);
+        // The q17k bundle's lib/ (Qt 6.12.0).
+        for lib in [
+            "libQt6Core.so.6",
+            "libQt6DBus.so.6",
+            "libQt6XcbQpa.so.6",
+            "libQt6QmlMeta.so.6",
+            "libQt6QuickVectorImageGenerator.so.6",
+            "libQt6QmlDesignSupport.so.6",
+            "libQt6Svg.so.6",
+            "libQt6WaylandClient.so.6",
+            "libQt6WlShellIntegration.so.6",
+        ] {
+            let m = qt_module(lib).unwrap_or_else(|| panic!("{lib}"));
+            assert!(sources.iter().any(|(_, f)| f.starts_with(m)), "{lib}: {m}");
+        }
+        assert_eq!(qt_module("libQt6ShaderTools.so.6"), None);
+        assert!(
+            crate::root()
+                .join("packaging/licenses")
+                .join(QT_EXTRA_LIBS[0].licence)
+                .exists()
+        );
     }
 }
