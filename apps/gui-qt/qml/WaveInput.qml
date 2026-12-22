@@ -5,7 +5,8 @@ import org.lento.app
 // Pointer input for the detail waveform (SPEC-GUI-002 AC3, SPEC-GUI-010). QML only forwards:
 // `WaveModel` (Rust) classifies the gesture (flag grab, click, drag, extend) and answers with
 // `gesture` signals; those go to `PlayerModel`, which edits the loop through control's mouse
-// methods. Wheel zooms around the pointer; Shift or a horizontal wheel pans.
+// methods. The wheel scrolls, Ctrl+wheel zooms around the pointer. A drag is only previewed
+// (`wave.previewA/B`); the loop changes on release.
 MouseArea {
     id: root
 
@@ -23,23 +24,25 @@ MouseArea {
     }
     onPositionChanged: m => {
         if (root.pressed)
-            root.wave.drag(m.x, (m.modifiers & Qt.ControlModifier) !== 0)
+            root.wave.drag(m.x)
     }
     onReleased: m => {
         root.wave.release(m.x, (m.modifiers & Qt.ControlModifier) !== 0)
         root.player.setDragging(false)
     }
-    onCanceled: root.player.setDragging(false)
+    onCanceled: {
+        root.wave.cancel()
+        root.player.setDragging(false)
+    }
     onDoubleClicked: m => root.wave.doubleClick(m.x)
     onWheel: w => root.wave.wheel(w.x, w.angleDelta.x, w.angleDelta.y,
-                                  (w.modifiers & Qt.ShiftModifier) !== 0)
+                                  (w.modifiers & Qt.ControlModifier) !== 0)
 
     Connections {
         target: root.wave
         function onGesture(kind: string, a: real, b: real, free: bool) {
             switch (kind) {
             case "seek": root.player.seek(a); break
-            case "preview": root.player.setLoop(a, b); break
             case "flagA": root.player.dragFlag(true, a, free); break
             case "flagB": root.player.dragFlag(false, a, free); break
             case "newLoop": root.player.dragLoop(a, b, free); break

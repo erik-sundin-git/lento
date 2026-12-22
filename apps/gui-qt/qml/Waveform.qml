@@ -13,10 +13,14 @@ Item {
     required property PlayerModel playerModel
     readonly property WaveModel model: wave
     readonly property bool hasSong: root.playerModel.duration > 0
-    readonly property bool hasLoop: hasSong && root.playerModel.loopA >= 0 && root.playerModel.loopB > root.playerModel.loopA
+    // The loop as drawn: the one being dragged (preview), else the player's.
+    readonly property bool previewing: wave.previewA >= 0
+    readonly property real shownA: root.previewing ? wave.previewA : root.playerModel.loopA
+    readonly property real shownB: root.previewing ? wave.previewB : root.playerModel.loopB
+    readonly property bool hasLoop: hasSong && root.shownA >= 0 && root.shownB > root.shownA
     readonly property real tabSize: 24 // logical px, same as `wave_input::TAB_PX`
     readonly property real overviewHeight: 44
-    readonly property color loopColor: root.playerModel.loopOn ? LentoStyle.accent : LentoStyle.textDim
+    readonly property color loopColor: root.playerModel.loopOn || root.previewing ? LentoStyle.accent : LentoStyle.textDim
 
     // Song seconds to x in this item (may lie outside it).
     function xAt(t: real): real {
@@ -60,8 +64,8 @@ Item {
         // Loop shading, behind the bars.
         Rectangle {
             visible: root.hasLoop
-            x: root.xAt(root.playerModel.loopA)
-            width: root.xAt(root.playerModel.loopB) - x
+            x: root.xAt(root.shownA)
+            width: root.xAt(root.shownB) - x
             height: detail.height
             color: Qt.rgba(root.loopColor.r, root.loopColor.g, root.loopColor.b, 0.18)
         }
@@ -73,7 +77,7 @@ Item {
         }
 
         Repeater {
-            model: root.hasLoop ? [root.playerModel.loopA, root.playerModel.loopB] : []
+            model: root.hasLoop ? [root.shownA, root.shownB] : []
             Rectangle {
                 required property real modelData
                 x: Math.round(root.xAt(modelData)) - width / 2
@@ -97,7 +101,7 @@ Item {
             Rectangle {
                 id: tab
                 required property bool modelData
-                readonly property real edge: Math.round(root.xAt(modelData ? root.playerModel.loopA : root.playerModel.loopB))
+                readonly property real edge: Math.round(root.xAt(modelData ? root.shownA : root.shownB))
                 x: modelData ? edge : edge - width
                 width: root.tabSize
                 height: root.tabSize

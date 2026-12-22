@@ -15,7 +15,7 @@ pub const GRAB_PX: f32 = 8.0;
 /// A flag's tab at the top is this many logical px square (A's hangs right, B's left).
 pub const TAB_PX: f32 = 24.0;
 /// The pointer must move this far from the press before it is a drag, not a click.
-pub const DRAG_PX: f32 = 4.0;
+pub const DRAG_PX: f32 = 3.0;
 
 /// What the view should do about a gesture step.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -23,12 +23,14 @@ pub enum Out {
     None,
     /// Click: seek (seconds).
     Seek(f64),
-    /// Live preview of a new or extended loop (edit, looping untouched or turned on).
+    /// Live preview of the loop being drawn, moved or extended. Shown by the view only; the
+    /// engine and the player's loop stay as they were until the release.
     Preview {
         a: f64,
         b: f64,
     },
-    /// Move a flag to `t` (`View::drag_flag`; keeps looping on or off). Sent live and at the end.
+    /// Released after a flag drag: move the flag to `t` (`View::drag_flag`; keeps looping on
+    /// or off).
     Flag {
         is_a: bool,
         t: f64,
@@ -132,7 +134,7 @@ impl Input {
     }
 
     /// Pointer moved with the button down (`free`: Ctrl, no snapping).
-    pub fn drag(&mut self, vp: &Viewport, x: f32, free: bool) -> Out {
+    pub fn drag(&mut self, vp: &Viewport, x: f32) -> Out {
         let Some(d) = self.drag.as_mut() else {
             return Out::None;
         };
@@ -142,7 +144,14 @@ impl Input {
         d.moved = true;
         let t = clamp(vp, vp.time_at(x));
         match (d.kind, d.base) {
-            (Kind::Flag(is_a), _) => Out::Flag { is_a, t, free },
+            (Kind::Flag(is_a), Some((a, b))) => {
+                // From the loop as it was at the press, so moves do not compound.
+                let o = if is_a { b } else { a };
+                Out::Preview {
+                    a: t.min(o),
+                    b: t.max(o),
+                }
+            }
             (Kind::Extend, Some(b)) => {
                 let (a, b) = extended_region(b, t);
                 Out::Preview { a, b }
@@ -173,24 +182,30 @@ impl Input {
         }
     }
 
-    /// Double-click at `x`: inside the loop toggles looping.
-    pub fn double_click(vp: &Viewport, loop_ab: Option<(f64, f64)>, x: f32) -> Out {
+    /// Double-click at `x`: toggles looping only when the (second) press was a plain,
+    /// unmoved press inside the loop: not on a flag, not with Shift. Ends the gesture.
+    pub fn double_click(&mut self, vp: &Viewport, loop_ab: Option<(f64, f64)>, x: f32) -> Out {
+        let plain = self
+            .drag
+            .take()
+            .is_some_and(|d| d.kind == Kind::New && !d.moved);
         let t = vp.time_at(x);
         match loop_ab {
-            Some((a, b)) if (a..=b).contains(&t) => Out::ToggleLoop,
+            Some((a, b)) if plain && (a..=b).contains(&t) => Out::ToggleLoop,
             _ => Out::None,
         }
     }
 }
 
-/// Wheel at `x`: vertical zooms around the pointer (up zooms in); Shift or a horizontal
-/// wheel pans (60 px a notch, up/left earlier). Returns nothing; the viewport changes.
-pub fn wheel(vp: &mut Viewport, x: f32, dx: f64, dy: f64, shift: bool) {
-    if dx.abs() > dy.abs() || shift {
-        let d = if dx.abs() > dy.abs() { dx } else { dy };
-        vp.pan_px((-d / 120.0 * 60.0) as f32);
-    } else if dy != 0.0 {
-        vp.zoom_at(x, 0.85_f64.powf(dy / 120.0));
+/// Wheel at `x`: Ctrl zooms around the pointer (up zooms in); otherwise it scrolls (60 px a
+/// notch, up or left is earlier), SPEC-GUI-002 AC3. Follow pauses until play.
+pub fn wheel(vp: &mut Viewport, x: f32, dx: f64, dy: f64, ctrl: bool) {
+    if ctrl {
+        if dy != 0.0 {
+            vp.zoom_at(x, 0.85_f64.powf(dy / 120.0));
+        }
+    } else {
+        vp.pan_px((-(dx + dy) / 120.0 * 60.0) as f32);
     }
     vp.pause_follow();
 }

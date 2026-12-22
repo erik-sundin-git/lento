@@ -97,12 +97,40 @@ TestCase {
         waitFor(function() { return Math.abs(player.position - 10) < 0.2 })
     }
 
-    function test_6_wheel_zooms_around_the_pointer() {
+    function test_6_ctrl_wheel_zooms_around_the_pointer_and_plain_wheel_scrolls() {
         const t = wf.model.timeAt(400)
         const spp = wf.model.secsPerPx
-        mouseWheel(wf, 400, dtop + 100, 0, 120)
+        mouseWheel(wf, 400, dtop + 100, 0, 120, Qt.NoButton, Qt.ControlModifier)
         verify(wf.model.secsPerPx < spp)
         fuzzyCompare(wf.model.timeAt(400), t, 0.02)
+        const z = wf.model.secsPerPx
+        const s = wf.model.viewStart
+        mouseWheel(wf, 400, dtop + 100, 0, -120)
+        verify(wf.model.viewStart > s)
+        compare(wf.model.secsPerPx, z)
+    }
+
+    function test_8_drag_only_previews_until_release_and_cancel_restores() {
+        wf.model.zoomToSong()
+        player.setLoopOn(true)
+        waitFor(function() { return player.loopOn })
+        const a = player.loopA
+        const b = player.loopB
+        const xa = px(a)
+        mousePress(wf, xa + 2, dtop + 100)
+        mouseMove(wf, xa + 30, dtop + 100)
+        mouseMove(wf, xa + 60, dtop + 100)
+        verify(wf.model.previewA >= 0, "preview shown")
+        wait(100) // the engine would have been told by now
+        compare(player.loopA, a)
+        compare(player.loopB, b)
+        wf.model.cancel()
+        compare(wf.model.previewA, -1)
+        mouseRelease(wf, xa + 60, dtop + 100)
+        wait(100)
+        compare(player.loopA, a)
+        compare(player.loopB, b)
+        compare(player.loopOn, true)
     }
 
     function test_7_overview_click_jumps() {

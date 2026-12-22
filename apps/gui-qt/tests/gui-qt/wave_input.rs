@@ -46,18 +46,26 @@ fn pixel_maps_to_time_and_keeps_its_time_when_zooming_or_changing_dpr() {
 }
 
 #[test]
-fn click_seeks_and_a_jitter_under_the_threshold_is_still_a_click() {
+fn click_seeks_and_a_jitter_under_three_px_is_still_a_click() {
     let mut w = wave(false);
     w.press(250.0, 100.0, false);
-    assert_eq!(w.drag(252.0, false), Out::None);
+    assert_eq!(w.drag(252.0), Out::None);
     assert_eq!(w.release(252.0, false), Out::Seek(25.0));
+}
+
+#[test]
+fn three_px_is_a_drag() {
+    let mut w = wave(false);
+    w.press(250.0, 100.0, false);
+    assert!(matches!(w.drag(253.0), Out::Preview { .. }));
+    assert!(matches!(w.release(253.0, false), Out::NewLoop { .. }));
 }
 
 #[test]
 fn drag_makes_a_loop_either_way_with_a_live_preview() {
     let mut w = wave(false);
     w.press(250.0, 100.0, false);
-    assert_eq!(w.drag(150.0, false), Out::Preview { a: 15.0, b: 25.0 });
+    assert_eq!(w.drag(150.0), Out::Preview { a: 15.0, b: 25.0 });
     assert_eq!(
         w.release(100.0, true),
         Out::NewLoop {
@@ -72,7 +80,7 @@ fn drag_makes_a_loop_either_way_with_a_live_preview() {
 fn drag_past_the_ends_clamps_to_the_song() {
     let mut w = wave(false);
     w.press(300.0, 100.0, false);
-    assert_eq!(w.drag(900.0, false), Out::Preview { a: 30.0, b: 60.0 });
+    assert_eq!(w.drag(900.0), Out::Preview { a: 30.0, b: 60.0 });
 }
 
 #[test]
@@ -98,22 +106,20 @@ fn flags_have_a_wide_grab_area_line_band_and_tab() {
 }
 
 #[test]
-fn flag_drag_moves_the_flag_and_does_not_seek() {
-    let mut w = wave(true);
+fn flag_drag_previews_from_the_press_time_loop_and_commits_on_release() {
+    let mut w = wave(true); // loop 10-20 s
     w.press(103.0, 100.0, false);
+    // Moves never compound: each preview starts from (10, 20), B stays the other edge.
+    assert_eq!(w.drag(130.0), Out::Preview { a: 13.0, b: 20.0 });
+    assert_eq!(w.drag(150.0), Out::Preview { a: 15.0, b: 20.0 });
+    // Past the other flag: the edges swap, the loop does not collapse.
+    assert_eq!(w.drag(250.0), Out::Preview { a: 20.0, b: 25.0 });
+    assert_eq!(w.drag(260.0), Out::Preview { a: 20.0, b: 26.0 });
     assert_eq!(
-        w.drag(130.0, false),
+        w.release(260.0, false),
         Out::Flag {
             is_a: true,
-            t: 13.0,
-            free: false
-        }
-    );
-    assert_eq!(
-        w.release(130.0, false),
-        Out::Flag {
-            is_a: true,
-            t: 13.0,
+            t: 26.0,
             free: false
         }
     );
@@ -123,10 +129,19 @@ fn flag_drag_moves_the_flag_and_does_not_seek() {
 }
 
 #[test]
+fn a_cancelled_gesture_sends_nothing() {
+    let mut w = wave(true);
+    w.press(103.0, 100.0, false);
+    assert!(matches!(w.drag(130.0), Out::Preview { .. }));
+    w.cancel();
+    assert_eq!(w.release(130.0, false), Out::None);
+}
+
+#[test]
 fn shift_drag_extends_the_loop() {
     let mut w = wave(true);
     w.press(300.0, 100.0, true);
-    assert_eq!(w.drag(400.0, false), Out::Preview { a: 10.0, b: 40.0 });
+    assert_eq!(w.drag(400.0), Out::Preview { a: 10.0, b: 40.0 });
     assert_eq!(
         w.release(400.0, false),
         Out::Extend {
@@ -137,29 +152,41 @@ fn shift_drag_extends_the_loop() {
 }
 
 #[test]
-fn double_click_inside_the_loop_toggles_it() {
+fn double_click_toggles_only_for_a_plain_unmoved_press_inside_the_loop() {
     let mut w = wave(true);
+    w.press(150.0, 100.0, false);
     assert_eq!(w.double_click(150.0), Out::ToggleLoop);
-    assert_eq!(w.double_click(300.0), Out::None);
-    assert_eq!(wave(false).double_click(150.0), Out::None);
+    w.press(300.0, 100.0, false);
+    assert_eq!(w.double_click(300.0), Out::None, "outside the loop");
+    w.press(101.0, 100.0, false);
+    assert_eq!(w.double_click(101.0), Out::None, "on a flag line");
+    w.press(150.0, 100.0, true);
+    assert_eq!(w.double_click(150.0), Out::None, "Shift");
+    w.press(150.0, 100.0, false);
+    let _ = w.drag(170.0);
+    assert_eq!(w.double_click(170.0), Out::None, "moved");
+    let mut n = wave(false);
+    n.press(150.0, 100.0, false);
+    assert_eq!(n.double_click(150.0), Out::None, "no loop");
 }
 
 #[test]
-fn wheel_zooms_around_the_pointer_and_shift_or_horizontal_pans() {
+fn wheel_scrolls_and_ctrl_wheel_zooms_around_the_pointer() {
     let mut w = wave(false);
     let t = w.viewport().time_at(300.0);
-    w.wheel(300.0, 0.0, 120.0, false);
-    assert!(w.viewport().secs_per_px() < 0.1, "wheel up zooms in");
+    w.wheel(300.0, 0.0, 120.0, true);
+    assert!(w.viewport().secs_per_px() < 0.1, "ctrl + wheel up zooms in");
     assert!((w.viewport().time_at(300.0) - t).abs() < 1e-6);
-    // Pan: zoomed in, so there is room to move.
+    let spp = w.viewport().secs_per_px();
     let s = w.viewport().start();
-    w.wheel(300.0, 0.0, -120.0, true);
-    assert!(w.viewport().start() > s, "shift + wheel down pans later");
+    w.wheel(300.0, 0.0, -120.0, false);
+    assert!(w.viewport().start() > s, "wheel down scrolls later");
+    assert_eq!(w.viewport().secs_per_px(), spp, "no zoom without Ctrl");
     let s = w.viewport().start();
     w.wheel(300.0, 120.0, 0.0, false);
     assert!(
         w.viewport().start() < s,
-        "horizontal wheel left pans earlier"
+        "horizontal wheel left scrolls earlier"
     );
 }
 

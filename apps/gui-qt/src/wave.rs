@@ -113,8 +113,8 @@ impl Wave {
         }
     }
 
-    pub fn drag(&mut self, x: f32, free: bool) -> Out {
-        self.input.drag(&self.viewport, x, free)
+    pub fn drag(&mut self, x: f32) -> Out {
+        self.input.drag(&self.viewport, x)
     }
 
     pub fn release(&mut self, x: f32, free: bool) -> Out {
@@ -123,13 +123,17 @@ impl Wave {
 
     /// Double-click: ends the gesture the second press began.
     pub fn double_click(&mut self, x: f32) -> Out {
-        self.input.cancel();
-        Input::double_click(&self.viewport, self.loop_ab, x)
+        self.input.double_click(&self.viewport, self.loop_ab, x)
     }
 
-    /// Wheel at `x`: zoom around the pointer, or pan with Shift / a horizontal wheel.
-    pub fn wheel(&mut self, x: f32, dx: f64, dy: f64, shift: bool) {
-        wave_input::wheel(&mut self.viewport, x, dx, dy, shift);
+    /// Abandon the gesture (the pointer grab was lost); nothing was sent, so nothing to undo.
+    pub fn cancel(&mut self) {
+        self.input.cancel();
+    }
+
+    /// Wheel at `x`: scroll, or zoom around the pointer with Ctrl.
+    pub fn wheel(&mut self, x: f32, dx: f64, dy: f64, ctrl: bool) {
+        wave_input::wheel(&mut self.viewport, x, dx, dy, ctrl);
     }
 
     /// Scrolls so that song time `t` is in the middle of the view.
@@ -277,6 +281,8 @@ pub mod qobject {
         #[qproperty(f64, view_start, cxx_name = "viewStart", READ, NOTIFY)]
         #[qproperty(f64, secs_per_px, cxx_name = "secsPerPx", READ, NOTIFY)]
         #[qproperty(bool, filled, READ, NOTIFY)]
+        #[qproperty(f64, preview_a, cxx_name = "previewA", READ, NOTIFY)]
+        #[qproperty(f64, preview_b, cxx_name = "previewB", READ, NOTIFY)]
         type WaveModel = super::WaveModelRust;
 
         /// Follow `player` (connect to its `ticked` signal). Null: ignored.
@@ -303,19 +309,22 @@ pub mod qobject {
         /// (`shift`) or starts a loop or a click. Results come as `gesture` signals.
         #[qinvokable]
         fn press(self: Pin<&mut WaveModel>, x: f64, y: f64, shift: bool);
-        /// Pointer moved with the button down (`ctrl`: no grid snapping).
+        /// Pointer moved with the button down (a preview only).
         #[qinvokable]
-        fn drag(self: Pin<&mut WaveModel>, x: f64, ctrl: bool);
+        fn drag(self: Pin<&mut WaveModel>, x: f64);
         /// Button up.
         #[qinvokable]
         fn release(self: Pin<&mut WaveModel>, x: f64, ctrl: bool);
-        /// Double-click at `x`: inside the loop emits `gesture("toggleLoop")`.
+        /// The pointer grab was lost: drop the gesture and its preview.
+        #[qinvokable]
+        fn cancel(self: Pin<&mut WaveModel>);
+        /// Double-click at `x`: a plain press inside the loop emits `gesture("toggleLoop")`.
         #[qinvokable]
         #[cxx_name = "doubleClick"]
         fn double_click(self: Pin<&mut WaveModel>, x: f64);
-        /// Wheel at `x` (angle deltas): zoom around the pointer; Shift or horizontal pans.
+        /// Wheel at `x` (angle deltas): scrolls; `ctrl` zooms around the pointer.
         #[qinvokable]
-        fn wheel(self: Pin<&mut WaveModel>, x: f64, dx: f64, dy: f64, shift: bool);
+        fn wheel(self: Pin<&mut WaveModel>, x: f64, dx: f64, dy: f64, ctrl: bool);
         /// -1 none, 0 the A flag, 1 the B flag under `(x, y)` (cursor feedback).
         #[qinvokable]
         #[cxx_name = "grabAt"]
@@ -336,7 +345,7 @@ pub mod qobject {
         fn fill(self: Pin<&mut WaveModel>, height: f64, dpr: f64, out: &mut [f32]) -> WaveFill;
 
         /// A gesture step for the view to forward to `PlayerModel`: `kind` is `seek` (a),
-        /// `preview` (a, b: loop being drawn), `flagA`/`flagB` (a: time), `newLoop` (a, b),
+        /// `flagA`/`flagB` (a: time), `newLoop` (a, b),
         /// `extend` (a: time) or `toggleLoop`; `free` = Ctrl (no snapping). Done by control.
         #[qsignal]
         fn gesture(self: Pin<&mut WaveModel>, kind: QString, a: f64, b: f64, free: bool);
@@ -362,6 +371,9 @@ pub struct WaveModelRust {
     view_start: f64,
     secs_per_px: f64,
     filled: bool,
+    /// The loop being drawn, moved or extended (-1: none); never sent to the engine.
+    preview_a: f64,
+    preview_b: f64,
     fill_us: f64,
     wave: Wave,
 }
@@ -373,7 +385,9 @@ impl WaveModelRust {
 }
 
 impl cxx_qt::Initialize for qobject::WaveModel {
-    fn initialize(self: Pin<&mut Self>) {
+    fn initialize(mut self: Pin<&mut Self>) {
+        let mut r = self.as_mut().rust_mut();
+        (r.preview_a, r.preview_b) = (-1.0, -1.0);
         self.publish(); // `secsPerPx` is never 0, even before the first sync
     }
 }
@@ -444,23 +458,41 @@ impl qobject::WaveModel {
             .press(x as f32, y as f32, shift);
     }
 
-    pub fn drag(mut self: Pin<&mut Self>, x: f64, ctrl: bool) {
-        let out = self.as_mut().rust_mut().wave.drag(x as f32, ctrl);
+    pub fn drag(mut self: Pin<&mut Self>, x: f64) {
+        let out = self.as_mut().rust_mut().wave.drag(x as f32);
         self.emit(out);
     }
 
     pub fn release(mut self: Pin<&mut Self>, x: f64, ctrl: bool) {
         let out = self.as_mut().rust_mut().wave.release(x as f32, ctrl);
+        self.as_mut().set_preview(-1.0, -1.0);
         self.emit(out);
     }
 
     pub fn double_click(mut self: Pin<&mut Self>, x: f64) {
         let out = self.as_mut().rust_mut().wave.double_click(x as f32);
+        self.as_mut().set_preview(-1.0, -1.0);
         self.emit(out);
     }
 
-    pub fn wheel(mut self: Pin<&mut Self>, x: f64, dx: f64, dy: f64, shift: bool) {
-        self.as_mut().rust_mut().wave.wheel(x as f32, dx, dy, shift);
+    pub fn cancel(mut self: Pin<&mut Self>) {
+        self.as_mut().rust_mut().wave.cancel();
+        self.set_preview(-1.0, -1.0);
+    }
+
+    fn set_preview(mut self: Pin<&mut Self>, a: f64, b: f64) {
+        if a != self.preview_a {
+            self.as_mut().rust_mut().preview_a = a;
+            self.as_mut().preview_a_changed();
+        }
+        if b != self.preview_b {
+            self.as_mut().rust_mut().preview_b = b;
+            self.as_mut().preview_b_changed();
+        }
+    }
+
+    pub fn wheel(mut self: Pin<&mut Self>, x: f64, dx: f64, dy: f64, ctrl: bool) {
+        self.as_mut().rust_mut().wave.wheel(x as f32, dx, dy, ctrl);
         self.publish();
     }
 
@@ -486,7 +518,7 @@ impl qobject::WaveModel {
         let (kind, a, b, free) = match out {
             Out::None => return,
             Out::Seek(t) => ("seek", t, 0.0, false),
-            Out::Preview { a, b } => ("preview", a, b, false),
+            Out::Preview { a, b } => return self.set_preview(a, b),
             Out::Flag { is_a, t, free } => (if is_a { "flagA" } else { "flagB" }, t, 0.0, free),
             Out::NewLoop { from, to, free } => ("newLoop", from, to, free),
             Out::Extend { to, free } => ("extend", to, 0.0, free),
