@@ -34,6 +34,14 @@ pub fn run_app(args: &[&str]) -> Output {
     if platform == "offscreen" {
         cmd.env_remove("DISPLAY");
     }
+    // A fresh config file per run: the app saves panel widths, and a later run must not see them.
+    static RUNS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = RUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let config = std::env::temp_dir().join(format!(
+        "lento-gui-qt-test-config-{}-{n}.toml",
+        std::process::id()
+    ));
+    cmd.env("LENTO_CONFIG", config);
     cmd.env("QT_QPA_PLATFORM", platform)
         .env("QT_QPA_PLATFORMTHEME", "")
         .env("QT_FORCE_STDERR_LOGGING", "1")

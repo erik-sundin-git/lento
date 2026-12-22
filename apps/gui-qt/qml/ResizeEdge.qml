@@ -21,6 +21,8 @@ Rectangle {
     width: 6 * LentoStyle.scale
     color: hover.hovered || drag.active || activeFocus ? LentoStyle.accent : LentoStyle.border
     activeFocusOnTab: true
+    // The window key filter leaves the arrow keys to this item while it has focus.
+    property bool ownsKeys: true
 
     Accessible.name: label
     Accessible.role: Accessible.Splitter
