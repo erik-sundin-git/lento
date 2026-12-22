@@ -595,3 +595,53 @@ fn a_failed_open_greys_the_track() {
     );
     let _ = std::fs::remove_dir_all(dir);
 }
+
+// Q24: BPM typed and tap tempo, as in the egui window (`bpm_typed_and_tap_needs_playback`).
+#[test]
+fn bpm_typed_sets_the_grid_and_tap_needs_playback() {
+    let dir = temp_dir("q24-bpm");
+    let song = wav(&dir, 4);
+    let mut r = Rig::new(Setup::default());
+    r.player.open(song);
+    r.until("loaded", |p| p.shown().duration > 3.9);
+    r.player.pause();
+    r.until("paused", |p| !p.shown().playing);
+
+    r.player.set_bpm(96.0);
+    assert_eq!(r.player.view().aux.grid.map(|g| g.bpm()), Some(96.0));
+    r.until("bpm shown", |p| p.shown().bpm == 96.0);
+
+    // Tap while paused: refused with the control message, the grid stays.
+    r.player.tap();
+    r.until("tap message", |p| p.shown().status == "tap tempo while playing");
+    assert_eq!(r.player.shown().bpm, 96.0);
+
+    // Not a number or not positive: refused, the grid stays.
+    r.player.set_bpm(-5.0);
+    assert_eq!(r.player.shown().bpm, 96.0);
+
+    r.player.clear_bpm();
+    r.until("bpm cleared", |p| p.shown().bpm == 0.0);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn tap_tempo_while_playing_sets_the_bpm_after_four_taps() {
+    let dir = temp_dir("q24-tap");
+    let song = wav(&dir, 8);
+    let mut r = Rig::new(Setup::default());
+    r.player.open(song);
+    r.until("playing", |p| p.shown().playing && p.shown().duration > 7.9);
+    r.player.clear_bpm();
+    r.until("no bpm", |p| p.shown().bpm == 0.0);
+    // Taps 0.25 s apart on the wall clock: 240 BPM at speed 100 (control's timing rules).
+    for _ in 0..5 {
+        r.player.tap();
+        let end = Instant::now() + Duration::from_millis(250);
+        r.until("next tap", |_| Instant::now() >= end);
+    }
+    r.until("tapped bpm", |p| p.shown().bpm > 0.0);
+    let bpm = r.player.shown().bpm;
+    assert!((bpm - 240.0).abs() < 30.0, "{bpm}");
+    let _ = std::fs::remove_dir_all(dir);
+}

@@ -188,5 +188,32 @@ Rectangle {
             badge: Tr.t("value-pitch-badge")
             onRequested: v => root.player.setPitch(root.semitones + v / 100)
         }
+        // Q24: tempo of the grid (typed, stepped, reset clears it) and tap tempo.
+        ValueControl {
+            objectName: "bpm"
+            enabled: root.hasSong
+            name: Tr.t("value-bpm")
+            value: root.player.bpm
+            from: 20
+            to: 300
+            step: 1
+            fineStep: 0.1
+            decimals: 1
+            optional: true
+            badge: Tr.t("value-bpm-badge")
+            onRequested: v => root.player.setBpm(v)
+            onCleared: root.player.clearBpm()
+        }
+
+        Button {
+            objectName: "tap"
+            enabled: root.hasSong
+            text: Tr.t("value-tap")
+            Layout.preferredHeight: LentoStyle.minControl
+            Layout.minimumWidth: LentoStyle.minControl
+            Accessible.name: Tr.t("value-tap")
+            Accessible.role: Accessible.Button
+            onClicked: root.player.tap()
+        }
     }
 }
