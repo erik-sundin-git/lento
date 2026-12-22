@@ -9,8 +9,9 @@
 //! the binary and the bundled plugins need), `plugins/`, `qml/`, `licenses/`, notices.
 
 use std::collections::BTreeSet;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use super::{copy, release, sh, tar_gz};
 
@@ -344,14 +345,10 @@ fn qt_licences(root: &Path, src: &Path, dest: &Path, work: &Path) -> Result<Stri
             if f.parent().and_then(Path::file_name) == Some("LICENSES".as_ref()) {
                 copy(f, &dest.join(&*name))?;
             } else if name == "qt_attribution.json" {
-                let o = Command::new("jq")
-                    .args(["-r", ATTRIBUTION_FILTER])
-                    .arg(f)
-                    .output()
-                    .map_err(|e| format!("jq: {e}"))?;
+                let json = std::fs::read_to_string(f).map_err(|e| e.to_string())?;
                 let rel = f.strip_prefix(&unpack).unwrap_or(f).display().to_string();
-                if o.status.success() {
-                    attributions.push_str(&String::from_utf8_lossy(&o.stdout));
+                if let Some(text) = attribution_text(&json)? {
+                    attributions.push_str(&text);
                 } else {
                     // An odd file must not sink the run: name it, the source tarball has it.
                     eprintln!("xtask: warning: could not read {rel}, listed by path");
@@ -366,6 +363,31 @@ fn qt_licences(root: &Path, src: &Path, dest: &Path, work: &Path) -> Result<Stri
     }
     std::fs::write(dest.join("QT-ATTRIBUTIONS.txt"), attributions).map_err(|e| e.to_string())?;
     Ok(table)
+}
+
+/// One `qt_attribution.json` as text through [`ATTRIBUTION_FILTER`]; `None` when jq cannot read
+/// it. Some Qt files have raw line breaks inside strings (not JSON): those are retried with every
+/// line break turned into a space.
+fn attribution_text(json: &str) -> Result<Option<String>, String> {
+    for input in [json.to_string(), json.replace(['\r', '\n'], " ")] {
+        let mut child = Command::new("jq")
+            .args(["-r", ATTRIBUTION_FILTER])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("jq: {e}"))?;
+        // A write error means jq quit early; its exit status tells.
+        let _ = child
+            .stdin
+            .take()
+            .map(|mut i| i.write_all(input.as_bytes()));
+        let out = child.wait_with_output().map_err(|e| format!("jq: {e}"))?;
+        if out.status.success() {
+            return Ok(Some(String::from_utf8_lossy(&out.stdout).into_owned()));
+        }
+    }
+    Ok(None)
 }
 
 const ATTRIBUTION_FILTER: &str = r#"(if type == "array" then .[] else . end)
@@ -526,24 +548,18 @@ mod tests {
         // The kwin file of qtbase has a Copyright array; some files hold a list of entries.
         let json = r#"[{"Id":"a","Name":"A","Version":"1","LicenseId":"MIT","Copyright":["x","y"]},
                        {"Id":"b","License":"BSD","Copyright":"z"}, 3]"#;
-        let mut child = Command::new("jq")
-            .args(["-r", ATTRIBUTION_FILTER])
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .spawn()
-            .expect("jq (dev shell)");
-        use std::io::Write as _;
-        child
-            .stdin
-            .take()
+        let text = attribution_text(json)
             .unwrap()
-            .write_all(json.as_bytes())
-            .unwrap();
-        let out = child.wait_with_output().unwrap();
-        assert!(out.status.success());
-        let text = String::from_utf8(out.stdout).unwrap();
+            .expect("jq (dev shell) reads it");
         assert!(text.contains("A 1\n  Licence: MIT\n  x\n  y"), "{text}");
         assert!(text.contains("b\n  Licence: BSD\n  z"), "{text}");
+        // qtbase's corelib/text file: a raw line break inside a string.
+        let raw = "{\"Id\":\"ucd\",\"Description\":\"two\n lines\",\"Copyright\":\"u\"}";
+        let text = attribution_text(raw)
+            .unwrap()
+            .expect("retried without line breaks");
+        assert!(text.contains("ucd\n  Licence: ?\n  u"), "{text}");
+        assert_eq!(attribution_text("{nope").unwrap(), None);
     }
 
     #[test]
