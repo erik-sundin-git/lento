@@ -3,7 +3,7 @@ import QtQuick
 import QtQuick.Controls
 import org.lento.app
 
-ApplicationWindow {
+ThemedWindow {
     id: root
     title: Tr.t("qt-window-title")
     width: shotSize.width > 0 ? shotSize.width : 960

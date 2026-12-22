@@ -8,7 +8,7 @@ import QtQuick
 import QtQuick.Controls
 import org.lento.app
 
-ApplicationWindow {
+ThemedWindow {
     id: root
     readonly property bool page: Qt.application.arguments.indexOf("--page") >= 0
     width: root.page ? 460 : 1200

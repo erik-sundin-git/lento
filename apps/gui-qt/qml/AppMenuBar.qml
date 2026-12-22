@@ -12,6 +12,8 @@ MenuBar {
     id: root
 
     required property PlayerModel player
+
+    font.pixelSize: LentoStyle.fontSize
     property LibraryModel library: null
     property bool sidebarOpen: true
     property bool drawerOpen: true

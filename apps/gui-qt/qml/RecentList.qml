@@ -45,7 +45,7 @@ ListView {
         required property var modelData
         objectName: "recentRow" + index
         width: ListView.view.width
-        implicitHeight: Math.max(LentoStyle.minControl, contentItem.implicitHeight)
+        implicitHeight: contentItem.implicitHeight + 2 * LentoStyle.spacing
         text: modelData.title
         enabled: true
         opacity: modelData.missing ? 0.5 : 1

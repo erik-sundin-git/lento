@@ -7,6 +7,7 @@ fn main() {
             // `WaveformItem` derives from QQuickItem: tools (qmllint) resolve it through this.
             .depend("QtQuick")
             .qml_file("qml/Main.qml")
+            .qml_file("qml/ThemedWindow.qml")
             .qml_file("qml/Shell.qml")
             .qml_file("qml/AppMenuBar.qml")
             .qml_file("qml/Sidebar.qml")

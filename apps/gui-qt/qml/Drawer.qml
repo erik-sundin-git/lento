@@ -29,24 +29,28 @@ Rectangle {
             TabButton {
                 text: Tr.t("drawer-tab-loops").replace("&", "&&")
                 implicitHeight: LentoStyle.minControl
+                width: Math.max(implicitWidth, tabs.width / tabs.count)
                 font.pixelSize: LentoStyle.fontSize
                 Accessible.name: text.replace("&&", "&")
             }
             TabButton {
                 text: Tr.t("drawer-tab-eq").replace("&", "&&")
                 implicitHeight: LentoStyle.minControl
+                width: Math.max(implicitWidth, tabs.width / tabs.count)
                 font.pixelSize: LentoStyle.fontSize
                 Accessible.name: text.replace("&&", "&")
             }
             TabButton {
                 text: Tr.t("drawer-tab-trainer").replace("&", "&&")
                 implicitHeight: LentoStyle.minControl
+                width: Math.max(implicitWidth, tabs.width / tabs.count)
                 font.pixelSize: LentoStyle.fontSize
                 Accessible.name: text.replace("&&", "&")
             }
             TabButton {
                 text: Tr.t("drawer-tab-export").replace("&", "&&")
                 implicitHeight: LentoStyle.minControl
+                width: Math.max(implicitWidth, tabs.width / tabs.count)
                 font.pixelSize: LentoStyle.fontSize
                 Accessible.name: text.replace("&&", "&")
             }
@@ -54,6 +58,7 @@ Rectangle {
             TabButton {
                 text: Tr.t("drawer-tab-stems").replace("&", "&&")
                 implicitHeight: LentoStyle.minControl
+                width: Math.max(implicitWidth, tabs.width / tabs.count)
                 font.pixelSize: LentoStyle.fontSize
                 Accessible.name: text.replace("&&", "&")
             }

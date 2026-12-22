@@ -86,6 +86,7 @@ RowLayout {
 
     Button {
         text: "−"
+        font.pixelSize: LentoStyle.fontSize * 1.2
         Layout.preferredWidth: LentoStyle.minControl
         Layout.preferredHeight: LentoStyle.minControl
         Accessible.name: Tr.t("value-down", { name: root.name })
@@ -138,6 +139,7 @@ RowLayout {
 
     Button {
         text: "+"
+        font.pixelSize: LentoStyle.fontSize * 1.2
         Layout.preferredWidth: LentoStyle.minControl
         Layout.preferredHeight: LentoStyle.minControl
         Accessible.name: Tr.t("value-up", { name: root.name })

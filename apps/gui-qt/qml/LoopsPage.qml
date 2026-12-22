@@ -141,7 +141,7 @@ Item {
                             TextField {
                                 id: aField
                                 objectName: "loopRowA"
-                                Layout.preferredWidth: 80
+                                Layout.preferredWidth: 80 * LentoStyle.scale
                                 Layout.minimumHeight: LentoStyle.minControl
                                 text: row.modelData.aText
                                 font.pixelSize: LentoStyle.fontSize
@@ -154,7 +154,7 @@ Item {
                             TextField {
                                 id: bField
                                 objectName: "loopRowB"
-                                Layout.preferredWidth: 80
+                                Layout.preferredWidth: 80 * LentoStyle.scale
                                 Layout.minimumHeight: LentoStyle.minControl
                                 text: row.modelData.bText
                                 font.pixelSize: LentoStyle.fontSize
@@ -284,12 +284,14 @@ Item {
 
                 Label {
                     text: Tr.t("loops-gap")
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
                     color: LentoStyle.text
                     font.pixelSize: LentoStyle.fontSize
                 }
                 TextField {
                     objectName: "practiceGap"
-                    Layout.preferredWidth: 80
+                    Layout.preferredWidth: 80 * LentoStyle.scale
                     Layout.minimumHeight: LentoStyle.minControl
                     enabled: !root.practice.gapLoop
                     text: String(root.practice.gap)
@@ -302,6 +304,7 @@ Item {
                     palette.windowText: LentoStyle.text
                     Layout.columnSpan: 2
                     text: Tr.t("loops-gap-is-loop-length")
+                    Layout.fillWidth: true
                     checked: root.practice.gapLoop
                     font.pixelSize: LentoStyle.fontSize
                     Accessible.name: text
@@ -310,12 +313,14 @@ Item {
 
                 Label {
                     text: Tr.t("loops-start-delay")
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
                     color: LentoStyle.text
                     font.pixelSize: LentoStyle.fontSize
                 }
                 TextField {
                     objectName: "practiceDelay"
-                    Layout.preferredWidth: 80
+                    Layout.preferredWidth: 80 * LentoStyle.scale
                     Layout.minimumHeight: LentoStyle.minControl
                     text: String(root.practice.delay)
                     font.pixelSize: LentoStyle.fontSize
@@ -325,6 +330,8 @@ Item {
 
                 Label {
                     text: Tr.t("loops-loop-count")
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
                     color: LentoStyle.text
                     font.pixelSize: LentoStyle.fontSize
                 }
@@ -344,12 +351,14 @@ Item {
 
                 Label {
                     text: Tr.t("settings-rewind")
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
                     color: LentoStyle.text
                     font.pixelSize: LentoStyle.fontSize
                 }
                 TextField {
                     objectName: "practiceRewind"
-                    Layout.preferredWidth: 80
+                    Layout.preferredWidth: 80 * LentoStyle.scale
                     Layout.minimumHeight: LentoStyle.minControl
                     text: String(root.practice.rewind)
                     font.pixelSize: LentoStyle.fontSize
