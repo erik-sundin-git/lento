@@ -83,6 +83,8 @@ Item {
         function onRequested(name) {
             if (name === "open")
                 openDialog.open()
+            else if (name === "save")
+                root.player.saveSession() // Q20
         }
     }
 

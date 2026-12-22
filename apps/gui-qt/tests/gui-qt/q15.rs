@@ -2,7 +2,7 @@
 //! Q15: egui behaviour tests ported to the Qt presenter (`apps/gui/tests/gui/*` -> see
 //! `docs/research/qt-test-port.md`). Plain Rust over `Player` on the null backend; keys go
 //! through the same `keys::resolve` + `apply_action` path as the window's key filter.
-//! Tests named `*_gap` are `#[ignore]`d: the Qt app has no such behaviour yet.
+//! Tests named `*_gap` are `#[ignore]`d: the Qt app has no such behaviour yet (Q20 closed the session-save ones).
 
 use std::time::{Duration, Instant};
 
@@ -266,15 +266,72 @@ fn session_roundtrip(save: impl FnOnce(&mut Rig)) {
 }
 
 #[test]
-#[ignore = "Q15 gap: the Qt app never saves the session (no save on close)"]
 fn closing_the_window_saves_speed_pitch_and_loop_for_the_next_open_gap() {
     session_roundtrip(|_| {});
 }
 
 #[test]
-#[ignore = "Q15 gap: the Qt app never saves the session (Ctrl+S, `Action::SaveSession`, is a no-op)"]
-fn ctrl_s_saves_the_session_gap() {
-    session_roundtrip(|r| {
-        press(r, 0x53, m::CTRL, "s");
-    });
+fn ctrl_s_saves_the_session() {
+    use lento_gui_qt::keys::{Outcome, resolve};
+    // Ctrl+S is a window-level action (QML calls `saveSession`); the key maps to "save".
+    assert!(matches!(
+        resolve(0x53, m::CTRL, "s"),
+        Outcome::Ui(lento_control::UiAction::Save)
+    ));
+    let dir = temp_dir("q15-ctrl-s");
+    let store = lento_session::Store::new(dir.join("sessions"));
+    let song = wav(&dir, 8);
+    let setup = || Setup {
+        store: Some(store.clone()),
+        analysis_cache: None,
+        ..Default::default()
+    };
+    let mut r = Rig::new(setup());
+    r.player.open(song.clone());
+    r.until("loaded", |p| p.shown().duration > 7.9);
+    r.player.set_speed(70.0);
+    settle(&mut r);
+    r.player.save(true);
+    r.until("saved", |p| p.shown().status == lento_control::i18n::now("files-session-saved"));
+    // The first player is still open: the file on disk is what a second one restores.
+    let mut r2 = Rig::new(setup());
+    r2.player.open(song);
+    r2.until("restored", |p| p.shown().duration > 7.9);
+    settle(&mut r2);
+    assert!((r2.player.shown().speed - 70.0).abs() < 1e-6);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn switching_songs_saves_the_old_songs_session() {
+    let dir = temp_dir("q15-switch-save");
+    let store = lento_session::Store::new(dir.join("sessions"));
+    let a = wav(&dir, 8);
+    let b = dir.join("b.wav");
+    std::fs::copy(&a, &b).expect("copy");
+    let setup = || Setup {
+        store: Some(store.clone()),
+        analysis_cache: None,
+        ..Default::default()
+    };
+    let mut r = Rig::new(setup());
+    r.player.open(a.clone());
+    r.until("a loaded", |p| p.shown().duration > 7.9);
+    r.player.set_speed(70.0);
+    settle(&mut r);
+    // Another file: it has its own (different) content key only if the bytes differ.
+    let mut bytes = std::fs::read(&b).expect("read");
+    let n = bytes.len();
+    bytes[n - 1] ^= 0x55;
+    std::fs::write(&b, bytes).expect("write");
+    r.player.open(b.clone());
+    r.until("b loaded", |p| p.song_path() == Some(b.as_path()) && p.shown().duration > 7.9);
+    settle(&mut r);
+    // The switch saved `a` without a close: a second player restores it from disk.
+    let mut r2 = Rig::new(setup());
+    r2.player.open(a);
+    r2.until("restored", |p| p.shown().duration > 7.9);
+    settle(&mut r2);
+    assert!((r2.player.shown().speed - 70.0).abs() < 1e-6);
+    let _ = std::fs::remove_dir_all(dir);
 }

@@ -26,6 +26,18 @@ use lento_engine::{Command, Pcm};
 use lento_render::background::{Request, Running as ExportRun, Update};
 use lento_session::Store;
 
+/// Q20: a song's session target, shared by the worker (saves) and the GUI thread (the last save).
+pub type SharedCtx = Arc<std::sync::Mutex<SessionCtx>>;
+
+/// Q20: writes the session through `ctx` and clears what that write consumed (the relink and the
+/// set-aside of a corrupt file).
+pub fn write_session(ctx: &SharedCtx, session: &lento_session::Session) -> Result<(), String> {
+    let mut c = ctx.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    c.save(session)?;
+    (c.relink, c.corrupt, c.existed) = (None, false, true);
+    Ok(())
+}
+
 /// A slow job.
 pub enum Job {
     /// Probe `path` and look up its session (`store` of `None`: no session).
@@ -51,6 +63,13 @@ pub enum Job {
     // export and delivers `Done::Stems`. A new request or `CancelStems` ends the old one.
     Stems(Box<crate::stems::Request>),
     CancelStems,
+    // Q20: write the session (file I/O). `ctx` is shared with the GUI thread, which writes it
+    // itself on quit (`SharedCtx`).
+    Save {
+        ctx: SharedCtx,
+        session: Box<lento_session::Session>,
+        manual: bool,
+    },
     /// Any other blocking call; `what` names it in the error if it panics.
     Call {
         what: String,
@@ -72,6 +91,7 @@ impl std::fmt::Debug for Job {
             Job::CancelExport => f.write_str("CancelExport"),
             Job::Stems(r) => f.debug_struct("Stems").field("kind", &r.kind).finish(),
             Job::CancelStems => f.write_str("CancelStems"),
+            Job::Save { manual, .. } => f.debug_struct("Save").field("manual", manual).finish(),
             Job::Call { what, .. } => f.debug_struct("Call").field("what", what).finish(),
         }
     }
@@ -86,6 +106,11 @@ pub enum Done {
     Opened {
         path: PathBuf,
         result: Result<Option<Box<SessionCtx>>, String>,
+    },
+    /// Q20: a save finished.
+    Saved {
+        manual: bool,
+        result: Result<(), String>,
     },
     Analysed {
         song: u64,
@@ -118,6 +143,11 @@ impl std::fmt::Debug for Done {
                 .finish(),
             Done::Analysed { song, .. } => f.debug_struct("Analysed").field("song", song).finish(),
             Done::Relink { path, .. } => f.debug_struct("Relink").field("path", path).finish(),
+            Done::Saved { manual, result } => f
+                .debug_struct("Saved")
+                .field("manual", manual)
+                .field("ok", &result.is_ok())
+                .finish(),
             Done::Failed(e) => f.debug_tuple("Failed").field(e).finish(),
             Done::Export(u) => f.debug_tuple("Export").field(u).finish(),
             Done::Stems(s, r, u) => f.debug_tuple("Stems").field(s).field(r).field(u).finish(),
@@ -316,6 +346,16 @@ fn handle(job: Job, running: &mut Running) -> Option<Done> {
         }
         // Handled by `run` (Q11, Q10).
         Job::Export(_) | Job::CancelExport | Job::Stems(_) | Job::CancelStems => None,
+        // Q20:
+        Job::Save {
+            ctx,
+            session,
+            manual,
+        } => {
+            let result = catch_unwind(AssertUnwindSafe(|| write_session(&ctx, &session)))
+                .unwrap_or_else(|e| Err(panic_text("save", &*e)));
+            Some(Done::Saved { manual, result })
+        }
         Job::Call { what, f } => catch_unwind(AssertUnwindSafe(f))
             .unwrap_or_else(|e| Some(Done::Failed(panic_text(&what, &*e)))),
     }
