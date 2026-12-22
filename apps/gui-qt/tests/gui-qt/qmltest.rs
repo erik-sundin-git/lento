@@ -59,6 +59,7 @@ pub fn run_qml_dir(rel: &str) -> Result<(), Vec<QmlFailure>> {
         &[
             ("LENTO_SESSION_DIR", data.join("sessions").as_os_str()),
             ("LENTO_PLAYLIST_DIR", data.join("playlists").as_os_str()),
+            ("LENTO_CONFIG", data.join("config.toml").as_os_str()), // Q26: never the user's
         ],
     );
     let log = text(&out);

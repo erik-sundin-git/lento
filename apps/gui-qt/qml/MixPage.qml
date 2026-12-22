@@ -98,6 +98,32 @@ Item {
                                 onTriggered: root.act("preset", index)
                             }
                         }
+                        MenuSeparator {}
+                        // Q26: the ten user slots (recall, then store), saved in the config.
+                        Repeater {
+                            model: 10
+                            delegate: MenuItem {
+                                required property int index
+                                readonly property string slotName: String(mix.slots).split("\n")[index] ?? ""
+                                objectName: "slot-recall-" + (index + 1)
+                                enabled: slotName !== ""
+                                text: Tr.t("mix-slot-recall", { n: index + 1, name: slotName !== "" ? slotName : Tr.t("mix-slot-empty") })
+                                font.pixelSize: LentoStyle.fontSize
+                                Accessible.name: text
+                                onTriggered: root.act("recallPreset", index + 1)
+                            }
+                        }
+                        Repeater {
+                            model: 10
+                            delegate: MenuItem {
+                                required property int index
+                                objectName: "slot-store-" + (index + 1)
+                                text: Tr.t("mix-slot-store", { n: index + 1 })
+                                font.pixelSize: LentoStyle.fontSize
+                                Accessible.name: text
+                                onTriggered: root.act("storePreset", index + 1)
+                            }
+                        }
                     }
                 }
                 Button {

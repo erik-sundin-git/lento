@@ -78,6 +78,8 @@ pub struct MixState {
     /// Limiter gain reduction, dB (>= 0).
     pub gr: f64,
     pub clip: bool,
+    /// The ten user preset slots' names, `\n` apart, empty for an empty slot (Q26).
+    pub slots: String,
 }
 
 /// The page state of `p`.
@@ -103,6 +105,14 @@ pub fn state(p: &Player) -> MixState {
         bands: eq.bands.iter().map(|b| f64::from(*b)).collect(),
         gr: f64::from(snap.limiter_gr_db.max(0.0)),
         clip: snap.clipping(),
+        slots: v
+            .aux
+            .mix
+            .presets
+            .iter()
+            .map(|p| p.as_ref().map_or("", |p| p.name.as_str()))
+            .collect::<Vec<_>>()
+            .join("\n"),
     }
 }
 
@@ -111,8 +121,30 @@ pub fn state(p: &Player) -> MixState {
 /// Steps by `value`: `preampStep`, `balanceStep`, `volumeStep`. `preset` and `mode`
 /// take an index; `autoPreamp` has no value. Returns false for an unknown name or index.
 pub fn apply(p: &mut Player, name: &str, value: f64) -> bool {
+    apply_with(p, name, value, crate::style::config_path())
+}
+
+/// [`apply`] with the config file the user preset slots are saved to (tests pass their own).
+/// `storePreset` and `recallPreset` take the slot 1..=10.
+pub fn apply_with(
+    p: &mut Player,
+    name: &str,
+    value: f64,
+    config: Option<std::path::PathBuf>,
+) -> bool {
     let v = value as f32;
     let a = match name {
+        "storePreset" | "recallPreset" if (1.0..=10.0).contains(&value) => {
+            let n = value as u8;
+            let a = if name == "storePreset" {
+                MixAction::StorePreset(n)
+            } else {
+                MixAction::RecallPreset(n)
+            };
+            p.apply_action(Action::Mix(a));
+            p.save_user_presets(config); // Q26
+            return true;
+        }
         "eqOn" => MixAction::ToggleEq,
         "bypass" => MixAction::ToggleBypass,
         "formant" => MixAction::ToggleFormant,
@@ -186,6 +218,7 @@ pub mod qobject {
         #[qproperty(QList_f64, bands, READ, WRITE, NOTIFY)]
         #[qproperty(f64, gr, READ, WRITE, NOTIFY)]
         #[qproperty(bool, clip, READ, WRITE, NOTIFY)]
+        #[qproperty(QString, slots, READ, WRITE, NOTIFY)]
         type MixModel = super::MixModelRust;
 
         /// Read the page state from `player`. Null: ignored.
@@ -238,6 +271,7 @@ pub struct MixModelRust {
     bands: QList<f64>,
     gr: f64,
     clip: bool,
+    slots: QString,
 }
 
 impl Default for MixModelRust {
@@ -256,6 +290,7 @@ impl Default for MixModelRust {
             bands: QList::from(&[0.0; EQ_BANDS][..]),
             gr: 0.0,
             clip: false,
+            slots: QString::from("\n\n\n\n\n\n\n\n\n"),
         }
     }
 }
@@ -298,7 +333,11 @@ impl qobject::MixModel {
             self.as_mut().set_bands(bands);
         }
         self.as_mut().set_gr(s.gr);
-        self.set_clip(s.clip);
+        self.as_mut().set_clip(s.clip);
+        let slots = QString::from(&s.slots);
+        if *self.slots() != slots {
+            self.set_slots(slots);
+        }
     }
 
     /// # Safety
