@@ -107,7 +107,7 @@ fn run_env(args: &[&str], env: &[(&str, std::ffi::OsString)]) -> Result<(), Stri
         // One line per finished test, with its `(n/m)` counter, for the progress file.
         cmd.env("NEXTEST_STATUS_LEVEL", "pass");
     }
-    if std::env::var_os("XTASK_VERBOSE").is_some() {
+    if true {
         eprintln!("$ {label}");
         let status = cmd
             .status()
