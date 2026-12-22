@@ -17,7 +17,8 @@ use std::time::Instant;
 use lento_control::{Viewport, WaveColumns, WaveSource};
 use lento_engine::{Engine, Pcm};
 
-use crate::wave_input::{self, Input, Out};
+use crate::json;
+use crate::wave_input::{self, Ctx, Input, MarkerFlag, Mods, Out};
 
 /// What the waveform follows from the player each tick (seconds of the song).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -52,6 +53,12 @@ pub struct Wave {
     loop_ab: Option<(f64, f64)>,
     input: Input,
     drawn: Option<Drawn>,
+    /// The session's markers, in time order, and the one being dragged (id, preview time).
+    markers: Vec<MarkerFlag>,
+    marker_preview: Option<(String, f64)>,
+    markers_changed: bool,
+    /// Height of the detail view (logical px), for the marker strip.
+    height: f32,
 }
 
 impl Default for Wave {
@@ -65,6 +72,10 @@ impl Default for Wave {
             loop_ab: None,
             input: Input::default(),
             drawn: None,
+            markers: Vec::new(),
+            marker_preview: None,
+            markers_changed: true,
+            height: 0.0,
         }
     }
 }
@@ -107,28 +118,95 @@ impl Wave {
 
     /// Button down (logical px); the view stops following the playhead.
     pub fn press(&mut self, x: f32, y: f32, shift: bool) {
-        self.input.press(&self.viewport, self.loop_ab, x, y, shift);
+        self.press_with(x, y, Mods { shift, alt: false });
+    }
+
+    /// [`Wave::press`] with Alt (pan) as well.
+    pub fn press_with(&mut self, x: f32, y: f32, mods: Mods) {
+        let ctx = Ctx {
+            vp: &self.viewport,
+            loop_ab: self.loop_ab,
+            markers: &self.markers,
+            height: self.height,
+        };
+        self.input.press(&ctx, x, y, mods);
         if self.input.active() {
             self.viewport.pause_follow();
         }
     }
 
     pub fn drag(&mut self, x: f32) -> Out {
-        self.input.drag(&self.viewport, x)
+        let out = self.input.drag(&self.viewport, x);
+        match &out {
+            Out::Pan(dx) => self.viewport.pan_px(-dx),
+            Out::MarkerPreview { id, t } => self.set_marker_preview(Some((id.clone(), *t))),
+            _ => {}
+        }
+        out
     }
 
     pub fn release(&mut self, x: f32, free: bool) -> Out {
+        self.set_marker_preview(None);
         self.input.release(&self.viewport, x, free)
+    }
+
+    fn set_marker_preview(&mut self, p: Option<(String, f64)>) {
+        if self.marker_preview != p {
+            self.marker_preview = p;
+            self.markers_changed = true;
+        }
+    }
+
+    /// The session's markers (time order). Call each tick; only a change is noticed.
+    pub fn set_markers(&mut self, markers: Vec<MarkerFlag>) {
+        if self.markers != markers {
+            self.markers = markers;
+            self.markers_changed = true;
+        }
+    }
+
+    pub fn set_height(&mut self, h: f32) {
+        self.height = h;
+    }
+
+    /// The marker under `(x, y)` (the diamond's strip along the bottom).
+    pub fn marker_at(&self, x: f32, y: f32) -> Option<&MarkerFlag> {
+        wave_input::marker_at(&self.viewport, &self.markers, self.height, x, y)
+    }
+
+    /// The markers as drawn, as a JSON array (`id`, `label`, `t`; the dragged one at its
+    /// preview time), once after each change.
+    pub fn take_markers_json(&mut self) -> Option<String> {
+        if !std::mem::take(&mut self.markers_changed) {
+            return None;
+        }
+        let items: Vec<String> = (self.markers.iter())
+            .map(|m| {
+                let t = match &self.marker_preview {
+                    Some((id, t)) if *id == m.id => *t,
+                    _ => m.t,
+                };
+                format!(
+                    "{{\"id\":{},\"label\":{},\"t\":{}}}",
+                    json::quote(&m.id),
+                    json::quote(&m.label),
+                    json::num(t)
+                )
+            })
+            .collect();
+        Some(format!("[{}]", items.join(",")))
     }
 
     /// Double-click: ends the gesture the second press began.
     pub fn double_click(&mut self, x: f32) -> Out {
+        self.set_marker_preview(None);
         self.input.double_click(&self.viewport, self.loop_ab, x)
     }
 
     /// Abandon the gesture (the pointer grab was lost); nothing was sent, so nothing to undo.
     pub fn cancel(&mut self) {
         self.input.cancel();
+        self.set_marker_preview(None);
     }
 
     /// Wheel at `x`: scroll, or zoom around the pointer with Ctrl.
@@ -283,6 +361,8 @@ pub mod qobject {
         #[qproperty(bool, filled, READ, NOTIFY)]
         #[qproperty(f64, preview_a, cxx_name = "previewA", READ, NOTIFY)]
         #[qproperty(f64, preview_b, cxx_name = "previewB", READ, NOTIFY)]
+        #[qproperty(QString, markers_json, cxx_name = "markersJson", READ, NOTIFY)]
+        #[qproperty(f64, height, READ, WRITE = set_height, NOTIFY)]
         type WaveModel = super::WaveModelRust;
 
         /// Follow `player` (connect to its `ticked` signal). Null: ignored.
@@ -308,7 +388,7 @@ pub mod qobject {
         /// Button down at logical `(x, y)` in the item (Q4, SPEC-GUI-010): grabs a flag, extends
         /// (`shift`) or starts a loop or a click. Results come as `gesture` signals.
         #[qinvokable]
-        fn press(self: Pin<&mut WaveModel>, x: f64, y: f64, shift: bool);
+        fn press(self: Pin<&mut WaveModel>, x: f64, y: f64, shift: bool, alt: bool);
         /// Pointer moved with the button down (a preview only).
         #[qinvokable]
         fn drag(self: Pin<&mut WaveModel>, x: f64);
@@ -325,6 +405,14 @@ pub mod qobject {
         /// Wheel at `x` (angle deltas): scrolls; `ctrl` zooms around the pointer.
         #[qinvokable]
         fn wheel(self: Pin<&mut WaveModel>, x: f64, dx: f64, dy: f64, ctrl: bool);
+        /// The `height` property's setter (the detail view's height; the marker strip is its
+        /// bottom 26 px).
+        #[cxx_name = "setHeight"]
+        fn set_height(self: Pin<&mut WaveModel>, height: f64);
+        /// The id of the marker under `(x, y)`, else "" (cursor, context menu).
+        #[qinvokable]
+        #[cxx_name = "markerAt"]
+        fn marker_at(self: &WaveModel, x: f64, y: f64) -> QString;
         /// -1 none, 0 the A flag, 1 the B flag under `(x, y)` (cursor feedback).
         #[qinvokable]
         #[cxx_name = "grabAt"]
@@ -349,6 +437,14 @@ pub mod qobject {
         /// `extend` (a: time) or `toggleLoop`; `free` = Ctrl (no snapping). Done by control.
         #[qsignal]
         fn gesture(self: Pin<&mut WaveModel>, kind: QString, a: f64, b: f64, free: bool);
+        /// A marker was dragged to `t` (release): `PlayerModel.moveMarker(id, t)`.
+        #[qsignal]
+        #[cxx_name = "markerMoved"]
+        fn marker_moved(self: Pin<&mut WaveModel>, id: QString, t: f64);
+        /// Double-click on a marker: ask for its new name.
+        #[qsignal]
+        #[cxx_name = "markerRenameRequested"]
+        fn marker_rename_requested(self: Pin<&mut WaveModel>, id: QString);
 
         // The drawn waveform is out of date: `WaveformItem` polishes.
         #[qsignal]
@@ -374,6 +470,8 @@ pub struct WaveModelRust {
     /// The loop being drawn, moved or extended (-1: none); never sent to the engine.
     preview_a: f64,
     preview_b: f64,
+    markers_json: QString,
+    height: f64,
     fill_us: f64,
     wave: Wave,
 }
@@ -414,7 +512,16 @@ impl qobject::WaveModel {
             playing: s.playing,
             loop_ab: (s.loop_a >= 0.0 && s.loop_b > s.loop_a).then_some((s.loop_a, s.loop_b)),
         };
-        self.as_mut().rust_mut().wave.sync(p.engine(), feed);
+        let markers = (p.view().marker_rows().into_iter())
+            .map(|m| MarkerFlag {
+                id: m.id,
+                label: m.label,
+                t: m.t,
+            })
+            .collect();
+        let mut r = self.as_mut().rust_mut();
+        r.wave.sync(p.engine(), feed);
+        r.wave.set_markers(markers);
         self.publish();
     }
 
@@ -451,33 +558,50 @@ impl qobject::WaveModel {
         self.publish();
     }
 
-    pub fn press(mut self: Pin<&mut Self>, x: f64, y: f64, shift: bool) {
-        self.as_mut()
-            .rust_mut()
-            .wave
-            .press(x as f32, y as f32, shift);
+    pub fn press(mut self: Pin<&mut Self>, x: f64, y: f64, shift: bool, alt: bool) {
+        let mut r = self.as_mut().rust_mut();
+        r.wave.press_with(x as f32, y as f32, Mods { shift, alt });
+    }
+
+    pub fn set_height(mut self: Pin<&mut Self>, height: f64) {
+        if height == self.height {
+            return;
+        }
+        let mut r = self.as_mut().rust_mut();
+        r.height = height;
+        r.wave.set_height(height as f32);
+        self.as_mut().height_changed();
+    }
+
+    pub fn marker_at(&self, x: f64, y: f64) -> QString {
+        let id = self.wave.marker_at(x as f32, y as f32).map(|m| m.id.as_str());
+        QString::from(id.unwrap_or_default())
     }
 
     pub fn drag(mut self: Pin<&mut Self>, x: f64) {
         let out = self.as_mut().rust_mut().wave.drag(x as f32);
+        self.as_mut().publish();
         self.emit(out);
     }
 
     pub fn release(mut self: Pin<&mut Self>, x: f64, ctrl: bool) {
         let out = self.as_mut().rust_mut().wave.release(x as f32, ctrl);
         self.as_mut().set_preview(-1.0, -1.0);
+        self.as_mut().publish();
         self.emit(out);
     }
 
     pub fn double_click(mut self: Pin<&mut Self>, x: f64) {
         let out = self.as_mut().rust_mut().wave.double_click(x as f32);
         self.as_mut().set_preview(-1.0, -1.0);
+        self.as_mut().publish();
         self.emit(out);
     }
 
     pub fn cancel(mut self: Pin<&mut Self>) {
         self.as_mut().rust_mut().wave.cancel();
-        self.set_preview(-1.0, -1.0);
+        self.as_mut().set_preview(-1.0, -1.0);
+        self.publish();
     }
 
     fn set_preview(mut self: Pin<&mut Self>, a: f64, b: f64) {
@@ -523,6 +647,10 @@ impl qobject::WaveModel {
             Out::NewLoop { from, to, free } => ("newLoop", from, to, free),
             Out::Extend { to, free } => ("extend", to, 0.0, free),
             Out::ToggleLoop => ("toggleLoop", 0.0, 0.0, false),
+            Out::MarkerMove { id, t } => return self.marker_moved(QString::from(&id), t),
+            Out::MarkerRename(id) => return self.marker_rename_requested(QString::from(&id)),
+            // Applied to the view by `Wave::drag` / `Wave::release`.
+            Out::Pan(_) | Out::MarkerPreview { .. } => return,
         };
         self.gesture(QString::from(kind), a, b, free);
     }
@@ -548,6 +676,10 @@ impl qobject::WaveModel {
         let start = (vp.start() != r.view_start).then(|| r.view_start = vp.start());
         let spp = (vp.secs_per_px() != r.secs_per_px).then(|| r.secs_per_px = vp.secs_per_px());
         let fill = (filled != r.filled).then(|| r.filled = filled);
+        let json = r.wave.take_markers_json();
+        if let Some(j) = &json {
+            r.markers_json = QString::from(j);
+        }
         if start.is_some() {
             self.as_mut().view_start_changed();
         }
@@ -556,6 +688,9 @@ impl qobject::WaveModel {
         }
         if fill.is_some() {
             self.as_mut().filled_changed();
+        }
+        if json.is_some() {
+            self.as_mut().markers_json_changed();
         }
         if redraw {
             self.redraw();

@@ -63,6 +63,17 @@ MenuBar {
             enabled: root.hasSong
             onTriggered: root.player.setBAtPlayhead()
         }
+        MenuSeparator {}
+        MenuItem {
+            text: Tr.t("menu-item-add-marker")
+            enabled: root.hasSong
+            onTriggered: root.player.addMarkerAtPlayhead()
+        }
+        MenuItem {
+            text: Tr.t("loops-marker-delete")
+            enabled: root.hasSong
+            onTriggered: root.player.deleteMarkerAtPlayhead()
+        }
     }
 
     Menu {

@@ -10,6 +10,8 @@ Rectangle {
     id: root
 
     property alias currentIndex: tabs.currentIndex
+    // Q8: the pages that edit the song (Loops & markers, ...) act through it.
+    property PlayerModel player
 
     color: LentoStyle.panel
     Accessible.role: Accessible.Pane
@@ -55,7 +57,10 @@ Rectangle {
             Layout.fillHeight: true
             currentIndex: tabs.currentIndex
 
-            Item {}
+            Loader {
+                active: root.player !== null
+                sourceComponent: LoopsPage { player: root.player }
+            }
             Item {}
             Item {}
             Item {}

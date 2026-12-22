@@ -18,6 +18,7 @@ fn main() {
             .qml_file("qml/Waveform.qml")
             .qml_file("qml/WaveInput.qml")
             .qml_file("qml/Overview.qml")
+            .qml_file("qml/LoopsPage.qml")
             .qml_file(QmlFile::from("qml/LentoStyle.qml").singleton(true))
             .qml_file(QmlFile::from("qml/Tr.qml").singleton(true)),
     )
@@ -39,6 +40,7 @@ fn main() {
     .cpp_file("cpp/qmltest.cpp")
     .file("src/player.rs")
     .file("src/wave.rs")
+    .file("src/loops.rs")
     .cpp_files(["cpp/waveformitem.h", "cpp/waveformitem.cpp"])
     .build();
 }

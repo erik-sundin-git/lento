@@ -82,6 +82,7 @@ Item {
 
     Drawer {
         id: drawer
+        player: root.player
         visible: root.drawerOpen
         anchors.top: menu.bottom
         anchors.bottom: transport.top

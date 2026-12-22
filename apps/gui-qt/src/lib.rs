@@ -4,8 +4,10 @@
 //! its initializers into every target of the package).
 
 pub mod bridge;
+pub mod json;
 pub mod keys;
 pub mod keys_help;
+pub mod loops;
 pub mod player;
 pub mod style;
 pub mod tick;
