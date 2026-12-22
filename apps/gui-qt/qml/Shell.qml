@@ -2,7 +2,6 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Dialogs
-import QtQuick.Layouts
 import org.lento.app
 
 // The main window's content (SPEC-GUI-001): menu bar on top, the library sidebar on the left,

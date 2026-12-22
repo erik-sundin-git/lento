@@ -161,7 +161,7 @@ Item {
                     text: Tr.t("stems-resplit-stem")
                 }
                 ComboBox {
-                    id: parent
+                    id: parentBox
                     objectName: "stemsParent"
                     Layout.fillWidth: true
                     Layout.preferredHeight: LentoStyle.minControl
@@ -184,8 +184,8 @@ Item {
                 Action {
                     objectName: "stemsResplit"
                     text: Tr.t("stems-resplit")
-                    enabled: parent.count > 0 && profile.count > 0
-                    onClicked: root.act("resplit", root.parents[parent.currentIndex].row, profile.currentIndex)
+                    enabled: parentBox.count > 0 && profile.count > 0
+                    onClicked: root.act("resplit", root.parents[parentBox.currentIndex].row, profile.currentIndex)
                 }
 
                 Caption {
