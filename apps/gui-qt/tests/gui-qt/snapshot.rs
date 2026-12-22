@@ -185,6 +185,18 @@ fn empty_window_matches_golden() {
     assert_snapshot("empty_window", &["--size", "1920x420"]);
 }
 
+/// Q27: the shell at 1920x1080 with `[gui] ui_scale = 2.0`.
+#[test]
+fn empty_window_scale_200_matches_golden() {
+    let cfg = std::env::temp_dir().join(format!("lento-q27-scale-{}.toml", std::process::id()));
+    std::fs::write(&cfg, "[gui]\nui_scale = 2.0\n").expect("write config");
+    assert_snapshot_env(
+        "empty_window_scale_200",
+        &["--size", "1920x1080"],
+        &[("LENTO_CONFIG", cfg.as_os_str())],
+    );
+}
+
 #[test]
 fn compare_counts_differing_pixels_and_respects_tolerance() {
     let blank = |v: u8| Rgba {

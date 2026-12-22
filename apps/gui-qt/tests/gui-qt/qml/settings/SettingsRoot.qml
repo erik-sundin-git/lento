@@ -5,7 +5,7 @@ import QtQuick
 import QtQuick.Controls
 import org.lento.app
 
-ApplicationWindow {
+ThemedWindow {
     id: root
     width: 560
     height: 760

@@ -22,7 +22,7 @@ Rectangle {
     readonly property int semitones: Math.trunc(totalCents / 100)
     readonly property int cents: totalCents - semitones * 100
 
-    implicitHeight: row.implicitHeight + 2 * LentoStyle.spacing
+    implicitHeight: grid.implicitHeight + 2 * LentoStyle.spacing
     color: LentoStyle.panel
     Accessible.role: Accessible.ToolBar
     Accessible.name: Tr.t("qt-transport-bar")
@@ -64,10 +64,25 @@ Rectangle {
         }
     }
 
-    RowLayout {
-        id: row
+    // Narrow (a large UI scale or a small window): the value controls move to a second row
+    // and wrap there, so nothing is cut off at the right edge (Q27).
+    readonly property real valuesWidth: speed.implicitWidth + semis.implicitWidth
+                                        + centsCtl.implicitWidth + bpmCtl.implicitWidth
+                                        + tapBtn.implicitWidth + 4 * LentoStyle.spacing
+    readonly property bool narrow: row.implicitWidth + valuesWidth + 3 * LentoStyle.spacing
+                                   > width
+
+    GridLayout {
+        id: grid
         anchors.fill: parent
         anchors.margins: LentoStyle.spacing
+        columns: root.narrow ? 1 : 2
+        columnSpacing: LentoStyle.spacing
+        rowSpacing: LentoStyle.spacing
+
+    RowLayout {
+        id: row
+        Layout.fillWidth: true
         spacing: LentoStyle.spacing
 
         Btn {
@@ -137,11 +152,18 @@ Rectangle {
             Layout.leftMargin: LentoStyle.spacing
         }
 
-        Item {
-            Layout.fillWidth: true
-        }
+    }
+
+    Flow {
+        id: values
+        Layout.fillWidth: root.narrow
+        Layout.preferredWidth: root.valuesWidth
+        Layout.preferredHeight: childrenRect.height
+        Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
+        spacing: LentoStyle.spacing
 
         ValueControl {
+            id: speed
             objectName: "speed"
             enabled: root.hasSong
             name: Tr.t("value-speed")
@@ -159,6 +181,7 @@ Rectangle {
         }
 
         ValueControl {
+            id: semis
             objectName: "semitones"
             enabled: root.hasSong
             name: Tr.t("value-semitones")
@@ -174,6 +197,7 @@ Rectangle {
         }
 
         ValueControl {
+            id: centsCtl
             objectName: "cents"
             enabled: root.hasSong
             name: Tr.t("value-cents")
@@ -190,6 +214,7 @@ Rectangle {
         }
         // Q24: tempo of the grid (typed, stepped, reset clears it) and tap tempo.
         ValueControl {
+            id: bpmCtl
             objectName: "bpm"
             enabled: root.hasSong
             name: Tr.t("value-bpm")
@@ -206,14 +231,17 @@ Rectangle {
         }
 
         Button {
+            id: tapBtn
             objectName: "tap"
             enabled: root.hasSong
             text: Tr.t("value-tap")
-            Layout.preferredHeight: LentoStyle.minControl
-            Layout.minimumWidth: LentoStyle.minControl
+            font.pixelSize: LentoStyle.fontSize
+            height: LentoStyle.minControl
+            implicitWidth: Math.max(LentoStyle.minControl, implicitContentWidth + 2 * LentoStyle.spacing)
             Accessible.name: Tr.t("value-tap")
             Accessible.role: Accessible.Button
             onClicked: root.player.tap()
         }
+    }
     }
 }

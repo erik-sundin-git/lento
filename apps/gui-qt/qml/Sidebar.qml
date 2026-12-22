@@ -45,6 +45,7 @@ Rectangle {
         RecentList {
             id: recent
             objectName: "recentList"
+            Layout.minimumHeight: LentoStyle.minControl * 2
             library: root.library
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -54,6 +55,7 @@ Rectangle {
         Playlists {
             id: playlists
             objectName: "playlists"
+            Layout.minimumHeight: LentoStyle.minControl * 4.5
             library: root.library
             Layout.fillWidth: true
             Layout.fillHeight: true

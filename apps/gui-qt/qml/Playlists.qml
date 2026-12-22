@@ -64,6 +64,9 @@ Item {
                 palette.mid: LentoStyle.textDim
                 objectName: "newPlaylist"
                 text: "+"
+                font.pixelSize: LentoStyle.fontSize * 1.2
+                implicitWidth: LentoStyle.minControl
+                implicitHeight: LentoStyle.minControl
                 Accessible.name: Tr.t("qt-playlist-new")
                 onClicked: root.askName(false)
             }
@@ -147,6 +150,7 @@ Item {
             Button {
                 objectName: "addSong"
                 text: Tr.t("playlist-add-song")
+                font.pixelSize: LentoStyle.fontSize
                 onClicked: root.addSongRequested()
             }
         }
@@ -244,6 +248,8 @@ Item {
             objectName: "openPlaylist"
             Layout.fillWidth: true
             text: Tr.t("playlist-open-playlist")
+            font.pixelSize: LentoStyle.fontSize
+            Layout.minimumHeight: LentoStyle.minControl
             onClicked: root.importRequested()
         }
     }
