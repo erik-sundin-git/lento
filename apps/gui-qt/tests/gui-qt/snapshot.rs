@@ -111,12 +111,6 @@ fn out_dir() -> PathBuf {
 /// Run the app with `args` (a `--shot` to `<name>.png` is appended) and compare with the golden
 /// `snapshots/<name>.png`. Skips with a message unless the platform is xcb.
 pub fn assert_snapshot(name: &str, args: &[&str]) {
-    assert_snapshot_tol(name, args, TOLERANCE);
-}
-
-/// [`assert_snapshot`] with another allowed share of differing pixels. Text-heavy forms need
-/// more: glyph edges differ by a few pixels from run to run under lavapipe (Q11).
-pub fn assert_snapshot_tol(name: &str, args: &[&str], tolerance: f64) {
     if !is_xcb() {
         eprintln!(
             "SKIPPED snapshot `{name}`: needs the RHI path; run under Xvfb with \
@@ -165,7 +159,7 @@ pub fn assert_snapshot_tol(name: &str, args: &[&str], tolerance: f64) {
             actual_path.display()
         );
     };
-    if !within_tolerance(&diff, tolerance) {
+    if !within_tolerance(&diff, TOLERANCE) {
         let diff_path = dir.join(format!("{name}.diff.png"));
         if let Some(img) = &diff.image {
             save_png(&diff_path, img);
@@ -174,7 +168,7 @@ pub fn assert_snapshot_tol(name: &str, args: &[&str], tolerance: f64) {
             "snapshot `{name}`: {} of {} pixels differ (limit {:.2} %); actual {}, diff {}",
             diff.differing,
             diff.total,
-            tolerance * 100.0,
+            TOLERANCE * 100.0,
             actual_path.display(),
             diff_path.display()
         );

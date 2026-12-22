@@ -211,3 +211,47 @@ fn error_texts_are_readable_and_follow_the_language() {
         assert_eq!(errtext::range_warning(&w), w.to_string());
     });
 }
+
+#[test]
+fn two_quick_saves_leave_the_newer_values_on_disk() {
+    let dir = std::env::temp_dir().join(format!("lento-gui-qt-q11c-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("test io");
+    let path = dir.join("config.toml");
+    for round in 0..20 {
+        let _ = std::fs::remove_file(&path);
+        let old = Values {
+            theme: "light".into(),
+            scale: 1.0,
+            language: "en".into(),
+            style: "auto".into(),
+            device: String::new(),
+        };
+        let new = Values {
+            theme: "dark".into(),
+            scale: 1.5,
+            language: "sv".into(),
+            ..old.clone()
+        };
+        settings::write_async(path.clone(), old.edits(), |e| panic!("{e}"));
+        settings::write_async(path.clone(), new.edits(), |e| panic!("{e}"));
+        let end = Instant::now() + Duration::from_secs(10);
+        loop {
+            let t = std::fs::read_to_string(&path).unwrap_or_default();
+            if t.contains("theme = \"dark\"") && t.contains("ui_scale = 1.5") {
+                break;
+            }
+            assert!(
+                Instant::now() < end,
+                "round {round}: newer values missing: {t}"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // Give a wrongly ordered older write time to land, then check it did not.
+        std::thread::sleep(Duration::from_millis(30));
+        let t = std::fs::read_to_string(&path).expect("read");
+        assert!(
+            t.contains("language = \"sv\"") && !t.contains("\"light\""),
+            "round {round}: {t}"
+        );
+    }
+}

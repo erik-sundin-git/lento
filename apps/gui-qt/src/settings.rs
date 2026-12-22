@@ -9,7 +9,7 @@
 //! and rewind-on-stop. They come with the views that use them.
 
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock, mpsc};
 
 use lento_config::{Edit, EditValue};
 
@@ -83,24 +83,50 @@ pub fn dismiss_edit() -> Edit {
     Edit::new("gui", "first_run_hint", EditValue::Bool(false))
 }
 
-/// Writes `edits` to `path` on a short-lived thread. Writes are serialised so two quick saves
-/// land in order. A failed save is reported through `on_error` (on that thread).
+type Pending = (PathBuf, Vec<Edit>, Box<dyn FnOnce(String) + Send>);
+
+/// Writes `edits` to `path` on the one `settings-writer` thread. Writes land in submit order;
+/// pending writes to the same file are merged (later edits win), so a burst of saves is one
+/// write with the newest values. A failed save is reported through `on_error` (on that thread).
 pub fn write_async(
     path: PathBuf,
     edits: Vec<Edit>,
     on_error: impl FnOnce(String) + Send + 'static,
 ) {
-    static ORDER: Mutex<()> = Mutex::new(());
-    let _ = std::thread::Builder::new()
-        .name("settings-writer".into())
-        .spawn(move || {
-            let _g = ORDER
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if let Err(e) = lento_config::write_edits(&path, &edits) {
-                on_error(e.to_string());
-            }
-        });
+    static WRITER: OnceLock<Option<Mutex<mpsc::Sender<Pending>>>> = OnceLock::new();
+    let tx = WRITER.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<Pending>();
+        std::thread::Builder::new()
+            .name("settings-writer".into())
+            .spawn(move || {
+                while let Ok(first) = rx.recv() {
+                    let mut batch = vec![first];
+                    batch.extend(rx.try_iter());
+                    // One write per file, files in first-submitted order.
+                    let mut jobs: Vec<Pending> = Vec::new();
+                    for (path, edits, err) in batch {
+                        if let Some(j) = jobs.iter_mut().find(|j| j.0 == path) {
+                            j.1.extend(edits);
+                            let prev = std::mem::replace(&mut j.2, err);
+                            drop(prev);
+                        } else {
+                            jobs.push((path, edits, err));
+                        }
+                    }
+                    for (path, edits, on_error) in jobs {
+                        if let Err(e) = lento_config::write_edits(&path, &edits) {
+                            on_error(e.to_string());
+                        }
+                    }
+                }
+            })
+            .ok()
+            .map(|_| Mutex::new(tx))
+    });
+    if let Some(tx) = tx {
+        let tx = tx.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _ = tx.send((path, edits, Box::new(on_error)));
+    }
 }
 
 /// The values the config holds now.
