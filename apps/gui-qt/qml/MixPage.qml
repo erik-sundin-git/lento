@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -289,7 +290,7 @@ Item {
                     border.width: 1
                     border.color: LentoStyle.border
                     Accessible.role: Accessible.ProgressBar
-                    Accessible.name: Tr.t("mix-gain-reduction", { value: mix.gr.toFixed(1) })
+                    Accessible.name: Tr.t("mix-gain-reduction", { value: Number(mix.gr).toFixed(1) })
 
                     Rectangle {
                         width: parent.width * Math.max(0, Math.min(1, mix.gr / 12))
@@ -299,7 +300,7 @@ Item {
                     }
                 }
                 Label {
-                    text: mix.gr.toFixed(1) + " dB"
+                    text: Number(mix.gr).toFixed(1) + " dB"
                     color: LentoStyle.textDim
                     font.pixelSize: LentoStyle.fontSize
                 }
