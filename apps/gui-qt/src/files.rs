@@ -8,6 +8,7 @@
 #![allow(missing_debug_implementations)]
 
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use lento_session::Store;
 
@@ -91,21 +92,47 @@ pub fn playlist_dir(store: Option<&Store>) -> Option<PathBuf> {
         .or_else(|| store.map(|s| s.dir().with_file_name("playlists")))
 }
 
+/// The playlists, shared by the library model and the player.
+pub type Shared = Arc<Mutex<PlaylistSet>>;
+
+/// The process-wide playlists (loaded from the environment's directory on first use).
+pub fn shared() -> Shared {
+    static SET: OnceLock<Shared> = OnceLock::new();
+    SET.get_or_init(|| {
+        let store = Store::from_env();
+        Arc::new(Mutex::new(PlaylistSet::load(playlist_dir(store.as_ref()))))
+    })
+    .clone()
+}
+
 /// The sidebar's data: the recent songs (from the session store) and the playlists.
 #[derive(Debug, Default)]
 pub struct Library {
     store: Option<Store>,
-    pub sets: PlaylistSet,
+    sets: Shared,
 }
 
 impl Library {
     pub fn new(store: Option<Store>) -> Self {
         let sets = PlaylistSet::load(playlist_dir(store.as_ref()));
-        Library { store, sets }
+        Library {
+            store,
+            sets: Arc::new(Mutex::new(sets)),
+        }
     }
 
+    /// The app's library: the playlists are the process-wide [`shared`] set, the same one the
+    /// player (`PlayerModel`) steps through with the keys and at the end of a song.
     pub fn from_env() -> Self {
-        Self::new(Store::from_env())
+        Library {
+            store: Store::from_env(),
+            sets: shared(),
+        }
+    }
+
+    /// The playlists (locked; GUI thread only, so never contended).
+    pub fn sets(&self) -> MutexGuard<'_, PlaylistSet> {
+        self.sets.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// `[{"title", "path", "missing"}]`, newest first; the title is the stored one, else the
@@ -153,7 +180,7 @@ impl Library {
             .and_then(|s| s.recent().ok())
             .and_then(|v| v.into_iter().find(|r| r.path == path))
             .and_then(|r| r.title);
-        self.sets.add(i, Path::new(path), title)
+        self.sets().add(i, Path::new(path), title)
     }
 
     /// A drop of `urls` (newline-separated): playlist files are imported, audio files after
@@ -162,12 +189,12 @@ impl Library {
         let mut first = None;
         for p in urls.lines().filter_map(local_path) {
             if is_playlist(&p) {
-                self.sets.import(&p);
+                self.sets().import(&p);
             } else if is_audio(&p) {
                 if first.is_none() {
                     first = Some(p);
                 } else {
-                    self.sets.add_active(&p);
+                    self.sets().add_active(&p);
                 }
             }
         }
@@ -296,9 +323,9 @@ impl qobject::LibraryModel {
             let l = &this.rust().lib;
             (
                 recent.then(|| l.recent_json()),
-                l.sets.lists_json(),
-                l.sets.tracks_json(),
-                l.sets.active().map_or(-1, |a| a as i32),
+                l.sets().lists_json(),
+                l.sets().tracks_json(),
+                l.sets().active().map_or(-1, |a| a as i32),
             )
         };
         if let Some(r) = r {
@@ -355,25 +382,25 @@ impl qobject::LibraryModel {
 
     pub fn create_playlist(self: Pin<&mut Self>, name: &QString) -> bool {
         let n = name.to_string();
-        self.edit(false, |l| l.sets.create(&n))
+        self.edit(false, |l| l.sets().create(&n))
     }
 
     pub fn rename_playlist(self: Pin<&mut Self>, i: i32, name: &QString) -> bool {
         let n = name.to_string();
         self.edit(false, |l| {
-            usize::try_from(i).is_ok_and(|i| l.sets.rename(i, &n))
+            usize::try_from(i).is_ok_and(|i| l.sets().rename(i, &n))
         })
     }
 
     pub fn delete_playlist(self: Pin<&mut Self>, i: i32) {
         if let Ok(i) = usize::try_from(i) {
-            self.edit(false, |l| l.sets.delete(i));
+            self.edit(false, |l| l.sets().delete(i));
         }
     }
 
     pub fn select_playlist(self: Pin<&mut Self>, i: i32) {
         if let Ok(i) = usize::try_from(i) {
-            self.edit(false, |l| l.sets.select(i));
+            self.edit(false, |l| l.sets().select(i));
         }
     }
 
@@ -386,19 +413,19 @@ impl qobject::LibraryModel {
 
     pub fn add_track(self: Pin<&mut Self>, url: &QString) {
         if let Some(p) = local_path(&url.to_string()) {
-            self.edit(false, |l| l.sets.add_active(&p));
+            self.edit(false, |l| l.sets().add_active(&p));
         }
     }
 
     pub fn remove_track(self: Pin<&mut Self>, i: i32) {
         if let Ok(i) = usize::try_from(i) {
-            self.edit(false, |l| l.sets.remove_track(i));
+            self.edit(false, |l| l.sets().remove_track(i));
         }
     }
 
     pub fn move_track(self: Pin<&mut Self>, from: i32, to: i32) {
         if let (Ok(f), Ok(t)) = (usize::try_from(from), usize::try_from(to)) {
-            self.edit(false, |l| l.sets.move_track(f, t));
+            self.edit(false, |l| l.sets().move_track(f, t));
         }
     }
 
@@ -406,23 +433,23 @@ impl qobject::LibraryModel {
         let Some(p) = local_path(&url.to_string()) else {
             return false;
         };
-        self.edit(false, |l| l.sets.import(&p))
+        self.edit(false, |l| l.sets().import(&p))
     }
 
     pub fn play_track(self: Pin<&mut Self>, i: i32) -> QString {
         let Ok(i) = usize::try_from(i) else {
             return QString::default();
         };
-        path_text(self.edit(false, |l| l.sets.play_track(i)))
+        path_text(self.edit(false, |l| l.sets().play_track(i)))
     }
 
     pub fn step(self: Pin<&mut Self>, forward: bool) -> QString {
-        path_text(self.edit(false, |l| l.sets.step(forward)))
+        path_text(self.edit(false, |l| l.sets().step(forward)))
     }
 
     pub fn note_opened(self: Pin<&mut Self>, path: &QString) {
         let p = PathBuf::from(path.to_string());
-        self.edit(true, |l| l.sets.note_opened(&p));
+        self.edit(true, |l| l.sets().note_opened(&p));
     }
 
     pub fn audio_globs(&self) -> QString {

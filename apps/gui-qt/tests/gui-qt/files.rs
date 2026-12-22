@@ -59,82 +59,82 @@ fn a_recent_song_goes_to_the_chosen_playlist_with_its_title() {
     let (mut l, store) = lib(&d);
     let a = file(&d, "a.wav");
     store.touch_recent(&a, Some("Song A")).expect("touch");
-    assert!(l.sets.create("One"));
-    assert!(l.sets.create("Two"));
+    assert!(l.sets().create("One"));
+    assert!(l.sets().create("Two"));
     assert!(l.add_recent_to(0, &a.to_string_lossy()));
     assert!(!l.add_recent_to(5, &a.to_string_lossy()));
-    l.sets.select(0);
+    l.sets().select(0);
     assert_eq!(
-        rows(&l.sets.tracks_json()),
+        rows(&l.sets().tracks_json()),
         vec![("Song A".to_owned(), false)]
     );
-    l.sets.select(1);
-    assert!(rows(&l.sets.tracks_json()).is_empty());
+    l.sets().select(1);
+    assert!(rows(&l.sets().tracks_json()).is_empty());
 }
 
 #[test]
 fn playlists_create_rename_delete_and_survive_a_restart() {
     let d = temp("lists");
-    let (mut l, _) = lib(&d);
-    assert!(l.sets.create("Jazz"));
+    let (l, _) = lib(&d);
+    assert!(l.sets().create("Jazz"));
     assert!(
-        !l.sets.create("jazz"),
+        !l.sets().create("jazz"),
         "names are unique, case-insensitively"
     );
-    assert!(!l.sets.create("  "));
-    assert!(l.sets.create("Rock/Pop"));
+    assert!(!l.sets().create("  "));
+    assert!(l.sets().create("Rock/Pop"));
     let t = file(&d, "t.wav");
-    l.sets.add(1, &t, None);
-    assert!(l.sets.rename(1, "Rock"));
+    l.sets().add(1, &t, None);
+    assert!(l.sets().rename(1, "Rock"));
     let (again, _) = lib(&d);
-    assert_eq!(again.sets.lists_json().matches("\"name\"").count(), 2);
+    assert_eq!(again.sets().lists_json().matches("\"name\"").count(), 2);
     assert!(
         again
-            .sets
+            .sets()
             .lists_json()
             .contains("\"name\":\"Rock\",\"count\":1")
     );
-    l.sets.delete(0);
+    l.sets().delete(0);
     let (again, _) = lib(&d);
-    assert_eq!(again.sets.len(), 1);
+    assert_eq!(again.sets().len(), 1);
 }
 
 #[test]
 fn tracks_reorder_remove_and_step_through_the_list() {
     let d = temp("tracks");
-    let (mut l, _) = lib(&d);
-    l.sets.create("L");
+    let (l, _) = lib(&d);
+    l.sets().create("L");
     for n in ["a.wav", "b.wav", "c.wav"] {
         let p = file(&d, n);
-        l.sets.add_active(&p);
+        l.sets().add_active(&p);
     }
-    l.sets.move_track(2, 0);
+    l.sets().move_track(2, 0);
     assert_eq!(
-        rows(&l.sets.tracks_json())
+        rows(&l.sets().tracks_json())
             .iter()
             .map(|r| r.0.as_str())
             .collect::<Vec<_>>(),
         ["c.wav", "a.wav", "b.wav"]
     );
-    l.sets.remove_track(1);
-    let first = l.sets.play_track(0).expect("path");
+    l.sets().remove_track(1);
+    let first = l.sets().play_track(0).expect("path");
     assert!(first.ends_with("c.wav"));
-    assert!(l.sets.step(true).expect("next").ends_with("b.wav"));
-    assert!(l.sets.step(true).is_none(), "no wrap by default");
-    assert!(l.sets.step(false).expect("prev").ends_with("c.wav"));
+    assert!(l.sets().step(true).expect("next").ends_with("b.wav"));
+    assert!(l.sets().step(true).is_none(), "no wrap by default");
+    assert!(l.sets().step(false).expect("prev").ends_with("c.wav"));
 }
 
 #[test]
 fn a_missing_track_is_greyed_and_refused() {
     let d = temp("missing");
-    let (mut l, _) = lib(&d);
-    l.sets.create("L");
-    l.sets.add_active(&d.join("gone.wav"));
+    let (l, _) = lib(&d);
+    l.sets().create("L");
+    l.sets().add_active(&d.join("gone.wav"));
     assert_eq!(
-        rows(&l.sets.tracks_json()),
+        rows(&l.sets().tracks_json()),
         vec![("gone.wav".to_owned(), true)]
     );
-    assert!(l.sets.play_track(0).is_none());
+    assert!(l.sets().play_track(0).is_none());
 }
 
 #[test]
@@ -161,7 +161,7 @@ fn urls_decode_and_drops_open_the_first_song_and_queue_the_rest() {
     let open = l.drop_urls(&urls).expect("a song to open");
     assert_eq!(open, a);
     assert_eq!(
-        rows(&l.sets.tracks_json()),
+        rows(&l.sets().tracks_json()),
         vec![("b.wav".to_owned(), false)]
     );
 }
@@ -174,7 +174,11 @@ fn a_dropped_playlist_file_is_imported() {
     let m3u = d.join("set.m3u8");
     std::fs::write(&m3u, format!("#EXTM3U\n{}\n", a.display())).expect("write");
     assert!(l.drop_urls(&format!("file://{}", m3u.display())).is_none());
-    assert!(l.sets.lists_json().contains("\"name\":\"set\",\"count\":1"));
+    assert!(
+        l.sets()
+            .lists_json()
+            .contains("\"name\":\"set\",\"count\":1")
+    );
 }
 
 /// The sidebar with recent files and a playlist (xcb only; generated temp files).

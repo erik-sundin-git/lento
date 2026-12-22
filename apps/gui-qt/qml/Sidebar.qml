@@ -21,10 +21,13 @@ Rectangle {
     Accessible.role: Accessible.Pane
     Accessible.name: Tr.t("menu-item-library-sidebar")
 
-    // A song opened (or failed): the recent list changed.
+    // A song opened or failed to: the recent list, the current track and the missing marks
+    // changed (the player moves the playlist's current track).
     Connections {
         target: root.player
         function onStateChanged() { root.library.refreshRecent() }
+        function onStatusChanged() { root.library.refreshRecent() }
+        function onDurationChanged() { root.library.refreshRecent() }
     }
 
     ColumnLayout {

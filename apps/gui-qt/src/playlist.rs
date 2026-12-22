@@ -82,6 +82,12 @@ impl PlaylistSet {
         self.lists.get(i).map(|l| &l.1)
     }
 
+    /// The active list's navigator: the player swaps it into its view while it works, so the
+    /// keys, the end of a song and a failed open act on the list the sidebar shows.
+    pub fn active_nav_mut(&mut self) -> Option<&mut Nav> {
+        self.lists.get_mut(self.active).map(|l| &mut l.1)
+    }
+
     pub fn select(&mut self, i: usize) {
         if i < self.lists.len() {
             self.active = i;
