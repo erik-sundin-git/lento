@@ -3,6 +3,9 @@
 # Portable build (ADR 0009 amendment, owner 2026-12-18): no Nix here. The binaries are built on
 # the oldest runner image (glibc 2.35) against its system libraries, with a static Rubber Band
 # (built-in FFT and resampler) and ALSA audio only, then smoke-tested on Debian 12.
+# The Qt GUI tarball (ADR 0012 amendment Q17) is built here too, against the official aqtinstall
+# Qt pinned in packaging/qt/bundle.env (the flake's Qt version), and smoke-tested on Debian 12
+# offscreen, under Xvfb and with the OpenGL and Vulkan RHI (Mesa llvmpipe/lavapipe).
 name: release
 on:
   push:
@@ -40,7 +43,7 @@ jobs:
           sudo apt-get install -y -q --no-install-recommends build-essential pkg-config \
             meson ninja-build libclang-dev libasound2-dev libdbus-1-dev libxkbcommon-dev \
             libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev libgl-dev \
-            libvulkan-dev patchelf jq
+            libvulkan-dev patchelf jq libegl-dev libfontconfig1-dev python3-pip xz-utils
       - name: Rust toolchain
         run: |
           rustup toolchain install stable --profile minimal
@@ -63,6 +66,8 @@ jobs:
           echo "LENTO_RUBBERBAND_SRC=$RUNNER_TEMP/rb/$f" >> "$GITHUB_ENV"
       - name: cargo-cyclonedx
         run: cargo install --locked cargo-cyclonedx --version "$CARGO_CYCLONEDX_VERSION"
+      - name: Qt (aqtinstall, packaging/qt/bundle.env) and the matching Qt sources
+        run: packaging/qt/fetch.sh "$RUNNER_TEMP/qt" >> "$GITHUB_ENV"
       - name: cargo xtask dist
         run: cargo xtask dist
       - name: Smoke test on Debian 12
@@ -73,8 +78,8 @@ jobs:
             mkdir /t && cd /t
             cp /dist/* .
             grep -E "linux-x86_64.tar.gz$" SHA256SUMS | sha256sum -c -
-            tar -xzf lento-*-linux-x86_64.tar.gz
-            cd lento-*-linux-x86_64
+            tar -xzf lento-[0-9]*-linux-x86_64.tar.gz
+            cd lento-[0-9]*-linux-x86_64
             ./lento --version
             if ldd ./lento ./lento-gui | grep "not found"; then exit 1; fi
             echo "ldd: no missing libraries"
@@ -83,6 +88,21 @@ jobs:
             test -s /t/out.wav
             soxi -D /t/tone.wav /t/out.wav
           '
+      - name: Smoke test lento-gui-qt on Debian 12
+        run: |
+          out="$RUNNER_TEMP/qt-smoke"
+          mkdir -p "$out"
+          docker run --rm -v "$PWD/dist:/dist:ro" -v "$PWD:/src:ro" -v "$out:/out" debian:12 \
+            bash /src/packaging/qt/smoke.sh /dist /src /out
+          python3 packaging/qt/shot-check.py "$out/wave-software.png" "$out/wave-gl.png" \
+            "$out/wave-vulkan.png"
+      - name: Upload the Qt smoke-test shots and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qt-smoke
+          path: ${{ runner.temp }}/qt-smoke
+          retention-days: 7
       - name: Upload dry-run artifact
         if: env.PUBLISH != 'true'
         uses: actions/upload-artifact@v4
@@ -108,4 +128,4 @@ jobs:
           # A version with a pre-release part (1.0.0-rc1) is published as a GitHub pre-release.
           pre=; case "$GITHUB_REF_NAME" in *-*) pre=--prerelease ;; esac
           gh release create "$GITHUB_REF_NAME" --title "Lento ${GITHUB_REF_NAME#v}" $pre \
-            --notes-file notes.md dist/*.tar.gz dist/SHA256SUMS dist/*.cdx.json
+            --notes-file notes.md dist/*.tar.gz dist/*-qt-src.tar dist/SHA256SUMS dist/*.cdx.json

@@ -13,6 +13,14 @@ Start returns at once; the job survives a lost ssh session. State lives in
 prints "queued behind: <tag>". Rsync excludes are in `scripts/vps.exclude`. Before each start the
 vps frees disk if under 10 GB and refuses under 6 GB. Test overrides: `VPS_SSH`, `VPS_HOST`.
 
+## `scripts/qt-dist.sh {build|smoke|all|clean}` (Qt release tarball, ADR 0012 amendment Q17)
+- `build`: `cargo xtask dist-qt` in `ubuntu:22.04` against the aqtinstall Qt pinned in
+  `packaging/qt/bundle.env`; `smoke`: `packaging/qt/smoke.sh` in a bare `debian:12`, then
+  `packaging/qt/shot-check.py`. Results in `$WORK` (default `~/qt-dist`): `dist/`, `out/`.
+- `RUNNER=docker|podman` (default when installed) or `RUNNER=bwrap` (the vps: no `newuidmap`, so
+  Podman only exports the images and bubblewrap runs in them). Heavy (~2 GB download, cold
+  build ~10 min): on the vps, `scripts/vps run <worktree> <tag> -- env RUNNER=bwrap scripts/qt-dist.sh all`.
+
 ## `scripts/housekeep.sh [--yes]` (host; dry run by default)
 Removes worktrees and branches that are merged into main or whose branch is gone, except dirty
 ones, ones modified in the last hour and the current one. Also deletes `/tmp/check-*` older than
