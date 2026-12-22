@@ -162,4 +162,19 @@ TestCase {
         keyClick(Qt.Key_Escape) // off already: nothing to leave
         verify(!s.stageMode)
     }
+
+    // Q20: Ctrl+S goes key filter -> `Actions.trigger("save")` -> Shell -> `player.saveSession()`.
+    function test_ctrl_s_reaches_the_save_request() {
+        const s = shell()
+        const spy = createTemporaryObject(spyComp, tc, { target: s, signalName: "saveRequested" })
+        keyClick(Qt.Key_S, Qt.ControlModifier)
+        compare(spy.count, 1)
+        Actions.trigger("save") // the File menu path
+        compare(spy.count, 2)
+    }
+
+    Component {
+        id: spyComp
+        SignalSpy {}
+    }
 }

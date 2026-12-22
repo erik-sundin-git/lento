@@ -9,6 +9,7 @@ ApplicationWindow {
     width: shotSize.width > 0 ? shotSize.width : 960
     height: shotSize.width > 0 ? shotSize.height : 600
     visible: true
+    onClosing: playerModel.closing() // Q20: the last session save
 
     AppBridge {
         id: bridge

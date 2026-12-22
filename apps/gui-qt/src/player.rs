@@ -19,11 +19,11 @@ use lento_control::session::{
 };
 use lento_control::{Action, PlayheadEstimator, TrainerDriver, View, plan};
 use lento_engine::{Command, Engine, EngineConfig, EngineWarning, Event, PlayState, Receiver};
-use lento_session::{Session, Store};
+use lento_session::{Autosave, Session, Store};
 
 use crate::stems::{self, Kind, State as StemsState, StemsSetup};
 use crate::tick::{Changed, FrameTick, Shown};
-use crate::worker::{Done, Job, Worker};
+use crate::worker::{Done, Job, SharedCtx, Worker, write_session};
 
 /// Where the player keeps sessions and analyses; `None` turns each off (tests).
 #[derive(Debug, Default)]
@@ -47,8 +47,12 @@ pub struct Player {
     setup: Setup,
     /// A probed song waiting for `Loaded`, with its session.
     pending: Option<(PathBuf, Option<Box<SessionCtx>>)>,
-    /// The loaded song and its session (saving comes with the session issue).
-    song: Option<(PathBuf, Option<Box<SessionCtx>>)>,
+    /// The loaded song and its session target (Q20: saved by `save`, the autosave and `Drop`).
+    song: Option<(PathBuf, Option<SharedCtx>)>,
+    /// Q20: the autosave debounce (SPEC-SESS-021).
+    auto: Autosave,
+    /// Q20: the engine's song counter for the loaded song (what a save's result is matched to).
+    song_id: u64,
     /// Q12: a changed file waiting for the "same song?" answer (`yes`, `no` sessions).
     ask: Option<(PathBuf, Box<SessionCtx>, Box<SessionCtx>)>,
     /// Q12: the playlists (shared with `LibraryModel`). The active list's `Nav` is swapped into
@@ -93,6 +97,8 @@ impl Player {
             setup,
             pending: None,
             song: None,
+            auto: Autosave::new(),
+            song_id: 0,
             ask: None,
             status: String::new(),
             drive: FrameTick::default(),
@@ -188,6 +194,25 @@ impl Player {
                 }
             }
             Done::Analysed { .. } => {} // a song replaced meanwhile
+            // Q20:
+            Done::Saved {
+                manual,
+                song,
+                result,
+            } => match result {
+                Ok(()) => {
+                    if manual {
+                        self.status = now("files-session-saved");
+                    }
+                }
+                Err(e) => {
+                    // The old song's failure is a status line only: the autosave is the new song's.
+                    if song == self.song_id {
+                        self.auto.failed(self.view.aux.clock);
+                    }
+                    self.status = now_args("files-session-not-saved", &[("error", e)]);
+                }
+            },
             Done::Failed(e) => self.status = now_args("qt-job-failed", &[("error", e)]),
             // Q11:
             Done::Export(u) => self.export.get_mut().apply(u),
@@ -367,6 +392,7 @@ impl Player {
     /// estimate; returns the fields that changed since the last tick.
     pub fn tick(&mut self, now: Instant) -> Changed {
         self.view.aux.clock = now.duration_since(self.t0).as_secs_f64();
+        self.autosave(); // Q20
         self.nav_in();
         while let Ok(ev) = self.events.try_recv() {
             self.drained += 1;
@@ -474,6 +500,7 @@ impl Player {
 
     /// The engine has the new song: a fresh view with its session, restored (plays at once).
     fn switch(&mut self, path: PathBuf, ctx: Option<Box<SessionCtx>>) {
+        self.save(false); // Q20: the old song's session, before the view is replaced
         let session = ctx
             .as_ref()
             .filter(|c| c.existed)
@@ -513,7 +540,12 @@ impl Player {
         if let Some(w) = ctx.as_ref().map(|c| c.warnings.join("; ")) {
             self.status = w;
         }
-        self.song = Some((path, ctx));
+        self.song = Some((
+            path,
+            ctx.map(|c| std::sync::Arc::new(crate::worker::Shared::new(*c))),
+        ));
+        self.auto = Autosave::new(); // Q20
+        self.song_id = self.engine.snapshot().song;
     }
 
     /// The song is fully decoded: analyse it on the worker (tempo grid), if analyses are on.
@@ -659,6 +691,79 @@ impl Player {
         self.status = l.warning.unwrap_or_else(|| now("stems-ready"));
     }
     // End Q10.
+
+    // Q20: saving the session, as the egui window does (`files.rs`): Ctrl+S, a song switch,
+    // the debounced autosave, and the close.
+
+    /// The session as it is now (the view synced into it, with the position).
+    fn session_now(&mut self) -> Session {
+        lento_control::session::sync(&mut self.view);
+        self.view.session.position_s = self.view.pos;
+        self.view.session.clone()
+    }
+
+    /// Saves the open song's session on the worker (file I/O stays off the GUI thread).
+    /// `manual`: Ctrl+S, which reports the result in the status line.
+    pub fn save(&mut self, manual: bool) {
+        let Some((_, ctx)) = &self.song else { return };
+        let Some(ctx) = ctx.clone() else {
+            if manual {
+                self.status = now("files-sessions-off");
+            }
+            return;
+        };
+        let session = Box::new(self.session_now());
+        let seq = ctx.stamp();
+        let song = self.song_id;
+        let ok = self.worker.submit(Job::Save {
+            ctx,
+            seq,
+            song,
+            session,
+            manual,
+        });
+        self.worker_alive(ok);
+    }
+
+    fn autosave(&mut self) {
+        if self.song.is_none() {
+            return;
+        }
+        let now = self.view.aux.clock;
+        if std::mem::take(&mut self.view.aux.dirty) {
+            self.auto.changed(now);
+        }
+        if self.auto.due(now) {
+            self.save(false);
+            self.auto.saved();
+        }
+    }
+
+    /// The last save, on the GUI thread (the window is closing or the player is dropped): the
+    /// worker is cancelled and its queue dropped on exit, so this one is written here. It is one
+    /// small file; the only wait is for a save the worker is already writing (the shared lock),
+    /// bounded to `QUIT_WAIT` so a stuck disk cannot hold the exit forever.
+    pub fn save_final(&mut self) {
+        const QUIT_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+        let Some((_, Some(ctx))) = self.song.clone() else {
+            return;
+        };
+        let session = self.session_now();
+        let seq = ctx.stamp(); // newer than every queued snapshot: none of them lands after it
+        let (tx, rx) = std::sync::mpsc::channel();
+        let spawned = std::thread::Builder::new()
+            .name("final-save".into())
+            .spawn(move || {
+                let _ = tx.send(write_session(&ctx, seq, &session));
+            });
+        if spawned.is_err() {
+            return;
+        }
+        match rx.recv_timeout(QUIT_WAIT) {
+            Ok(Ok(())) | Err(_) => {}
+            Ok(Err(e)) => self.status = now_args("files-session-not-saved", &[("error", e)]),
+        }
+    }
 
     /// Run a player action through the planner (a key, a button).
     pub fn apply_action(&mut self, a: Action) {
@@ -863,6 +968,14 @@ pub mod qobject {
             text: &QString,
             repeat: bool,
         ) -> QString;
+
+        // Q20: Ctrl+S (async, reports in the status line) and the window close (synchronous).
+        #[qinvokable]
+        #[cxx_name = "saveSession"]
+        fn save_session(self: Pin<&mut PlayerModel>);
+        #[qinvokable]
+        #[cxx_name = "closing"]
+        fn closing(self: Pin<&mut PlayerModel>);
 
         // After every tick, changed or not: views that read the engine themselves (the
         // waveform's `WaveModel.sync`) follow it here. (A `///` comment on a signal makes
@@ -1184,6 +1297,15 @@ impl qobject::PlayerModel {
     }
     // End Q10.
 
+    // Q20:
+    pub fn save_session(self: Pin<&mut Self>) {
+        self.with(|p| p.save(true));
+    }
+
+    pub fn closing(self: Pin<&mut Self>) {
+        self.with(Player::save_final);
+    }
+
     pub fn handle_key(
         self: Pin<&mut Self>,
         key: i32,
@@ -1200,6 +1322,13 @@ impl qobject::PlayerModel {
             }
             crate::keys::Outcome::Ui(u) => QString::from(crate::keys::ui_name(u)),
         }
+    }
+}
+
+// Q20: the player going away (quit, `aboutToQuit`, a test dropping it) saves the open session.
+impl Drop for Player {
+    fn drop(&mut self) {
+        self.save_final();
     }
 }
 
@@ -1243,7 +1372,6 @@ impl Player {
         }
     }
 
-    /// The config's values at startup (egui's init path): every key once.
     /// The config's values at startup; `quality` is sent only when `quality_set` (the config
     /// names one), as egui does, so the engine keeps its own default otherwise.
     pub fn init_playback(&mut self, v: &crate::settings::PlayValues, quality_set: bool) {
