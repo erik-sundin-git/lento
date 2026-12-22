@@ -27,7 +27,7 @@ CYCLONEDX_VERSION=0.5.9
 ct() {
   local image=$1 script=$2
   case $RUNNER in
-    docker|podman) "$RUNNER" run --rm -v "$W/work:/work" "docker.io/library/$image" bash -euc "$script" ;;
+    docker|podman) "$RUNNER" run --rm -v "$W/work:/work" "docker.io/library/$image" bash -euo pipefail -c "$script" ;;
     bwrap)
       local rf="$W/rf-${image%%:*}"
       [ -d "$rf/bin" ] || pull "$image" "$rf"
@@ -37,7 +37,7 @@ ct() {
         --tmpfs /run --bind "$W/work" /work --ro-bind /etc/resolv.conf /etc/resolv.conf \
         --setenv HOME /root --setenv DEBIAN_FRONTEND noninteractive \
         --setenv PATH /root/.cargo/bin:/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-        bash -euc "echo 'APT::Sandbox::User \"root\";' > /etc/apt/apt.conf.d/99sandbox; dpkg --configure -a >/dev/null 2>&1 || true; $script" ;;
+        bash -euo pipefail -c "echo 'APT::Sandbox::User \"root\";' > /etc/apt/apt.conf.d/99sandbox; dpkg --configure -a >/dev/null 2>&1 || true; $script" ;;
     *) echo "RUNNER must be docker, podman or bwrap" >&2; exit 2 ;;
   esac
 }
@@ -56,7 +56,7 @@ build() {
   rsync -a --delete --exclude /target --exclude /dist --exclude /.git "$repo/" "$W/work/src/"
   local t0=$SECONDS
   ct ubuntu:22.04 "
-    $(apt_install ca-certificates curl git rsync xz-utils build-essential pkg-config meson \
+    $(apt_install ca-certificates curl git rsync xz-utils build-essential cmake pkg-config meson \
       ninja-build libclang-dev libasound2-dev libdbus-1-dev libxkbcommon-dev libwayland-dev \
       libx11-dev libgl-dev libegl-dev libfontconfig1-dev libvulkan-dev patchelf jq python3-pip)
     [ -x /root/.cargo/bin/cargo ] || curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal >/dev/null
