@@ -28,6 +28,30 @@ pub fn run_app(args: &[&str]) -> Output {
     run_app_env(args, &[])
 }
 
+/// The dev shell's test fontconfig includes the machine's `/etc/fonts/conf.d`, which turns
+/// subpixel (RGB) text on some machines (Ubuntu CI runners) and not on others, so the goldens
+/// differed. Wrap it in a config that forces grayscale antialiasing; written once per process.
+fn grayscale_fontconfig(base: &std::path::Path) -> std::path::PathBuf {
+    static FILE: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    FILE.get_or_init(|| {
+        let path =
+            std::env::temp_dir().join(format!("lento-qt-test-fonts-{}.conf", std::process::id()));
+        let conf = format!(
+            "<?xml version=\"1.0\"?>\n<!DOCTYPE fontconfig SYSTEM \"fonts.dtd\">\n<fontconfig>\n\
+             <include ignore_missing=\"no\">{}</include>\n\
+             <match target=\"font\">\n\
+             <edit name=\"rgba\" mode=\"assign\"><const>none</const></edit>\n\
+             <edit name=\"antialias\" mode=\"assign\"><bool>true</bool></edit>\n\
+             <edit name=\"lcdfilter\" mode=\"assign\"><const>lcdnone</const></edit>\n\
+             </match>\n</fontconfig>\n",
+            base.display()
+        );
+        std::fs::write(&path, conf).expect("write test fontconfig");
+        path
+    })
+    .clone()
+}
+
 /// [`run_app`] with extra environment variables. Without `LENTO_SESSION_DIR` and
 /// `LENTO_PLAYLIST_DIR` in `env` the app gets empty temp directories, never the user's own.
 pub fn run_app_env(args: &[&str], env: &[(&str, &std::ffi::OsStr)]) -> Output {
@@ -64,10 +88,13 @@ pub fn run_app_env(args: &[&str], env: &[(&str, &std::ffi::OsStr)]) -> Output {
             "XDG_CONFIG_HOME",
             std::env::temp_dir().join("lento-gui-qt-test-config"),
         );
-    for (from, to) in [
-        ("LENTO_QT_TEST_FONTCONFIG", "FONTCONFIG_FILE"),
-        ("LENTO_QT_TEST_EGL_VENDOR", "MESA_EGL_VENDOR"),
-    ] {
+    if let Some(v) = std::env::var_os("LENTO_QT_TEST_FONTCONFIG") {
+        cmd.env(
+            "FONTCONFIG_FILE",
+            grayscale_fontconfig(std::path::Path::new(&v)),
+        );
+    }
+    for (from, to) in [("LENTO_QT_TEST_EGL_VENDOR", "MESA_EGL_VENDOR")] {
         if let Some(v) = std::env::var_os(from) {
             cmd.env(to, v);
         }
