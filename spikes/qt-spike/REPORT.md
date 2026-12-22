@@ -182,7 +182,40 @@ Host-only notes from session 1:
   layout, 1920x420.
 - Host, twice: 10 of 806400 pixels differ (0.0012 %, max channel delta 4): within the ≤ 0.01 % bar, not bit-identical (lavapipe threads).
 
-### S6 aqtinstall bundle in debian:12: NOT RUN (manual / large download)
+### S6 aqtinstall bundle in debian:12: PASS (a, b, c); portal FileDialog not run
+
+Run 2026-12-22 on the vps with `s6-bundle.sh all` (commands and fixes are in that script; Q17 can reuse it).
+- **No real container.** Podman (nix, rootless) installs, but the vps has no `newuidmap`/`newgidmap`
+  (no setuid helper without sudo), so it can map one id only and cannot start a container (`devpts`
+  mount fails). Podman (`unshare -Urm`, vfs, `ignore_chown_errors`) only pulls and exports
+  `ubuntu:22.04` and `debian:12`; "containers" are bubblewrap sandboxes (uid 0, own rootfs) over those
+  trees (`APT::Sandbox::User=root`; run `dpkg --configure -a` after apt, its log chown fails).
+- Build (ubuntu:22.04, aqt Qt 6.8.3 gcc_64 + `-m qtshadertools`, rustup stable): 377 s cold
+  (Qt download 45 s, cargo release 272 s); 72 s with Qt and target cached.
+- Bundle: **141 MB** (`du -sh`), **54.0 MB** tarball (`tar czf - | wc -c` = 53,971,607). Contents:
+  binary, `lib/` (Qt libs, no cmake/pkgconfig), `plugins/` (platforms, xcbglintegrations, imageformats,
+  platforminputcontexts, wayland-*, iconengines, tls), `qml/` (QtQuick incl. Controls Fusion/Basic,
+  Layouts, Dialogs; other styles dropped), `qt.conf`; `RPATH=$ORIGIN/lib` (patchelf). No launcher needed.
+- Run in clean `debian:12` (software scenegraph, `QT_QUICK_BACKEND=software`, `qt-spike shot`):
+  - (a) `QT_QPA_PLATFORM=offscreen`: PASS. (b) xcb under `xvfb-run`: PASS.
+  - (c) wayland under `weston --backend=headless-backend.so` (Debian 12's weston 10 spells it so): PASS.
+  - Screenshots (1920x420) show the Fusion button and text; the waveform item is not drawn: the
+    software backend has no custom geometry nodes. Waveform rendering must be checked with the GL/Vulkan
+    RHI, not here (S5 covers it under lavapipe).
+- **Missing libs on bare `debian:12`** (ldd over binary + all plugins). Packages to install:
+  `libxkbcommon-x11-0 libxkbcommon0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1
+  libxcb-render-util0 libxcb-shape0 libxcb-randr0 libxcb-sync1 libxcb-xfixes0 libxcb-xkb1 libxcb-glx0
+  libxcb-shm0 libxcb-render0 libx11-6 libx11-xcb1 libegl1 libgl1 libgbm1 libdrm2 libfontconfig1
+  libfreetype6 libglib2.0-0 libdbus-1-3 libgssapi-krb5-2 libwayland-client0 libwayland-cursor0
+  libwayland-egl1 fonts-dejavu-core`. A desktop install has all of them except possibly
+  `libxcb-cursor0` and `libgssapi-krb5-2` (QtNetwork, hard `NEEDED`); Q17 should list them as deps.
+- **Finding for Q17:** the spike's `main.qml` (`WaveformItem { activeFocusOnTab: true }`) does not load on
+  Qt 6.8.3: `"WaveformItem.activeFocusOnTab" is not available in SpikeWave 255.255` (the spike was
+  built on Qt 6.12). The runs above used `S6_NO_FOCUS_TAB=1` (script drops that line in its copy).
+  The app needs either Qt >= the version that fixes this or `focusPolicy`/`Keys` focus handling instead;
+  not investigated further.
+- **Owner, on a real desktop (not run):** portal `FileDialog` (needs a session bus with
+  xdg-desktop-portal and a QML `FileDialog`, not in the spike).
 
 ### S7 native styles: PARTIAL
 
