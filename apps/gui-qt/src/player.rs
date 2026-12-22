@@ -46,6 +46,8 @@ pub struct Player {
     pending: Option<(PathBuf, Option<Box<SessionCtx>>)>,
     /// The loaded song and its session (saving comes with the session issue).
     song: Option<(PathBuf, Option<Box<SessionCtx>>)>,
+    /// Q12: a changed file waiting for the "same song?" answer (`yes`, `no` sessions).
+    ask: Option<(PathBuf, Box<SessionCtx>, Box<SessionCtx>)>,
     status: String,
     drive: FrameTick,
     shown: Shown,
@@ -71,6 +73,7 @@ impl Player {
             setup,
             pending: None,
             song: None,
+            ask: None,
             status: String::new(),
             drive: FrameTick::default(),
             shown: Shown::default(),
@@ -146,6 +149,7 @@ impl Player {
                 );
                 self.status = now_args("files-cannot-open", &[("name", name), ("why", e)]);
             }
+            Done::Relink { path, yes, no } => self.ask = Some((path, yes, no)),
             Done::Analysed { song, apply } if song == self.engine.snapshot().song => {
                 if let Some(c) = apply(&mut self.view) {
                     self.view.aux.dirty = true;
@@ -154,6 +158,23 @@ impl Player {
             }
             Done::Analysed { .. } => {} // a song replaced meanwhile
             Done::Failed(e) => self.status = now_args("qt-job-failed", &[("error", e)]),
+        }
+    }
+
+    /// Q12: the file name of the song whose session may be reused ("Is this the same song?"),
+    /// `None` when no question is open.
+    pub fn relink_name(&self) -> Option<String> {
+        self.ask.as_ref().map(|(p, ..)| {
+            p.file_name()
+                .map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into_owned())
+        })
+    }
+
+    /// Q12: answers the relink question: yes reuses the old session, no starts a fresh one.
+    pub fn answer_relink(&mut self, yes: bool) {
+        if let Some((path, y, n)) = self.ask.take() {
+            self.engine.send(Command::Load { path: path.clone() });
+            self.pending = Some((path, Some(if yes { y } else { n })));
         }
     }
 
@@ -428,6 +449,17 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "setDragging"]
         fn set_dragging(self: Pin<&mut PlayerModel>, on: bool);
+        // Q12: the relink question. `relinkName()` is "" without one; `relinkChanged` fires
+        // when a question opens or is answered.
+        #[qinvokable]
+        #[cxx_name = "relinkName"]
+        fn relink_name(self: &PlayerModel) -> QString;
+        #[qinvokable]
+        #[cxx_name = "answerRelink"]
+        fn answer_relink(self: Pin<&mut PlayerModel>, yes: bool);
+        #[qsignal]
+        #[cxx_name = "relinkChanged"]
+        fn relink_changed(self: Pin<&mut PlayerModel>);
         /// A key press (`QKeyEvent` key, modifiers, text) from the window-level filter: runs
         /// the bound player action and returns "act"; a window-level action returns its name
         /// (`keys::ui_name`); "" when the key is not bound (SPEC-GUI-020).
@@ -509,8 +541,12 @@ impl cxx_qt::Initialize for qobject::PlayerModel {
         // gone `queue` fails and the result is dropped.
         let deliver = move |d: Done| {
             let _ = qt.queue(move |mut m: Pin<&mut qobject::PlayerModel>| {
+                let was = m.relink_name().to_string();
                 if let Some(p) = m.as_mut().rust_mut().player.as_mut() {
                     p.done(d);
+                }
+                if m.relink_name().to_string() != was {
+                    m.relink_changed(); // Q12
                 }
             });
         };
@@ -588,6 +624,18 @@ impl qobject::PlayerModel {
     pub fn open(self: Pin<&mut Self>, path: &QString) {
         let path = PathBuf::from(path.to_string());
         self.with(|p| p.open(path));
+    }
+
+    // Q12
+    pub fn relink_name(&self) -> QString {
+        let n = self.rust().player().and_then(Player::relink_name);
+        n.map_or_else(QString::default, |n| QString::from(&n))
+    }
+
+    // Q12
+    pub fn answer_relink(mut self: Pin<&mut Self>, yes: bool) {
+        self.as_mut().with(|p| p.answer_relink(yes));
+        self.relink_changed();
     }
 
     pub fn toggle_play(self: Pin<&mut Self>) {

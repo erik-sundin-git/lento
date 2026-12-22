@@ -25,6 +25,12 @@ const SESSION_ENV: &[&str] = &[
 
 /// Run `lento-gui-qt` with `args`, headless, with the session theme cleared; kill it after 60 s.
 pub fn run_app(args: &[&str]) -> Output {
+    run_app_env(args, &[])
+}
+
+/// [`run_app`] with extra environment variables. Without `LENTO_SESSION_DIR` and
+/// `LENTO_PLAYLIST_DIR` in `env` the app gets empty temp directories, never the user's own.
+pub fn run_app_env(args: &[&str], env: &[(&str, &std::ffi::OsStr)]) -> Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_lento-gui-qt"));
     cmd.args(args);
     for v in SESSION_ENV {
@@ -42,6 +48,12 @@ pub fn run_app(args: &[&str]) -> Output {
         std::process::id()
     ));
     cmd.env("LENTO_CONFIG", config);
+    let data = std::env::temp_dir().join(format!("lento-gui-qt-test-data-{}-{n}", std::process::id()));
+    cmd.env("LENTO_SESSION_DIR", data.join("sessions"))
+        .env("LENTO_PLAYLIST_DIR", data.join("playlists"));
+    for (k, v) in env {
+        cmd.env(k, v);
+    }
     cmd.env("QT_QPA_PLATFORM", platform)
         .env("QT_QPA_PLATFORMTHEME", "")
         .env("QT_FORCE_STDERR_LOGGING", "1")

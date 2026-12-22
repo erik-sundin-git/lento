@@ -4,14 +4,26 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import org.lento.app
 
-// The library sidebar (SPEC-GUI-001): recent files and playlists. No "Folders" section (hidden
-// for 1.0, owner 2026-12-21). The lists fill in with the library issue; for now the empty states.
+// The library sidebar (SPEC-GUI-001, SPEC-GUI-012): recent files and playlists. No "Folders"
+// section (hidden for 1.0, owner 2026-12-21). It never opens a song itself: `openRequested`
+// carries the path to the shell.
 Rectangle {
     id: root
+
+    required property PlayerModel player
+    required property LibraryModel library
+
+    signal openRequested(string path)
 
     color: LentoStyle.panel
     Accessible.role: Accessible.Pane
     Accessible.name: Tr.t("menu-item-library-sidebar")
+
+    // A song opened (or failed): the recent list changed.
+    Connections {
+        target: root.player
+        function onStateChanged() { root.library.refreshRecent() }
+    }
 
     ColumnLayout {
         anchors.fill: parent
@@ -25,20 +37,23 @@ Rectangle {
             color: LentoStyle.text
             Accessible.role: Accessible.Heading
         }
-        Label {
-            text: Tr.t("playlist-no-recent")
-            color: LentoStyle.textDim
-            font.pixelSize: LentoStyle.fontSize
-        }
-        Label {
-            text: Tr.t("playlist-heading")
-            font.bold: true
-            font.pixelSize: LentoStyle.fontSize
-            color: LentoStyle.text
-            Accessible.role: Accessible.Heading
-        }
-        Item {
+        RecentList {
+            id: recent
+            objectName: "recentList"
+            library: root.library
+            Layout.fillWidth: true
             Layout.fillHeight: true
+            Layout.preferredHeight: 1
+            onOpenRequested: path => root.openRequested(path)
+        }
+        Playlists {
+            id: playlists
+            objectName: "playlists"
+            library: root.library
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.preferredHeight: 1
+            onOpenRequested: path => root.openRequested(path)
         }
     }
 }

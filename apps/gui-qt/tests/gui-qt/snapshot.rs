@@ -111,6 +111,11 @@ fn out_dir() -> PathBuf {
 /// Run the app with `args` (a `--shot` to `<name>.png` is appended) and compare with the golden
 /// `snapshots/<name>.png`. Skips with a message unless the platform is xcb.
 pub fn assert_snapshot(name: &str, args: &[&str]) {
+    assert_snapshot_env(name, args, &[]);
+}
+
+/// [`assert_snapshot`] with extra environment variables for the app.
+pub fn assert_snapshot_env(name: &str, args: &[&str], env: &[(&str, &std::ffi::OsStr)]) {
     if !is_xcb() {
         eprintln!(
             "SKIPPED snapshot `{name}`: needs the RHI path; run under Xvfb with \
@@ -125,7 +130,7 @@ pub fn assert_snapshot(name: &str, args: &[&str]) {
     let shot = actual_path.to_str().expect("utf-8 path");
     let mut full: Vec<&str> = vec!["--shot", shot];
     full.extend_from_slice(args);
-    let out = run_app(&full);
+    let out = crate::harness::run_app_env(&full, env);
     assert_eq!(
         out.status.code(),
         Some(0),

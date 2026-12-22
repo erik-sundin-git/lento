@@ -41,7 +41,26 @@ pub fn parse_failures(log: &str) -> Vec<QmlFailure> {
 /// Run the QML tests in `rel` (below `tests/gui-qt/qml/`); `Err` holds the failures.
 pub fn run_qml_dir(rel: &str) -> Result<(), Vec<QmlFailure>> {
     let dir = format!("{}/tests/gui-qt/qml/{rel}", env!("CARGO_MANIFEST_DIR"));
-    let out = run_app(&["--qmltest", &dir]);
+    // The library tests read a seeded recent list: one song that exists, one that is gone.
+    let data = std::env::temp_dir().join(format!("lento-gui-qt-qmltest-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data);
+    std::fs::create_dir_all(&data).expect("temp dir");
+    let seeded = data.join("seed-a.wav");
+    std::fs::write(&seeded, b"x").expect("seed file");
+    let store = lento_session::Store::new(data.join("sessions"));
+    store
+        .touch_recent(&seeded, Some("Seed A"))
+        .expect("seed recent");
+    store
+        .touch_recent(&data.join("seed-gone.wav"), None)
+        .expect("seed recent");
+    let out = crate::harness::run_app_env(
+        &["--qmltest", &dir],
+        &[
+            ("LENTO_SESSION_DIR", data.join("sessions").as_os_str()),
+            ("LENTO_PLAYLIST_DIR", data.join("playlists").as_os_str()),
+        ],
+    );
     let log = text(&out);
     let failures = parse_failures(&log);
     if out.status.code() == Some(0) && failures.is_empty() && log.contains("Totals:") {

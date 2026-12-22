@@ -32,13 +32,26 @@ Item {
         return Math.max(lo, Math.min(hi, w))
     }
 
+    // Q12: every route that opens a song (dialog, recent list, playlist, drop) ends here.
+    function openPath(path: string): void {
+        player.open(path)
+        library.noteOpened(path)
+    }
+
     function saveWidths(): void {
         LentoStyle.config.saveWidths(sidebarWidth, drawerWidth)
+    }
+
+    LibraryModel {
+        id: library
+        objectName: "library"
     }
 
     AppMenuBar {
         id: menu
         player: root.player
+        library: library
+        onOpenPathRequested: path => root.openPath(path)
         sidebarOpen: root.sidebarOpen
         drawerOpen: root.drawerOpen
         anchors.top: parent.top
@@ -52,7 +65,11 @@ Item {
 
     FileDialog {
         id: openDialog
-        onAccepted: root.player.open(decodeURIComponent(selectedFile.toString().replace(/^file:\/\//, "")))
+        objectName: "lentoOpen" // the window-level `open` key finds it by this name
+        title: Tr.t("qt-open-title")
+        nameFilters: [Tr.t("dialog-audio-files") + " (" + library.audioGlobs() + ")",
+                      Tr.t("dialog-all-files") + " (*)"]
+        onAccepted: root.openPath(library.localPath(String(selectedFile)))
     }
 
     Sidebar {
@@ -62,6 +79,9 @@ Item {
         anchors.bottom: transport.top
         anchors.left: parent.left
         width: root.sidebarWidth
+        player: root.player
+        library: library
+        onOpenRequested: path => root.openPath(path)
     }
 
     ResizeEdge {
@@ -127,5 +147,15 @@ Item {
         anchors.bottom: parent.bottom
         anchors.left: parent.left
         anchors.right: parent.right
+    }
+
+    FileDrop {
+        anchors.fill: parent
+        library: library
+        onOpenRequested: path => root.openPath(path)
+    }
+
+    Relink {
+        player: root.player
     }
 }

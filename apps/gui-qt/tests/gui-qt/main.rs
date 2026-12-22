@@ -9,6 +9,7 @@
 // Links the library, and with it the cxx-qt C++ objects the test binary must resolve.
 use lento_gui_qt as _;
 
+mod files;
 mod harness;
 mod keys;
 mod player;
