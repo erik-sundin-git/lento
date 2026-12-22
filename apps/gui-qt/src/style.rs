@@ -102,7 +102,15 @@ pub mod qobject {
         #[qml_element]
         #[qproperty(QString, theme)]
         #[qproperty(f64, scale, cxx_name = "uiScale")]
+        #[qproperty(f64, sidebar_width, cxx_name = "sidebarWidth")]
+        #[qproperty(f64, drawer_width, cxx_name = "drawerWidth")]
         type StyleConfig = super::StyleConfigRust;
+
+        /// Saves `[gui] sidebar_width` and `drawer_width` (logical px, clamped to the
+        /// panels' ranges) on a short-lived thread; the file keeps its other keys.
+        #[qinvokable]
+        #[cxx_name = "saveWidths"]
+        fn save_widths(self: &StyleConfig, sidebar: f64, drawer: f64);
     }
 }
 
@@ -113,6 +121,52 @@ use cxx_qt_lib::QString;
 pub struct StyleConfigRust {
     theme: QString,
     scale: f64,
+    sidebar_width: f64,
+    drawer_width: f64,
+}
+
+/// Sidebar width range and default (logical px; the egui GUI's).
+pub const SIDEBAR_RANGE: (f64, f64) = (160.0, 480.0);
+pub const SIDEBAR_DEFAULT: f64 = 220.0;
+/// Drawer width range and default.
+pub const DRAWER_RANGE: (f64, f64) = (340.0, 600.0);
+pub const DRAWER_DEFAULT: f64 = 340.0;
+
+/// The config file to write: `LENTO_CONFIG`, else the platform path.
+pub fn config_path() -> Option<PathBuf> {
+    std::env::var_os("LENTO_CONFIG")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| lento_config::Paths::system().map(|p| p.config_file))
+}
+
+/// Writes the two panel widths (clamped) into `path`.
+pub fn write_widths(
+    path: &Path,
+    sidebar: f64,
+    drawer: f64,
+) -> Result<(), lento_config::ConfigError> {
+    let s = sidebar.clamp(SIDEBAR_RANGE.0, SIDEBAR_RANGE.1);
+    let d = drawer.clamp(DRAWER_RANGE.0, DRAWER_RANGE.1);
+    lento_config::write_edits(
+        path,
+        &[
+            lento_config::Edit::new("gui", "sidebar_width", lento_config::EditValue::Float(s)),
+            lento_config::Edit::new("gui", "drawer_width", lento_config::EditValue::Float(d)),
+        ],
+    )
+}
+
+impl qobject::StyleConfig {
+    fn save_widths(&self, sidebar: f64, drawer: f64) {
+        let Some(path) = config_path() else { return };
+        // A failed save is not fatal; the widths stay for this run.
+        let _ = std::thread::Builder::new()
+            .name("settings-writer".into())
+            .spawn(move || {
+                let _ = write_widths(&path, sidebar, drawer);
+            });
+    }
 }
 
 impl Default for StyleConfigRust {
@@ -121,6 +175,14 @@ impl Default for StyleConfigRust {
         Self {
             theme: QString::from(gui.theme.as_deref().unwrap_or("system")),
             scale: gui.ui_scale.unwrap_or(1.0),
+            sidebar_width: gui
+                .sidebar_width
+                .unwrap_or(SIDEBAR_DEFAULT)
+                .clamp(SIDEBAR_RANGE.0, SIDEBAR_RANGE.1),
+            drawer_width: gui
+                .drawer_width
+                .unwrap_or(DRAWER_DEFAULT)
+                .clamp(DRAWER_RANGE.0, DRAWER_RANGE.1),
         }
     }
 }

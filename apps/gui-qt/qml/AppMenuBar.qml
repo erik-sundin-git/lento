@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import QtQuick
+import QtQuick.Controls
+import org.lento.app
+
+// File, View, Playback and Help (SPEC-GUI-001). Every entry calls the same `PlayerModel`
+// invokable as the transport; an entry that does not apply (no song) is greyed out
+// (SPEC-GUI-001 AC3). Shortcut texts come with the key map (Q6). Named `AppMenuBar` because
+// `MenuBar` is the Controls type it wraps. Edit and the loop entries wait for the loop views.
+MenuBar {
+    id: root
+
+    required property PlayerModel player
+    property bool sidebarOpen: true
+    property bool drawerOpen: true
+
+    signal openRequested
+    signal toggleSidebar
+    signal toggleDrawer
+    signal helpRequested
+
+    readonly property bool hasSong: player.state === "ready" || player.state === "playing"
+                                    || player.state === "paused"
+
+    Menu {
+        title: Tr.t("menu-file")
+        MenuItem {
+            text: Tr.t("menu-item-open")
+            onTriggered: root.openRequested()
+        }
+        MenuSeparator {}
+        MenuItem {
+            text: Tr.t("qt-menu-quit")
+            onTriggered: Qt.quit()
+        }
+    }
+
+    Menu {
+        title: Tr.t("menu-view")
+        MenuItem {
+            text: Tr.t("menu-item-library-sidebar")
+            checkable: true
+            checked: root.sidebarOpen
+            onTriggered: root.toggleSidebar()
+        }
+        MenuItem {
+            text: Tr.t("menu-item-drawer")
+            checkable: true
+            checked: root.drawerOpen
+            onTriggered: root.toggleDrawer()
+        }
+    }
+
+    Menu {
+        title: Tr.t("menu-playback")
+        MenuItem {
+            text: Tr.t("menu-item-play-pause")
+            enabled: root.hasSong
+            onTriggered: root.player.togglePlay()
+        }
+        MenuItem {
+            text: Tr.t("menu-item-go-to-start")
+            enabled: root.hasSong
+            onTriggered: root.player.seek(0)
+        }
+        MenuItem {
+            text: Tr.t("menu-item-go-to-end")
+            enabled: root.hasSong
+            onTriggered: root.player.seek(root.player.duration)
+        }
+        MenuItem {
+            text: Tr.t("menu-item-back-2-s")
+            enabled: root.hasSong
+            onTriggered: root.player.seek(Math.max(0, root.player.position - 2))
+        }
+        MenuItem {
+            text: Tr.t("menu-item-forward-2-s")
+            enabled: root.hasSong
+            onTriggered: root.player.seek(Math.min(root.player.duration, root.player.position + 2))
+        }
+        MenuSeparator {}
+        MenuItem {
+            text: Tr.t("menu-item-loop-on-off")
+            enabled: root.hasSong && root.player.loopA >= 0 && root.player.loopB >= 0
+            onTriggered: root.player.setLoopOn(!root.player.loopOn)
+        }
+        MenuItem {
+            text: Tr.t("menu-item-speed-100")
+            enabled: root.hasSong
+            onTriggered: root.player.setSpeed(100)
+        }
+        MenuItem {
+            text: Tr.t("menu-item-reset-pitch")
+            enabled: root.hasSong
+            onTriggered: root.player.setPitch(0)
+        }
+    }
+
+    Menu {
+        title: Tr.t("menu-help")
+        MenuItem {
+            text: Tr.t("menu-item-keyboard-shortcuts")
+            onTriggered: root.helpRequested()
+        }
+    }
+}

@@ -800,3 +800,9 @@ cli-info-bpm = BPM
 # Qt GUI (ADR 0012)
 qt-window-title = Lento
 qt-job-failed = Bakgrundsjobbet misslyckades: { $error }
+qt-menu-quit = Avsluta
+qt-transport-bar = Uppspelning
+qt-transport-stop = Stopp
+qt-transport-time = Position och längd
+qt-sidebar-resize = Ändra bibliotekspanelens bredd
+qt-drawer-resize = Ändra lådans bredd

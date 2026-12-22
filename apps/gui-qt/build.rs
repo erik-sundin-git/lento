@@ -7,6 +7,13 @@ fn main() {
             // `WaveformItem` derives from QQuickItem: tools (qmllint) resolve it through this.
             .depend("QtQuick")
             .qml_file("qml/Main.qml")
+            .qml_file("qml/Shell.qml")
+            .qml_file("qml/AppMenuBar.qml")
+            .qml_file("qml/Sidebar.qml")
+            .qml_file("qml/Drawer.qml")
+            .qml_file("qml/ResizeEdge.qml")
+            .qml_file("qml/Transport.qml")
+            .qml_file("qml/ValueControl.qml")
             .qml_file("qml/Help.qml")
             .qml_file("qml/Waveform.qml")
             .qml_file(QmlFile::from("qml/LentoStyle.qml").singleton(true))

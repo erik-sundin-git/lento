@@ -25,47 +25,37 @@ ApplicationWindow {
 
         Rectangle {
             anchors.fill: parent
-            color: root.palette.window
+            color: LentoStyle.bg
         }
 
-        Waveform { playerModel: player; anchors { left: parent.left; right: parent.right; top: parent.top } height: 160 }
-
-        Label {
-            anchors.centerIn: parent
-            text: bridge.status
-            font.pixelSize: LentoStyle.fontSize
+        Shell {
+            id: shell
+            anchors.fill: parent
+            player: playerModel
+            onHelpRequested: help.open()
         }
 
-        // Debug line until the transport views land (Q2). No `status`: it depends on the
-        // machine's audio output, and this line is in the snapshots.
-        Label {
-            anchors.bottom: parent.bottom
-            anchors.left: parent.left
-            anchors.margins: 8
-            font.pixelSize: LentoStyle.fontSize
-            text: player.state + "  " + Math.round(player.position * 100) / 100 + " / "
-                  + Math.round(player.duration * 100) / 100 + " s  " + Math.round(player.speed) + " %"
+        // Keyboard shortcut list (Q6); the window-level key filter toggles it, the Help menu opens it.
+        Help {
+            id: help
         }
     }
-
-    // Keyboard shortcut list; the window-level key filter opens it (Q6).
-    Help {}
 
     // The engine bridge (Q2). Ticks every frame while playing or dragging, else at 30 Hz.
     PlayerModel {
-        id: player
+        id: playerModel
     }
 
     FrameAnimation {
-        running: player.frameDriven
-        onTriggered: player.tick()
+        running: playerModel.frameDriven
+        onTriggered: playerModel.tick()
     }
 
     Timer {
-        interval: player.idleInterval
+        interval: playerModel.idleInterval
         repeat: true
-        running: !player.frameDriven
-        onTriggered: player.tick()
+        running: !playerModel.frameDriven
+        onTriggered: playerModel.tick()
     }
 
     // `--smoke` (tests): the window loads, the Rust property round-trips through QML, a few
@@ -83,7 +73,7 @@ ApplicationWindow {
         if (!smoke)
             return
         bridge.status = "smoke"
-        roundTripOk = bridge.status === "smoke" && statusChanges === 1 && player.state === "empty"
+        roundTripOk = bridge.status === "smoke" && statusChanges === 1 && playerModel.state === "empty"
     }
 
     FrameAnimation {

@@ -61,6 +61,14 @@ bool focusInPopup()
     return false;
 }
 
+// Whether the focused item (QML property `ownsKeys: true`, e.g. a panel's resize edge) wants the
+// keys itself: the window-level actions stay out of its way.
+bool focusOwnsKeys()
+{
+    auto *item = qobject_cast<QQuickItem *>(QGuiApplication::focusObject());
+    return item && item->property("ownsKeys").toBool();
+}
+
 class KeyFilter : public QObject
 {
 public:
@@ -79,7 +87,7 @@ public:
         if (!model)
             return false;
         auto *ke = static_cast<QKeyEvent *>(ev);
-        if (focusInPopup() && ke->key() != Qt::Key_Question)
+        if ((focusInPopup() || focusOwnsKeys()) && ke->key() != Qt::Key_Question)
             return false;
         QString answer;
         const bool called = QMetaObject::invokeMethod(
