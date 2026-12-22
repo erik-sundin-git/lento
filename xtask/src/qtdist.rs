@@ -349,10 +349,14 @@ fn qt_licences(root: &Path, src: &Path, dest: &Path, work: &Path) -> Result<Stri
                     .arg(f)
                     .output()
                     .map_err(|e| format!("jq: {e}"))?;
-                if !o.status.success() {
-                    return Err(format!("jq failed on {}", f.display()));
+                let rel = f.strip_prefix(&unpack).unwrap_or(f).display().to_string();
+                if o.status.success() {
+                    attributions.push_str(&String::from_utf8_lossy(&o.stdout));
+                } else {
+                    // An odd file must not sink the run: name it, the source tarball has it.
+                    eprintln!("xtask: warning: could not read {rel}, listed by path");
+                    attributions.push_str(&format!("\n(unparsed) {rel}\n"));
                 }
-                attributions.push_str(&String::from_utf8_lossy(&o.stdout));
             }
         }
         let module = file.split("-everywhere").next().unwrap_or(file);
@@ -365,7 +369,9 @@ fn qt_licences(root: &Path, src: &Path, dest: &Path, work: &Path) -> Result<Stri
 }
 
 const ATTRIBUTION_FILTER: &str = r#"(if type == "array" then .[] else . end)
-  | "\n\(.Name // .Id)\(if .Version then " " + .Version else "" end)\n  Licence: \(.LicenseId // .License // "?")\n  \(.Copyright // "" | gsub("\n"; "\n  "))""#;
+  | select(type == "object")
+  | def text: if type == "array" then map(tostring) | join("\n") elif . == null then "" else tostring end;
+  "\n\(.Name // .Id | text)\(if .Version then " " + (.Version | text) else "" end)\n  Licence: \(.LicenseId // .License // "?" | text)\n  \(.Copyright | text | gsub("\n"; "\n  "))""#;
 
 /// CycloneDX components for the bundled Qt (cargo-cyclonedx does not see native libraries).
 pub fn qt_components(version: &str, sources: &[(String, String)]) -> String {
@@ -514,6 +520,31 @@ pub fn build(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn attribution_filter_reads_arrays_and_copyright_lists() {
+        // The kwin file of qtbase has a Copyright array; some files hold a list of entries.
+        let json = r#"[{"Id":"a","Name":"A","Version":"1","LicenseId":"MIT","Copyright":["x","y"]},
+                       {"Id":"b","License":"BSD","Copyright":"z"}, 3]"#;
+        let mut child = Command::new("jq")
+            .args(["-r", ATTRIBUTION_FILTER])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("jq (dev shell)");
+        use std::io::Write as _;
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(json.as_bytes())
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success());
+        let text = String::from_utf8(out.stdout).unwrap();
+        assert!(text.contains("A 1\n  Licence: MIT\n  x\n  y"), "{text}");
+        assert!(text.contains("b\n  Licence: BSD\n  z"), "{text}");
+    }
 
     #[test]
     fn rpath_climbs_to_lib_from_any_depth() {
