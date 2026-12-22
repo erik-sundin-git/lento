@@ -17,8 +17,38 @@ pub const TAB_PX: f32 = 24.0;
 /// The pointer must move this far from the press before it is a drag, not a click.
 pub const DRAG_PX: f32 = 3.0;
 
+/// A marker's diamond is grabbed within this many logical px of its line, in the bottom strip.
+pub const MARKER_GRAB_PX: f32 = 8.0;
+/// The bottom strip of the detail view in which markers are grabbed.
+pub const MARKER_STRIP_PX: f32 = 26.0;
+
+/// A session marker as the waveform shows it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MarkerFlag {
+    pub id: String,
+    pub label: String,
+    pub t: f64,
+}
+
+/// Modifier keys held at the press.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Mods {
+    pub shift: bool,
+    pub alt: bool,
+}
+
+/// What a press needs to know about the view.
+#[derive(Debug, Clone, Copy)]
+pub struct Ctx<'a> {
+    pub vp: &'a Viewport,
+    pub loop_ab: Option<(f64, f64)>,
+    pub markers: &'a [MarkerFlag],
+    /// Height of the detail view (logical px); markers sit in its bottom strip.
+    pub height: f32,
+}
+
 /// What the view should do about a gesture step.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Out {
     None,
     /// Click: seek (seconds).
@@ -49,21 +79,40 @@ pub enum Out {
     },
     /// Double-click inside the loop.
     ToggleLoop,
+    /// Alt+drag: scroll the view by this many logical px of pointer travel.
+    Pan(f32),
+    /// A marker being dragged: show it at `t` (nothing is saved yet).
+    MarkerPreview {
+        id: String,
+        t: f64,
+    },
+    /// Released after a marker drag: move it (`View::move_marker_id`).
+    MarkerMove {
+        id: String,
+        t: f64,
+    },
+    /// Double-click on a marker: ask for a new name.
+    MarkerRename(String),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 enum Kind {
     New,
     Extend,
     Flag(bool),
+    Pan,
+    /// A marker's id and time at the press.
+    Marker(String, f64),
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct Drag {
     kind: Kind,
     /// Time and x of the press.
     t0: f64,
     x0: f32,
+    /// Where the last pan step ended.
+    last_x: f32,
     moved: bool,
     base: Option<(f64, f64)>,
 }
@@ -92,6 +141,26 @@ pub fn flag_at(vp: &Viewport, loop_ab: Option<(f64, f64)>, x: f32, y: f32) -> Op
     }
 }
 
+/// The marker whose diamond is under `(x, y)`: in the bottom strip, within 8 px of its line;
+/// the nearest wins.
+pub fn marker_at<'a>(
+    vp: &Viewport,
+    markers: &'a [MarkerFlag],
+    height: f32,
+    x: f32,
+    y: f32,
+) -> Option<&'a MarkerFlag> {
+    if y < height - MARKER_STRIP_PX {
+        return None;
+    }
+    markers
+        .iter()
+        .map(|m| (m, (vp.x_at(m.t) - x).abs()))
+        .filter(|(_, d)| *d <= MARKER_GRAB_PX)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(m, _)| m)
+}
+
 fn clamp(vp: &Viewport, t: f64) -> f64 {
     t.clamp(0.0, vp.duration().max(0.0))
 }
@@ -106,30 +175,31 @@ impl Input {
         self.drag.is_some()
     }
 
-    /// Button down at `(x, y)`. A flag wins over everything; Shift with a loop extends it;
-    /// else a new loop or a click.
-    pub fn press(
-        &mut self,
-        vp: &Viewport,
-        loop_ab: Option<(f64, f64)>,
-        x: f32,
-        y: f32,
-        shift: bool,
-    ) {
+    /// Button down at `(x, y)`. Alt pans; a marker's diamond wins over a flag, a flag over
+    /// everything else; Shift with a loop extends it; else a new loop or a click.
+    pub fn press(&mut self, c: &Ctx, x: f32, y: f32, mods: Mods) {
+        let vp = c.vp;
         if vp.duration() <= 0.0 {
             return;
         }
-        let kind = match flag_at(vp, loop_ab, x, y) {
-            Some(is_a) => Kind::Flag(is_a),
-            None if shift && loop_ab.is_some() => Kind::Extend,
-            None => Kind::New,
+        let kind = if mods.alt {
+            Kind::Pan
+        } else if let Some(m) = marker_at(vp, c.markers, c.height, x, y) {
+            Kind::Marker(m.id.clone(), m.t)
+        } else {
+            match flag_at(vp, c.loop_ab, x, y) {
+                Some(is_a) => Kind::Flag(is_a),
+                None if mods.shift && c.loop_ab.is_some() => Kind::Extend,
+                None => Kind::New,
+            }
         };
         self.drag = Some(Drag {
             kind,
             t0: clamp(vp, vp.time_at(x)),
             x0: x,
+            last_x: x,
             moved: false,
-            base: loop_ab,
+            base: c.loop_ab,
         });
     }
 
@@ -143,7 +213,13 @@ impl Input {
         }
         d.moved = true;
         let t = clamp(vp, vp.time_at(x));
-        match (d.kind, d.base) {
+        match (d.kind.clone(), d.base) {
+            (Kind::Pan, _) => {
+                let dx = x - d.last_x;
+                d.last_x = x;
+                Out::Pan(dx)
+            }
+            (Kind::Marker(id, _), _) => Out::MarkerPreview { id, t },
             (Kind::Flag(is_a), Some((a, b))) => {
                 // From the loop as it was at the press, so moves do not compound.
                 let o = if is_a { b } else { a };
@@ -170,7 +246,9 @@ impl Input {
         };
         let t = clamp(vp, vp.time_at(x));
         match (d.moved, d.kind) {
-            (false, Kind::Flag(_)) => Out::None,
+            (_, Kind::Pan) | (false, Kind::Flag(_)) => Out::None,
+            (false, Kind::Marker(_, mt)) => Out::Seek(mt),
+            (true, Kind::Marker(id, _)) => Out::MarkerMove { id, t },
             (false, _) => Out::Seek(d.t0),
             (true, Kind::Flag(is_a)) => Out::Flag { is_a, t, free },
             (true, Kind::Extend) => Out::Extend { to: t, free },
@@ -185,10 +263,16 @@ impl Input {
     /// Double-click at `x`: toggles looping only when the (second) press was a plain,
     /// unmoved press inside the loop: not on a flag, not with Shift. Ends the gesture.
     pub fn double_click(&mut self, vp: &Viewport, loop_ab: Option<(f64, f64)>, x: f32) -> Out {
-        let plain = self
-            .drag
-            .take()
-            .is_some_and(|d| d.kind == Kind::New && !d.moved);
+        let d = self.drag.take();
+        if let Some(Drag {
+            kind: Kind::Marker(id, _),
+            moved: false,
+            ..
+        }) = d
+        {
+            return Out::MarkerRename(id);
+        }
+        let plain = d.is_some_and(|d| d.kind == Kind::New && !d.moved);
         let t = vp.time_at(x);
         match loop_ab {
             Some((a, b)) if plain && (a..=b).contains(&t) => Out::ToggleLoop,

@@ -272,24 +272,35 @@ impl Player {
     // Q4: the waveform gestures, all through control's mouse methods (SPEC-GUI-010).
     /// Drag from `p` to `q`: a new loop, looping on, play from A (grid snap unless `free`).
     pub fn drag_loop(&mut self, p: f64, q: f64, free: bool) {
-        self.clock();
-        for c in self.view.drag_loop(p, q, free) {
-            self.send(c);
-        }
+        self.edit(|v| v.drag_loop(p, q, free));
     }
 
     /// Move the A or B flag to `t`; looping stays on or off (SPEC-GUI-010 AC9).
     pub fn drag_flag(&mut self, is_a: bool, t: f64, free: bool) {
-        self.clock();
-        for c in self.view.drag_flag(is_a, t, free) {
-            self.send(c);
-        }
+        self.edit(|v| v.drag_flag(is_a, t, free));
     }
 
     /// Shift+drag release: extend the loop to `t`.
     pub fn extend_loop(&mut self, t: f64, free: bool) {
+        self.edit(|v| v.extend_loop(t, free));
+    }
+
+    // Q8: a user edit of the loops and markers through control; like the egui window it
+    // marks the session changed (`dirty`) and the loop the user's (`keyed`), and clears the
+    // message so the edit's own shows. The page's methods are in `loops.rs`.
+    /// Like [`Player::edit`] without marking the session changed (startup values).
+    pub fn edit_quiet(&mut self, f: impl FnOnce(&mut View) -> Vec<Command>) {
+        for c in f(&mut self.view) {
+            self.send(c);
+        }
+    }
+
+    pub fn edit(&mut self, f: impl FnOnce(&mut View) -> Vec<Command>) {
         self.clock();
-        for c in self.view.extend_loop(t, free) {
+        self.view.msg.clear();
+        let cmds = f(&mut self.view);
+        (self.view.aux.dirty, self.view.aux.keyed) = (true, true);
+        for c in cmds {
             self.send(c);
         }
     }
@@ -494,6 +505,8 @@ impl Player {
 
     fn act(&mut self, a: Action) {
         self.clock();
+        // As the egui window: a key may change the session and the loop (Q8).
+        (self.view.aux.dirty, self.view.aux.keyed) = (true, true);
         for c in plan(&mut self.view, a).commands {
             self.send(c);
         }
@@ -578,6 +591,49 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "setBAtPlayhead"]
         fn set_b_at_playhead(self: Pin<&mut PlayerModel>);
+        // Q8: named loops and markers (`loops.rs`; control's saved-loop and marker methods).
+        #[qinvokable]
+        #[cxx_name = "snapEdge"]
+        fn snap_edge(self: &PlayerModel, t: f64, tol: f64) -> f64;
+        #[qinvokable]
+        #[cxx_name = "saveLoop"]
+        fn save_loop(self: Pin<&mut PlayerModel>, name: &QString);
+        #[qinvokable]
+        #[cxx_name = "recallLoop"]
+        fn recall_loop(self: Pin<&mut PlayerModel>, id: &QString);
+        #[qinvokable]
+        #[cxx_name = "renameLoop"]
+        fn rename_loop(self: Pin<&mut PlayerModel>, id: &QString, name: &QString);
+        #[qinvokable]
+        #[cxx_name = "deleteLoop"]
+        fn delete_loop(self: Pin<&mut PlayerModel>, id: &QString);
+        #[qinvokable]
+        #[cxx_name = "setLoopText"]
+        fn set_loop_text(self: Pin<&mut PlayerModel>, id: &QString, a: &QString, b: &QString);
+        #[qinvokable]
+        #[cxx_name = "addMarkerAtPlayhead"]
+        fn add_marker_at_playhead(self: Pin<&mut PlayerModel>);
+        #[qinvokable]
+        #[cxx_name = "deleteMarkerAtPlayhead"]
+        fn delete_marker_at_playhead(self: Pin<&mut PlayerModel>);
+        #[qinvokable]
+        #[cxx_name = "renameMarker"]
+        fn rename_marker(self: Pin<&mut PlayerModel>, id: &QString, name: &QString);
+        #[qinvokable]
+        #[cxx_name = "moveMarker"]
+        fn move_marker(self: Pin<&mut PlayerModel>, id: &QString, t: f64);
+        #[qinvokable]
+        #[cxx_name = "deleteMarker"]
+        fn delete_marker(self: Pin<&mut PlayerModel>, id: &QString);
+        #[qinvokable]
+        #[cxx_name = "setPractice"]
+        fn set_practice(self: Pin<&mut PlayerModel>, key: &QString, value: &QString);
+        #[qinvokable]
+        #[cxx_name = "setRewindOnStop"]
+        fn set_rewind_on_stop(self: Pin<&mut PlayerModel>, secs: f64);
+        #[qinvokable]
+        #[cxx_name = "loopFromMarker"]
+        fn loop_from_marker(self: Pin<&mut PlayerModel>, id: &QString);
 
         // Q9: the drawer pages' commands (`trainer::apply`, `mix::apply`); true when the
         // name is known.
@@ -681,6 +737,9 @@ impl cxx_qt::Initialize for qobject::PlayerModel {
         if let Some((engine, events, status)) = Player::start_engine() {
             let mut p = Player::new(engine, events, setup, deliver);
             p.set_status(status);
+            if let Ok(c) = lento_config::load(&lento_config::Overrides::default()) {
+                p.init_rewind(c.config.playback.rewind_on_stop.unwrap_or(0.0));
+            }
             self.as_mut().rust_mut().player = Some(p);
         }
         self.tick();
@@ -807,6 +866,62 @@ impl qobject::PlayerModel {
         self.with(|p| p.apply_action(Action::SetB));
     }
 
+    // Q8:
+    pub fn snap_edge(&self, t: f64, tol: f64) -> f64 {
+        self.player().map_or(t, |p| p.snap_edge(t, tol))
+    }
+
+    pub fn save_loop(self: Pin<&mut Self>, name: &QString) {
+        self.with(|p| p.save_loop(&name.to_string()));
+    }
+
+    pub fn recall_loop(self: Pin<&mut Self>, id: &QString) {
+        self.with(|p| p.recall_loop(&id.to_string()));
+    }
+
+    pub fn rename_loop(self: Pin<&mut Self>, id: &QString, name: &QString) {
+        self.with(|p| p.rename_loop(&id.to_string(), &name.to_string()));
+    }
+
+    pub fn delete_loop(self: Pin<&mut Self>, id: &QString) {
+        self.with(|p| p.delete_loop(&id.to_string()));
+    }
+
+    pub fn set_loop_text(self: Pin<&mut Self>, id: &QString, a: &QString, b: &QString) {
+        self.with(|p| p.set_loop_text(&id.to_string(), &a.to_string(), &b.to_string()));
+    }
+
+    pub fn add_marker_at_playhead(self: Pin<&mut Self>) {
+        self.with(|p| p.apply_action(Action::AddMarker));
+    }
+
+    pub fn delete_marker_at_playhead(self: Pin<&mut Self>) {
+        self.with(|p| p.apply_action(Action::DeleteMarker));
+    }
+
+    pub fn rename_marker(self: Pin<&mut Self>, id: &QString, name: &QString) {
+        self.with(|p| p.rename_marker(&id.to_string(), &name.to_string()));
+    }
+
+    pub fn move_marker(self: Pin<&mut Self>, id: &QString, t: f64) {
+        self.with(|p| p.move_marker(&id.to_string(), t));
+    }
+
+    pub fn delete_marker(self: Pin<&mut Self>, id: &QString) {
+        self.with(|p| p.delete_marker(&id.to_string()));
+    }
+
+    pub fn set_practice(self: Pin<&mut Self>, key: &QString, value: &QString) {
+        self.with(|p| p.set_practice(&key.to_string(), &value.to_string()));
+    }
+
+    pub fn set_rewind_on_stop(self: Pin<&mut Self>, secs: f64) {
+        self.with(|p| p.set_rewind_on_stop(secs, crate::style::config_path()));
+    }
+
+    pub fn loop_from_marker(self: Pin<&mut Self>, id: &QString) {
+        self.with(|p| p.loop_from_marker(&id.to_string()));
+    }
     // Q9:
     pub fn trainer_act(self: Pin<&mut Self>, name: &QString, value: f64) -> bool {
         let name = name.to_string();

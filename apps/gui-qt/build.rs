@@ -18,6 +18,7 @@ fn main() {
             .qml_file("qml/Waveform.qml")
             .qml_file("qml/WaveInput.qml")
             .qml_file("qml/Overview.qml")
+            .qml_file("qml/LoopsPage.qml")
             .qml_file("qml/TrainerPage.qml")
             .qml_file("qml/MixPage.qml")
             .qml_file("qml/ToggleButton.qml")
@@ -49,6 +50,7 @@ fn main() {
     .cpp_file("cpp/qmltest.cpp")
     .file("src/player.rs")
     .file("src/wave.rs")
+    .file("src/loops.rs")
     .files(["src/trainer.rs", "src/mix.rs"])
     .cpp_files(["cpp/waveformitem.h", "cpp/waveformitem.cpp"])
     .build();

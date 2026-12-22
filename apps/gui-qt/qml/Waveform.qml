@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Controls
 import org.lento.app
 
 // The detail waveform (qt6-rewrite-plan section 3): the C++ `WaveformItem` draws the bars from
@@ -31,9 +32,13 @@ Item {
     Accessible.role: Accessible.Slider
     Accessible.name: Tr.t("transport-waveform")
 
+    // The session's markers, the dragged one at its preview time (`WaveModel.markersJson`).
+    readonly property var markers: JSON.parse(wave.markersJson || "[]")
+
     WaveModel {
         id: wave
         width: root.width
+        height: detail.height
     }
 
     Connections {
@@ -117,10 +122,76 @@ Item {
             }
         }
 
+        // Markers (SPEC-GUI-013 AC1): a line, a diamond and the label in the bottom strip.
+        // Hit-testing is `WaveModel` (8 px around the line, bottom 26 px), not these items.
+        Repeater {
+            model: root.hasSong ? root.markers : []
+            Item {
+                id: mark
+                required property var modelData
+                readonly property real edge: Math.round(root.xAt(modelData.t))
+                visible: edge > -200 && edge < detail.width + 8
+                Accessible.role: Accessible.Button
+                Accessible.name: Tr.t("transport-marker-a11y", { label: modelData.label })
+                Accessible.onPressAction: root.playerModel.seek(modelData.t)
+                Rectangle {
+                    x: mark.edge - 0.5
+                    width: 1
+                    height: detail.height
+                    color: Qt.rgba(LentoStyle.text.r, LentoStyle.text.g, LentoStyle.text.b, 0.45)
+                }
+                Rectangle {
+                    x: mark.edge - 6
+                    y: detail.height - 13 - 6
+                    width: 12
+                    height: 12
+                    rotation: 45
+                    color: LentoStyle.text
+                    border.color: LentoStyle.bg
+                    border.width: 1
+                }
+                Text {
+                    x: mark.edge + 9
+                    y: detail.height - 13 - height / 2
+                    text: mark.modelData.label
+                    color: LentoStyle.text
+                    font.pixelSize: LentoStyle.fontSize * 0.85
+                }
+            }
+        }
+
         WaveInput {
             anchors.fill: parent
             wave: root.model
             player: root.playerModel
+            onRenameRequested: id => rename.open(id)
+        }
+    }
+
+    // Rename a marker (double-click or the context menu).
+    Dialog {
+        id: rename
+        objectName: "renameMarker"
+        property string markerId: ""
+        function open(id: string): void {
+            markerId = id
+            for (const m of root.markers)
+                if (m.id === id)
+                    field.text = m.label
+            visible = true
+            field.forceActiveFocus()
+            field.selectAll()
+        }
+        anchors.centerIn: parent
+        modal: true
+        title: Tr.t("app-rename-marker")
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        onAccepted: root.playerModel.renameMarker(markerId, field.text)
+        TextField {
+            id: field
+            implicitWidth: 260
+            Accessible.name: Tr.t("loops-marker-name-hint")
+            onAccepted: rename.accept()
         }
     }
 }

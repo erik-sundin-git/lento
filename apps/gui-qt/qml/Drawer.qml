@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -56,7 +57,10 @@ Rectangle {
             Layout.fillHeight: true
             currentIndex: tabs.currentIndex
 
-            Item {}
+            Loader {
+                active: root.player !== null
+                sourceComponent: LoopsPage { player: root.player }
+            }
             MixPage {
                 player: root.player
             }

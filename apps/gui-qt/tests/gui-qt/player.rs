@@ -16,7 +16,7 @@ use lento_gui_qt::worker::{Done, Job, Worker};
 
 /// A mono 8 kHz WAV of `secs` seconds written to `dir`: a quiet 100 Hz saw with a loud
 /// 25 ms click every 0.5 s (120 BPM), so the analysis finds a tempo.
-fn wav(dir: &Path, secs: u32) -> PathBuf {
+pub(crate) fn wav(dir: &Path, secs: u32) -> PathBuf {
     let spec = hound::WavSpec {
         channels: 1,
         sample_rate: 8000,
@@ -34,20 +34,20 @@ fn wav(dir: &Path, secs: u32) -> PathBuf {
     p
 }
 
-fn temp_dir(name: &str) -> PathBuf {
+pub(crate) fn temp_dir(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("lento-gui-qt-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).expect("temp dir");
     d
 }
 
-struct Rig {
-    player: Player,
+pub(crate) struct Rig {
+    pub(crate) player: Player,
     done: Receiver<Done>,
 }
 
 impl Rig {
-    fn new(setup: Setup) -> Self {
+    pub(crate) fn new(setup: Setup) -> Self {
         let clock = Arc::new(SystemClock::default());
         let pb = AudioPlayback::new(NullOutput::new(clock)).expect("null playback");
         let (engine, events) = Engine::with_playback(EngineConfig::default(), pb).expect("engine");
@@ -59,7 +59,7 @@ impl Rig {
     }
 
     /// Ticks at ~60 Hz (worker results applied as they arrive) until `f` holds.
-    fn until(&mut self, what: &str, f: impl Fn(&Player) -> bool) {
+    pub(crate) fn until(&mut self, what: &str, f: impl Fn(&Player) -> bool) {
         let end = Instant::now() + Duration::from_secs(20);
         loop {
             while let Ok(d) = self.done.try_recv() {
