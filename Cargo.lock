@@ -2847,6 +2847,7 @@ dependencies = [
  "lento-audio-out",
  "lento-config",
  "lento-control",
+ "lento-decode",
  "lento-engine",
  "lento-render",
  "lento-session",

@@ -46,6 +46,7 @@ impl Rig {
                 label: "Fake second pass".into(),
                 hint: None,
             }],
+            fake_download: None,
         });
         Rig { player, done }
     }
@@ -392,4 +393,147 @@ fn dropping_a_run_waits_for_its_thread() {
         "the thread was still running after the drop"
     );
     let _ = std::fs::remove_dir_all(dir);
+}
+
+// Q25: model download offer, progress, cancel, failure, and the stem-mix export (egui
+// `stems_panel.rs`; the download is a fake, nothing touches the network).
+
+mod q25 {
+    use super::*;
+    use lento_control::stems::{DEFAULT_MODEL_ID, Models};
+    use lento_gui_qt::stems::{FakeDownload, Stage};
+
+    fn rig_missing_model(name: &str, steps: u32, error: Option<&str>) -> (Rig, PathBuf) {
+        let dir = temp_dir(name);
+        let mut r = Rig::new(&dir, Backend::Fake(3), false);
+        r.player.set_stems_setup(StemsSetup {
+            cache: Some(Cache::at(dir.join("stems"))),
+            models: Some(Models::at(dir.join("models"))),
+            backends: vec![Backend::Builtin(DEFAULT_MODEL_ID.to_owned())],
+            profiles: vec![],
+            fake_download: Some(FakeDownload {
+                steps,
+                step_ms: 100,
+                error: error.map(str::to_owned),
+                then: Backend::Fake(3),
+            }),
+        });
+        r.open(wav(&dir, 2, false));
+        (r, dir)
+    }
+
+    fn offered(r: &mut Rig) {
+        assert!(stems::apply(&mut r.player, "split", 0, 0.0));
+        r.until("the download offer", |p| {
+            p.stems_state().needs_model.is_some()
+        });
+        assert!(!r.player.stems_state().busy);
+        assert!(names(&r.player).is_empty());
+    }
+
+    #[test]
+    fn a_missing_builtin_model_offers_a_download_not_a_crash() {
+        let (mut r, dir) = rig_missing_model("q25-offer", 3, None);
+        offered(&mut r);
+        let (id, mb) = r.player.stems_state().needs_model.clone().expect("offer");
+        assert_eq!(id, DEFAULT_MODEL_ID);
+        assert!(mb > 0);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn download_shows_progress_then_starts_the_split() {
+        let (mut r, dir) = rig_missing_model("q25-progress", 5, None);
+        offered(&mut r);
+        assert!(stems::apply(&mut r.player, "download", 0, 0.0));
+        r.until("downloading with progress", |p| {
+            let s = p.stems_state();
+            s.busy && s.stage == Stage::Downloading && s.progress > 0.0
+        });
+        r.until("stems loaded", |p| names(p).len() == 3);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn cancelling_a_model_download_returns_to_split_without_an_error() {
+        let (mut r, dir) = rig_missing_model("q25-cancel", 50, None);
+        offered(&mut r);
+        assert!(stems::apply(&mut r.player, "download", 0, 0.0));
+        r.until("downloading", |p| p.stems_state().stage == Stage::Downloading);
+        assert!(stems::apply(&mut r.player, "cancel", 0, 0.0));
+        assert!(!r.player.stems_state().busy);
+        let end = Instant::now() + Duration::from_millis(600);
+        while Instant::now() < end {
+            r.until("tick", |_| true);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(names(&r.player).is_empty());
+        assert!(r.player.stems_state().error.is_none());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_failed_model_download_shows_its_text_and_offers_the_download_again() {
+        let (mut r, dir) = rig_missing_model("q25-fail", 2, Some("no network"));
+        offered(&mut r);
+        assert!(stems::apply(&mut r.player, "download", 0, 0.0));
+        r.until("the error", |p| {
+            p.stems_state()
+                .error
+                .as_deref()
+                .is_some_and(|e| e.contains("no network"))
+        });
+        assert!(!r.player.stems_state().busy);
+        assert!(r.player.stems_state().needs_model.is_some());
+        assert!(names(&r.player).is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Exports the song as WAV and returns the RMS, keeping the file as `keep`.
+    fn export_rms(r: &mut Rig, dir: &Path, keep: &str) -> f64 {
+        let before = r.player.export_report().finished;
+        r.player
+            .start_export(&lento_gui_qt::export::opts(0, 0, 1), true)
+            .expect("start");
+        r.until("export done", |p| p.export_report().finished > before);
+        let out: Vec<_> = std::fs::read_dir(dir)
+            .expect("dir")
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.extension().is_some_and(|e| e == "wav")
+                    && p.file_name().is_some_and(|n| n != "song.wav" && n != keep)
+                    && !p.to_string_lossy().contains("kept-")
+            })
+            .collect();
+        assert_eq!(out.len(), 1, "{out:?}; {}", r.player.export_report().message);
+        let kept = dir.join(format!("kept-{keep}"));
+        std::fs::rename(&out[0], &kept).expect("rename");
+        let s: Vec<f64> = hound::WavReader::open(&kept)
+            .expect("wav")
+            .into_samples::<i16>()
+            .map(|x| f64::from(x.expect("sample")) / 32768.0)
+            .collect();
+        assert!(!s.is_empty());
+        (s.iter().map(|x| x * x).sum::<f64>() / s.len() as f64).sqrt()
+    }
+
+    #[test]
+    fn export_uses_the_current_stem_mix() {
+        let dir = temp_dir("q25-export");
+        let mut r = Rig::new(&dir, Backend::Fake(3), false);
+        r.open(wav(&dir, 2, true));
+        let plain = export_rms(&mut r, &dir, "plain.wav");
+        split_fake(&mut r);
+        let neutral = export_rms(&mut r, &dir, "neutral.wav");
+        assert!(neutral > 0.01, "silent: {neutral}");
+        let db = 20.0 * (neutral / plain).log10();
+        assert!(db.abs() < 0.5, "neutral stem export {db:.2} dB vs plain");
+        assert!(stems::apply(&mut r.player, "mute", 0, 0.0));
+        assert!(stems::apply(&mut r.player, "mute", 1, 0.0));
+        let muted = export_rms(&mut r, &dir, "muted.wav");
+        assert!(muted < neutral * 0.6, "muted {muted} vs neutral {neutral}");
+        assert!(muted > neutral * 0.05, "muted {muted} is silent");
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

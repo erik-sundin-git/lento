@@ -70,6 +70,8 @@ pub struct Player {
     // Q10: the stems job and panel state, the setup (`None`: stems off), the detected key.
     stems: StemsState,
     stems_setup: Option<StemsSetup>,
+    // Q25: the shared 16-bit stems of the loaded split, for the export of the stem mix.
+    stem_pcm: Option<lento_render::StemPcm>,
     key: Option<(u8, bool)>,
     /// Q21: the engine's last loop settings echo (crossfade, pre-roll, count-in); tests read it.
     loop_seen: Option<lento_engine::LoopSettings>,
@@ -109,6 +111,7 @@ impl Player {
             export: Default::default(),
             stems: StemsState::default(),
             stems_setup: None,
+            stem_pcm: None,
             key: None,
         }
     }
@@ -271,6 +274,10 @@ impl Player {
         let mut req =
             crate::export::request(o, &self.view, self.song_path()).map_err(StartError::Other)?;
         req.overwrite = replace;
+        // Q25: with stems loaded the song is rendered from them at the current mix.
+        if let (Some(pcm), Some(m)) = (&self.stem_pcm, self.view.aux.stems.as_ref()) {
+            req.stems = Some((pcm.clone(), m.levels(&self.view.session.stems)));
+        }
         if req.needs_confirm() {
             return Err(StartError::Exists);
         }
@@ -537,6 +544,7 @@ impl Player {
             ..Default::default()
         };
         self.key = None;
+        self.stem_pcm = None; // Q25
         if let Some(w) = ctx.as_ref().map(|c| c.warnings.join("; ")) {
             self.status = w;
         }
@@ -680,6 +688,7 @@ impl Player {
             return;
         };
         let l = *l;
+        self.stem_pcm = Some(l.tracks.pcm().clone()); // Q25
         lento_control::session::load_stems(
             &self.engine,
             &mut self.view,

@@ -234,6 +234,34 @@ fn a_loop_times_four_exports_four_loop_lengths_in_wav() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+#[test]
+fn s14_a_loop_times_four_exports_to_flac_and_ogg_with_the_right_length() {
+    use lento_gui_qt::export::opts;
+    for (fmt, ext) in [(3, "flac"), (5, "ogg")] {
+        let (mut r, dir) = loaded(10, &format!("q25-s14-{ext}"));
+        r.player.set_loop(2.0, 4.0);
+        r.until("loop", |p| p.view().region.is_some());
+        settle(&mut r);
+        r.player.start_export(&opts(fmt, 2, 4), false).expect("start");
+        r.until("done", |p| p.export_report().finished > 0);
+        let out = std::fs::read_dir(&dir)
+            .expect("dir")
+            .filter_map(Result::ok)
+            .map(|e| e.path())
+            .find(|p| p.extension().is_some_and(|e| e == ext))
+            .unwrap_or_else(|| panic!("no .{ext} written: {}", r.player.export_report().message));
+        let pcm = lento_decode::open(&out)
+            .expect("open")
+            .decode(|_| {})
+            .expect("decode");
+        let want = 4 * 2 * i64::from(pcm.sample_rate());
+        let got = pcm.length().expect("length") as i64;
+        // SPEC-EXP-021 AC3: +-1 ms (8 frames at 8 kHz); Vorbis adds no more than block padding.
+        assert!((got - want).abs() <= 8, "{ext}: {got} frames, want {want}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
 // files.rs / scenario.rs: the session is saved on close and with Ctrl+S (Qt has no session
 // save yet: only the restore on open (Q12) exists).
 
