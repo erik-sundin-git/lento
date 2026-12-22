@@ -3,7 +3,7 @@
 # Local run of the release's Qt tarball steps (ADR 0012 amendment Q17): build `cargo xtask
 # dist-qt` in ubuntu:22.04 (glibc 2.35, the release baseline) against the pinned aqtinstall Qt,
 # then run packaging/qt/smoke.sh in a bare debian:12 and check the waveform shots.
-#   scripts/qt-dist.sh {build|smoke|all|clean}     WORK=~/qt-dist (default)
+#   scripts/qt-dist.sh {build|smoke|all|clean|sh <image> <cmd>}     WORK=~/qt-dist (default)
 #   RUNNER=docker|podman  real containers (default: whichever exists);
 #   RUNNER=bwrap          the vps (no newuidmap, so no rootless containers): Podman only pulls
 #                         and exports the images; bubblewrap runs uid 0 in those rootfs trees
@@ -94,6 +94,8 @@ smoke() {
 
 case ${1:-all} in
   build) build ;; smoke) smoke ;; all) build; smoke ;;
+  # sh <image> <cmd>: a command in the image (debugging; /work/src is the last synced tree).
+  sh) ct "${2:?image}" "${3:?command}" ;;
   clean) chmod -R u+w "$W" 2>/dev/null || true; rm -rf "$W" /tmp/qtd-run ;;
   *) echo "usage: qt-dist.sh {build|smoke|all|clean}" >&2; exit 2 ;;
 esac
