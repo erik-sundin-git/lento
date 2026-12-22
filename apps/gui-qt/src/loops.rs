@@ -191,7 +191,11 @@ impl Player {
     /// `[playback] rewind_on_stop` in `config` through the settings writer) goes to the engine.
     /// A song with its own value gets the new value too, so the edit takes effect there.
     pub fn set_rewind_on_stop(&mut self, secs: f64, config: Option<std::path::PathBuf>) {
-        let secs = if secs.is_finite() { secs.clamp(0.0, 10.0) } else { 0.0 };
+        let secs = if secs.is_finite() {
+            secs.clamp(0.0, 10.0)
+        } else {
+            0.0
+        };
         self.edit(|v| {
             v.aux.mix.rewind_default = secs;
             if v.session.playback.rewind_on_stop_s > 0.0 {

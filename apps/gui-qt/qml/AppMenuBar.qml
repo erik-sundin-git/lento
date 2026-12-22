@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import org.lento.app
@@ -11,10 +12,11 @@ MenuBar {
     id: root
 
     required property PlayerModel player
+    property LibraryModel library: null
     property bool sidebarOpen: true
     property bool drawerOpen: true
 
-    signal openRequested
+    signal openPathRequested(string path)
     signal toggleSidebar
     signal toggleDrawer
     signal helpRequested
@@ -26,7 +28,7 @@ MenuBar {
         title: Tr.t("menu-file")
         MenuItem {
             text: Tr.t("menu-item-open")
-            onTriggered: root.openRequested()
+            onTriggered: Actions.trigger("open")
         }
         MenuItem {
             text: Tr.t("menu-item-export")
@@ -36,6 +38,24 @@ MenuBar {
         MenuItem {
             text: Tr.t("menu-item-settings")
             onTriggered: Actions.trigger("settings")
+        }
+        Menu {
+            id: recentMenu
+            objectName: "recentMenu"
+            title: Tr.t("files-open-recent")
+            readonly property var rows: root.library ? JSON.parse(root.library.recent) : []
+            enabled: rows.length > 0
+            Instantiator {
+                model: recentMenu.rows
+                delegate: MenuItem {
+                    required property var modelData
+                    text: modelData.title
+                    enabled: !modelData.missing
+                    onTriggered: root.openPathRequested(modelData.path)
+                }
+                onObjectAdded: (i, o) => recentMenu.insertItem(i, o)
+                onObjectRemoved: (i, o) => recentMenu.removeItem(o)
+            }
         }
         MenuSeparator {}
         MenuItem {

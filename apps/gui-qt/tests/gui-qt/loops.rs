@@ -94,7 +94,10 @@ fn a_marker_drag_previews_then_moves_it_on_release() {
     );
     set(&mut w, &[("a", "a", 22.0), ("b", "b", 40.0)]);
     let json = w.take_markers_json().expect("session moved");
-    assert!(json.contains("\"t\":22") && !json.contains("\"t\":12"), "{json}");
+    assert!(
+        json.contains("\"t\":22") && !json.contains("\"t\":12"),
+        "{json}"
+    );
     // Above the strip the same x is an ordinary drag start, not the marker.
     w.press(120.0, 100.0, false);
     assert!(matches!(w.drag(220.0), Out::Preview { .. }));
@@ -384,7 +387,10 @@ fn practice_settings_reach_the_engine_and_the_rows() {
     assert!(rows.practice.contains("\"delay\":2") && rows.practice.contains("\"passes\":3"));
     assert!(rows.practice.contains("\"gapLoop\":true"));
     r.player.set_practice("passes", "many");
-    assert!(r.player.view().aux.pr.loop_count == Some(3), "a bad value keeps the old one");
+    assert!(
+        r.player.view().aux.pr.loop_count == Some(3),
+        "a bad value keeps the old one"
+    );
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -393,8 +399,14 @@ fn rewind_on_stop_is_saved_to_the_config_and_wins_over_a_songs_own_value() {
     let (mut r, dir) = rig_with_song("rewind", 4);
     let cfg = dir.join("config.toml");
     r.player.set_rewind_on_stop(2.5, Some(cfg.clone()));
-    r.until("engine rewind", |p| p.engine().snapshot().params.rewind_on_stop == 2.5);
-    assert!(Rows::of(r.player.view()).practice.contains("\"rewind\":2.5"));
+    r.until("engine rewind", |p| {
+        p.engine().snapshot().params.rewind_on_stop == 2.5
+    });
+    assert!(
+        Rows::of(r.player.view())
+            .practice
+            .contains("\"rewind\":2.5")
+    );
     // The writer thread is async: the file appears shortly, and a reload reads the value.
     let end = Instant::now() + Duration::from_secs(10);
     let read = || {
@@ -415,7 +427,9 @@ fn rewind_on_stop_is_saved_to_the_config_and_wins_over_a_songs_own_value() {
         vec![v.rewind_command()]
     });
     r.player.set_rewind_on_stop(1.0, None);
-    r.until("song value follows", |p| p.engine().snapshot().params.rewind_on_stop == 1.0);
+    r.until("song value follows", |p| {
+        p.engine().snapshot().params.rewind_on_stop == 1.0
+    });
     assert!(Rows::of(r.player.view()).practice.contains("\"rewind\":1"));
     let _ = std::fs::remove_dir_all(dir);
 }

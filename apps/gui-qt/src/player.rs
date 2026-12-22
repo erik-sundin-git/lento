@@ -29,6 +29,8 @@ use crate::worker::{Done, Job, Worker};
 pub struct Setup {
     pub store: Option<Store>,
     pub analysis_cache: Option<PathBuf>,
+    /// Q12: the playlists the sidebar shows (`None`: an empty private set, tests).
+    pub lists: Option<crate::files::Shared>,
 }
 
 /// The player state behind `PlayerModel`.
@@ -46,6 +48,12 @@ pub struct Player {
     pending: Option<(PathBuf, Option<Box<SessionCtx>>)>,
     /// The loaded song and its session (saving comes with the session issue).
     song: Option<(PathBuf, Option<Box<SessionCtx>>)>,
+    /// Q12: a changed file waiting for the "same song?" answer (`yes`, `no` sessions).
+    ask: Option<(PathBuf, Box<SessionCtx>, Box<SessionCtx>)>,
+    /// Q12: the playlists (shared with `LibraryModel`). The active list's `Nav` is swapped into
+    /// `view.aux.nav` while this presenter works (`nav_in`/`nav_out`), so the keys, the end of
+    /// a song and a failed open act on the list the sidebar shows.
+    lists: crate::files::Shared,
     status: String,
     drive: FrameTick,
     shown: Shown,
@@ -65,7 +73,9 @@ impl Player {
         deliver: impl Fn(Done) + Send + 'static,
     ) -> Self {
         let now = Instant::now();
+        let lists = setup.lists.clone().unwrap_or_default();
         Player {
+            lists,
             worker: Worker::new(deliver),
             engine,
             events,
@@ -75,6 +85,7 @@ impl Player {
             setup,
             pending: None,
             song: None,
+            ask: None,
             status: String::new(),
             drive: FrameTick::default(),
             shown: Shown::default(),
@@ -152,7 +163,12 @@ impl Player {
                     |n| n.to_string_lossy().into_owned(),
                 );
                 self.status = now_args("files-cannot-open", &[("name", name), ("why", e)]);
+                // Q12: the track is greyed; after an auto-advance the next one is requested.
+                self.nav_in();
+                self.view.aux.nav.failed(&path);
+                self.nav_out();
             }
+            Done::Relink { path, yes, no } => self.ask = Some((path, yes, no)),
             Done::Analysed { song, apply } if song == self.engine.snapshot().song => {
                 if let Some(c) = apply(&mut self.view) {
                     self.view.aux.dirty = true;
@@ -163,6 +179,25 @@ impl Player {
             Done::Failed(e) => self.status = now_args("qt-job-failed", &[("error", e)]),
             // Q11:
             Done::Export(u) => self.export.get_mut().apply(u),
+        }
+    }
+
+    /// Q12: the file name of the song whose session may be reused ("Is this the same song?"),
+    /// `None` when no question is open.
+    pub fn relink_name(&self) -> Option<String> {
+        self.ask.as_ref().map(|(p, ..)| {
+            p.file_name().map_or_else(
+                || p.display().to_string(),
+                |n| n.to_string_lossy().into_owned(),
+            )
+        })
+    }
+
+    /// Q12: answers the relink question: yes reuses the old session, no starts a fresh one.
+    pub fn answer_relink(&mut self, yes: bool) {
+        if let Some((path, y, n)) = self.ask.take() {
+            self.engine.send(Command::Load { path: path.clone() });
+            self.pending = Some((path, Some(if yes { y } else { n })));
         }
     }
 
@@ -313,9 +348,16 @@ impl Player {
     /// estimate; returns the fields that changed since the last tick.
     pub fn tick(&mut self, now: Instant) -> Changed {
         self.view.aux.clock = now.duration_since(self.t0).as_secs_f64();
+        self.nav_in();
         while let Ok(ev) = self.events.try_recv() {
             self.drained += 1;
             self.on_event(ev, now);
+        }
+        // Q12: the playlist asked for a track (the end of a song, next/previous key).
+        let requested = self.view.aux.nav.take_request();
+        self.nav_out();
+        if let Some(p) = requested {
+            self.open(p);
         }
         let snap = self.engine.snapshot();
         self.view.state = snap.state;
@@ -374,10 +416,16 @@ impl Player {
             // A song superseded by a later open: its session is not the one to restore.
             Event::Loaded { .. } if pending_path.is_some() => return,
             Event::Warning(EngineWarning::LoadFailed(w)) if pending_path.is_some() => {
+                if let Some(p) = &pending_path {
+                    self.view.aux.nav.failed(p); // Q12 (the nav is in the view during a tick)
+                }
                 self.pending = None;
                 self.status = now_args("warn-load-failed", &[("error", w.to_string())]);
             }
             Event::Error(e) => {
+                if let Some(p) = &pending_path {
+                    self.view.aux.nav.failed(p);
+                }
                 self.pending = None;
                 self.status = e.to_string();
             }
@@ -407,7 +455,10 @@ impl Player {
             .map(|c| c.session.clone())
             .unwrap_or_default();
         let clock = self.view.aux.clock;
+        let mut nav = std::mem::take(&mut self.view.aux.nav); // Q12: the playlist carries over
+        nav.note_opened(&path);
         self.view = new_view(session, self.view.speed, self.view.pitch);
+        self.view.aux.nav = nav;
         self.view.aux.clock = clock;
         self.view.duration = self.engine.snapshot().duration.map_or(0.0, |d| d.secs());
         if self.view.session != Session::default() {
@@ -507,8 +558,34 @@ impl Player {
         self.clock();
         // As the egui window: a key may change the session and the loop (Q8).
         (self.view.aux.dirty, self.view.aux.keyed) = (true, true);
-        for c in plan(&mut self.view, a).commands {
+        self.nav_in();
+        let cmds = plan(&mut self.view, a).commands;
+        self.nav_out();
+        for c in cmds {
             self.send(c);
+        }
+    }
+
+    /// Q12: the active playlist's `Nav` goes into the view (the set keeps a blank in its place).
+    fn nav_in(&mut self) {
+        let mut set = self
+            .lists
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(n) = set.active_nav_mut() {
+            std::mem::swap(&mut self.view.aux.nav, n);
+        }
+    }
+
+    /// Q12: and back (always paired with `nav_in` inside one method, so the active list cannot
+    /// change in between).
+    fn nav_out(&mut self) {
+        let mut set = self
+            .lists
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(n) = set.active_nav_mut() {
+            std::mem::swap(&mut self.view.aux.nav, n);
         }
     }
 
@@ -575,6 +652,17 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "setDragging"]
         fn set_dragging(self: Pin<&mut PlayerModel>, on: bool);
+        // Q12: the relink question. `relinkName()` is "" without one; `relinkChanged` fires
+        // when a question opens or is answered.
+        #[qinvokable]
+        #[cxx_name = "relinkName"]
+        fn relink_name(self: &PlayerModel) -> QString;
+        #[qinvokable]
+        #[cxx_name = "answerRelink"]
+        fn answer_relink(self: Pin<&mut PlayerModel>, yes: bool);
+        #[qsignal]
+        #[cxx_name = "relinkChanged"]
+        fn relink_changed(self: Pin<&mut PlayerModel>);
         // Q4: waveform gestures and the Edit menu (control's mouse methods and `SetA`/`SetB`).
         #[qinvokable]
         #[cxx_name = "dragLoop"]
@@ -725,14 +813,19 @@ impl cxx_qt::Initialize for qobject::PlayerModel {
         // gone `queue` fails and the result is dropped.
         let deliver = move |d: Done| {
             let _ = qt.queue(move |mut m: Pin<&mut qobject::PlayerModel>| {
+                let was = m.relink_name().to_string();
                 if let Some(p) = m.as_mut().rust_mut().player.as_mut() {
                     p.done(d);
+                }
+                if m.relink_name().to_string() != was {
+                    m.relink_changed(); // Q12
                 }
             });
         };
         let setup = Setup {
             store: Store::from_env(),
             analysis_cache: lento_control::analysis::default_cache(),
+            lists: Some(crate::files::shared()),
         };
         if let Some((engine, events, status)) = Player::start_engine() {
             let mut p = Player::new(engine, events, setup, deliver);
@@ -807,6 +900,18 @@ impl qobject::PlayerModel {
     pub fn open(self: Pin<&mut Self>, path: &QString) {
         let path = PathBuf::from(path.to_string());
         self.with(|p| p.open(path));
+    }
+
+    // Q12
+    pub fn relink_name(&self) -> QString {
+        let n = self.rust().player().and_then(Player::relink_name);
+        n.map_or_else(QString::default, |n| QString::from(&n))
+    }
+
+    // Q12
+    pub fn answer_relink(mut self: Pin<&mut Self>, yes: bool) {
+        self.as_mut().with(|p| p.answer_relink(yes));
+        self.relink_changed();
     }
 
     pub fn toggle_play(self: Pin<&mut Self>) {

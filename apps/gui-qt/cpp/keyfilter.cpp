@@ -3,7 +3,8 @@
 // delivers it. A focused text field (anything that accepts input-method input) keeps its keys;
 // else `PlayerModel::handleKey(key, modifiers, text)` decides. An empty answer means "not
 // bound" and the event goes on; "act" means a player action ran; any other answer is the name
-// of a window-level action, sent to the child object named `lentoHelp` (`toggle()`) for "help".
+// of a window-level action: "help" calls `toggle()` on the object named `lentoHelp`, "open" calls
+// `trigger("open")` on `lentoActions` (Q11/Q12; the shell opens the file dialog).
 #include <QtCore/QCoreApplication>
 #include <QtCore/QMetaObject>
 #include <QtCore/QObject>
@@ -108,7 +109,7 @@ public:
             }
         }
         // Q11: the window actions that open a dialog or a page go through `lentoActions`.
-        if (answer == QLatin1String("settings") || answer == QLatin1String("export")) {
+        if (answer == QLatin1String("settings") || answer == QLatin1String("export") || answer == QLatin1String("open")) {
             if (QObject *actions = findNamed(win, QStringLiteral("lentoActions"))) {
                 if (!ke->isAutoRepeat())
                     QMetaObject::invokeMethod(actions, "trigger", Q_ARG(QVariant, QVariant(answer)));

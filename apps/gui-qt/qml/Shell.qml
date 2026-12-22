@@ -2,7 +2,6 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Dialogs
-import QtQuick.Layouts
 import org.lento.app
 
 // The main window's content (SPEC-GUI-001): menu bar on top, the library sidebar on the left,
@@ -32,27 +31,50 @@ Item {
         return Math.max(lo, Math.min(hi, w))
     }
 
+    // Q12: every route that opens a song (dialog, recent list, playlist, drop) ends here.
+    function openPath(path: string): void {
+        player.open(path)
+        libraryModel.noteOpened(path)
+    }
+
     function saveWidths(): void {
         LentoStyle.config.saveWidths(sidebarWidth, drawerWidth)
+    }
+
+    LibraryModel {
+        id: libraryModel
     }
 
     AppMenuBar {
         id: menu
         player: root.player
+        library: libraryModel
+        onOpenPathRequested: path => root.openPath(path)
         sidebarOpen: root.sidebarOpen
         drawerOpen: root.drawerOpen
         anchors.top: parent.top
         anchors.left: parent.left
         anchors.right: parent.right
-        onOpenRequested: openDialog.open()
         onToggleSidebar: root.sidebarOpen = !root.sidebarOpen
         onToggleDrawer: root.drawerOpen = !root.drawerOpen
         onHelpRequested: root.helpRequested()
     }
 
+    // File > Open and the `open` key both arrive as `Actions.trigger("open")`.
+    Connections {
+        target: Actions
+        function onRequested(name) {
+            if (name === "open")
+                openDialog.open()
+        }
+    }
+
     FileDialog {
         id: openDialog
-        onAccepted: root.player.open(decodeURIComponent(selectedFile.toString().replace(/^file:\/\//, "")))
+        title: Tr.t("qt-open-title")
+        nameFilters: [Tr.t("dialog-audio-files") + " (" + libraryModel.audioGlobs() + ")",
+                      Tr.t("dialog-all-files") + " (*)"]
+        onAccepted: root.openPath(libraryModel.localPath(String(selectedFile)))
     }
 
     Sidebar {
@@ -62,6 +84,27 @@ Item {
         anchors.bottom: transport.top
         anchors.left: parent.left
         width: root.sidebarWidth
+        player: root.player
+        library: libraryModel
+        onOpenRequested: path => root.openPath(path)
+        onAddSongRequested: addDialog.open()
+        onImportRequested: importDialog.open()
+    }
+
+    FileDialog {
+        id: addDialog
+        title: Tr.t("qt-add-song-title")
+        fileMode: FileDialog.OpenFiles
+        nameFilters: [Tr.t("dialog-audio-files") + " (" + libraryModel.audioGlobs() + ")",
+                      Tr.t("dialog-all-files") + " (*)"]
+        onAccepted: { for (const f of selectedFiles) libraryModel.addTrack(String(f)) }
+    }
+
+    FileDialog {
+        id: importDialog
+        title: Tr.t("qt-open-playlist-title")
+        nameFilters: [Tr.t("dialog-playlists") + " (*.m3u *.m3u8)", Tr.t("dialog-all-files") + " (*)"]
+        onAccepted: libraryModel.importPlaylist(String(selectedFile))
     }
 
     ResizeEdge {
@@ -128,5 +171,15 @@ Item {
         anchors.bottom: parent.bottom
         anchors.left: parent.left
         anchors.right: parent.right
+    }
+
+    FileDrop {
+        anchors.fill: parent
+        library: libraryModel
+        onOpenRequested: path => root.openPath(path)
+    }
+
+    Relink {
+        player: root.player
     }
 }

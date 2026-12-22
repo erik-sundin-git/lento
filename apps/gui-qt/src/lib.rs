@@ -4,14 +4,16 @@
 //! its initializers into every target of the package).
 
 pub mod bridge;
-pub mod json;
 pub mod errtext;
 pub mod export;
+pub mod files;
+pub mod json;
 pub mod keys;
 pub mod keys_help;
 pub mod loops;
 pub mod mix;
 pub mod player;
+pub mod playlist;
 pub mod settings;
 pub mod style;
 pub mod tick;

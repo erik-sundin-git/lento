@@ -169,7 +169,10 @@ impl Wave {
 
     /// The session's markers `(id, label, t)`, in any fixed order. Call each tick: nothing is
     /// allocated while they are unchanged.
-    pub fn set_markers<'a>(&mut self, markers: impl ExactSizeIterator<Item = (&'a str, &'a str, f64)> + Clone) {
+    pub fn set_markers<'a>(
+        &mut self,
+        markers: impl ExactSizeIterator<Item = (&'a str, &'a str, f64)> + Clone,
+    ) {
         let same = markers.len() == self.markers.len()
             && markers
                 .clone()

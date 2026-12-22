@@ -196,6 +196,7 @@ fn analysis_runs_on_the_worker_after_decode() {
     let mut r = Rig::new(Setup {
         store: None,
         analysis_cache: Some(dir.join("cache")),
+        ..Default::default()
     });
     r.player.open(song);
     r.until("loaded", |p| p.shown().duration > 11.9);
@@ -372,6 +373,51 @@ fn dropping_the_worker_cancels_its_jobs() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// Q12: a song whose file changed since its session was saved asks "same song?"; the answer
+/// picks the session (yes: the saved speed comes back, no: a fresh one).
+fn relink_case(yes: bool, speed: f64) {
+    use lento_control::session::{Opened, open_song};
+    let dir = temp_dir(if yes { "relink-yes" } else { "relink-no" });
+    let store = lento_session::Store::new(dir.join("sessions"));
+    let song = wav(&dir, 1);
+    let Ok(Opened::Ready(c)) = open_song(&store, &song) else {
+        panic!("fresh session")
+    };
+    let mut s = c.session.clone();
+    s.playback.speed = 0.6;
+    c.save(&s).expect("save");
+    wav(&dir, 2); // same path, new content
+    let mut r = Rig::new(Setup {
+        store: Some(store),
+        analysis_cache: None,
+        ..Default::default()
+    });
+    assert_eq!(r.player.relink_name(), None);
+    r.player.open(song);
+    r.until("the question", |p| p.relink_name().is_some());
+    assert_eq!(r.player.relink_name().as_deref(), Some("song.wav"));
+    assert!(!r.player.shown().playing, "nothing loads before the answer");
+    r.player.answer_relink(yes);
+    assert_eq!(r.player.relink_name(), None);
+    r.until("playing", |p| p.shown().playing && p.shown().duration > 1.9);
+    assert!(
+        (r.player.shown().speed - speed).abs() < 1e-6,
+        "{}",
+        r.player.shown().speed
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn relink_yes_restores_the_saved_session() {
+    relink_case(true, 60.0);
+}
+
+#[test]
+fn relink_no_starts_a_fresh_session() {
+    relink_case(false, 100.0);
+}
+
 // Q11: the export runs on the worker.
 
 fn finished_export(r: &mut Rig, since: u64) {
@@ -447,5 +493,105 @@ fn export_can_be_cancelled_and_leaves_no_file() {
         .filter(|e| e.path() != song)
         .count();
     assert_eq!(wavs, 0, "a partial file was left");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+// Q12: the playlist the sidebar shows is the one the keys, the end of a song and a failed open
+// act on (the player swaps the active list's `Nav` into its view).
+
+fn named_wav(dir: &Path, name: &str, secs: u32) -> PathBuf {
+    let p = wav(dir, secs);
+    let to = dir.join(name);
+    std::fs::rename(p, &to).expect("rename");
+    to
+}
+
+/// A rig over a shared playlist set holding `tracks` (the first list, active).
+fn list_rig(tracks: &[PathBuf]) -> (Rig, lento_gui_qt::files::Shared) {
+    let set = lento_gui_qt::playlist::PlaylistSet::default();
+    let shared: lento_gui_qt::files::Shared = Arc::new(std::sync::Mutex::new(set));
+    {
+        let mut s = shared.lock().expect("lock");
+        s.create("L");
+        for t in tracks {
+            s.add_active(t);
+        }
+    }
+    let r = Rig::new(Setup {
+        lists: Some(shared.clone()),
+        ..Default::default()
+    });
+    (r, shared)
+}
+
+fn current_title(set: &lento_gui_qt::files::Shared) -> String {
+    let j = set.lock().expect("lock").tracks_json();
+    let at = j.find("\"current\":true").unwrap_or(0);
+    j[..at]
+        .rsplit("\"title\":\"")
+        .next()
+        .unwrap_or("")
+        .split('"')
+        .next()
+        .unwrap_or("")
+        .to_owned()
+}
+
+#[test]
+fn the_end_of_a_song_opens_the_next_track_and_the_list_shows_it() {
+    let dir = temp_dir("q12-end");
+    let a = named_wav(&dir, "a.wav", 1);
+    let b = named_wav(&dir, "b.wav", 1);
+    let (mut r, set) = list_rig(&[a.clone(), b.clone()]);
+    let first = set.lock().expect("lock").play_track(0).expect("path");
+    r.player.open(first);
+    r.until("a plays", |p| {
+        p.song_path().is_some_and(|s| s.ends_with("a.wav"))
+    });
+    assert_eq!(current_title(&set), "a.wav");
+    r.until("b follows", |p| {
+        p.song_path().is_some_and(|s| s.ends_with("b.wav"))
+    });
+    assert_eq!(current_title(&set), "b.wav");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn the_track_action_steps_through_the_sidebar_list() {
+    let dir = temp_dir("q12-keys");
+    let a = named_wav(&dir, "a.wav", 5);
+    let b = named_wav(&dir, "b.wav", 5);
+    let (mut r, set) = list_rig(&[a, b]);
+    let first = set.lock().expect("lock").play_track(0).expect("path");
+    r.player.open(first);
+    r.until("a plays", |p| {
+        p.song_path().is_some_and(|s| s.ends_with("a.wav"))
+    });
+    r.player.apply_action(lento_control::Action::Track(true));
+    r.until("b opens", |p| {
+        p.song_path().is_some_and(|s| s.ends_with("b.wav"))
+    });
+    assert_eq!(current_title(&set), "b.wav");
+    r.player.apply_action(lento_control::Action::Track(false));
+    r.until("a again", |p| {
+        p.song_path().is_some_and(|s| s.ends_with("a.wav"))
+    });
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_failed_open_greys_the_track() {
+    let dir = temp_dir("q12-fail");
+    let bad = dir.join("bad.wav");
+    std::fs::write(&bad, b"not audio").expect("write");
+    let (mut r, set) = list_rig(std::slice::from_ref(&bad));
+    r.player.open(bad);
+    r.until("the failure", |p| p.shown().status.contains("bad.wav"));
+    assert!(
+        set.lock()
+            .expect("lock")
+            .tracks_json()
+            .contains("\"missing\":true")
+    );
     let _ = std::fs::remove_dir_all(dir);
 }

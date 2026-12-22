@@ -85,6 +85,13 @@ pub enum Done {
         song: u64,
         apply: ApplyAnalysis,
     },
+    /// The file changed since an older session was saved: ask "Is this the same song?"
+    /// (`yes` reuses the old session, `no` starts a fresh one).
+    Relink {
+        path: PathBuf,
+        yes: Box<SessionCtx>,
+        no: Box<SessionCtx>,
+    },
     /// Q11: progress and the outcome of the export.
     Export(Update),
     /// A job failed without a result of its own (a panic, a failed analysis): show the text.
@@ -100,6 +107,7 @@ impl std::fmt::Debug for Done {
                 .field("ok", &result.is_ok())
                 .finish(),
             Done::Analysed { song, .. } => f.debug_struct("Analysed").field("song", song).finish(),
+            Done::Relink { path, .. } => f.debug_struct("Relink").field("path", path).finish(),
             Done::Failed(e) => f.debug_tuple("Failed").field(e).finish(),
             Done::Export(u) => f.debug_tuple("Export").field(u).finish(),
         }
@@ -235,7 +243,17 @@ fn handle(job: Job, running: &mut Running) -> Option<Done> {
             let p = path.clone();
             let result = catch_unwind(AssertUnwindSafe(|| open(&p, store)))
                 .unwrap_or_else(|e| Err(panic_text("open", &*e)));
-            Some(Done::Opened { path, result })
+            Some(match result {
+                Ok(Probed::Ask { yes, no }) => Done::Relink { path, yes, no },
+                Ok(Probed::Ready(ctx)) => Done::Opened {
+                    path,
+                    result: Ok(ctx),
+                },
+                Err(e) => Done::Opened {
+                    path,
+                    result: Err(e),
+                },
+            })
         }
         Job::Analyse {
             song,
@@ -284,16 +302,39 @@ fn finished(song: u64, job: analysis::Job) -> Done {
     }
 }
 
-fn open(path: &std::path::Path, store: Option<Store>) -> Result<Option<Box<SessionCtx>>, String> {
+/// What `open` found.
+enum Probed {
+    Ready(Option<Box<SessionCtx>>),
+    Ask {
+        yes: Box<SessionCtx>,
+        no: Box<SessionCtx>,
+    },
+}
+
+fn open(path: &std::path::Path, store: Option<Store>) -> Result<Probed, String> {
     match lento_engine::probe(path) {
         Err(e) => Err(e.to_string()),
-        Ok(_) => match store.map(|s| open_song(&s, path)).transpose() {
-            Ok(None) => Ok(None),
-            Ok(Some(Opened::Ready(ctx))) => Ok(Some(ctx)),
-            // The relink question has no dialog yet: start a fresh session.
-            Ok(Some(Opened::Relink { no, .. })) => Ok(Some(no)),
-            // A broken store must not stop the song: play without a session.
-            Err(_) => Ok(None),
-        },
+        Ok(_) => {
+            if let Some(s) = &store {
+                // The recent list (sidebar); a session save later adds the song's title.
+                // (keeping the title an earlier save stored).
+                let canon = std::fs::canonicalize(path).ok();
+                let title = canon.and_then(|c| {
+                    s.recent()
+                        .ok()?
+                        .into_iter()
+                        .find(|r| std::path::Path::new(&r.path) == c)?
+                        .title
+                });
+                let _ = s.touch_recent(path, title.as_deref());
+            }
+            match store.map(|s| open_song(&s, path)).transpose() {
+                Ok(None) => Ok(Probed::Ready(None)),
+                Ok(Some(Opened::Ready(ctx))) => Ok(Probed::Ready(Some(ctx))),
+                Ok(Some(Opened::Relink { yes, no })) => Ok(Probed::Ask { yes, no }),
+                // A broken store must not stop the song: play without a session.
+                Err(_) => Ok(Probed::Ready(None)),
+            }
+        }
     }
 }
