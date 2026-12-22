@@ -169,6 +169,15 @@ pub fn assert_snapshot_env(name: &str, args: &[&str], env: &[(&str, &std::ffi::O
         if let Some(img) = &diff.image {
             save_png(&diff_path, img);
         }
+        // DEBUG (throwaway branch, never merged): dump the PNGs into the CI log.
+        if name == "settings_dark" || name == "trainer_page" {
+            for p in [&actual_path, &diff_path] {
+                let out = std::process::Command::new("base64").arg("-w0").arg(p).output();
+                if let Ok(o) = out {
+                    eprintln!("B64DUMP {name} {} {}", p.display(), String::from_utf8_lossy(&o.stdout));
+                }
+            }
+        }
         panic!(
             "snapshot `{name}`: {} of {} pixels differ (limit {:.2} %); actual {}, diff {}",
             diff.differing,
