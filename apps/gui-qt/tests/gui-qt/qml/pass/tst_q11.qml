@@ -95,7 +95,7 @@ TestCase {
 
     function test_first_run_hint_steps_and_close_hides_it() {
         const h = createTemporaryObject(hintComp, tc)
-        h.model.firstRunPending = true
+        h.settings.firstRunPending = true
         h.offer()
         tryVerify(() => h.visible)
         compare(h.step, 0)

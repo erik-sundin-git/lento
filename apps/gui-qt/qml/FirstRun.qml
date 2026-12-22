@@ -19,17 +19,17 @@ Popup {
 
     // Opens the hint when the config does not say "don't show again" (once per run).
     function offer(): void {
-        if (offered || !model.firstRunPending)
+        if (offered || !hintSettings.firstRunPending)
             return
         offered = true
         step = 0
         open()
     }
 
-    property alias model: model
+    readonly property SettingsModel settings: hintSettings
 
     SettingsModel {
-        id: model
+        id: hintSettings
     }
 
     parent: Overlay.overlay
@@ -40,9 +40,6 @@ Popup {
     focus: false
     closePolicy: Popup.CloseOnEscape
     padding: LentoStyle.spacing
-    Accessible.role: Accessible.Dialog
-    Accessible.name: Tr.t("first-run-title")
-
     background: Rectangle {
         color: LentoStyle.surface
         border.color: LentoStyle.border
@@ -52,6 +49,8 @@ Popup {
 
     contentItem: ColumnLayout {
         spacing: LentoStyle.spacing
+        Accessible.role: Accessible.Pane
+        Accessible.name: Tr.t("first-run-title")
 
         Label {
             text: Tr.t("first-run-title")
@@ -104,7 +103,7 @@ Popup {
                 Layout.preferredHeight: LentoStyle.minControl
                 font.pixelSize: LentoStyle.fontSize
                 onClicked: {
-                    model.dismissFirstRunHint()
+                    hintSettings.dismissFirstRunHint()
                     root.close()
                 }
                 Accessible.name: text

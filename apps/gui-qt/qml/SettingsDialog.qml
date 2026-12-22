@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Layouts
 import org.lento.app
 
 // The settings dialog (SPEC-GUI-015). The window-level key filter finds it by `objectName`
@@ -17,9 +16,6 @@ Dialog {
 
     property alias form: form
 
-    Accessible.role: Accessible.Dialog
-    Accessible.name: title
-
     function toggle(): void {
         if (visible)
             close()
@@ -29,5 +25,7 @@ Dialog {
 
     contentItem: SettingsForm {
         id: form
+        Accessible.role: Accessible.Pane
+        Accessible.name: root.title
     }
 }
