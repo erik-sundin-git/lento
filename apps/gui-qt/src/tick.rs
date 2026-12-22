@@ -41,6 +41,8 @@ pub struct Shown {
     pub loop_on: bool,
     pub status: String,
     pub frame_driven: bool,
+    /// Q24: grid tempo, 0 without a grid.
+    pub bpm: f64,
 }
 
 /// One bit per [`Shown`] field that changed in a tick.
@@ -59,6 +61,7 @@ impl Changed {
     pub const LOOP_ON: u16 = 1 << 8;
     pub const STATUS: u16 = 1 << 9;
     pub const FRAME_DRIVEN: u16 = 1 << 10;
+    pub const BPM: u16 = 1 << 11;
 
     pub fn has(self, bit: u16) -> bool {
         self.0 & bit != 0
@@ -87,6 +90,7 @@ impl Changed {
         f(old.loop_on != new.loop_on, Self::LOOP_ON);
         f(old.status != new.status, Self::STATUS);
         f(old.frame_driven != new.frame_driven, Self::FRAME_DRIVEN);
+        f(old.bpm != new.bpm, Self::BPM);
         Changed(c)
     }
 }

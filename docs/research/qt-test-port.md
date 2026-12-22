@@ -31,7 +31,7 @@ Names are abbreviated; "tst_x" is a QML file under `tests/gui-qt/qml/`.
 | stems_panel | `stems.rs` ac1-ac3 (split, cancel, cached, resplit, mixer, key), `tst_stems` | `control::stems`, `mixer` | snapshots | missing built-in model offer, download progress/cancel/failure text, stem export: left (see Left) |
 | trainer / trainer_panel | `pages.rs` ranges, options, runs, gate steps + chime; `tst_pages` | `control::trainer_ui` | - | settings survive a reopen: **gap** (no session save) |
 | transport | `player.rs` open/play/seek/speed/loop; `tst_shell` transport names | - | 44 px targets (QML sizes) | loop toggle without a region message, seek keys: **ported** |
-| values | `tst_pages` (speed steps, clamp, typed, reset, badge) | `control::practice` | dial drag log scale (egui) | BPM typed / tap: left |
+| values | `tst_pages` (speed steps, clamp, typed, reset, badge) | `control::practice` | dial drag log scale (egui) | BPM typed / tap: **ported** (Q24: `player.rs` bpm tests, `tst_value_control`) |
 | waveform | `wave.rs` columns, follow; `wave_view.rs` frame times, golden | `control::wave` | dim loop drawing (golden) | - |
 | timings.rs | `wave_view.rs` `zoom_run_frame_times_stay_within_a_loose_bound` | - | - | - |
 
@@ -66,6 +66,5 @@ Names are abbreviated; "tst_x" is a QML file under `tests/gui-qt/qml/`.
 
 ## Left (not ported, in value order)
 
-BPM typed and tap tempo,
 stems: model download offer/progress/cancel/failure and stem-mix export, user EQ presets
 (config file), mix meter and clip light, FLAC/Ogg length of S14, sheet layout at 800 px (egui-specific).

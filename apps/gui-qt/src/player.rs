@@ -329,6 +329,29 @@ impl Player {
         }
     }
 
+    // Q24: BPM typed and tap tempo (control's prompt and tap rules, as in the egui window).
+    /// Typed BPM: the grid gets this tempo (bad or non-positive values give control's message).
+    pub fn set_bpm(&mut self, bpm: f64) {
+        self.clock();
+        let p = lento_control::Prompt {
+            kind: lento_control::PromptKind::Bpm,
+            buf: format!("{bpm}"),
+        };
+        self.view.aux.dirty = true;
+        for c in lento_control::actions::commit(&mut self.view, p) {
+            self.send(c);
+        }
+    }
+
+    pub fn clear_bpm(&mut self) {
+        self.act(Action::ClearGrid);
+    }
+
+    /// One tap (needs playback; four taps in a series set the tempo).
+    pub fn tap(&mut self) {
+        self.act(Action::Tap);
+    }
+
     /// Semitones, rounded to cents.
     pub fn set_pitch(&mut self, semitones: f64) {
         let d = (semitones * 100.0).round() as i32 - self.view.pitch.total_cents();
@@ -450,6 +473,7 @@ impl Player {
             loop_on: v.looping,
             status: self.status.clone(),
             frame_driven: self.drive.frame_driven(playing),
+            bpm: v.aux.grid.map_or(0.0, |g| g.bpm()), // Q24
         }
     }
 
@@ -853,6 +877,7 @@ pub mod qobject {
         #[qproperty(bool, loop_on, cxx_name = "loopOn", READ, NOTIFY)]
         #[qproperty(QString, status, READ, NOTIFY)]
         #[qproperty(bool, frame_driven, cxx_name = "frameDriven", READ, NOTIFY)]
+        #[qproperty(f64, bpm, READ, NOTIFY)]
         #[qproperty(i32, idle_interval, cxx_name = "idleInterval", READ, CONSTANT)]
         type PlayerModel = super::PlayerModelRust;
 
@@ -877,6 +902,15 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "setPitch"]
         fn set_pitch(self: Pin<&mut PlayerModel>, semitones: f64);
+        // Q24
+        #[qinvokable]
+        #[cxx_name = "setBpm"]
+        fn set_bpm(self: Pin<&mut PlayerModel>, bpm: f64);
+        #[qinvokable]
+        #[cxx_name = "clearBpm"]
+        fn clear_bpm(self: Pin<&mut PlayerModel>);
+        #[qinvokable]
+        fn tap(self: Pin<&mut PlayerModel>);
         #[qinvokable]
         #[cxx_name = "setLoop"]
         fn set_loop(self: Pin<&mut PlayerModel>, a: f64, b: f64);
@@ -1024,6 +1058,7 @@ pub struct PlayerModelRust {
     loop_on: bool,
     status: QString,
     frame_driven: bool,
+    bpm: f64, // Q24
     idle_interval: i32,
     player: Option<Player>,
 }
@@ -1049,6 +1084,7 @@ impl Default for PlayerModelRust {
             loop_on: false,
             status: QString::default(),
             frame_driven: false,
+            bpm: 0.0, // Q24
             idle_interval: crate::tick::IDLE_INTERVAL_MS,
             player: None,
         }
@@ -1125,7 +1161,8 @@ impl qobject::PlayerModel {
         (r.playing, r.position, r.duration) = (s.playing, s.position, s.duration);
         (r.speed, r.pitch, r.frame_driven) = (s.speed, s.pitch, s.frame_driven);
         (r.loop_a, r.loop_b, r.loop_on) = (s.loop_a, s.loop_b, s.loop_on);
-        let emit: [(u16, Signal); 11] = [
+        r.bpm = s.bpm; // Q24
+        let emit: [(u16, Signal); 12] = [
             (Changed::STATE, Self::state_changed),
             (Changed::PLAYING, Self::playing_changed),
             (Changed::POSITION, Self::position_changed),
@@ -1137,6 +1174,7 @@ impl qobject::PlayerModel {
             (Changed::LOOP_ON, Self::loop_on_changed),
             (Changed::STATUS, Self::status_changed),
             (Changed::FRAME_DRIVEN, Self::frame_driven_changed),
+            (Changed::BPM, Self::bpm_changed), // Q24
         ];
         for (bit, signal) in emit {
             if c.has(bit) {
@@ -1195,6 +1233,19 @@ impl qobject::PlayerModel {
 
     pub fn set_pitch(self: Pin<&mut Self>, semitones: f64) {
         self.with(|p| p.set_pitch(semitones));
+    }
+
+    // Q24
+    pub fn set_bpm(self: Pin<&mut Self>, bpm: f64) {
+        self.with(|p| p.set_bpm(bpm));
+    }
+
+    pub fn clear_bpm(self: Pin<&mut Self>) {
+        self.with(|p| p.clear_bpm());
+    }
+
+    pub fn tap(self: Pin<&mut Self>) {
+        self.with(|p| p.tap());
     }
 
     pub fn set_loop(self: Pin<&mut Self>, a: f64, b: f64) {

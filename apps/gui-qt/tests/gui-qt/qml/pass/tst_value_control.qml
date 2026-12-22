@@ -41,6 +41,20 @@ TestCase {
         }
     }
 
+    Component {
+        id: bpmComp
+        ValueControl {
+            name: "BPM"
+            value: 0
+            from: 20
+            to: 300
+            step: 1
+            fineStep: 0.1
+            decimals: 1
+            optional: true
+        }
+    }
+
     function make(comp) {
         const c = createTemporaryObject(comp, tc)
         verify(c !== null)
@@ -119,5 +133,26 @@ TestCase {
         }
         walk(c)
         verify(names.length >= 3, "names: " + names)
+    }
+
+    // Q24: BPM typed, stepped, absent without a grid, reset clears.
+    function test_bpm_typed_steps_and_clears() {
+        const c = make(bpmComp)
+        let cleared = 0
+        c.cleared.connect(() => cleared++)
+        compare(c.display, "--")
+        verify(c.isDefault === false || c.value <= 0)
+        c.stepBy(1, false)
+        compare(tc.asked, [])
+        verify(c.commitText("96"))
+        compare(tc.asked, [96])
+        c.value = 96
+        compare(c.display, "96.0")
+        c.stepBy(1, false)
+        c.stepBy(-1, true)
+        compare(tc.asked, [96, 97, 95.9])
+        c.reset()
+        compare(cleared, 1)
+        compare(tc.asked.length, 3)
     }
 }

@@ -28,10 +28,15 @@ RowLayout {
     // A typed trailing `x` multiplies by this (speed: 100, `0.75x` is 75 %); 0 = not accepted.
     property real xFactor: 0
 
+    // Q24: a value that can be absent (BPM without a grid): shown as `--` at or below 0, not
+    // stepped from there, and reset asks with `cleared()` instead of a value.
+    property bool optional: false
+
     readonly property bool isDefault: Math.abs(value - defaultValue) < Math.pow(10, -decimals) / 2
     readonly property string display: format(value)
 
     signal requested(real v)
+    signal cleared()
 
     spacing: LentoStyle.spacing
 
@@ -41,16 +46,24 @@ RowLayout {
     }
 
     function format(v: real): string {
+        if (optional && v <= 0)
+            return "--"
         const s = v.toFixed(decimals)
         return (showSign && v > 0 ? "+" : "") + s + suffix
     }
 
     // One step up (`dir` 1) or down (-1); `fine` uses `fineStep`.
     function stepBy(dir: int, fine: bool): void {
+        if (optional && value <= 0)
+            return
         requested(clamp(value + dir * (fine ? fineStep : step)))
     }
 
     function reset(): void {
+        if (optional) {
+            cleared()
+            return
+        }
         requested(clamp(defaultValue))
     }
 
