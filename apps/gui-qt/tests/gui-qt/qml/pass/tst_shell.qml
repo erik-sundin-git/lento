@@ -163,6 +163,48 @@ TestCase {
         verify(!s.stageMode)
     }
 
+    // Q23 (egui `ctrl_b_and_ctrl_d_are_inert_in_stage_mode`): the panel keys work outside stage
+    // mode, do nothing in it and leave nothing queued for later.
+    function test_ctrl_b_and_ctrl_d_toggle_panels_but_are_inert_in_stage_mode() {
+        const s = shell()
+        keyClick(Qt.Key_B, Qt.ControlModifier)
+        verify(!s.sidebarOpen)
+        keyClick(Qt.Key_D, Qt.ControlModifier)
+        verify(!s.drawerOpen)
+        keyClick(Qt.Key_B, Qt.ControlModifier)
+        keyClick(Qt.Key_D, Qt.ControlModifier)
+        verify(s.sidebarOpen && s.drawerOpen)
+        keyClick(Qt.Key_F11)
+        keyClick(Qt.Key_B, Qt.ControlModifier)
+        keyClick(Qt.Key_D, Qt.ControlModifier)
+        verify(s.stageMode && s.sidebarOpen && s.drawerOpen)
+        keyClick(Qt.Key_Escape)
+        verify(!s.stageMode && s.sidebarOpen && s.drawerOpen)
+    }
+
+    Component {
+        id: settingsComp
+        SettingsDialog {
+            player: model
+        }
+    }
+
+    // Q23 (egui `esc_is_ignored_with_settings_open`): Esc belongs to the dialog, not to stage mode.
+    function test_escape_is_ignored_with_settings_open() {
+        const s = shell()
+        keyClick(Qt.Key_F11)
+        verify(s.stageMode)
+        const d = createTemporaryObject(settingsComp, tc)
+        d.open()
+        tryVerify(() => d.visible)
+        keyClick(Qt.Key_Escape)
+        verify(s.stageMode, "Esc must not leave stage mode")
+        d.close()
+        tryVerify(() => !d.visible)
+        keyClick(Qt.Key_Escape)
+        verify(!s.stageMode)
+    }
+
     // Q20: Ctrl+S goes key filter -> `Actions.trigger("save")` -> Shell -> `player.saveSession()`.
     function test_ctrl_s_reaches_the_save_request() {
         const s = shell()

@@ -73,6 +73,8 @@ pub struct Player {
     key: Option<(u8, bool)>,
     /// Q21: the engine's last loop settings echo (crossfade, pre-roll, count-in); tests read it.
     loop_seen: Option<lento_engine::LoopSettings>,
+    // Q23: loop undo and redo (Ctrl+Z, Ctrl+Shift+Z).
+    undo: lento_control::Undo,
 }
 
 impl Player {
@@ -99,6 +101,7 @@ impl Player {
             song: None,
             auto: Autosave::new(),
             song_id: 0,
+            undo: lento_control::Undo::default(), // Q23
             ask: None,
             status: String::new(),
             drive: FrameTick::default(),
@@ -418,6 +421,7 @@ impl Player {
             now,
         );
         self.view.take_pos(self.head.at(now));
+        self.undo.observe(&self.view, snap.song); // Q23
         for c in self.driver.observe(&mut self.view) {
             self.send(c);
         }
@@ -764,6 +768,20 @@ impl Player {
             Ok(Err(e)) => self.status = now_args("files-session-not-saved", &[("error", e)]),
         }
     }
+
+    // Q23: loop undo and redo, as egui's `UiAction::Undo` / `Redo`.
+    pub fn undo(&mut self) {
+        for c in self.undo.undo(&mut self.view) {
+            self.send(c);
+        }
+    }
+
+    pub fn redo(&mut self) {
+        for c in self.undo.redo(&mut self.view) {
+            self.send(c);
+        }
+    }
+    // End Q23.
 
     /// Run a player action through the planner (a key, a button).
     pub fn apply_action(&mut self, a: Action) {
@@ -1318,6 +1336,18 @@ impl qobject::PlayerModel {
             crate::keys::Outcome::Unbound => QString::default(),
             crate::keys::Outcome::Act(a) => {
                 self.with(|p| p.apply_action(a));
+                QString::from("act")
+            }
+            // Q23: undo and redo act on the player; no window handles them.
+            crate::keys::Outcome::Ui(
+                u @ (lento_control::UiAction::Undo | lento_control::UiAction::Redo),
+            ) => {
+                if !repeat {
+                    self.with(|p| match u {
+                        lento_control::UiAction::Undo => p.undo(),
+                        _ => p.redo(),
+                    });
+                }
                 QString::from("act")
             }
             crate::keys::Outcome::Ui(u) => QString::from(crate::keys::ui_name(u)),

@@ -16,7 +16,7 @@ Names are abbreviated; "tst_x" is a QML file under `tests/gui-qt/qml/`.
 | files | `player.rs` relink yes/no, failed open; `files.rs` recent/playlist/drop; `tst_sidebar` | `control::session` | egui drop events | close saves session, Ctrl+S: **gap (ignored)**; "reopen restores speed/pitch/loop" is only the relink case |
 | first_run | `tst_shell` first-run hint; `q11.rs` dismiss saved | - | - | - |
 | keys | `keys.rs`, `tst_keys` (filter, text fields, help, Esc) | `control::gui_keys` tests | egui focus ring | Tab edge select + 1 ms nudge: **ported**; speed keys, zoom keys (window-level, `tst_keys` + `tst_shell`) covered |
-| loops_panel | `loops.rs` rows, edits, undo flag; `tst_loops`; golden | `control::loop_edit`, `undo` | snapshots | Ctrl+Z / Ctrl+Shift+Z: left (needs a window action, see Left) |
+| loops_panel | `loops.rs` rows, edits, undo flag; `tst_loops`; golden | `control::loop_edit`, `undo` | snapshots | Ctrl+Z / Ctrl+Shift+Z: `tst_loops::test_zz1` (Q23) |
 | markers | `loops.rs` hit test, click seek, drag, rename, esc.; `tst_loops` 1-6 | `control::actions` | labels drawn (golden) | key map to marker actions, next/prev, go-to: **ported** |
 | menu | `tst_shell` menus, greyed entries | `control::menu` | snapshot | - |
 | mix | `pages.rs` mix values/toggles/presets; `tst_pages` | `control::mix` | meter drawing, snapshots | user preset slot store/recall, meter + clip light: left |
@@ -27,7 +27,7 @@ Names are abbreviated; "tst_x" is a QML file under `tests/gui-qt/qml/`.
 | settings | `q11.rs` values clamped, config edits, async save; `tst_pages` dialog | `config` crate | - | quality, crossfade, pre-roll, count-in, nudge step, offset **reach the engine**: **gap** (no Qt path; see Gaps) |
 | shell | `tst_shell`, `smoke.rs`, goldens | - | header buttons removed (egui) | - |
 | slots | `loops.rs` named loops; `tst_loops` 7 | `control::slots` | - | empty-slot recall, save without loop, slot key recall: **ported** |
-| stage | `stage.rs` golden; `tst_shell` stage tests (F11/Esc, 64 px) | `control::stage` | snapshots | Ctrl+B / Ctrl+D inert in stage, Esc ignored with settings open: left |
+| stage | `stage.rs` golden; `tst_shell` stage tests (F11/Esc, 64 px) | `control::stage` | snapshots | Ctrl+B / Ctrl+D inert in stage, Esc ignored with settings open, loop name: `tst_shell`, `tst_loops::test_zz2` (Q23) |
 | stems_panel | `stems.rs` ac1-ac3 (split, cancel, cached, resplit, mixer, key), `tst_stems` | `control::stems`, `mixer` | snapshots | missing built-in model offer, download progress/cancel/failure text, stem export: left (see Left) |
 | trainer / trainer_panel | `pages.rs` ranges, options, runs, gate steps + chime; `tst_pages` | `control::trainer_ui` | - | settings survive a reopen: **gap** (no session save) |
 | transport | `player.rs` open/play/seek/speed/loop; `tst_shell` transport names | - | 44 px targets (QML sizes) | loop toggle without a region message, seek keys: **ported** |
@@ -66,7 +66,6 @@ Names are abbreviated; "tst_x" is a QML file under `tests/gui-qt/qml/`.
 
 ## Left (not ported, in value order)
 
-Ctrl+Z / Ctrl+Shift+Z (window action `undo`/`redo`: needs QML `TestCase`), BPM typed and tap tempo,
+BPM typed and tap tempo,
 stems: model download offer/progress/cancel/failure and stem-mix export, user EQ presets
-(config file), mix meter and clip light, stage-mode key rules (Ctrl+B/D inert, Esc with settings
-open, loop name shown), FLAC/Ogg length of S14, sheet layout at 800 px (egui-specific).
+(config file), mix meter and clip light, FLAC/Ogg length of S14, sheet layout at 800 px (egui-specific).
