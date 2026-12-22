@@ -5,7 +5,8 @@
 # (built-in FFT and resampler) and ALSA audio only, then smoke-tested on Debian 12.
 # The Qt GUI tarball (ADR 0012 amendment Q17) is built here too, against the official aqtinstall
 # Qt pinned in packaging/qt/bundle.env (the flake's Qt version), and smoke-tested on Debian 12
-# offscreen, under Xvfb and with the OpenGL and Vulkan RHI (Mesa llvmpipe/lavapipe).
+# offscreen, under Xvfb, under a headless Weston (Wayland) and with the OpenGL and Vulkan RHI
+# (Mesa llvmpipe/lavapipe).
 name: release
 on:
   push:
