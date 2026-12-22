@@ -20,6 +20,7 @@ mod presenter;
 mod q11;
 mod q11_view;
 mod q15;
+mod q21;
 mod qmltest;
 mod smoke;
 mod snapshot;

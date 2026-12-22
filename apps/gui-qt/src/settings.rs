@@ -4,14 +4,16 @@
 //! live (`LentoStyle`, `Tr`) and calls `save()`, which writes the config file on a short
 //! thread through `lento_config::write_edits`, so the UI never waits for the disk.
 //!
-//! Not ported from the egui window: buffer size (the engine does not expose it), the playhead
-//! offset, the practice defaults (crossfade, nudge, pre-roll, count-in), the default quality
-//! and rewind-on-stop. They come with the views that use them.
+//! Q21: the playback section (default quality, loop crossfade, nudge step, pre-roll, count-in,
+//! playhead offset; rewind on stop goes through `PlayerModel::setRewindOnStop`) is `PlayValues`:
+//! `savePlayback()` writes it, `PlayerModel::applyPlayback` applies one value at run time.
+//! Not ported: buffer size (the engine does not expose it; the dialog shows egui's hint).
 
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock, mpsc};
 
 use lento_config::{Edit, EditValue};
+use lento_types::Quality;
 
 /// The themes of `[gui] theme`.
 pub const THEMES: [&str; 4] = ["system", "light", "dark", "high-contrast"];
@@ -73,6 +75,130 @@ impl Values {
                 } else {
                     EditValue::Str(v.device)
                 },
+            ),
+        ]
+    }
+}
+
+/// The playback settings (egui's `Change::{OffsetMs, Quality, CrossfadeMs, NudgeMs, PreRoll,
+/// CountIn}`, same ranges).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlayValues {
+    /// `[defaults] quality`.
+    pub quality: Quality,
+    /// `[practice] crossfade_ms`, 5..=20.
+    pub crossfade_ms: f64,
+    /// `[practice] nudge_ms`, 1..=100.
+    pub nudge_ms: u32,
+    /// `[practice] pre_roll` seconds, 0..=10.
+    pub pre_roll: f64,
+    /// `[practice] count_in` beats, 0..=8.
+    pub count_in: u8,
+    /// `[gui] playhead_offset_ms`, -500..=500.
+    pub offset_ms: i32,
+}
+
+impl Default for PlayValues {
+    fn default() -> Self {
+        Self {
+            quality: Quality::default(),
+            crossfade_ms: 10.0,
+            nudge_ms: 10,
+            pre_roll: 0.0,
+            count_in: 0,
+            offset_ms: 0,
+        }
+    }
+}
+
+impl PlayValues {
+    /// The names `with` and `PlayerModel::applyPlayback` know.
+    pub const KEYS: [&'static str; 6] = [
+        "quality",
+        "crossfade",
+        "nudge",
+        "preroll",
+        "countin",
+        "offset",
+    ];
+
+    /// The config's values; unset keys keep the defaults.
+    pub fn from_config(c: &lento_config::Config) -> Self {
+        let d = Self::default();
+        Self {
+            quality: c.file.quality.unwrap_or(d.quality),
+            crossfade_ms: c.practice.crossfade_ms.unwrap_or(d.crossfade_ms),
+            nudge_ms: c.practice.nudge_ms.unwrap_or(d.nudge_ms),
+            pre_roll: c.practice.pre_roll.unwrap_or(d.pre_roll),
+            count_in: c.practice.count_in.unwrap_or(d.count_in),
+            offset_ms: c.playhead_offset_ms(),
+        }
+        .normalised()
+    }
+
+    /// Everything clamped to its range.
+    pub fn normalised(&self) -> Self {
+        let f = |v: f64, lo: f64, hi: f64, d: f64| if v.is_finite() { v.clamp(lo, hi) } else { d };
+        Self {
+            quality: self.quality,
+            crossfade_ms: f(self.crossfade_ms, 5.0, 20.0, 10.0),
+            nudge_ms: self.nudge_ms.clamp(1, 100),
+            pre_roll: f(self.pre_roll, 0.0, 10.0, 0.0),
+            count_in: self.count_in.min(8),
+            offset_ms: self.offset_ms.clamp(-500, 500),
+        }
+    }
+
+    /// These values with `key` set from a number (`quality`: 0 best, 1 fast); `None` for an
+    /// unknown key or a value that is not a number.
+    pub fn with(&self, key: &str, value: f64) -> Option<Self> {
+        if !value.is_finite() {
+            return None;
+        }
+        let mut v = self.clone();
+        match key {
+            "quality" => {
+                v.quality = if value >= 0.5 {
+                    Quality::Fast
+                } else {
+                    Quality::Best
+                }
+            }
+            "crossfade" => v.crossfade_ms = value,
+            "nudge" => v.nudge_ms = value.round().max(0.0) as u32,
+            "preroll" => v.pre_roll = value,
+            "countin" => v.count_in = value.round().clamp(0.0, 255.0) as u8,
+            "offset" => v.offset_ms = value.round().clamp(-1000.0, 1000.0) as i32,
+            _ => return None,
+        }
+        Some(v.normalised())
+    }
+
+    /// The config edits, as egui's `Change::edit`.
+    pub fn edits(&self) -> Vec<Edit> {
+        let v = self.normalised();
+        vec![
+            Edit::new(
+                "defaults",
+                "quality",
+                EditValue::Str(v.quality.name().into()),
+            ),
+            Edit::new("practice", "crossfade_ms", EditValue::Float(v.crossfade_ms)),
+            Edit::new(
+                "practice",
+                "nudge_ms",
+                EditValue::Int(i64::from(v.nudge_ms)),
+            ),
+            Edit::new("practice", "pre_roll", EditValue::Float(v.pre_roll)),
+            Edit::new(
+                "practice",
+                "count_in",
+                EditValue::Int(i64::from(v.count_in)),
+            ),
+            Edit::new(
+                "gui",
+                "playhead_offset_ms",
+                EditValue::Int(i64::from(v.offset_ms)),
             ),
         ]
     }
@@ -179,11 +305,25 @@ pub mod qobject {
         #[qproperty(QString, style)]
         #[qproperty(QString, device)]
         #[qproperty(bool, hint_pending, cxx_name = "firstRunPending")]
+        // Q21: the playback section (`quality`: 0 best, 1 fast; `rewind` is shown only, the
+        // player saves it).
+        #[qproperty(i32, quality)]
+        #[qproperty(f64, crossfade_ms, cxx_name = "crossfadeMs")]
+        #[qproperty(i32, nudge_ms, cxx_name = "nudgeMs")]
+        #[qproperty(f64, pre_roll, cxx_name = "preRoll")]
+        #[qproperty(i32, count_in, cxx_name = "countIn")]
+        #[qproperty(i32, offset_ms, cxx_name = "offsetMs")]
+        #[qproperty(f64, rewind)]
         type SettingsModel = super::SettingsModelRust;
 
         /// Normalise the values (clamp, fall back) and write the config file.
         #[qinvokable]
         fn save(self: Pin<&mut SettingsModel>);
+
+        /// Q21: normalise the playback values and write them to the config.
+        #[qinvokable]
+        #[cxx_name = "savePlayback"]
+        fn save_playback(self: Pin<&mut SettingsModel>);
 
         /// "Don't show again": the hint is off for good (`[gui] first_run_hint = false`).
         #[qinvokable]
@@ -207,11 +347,29 @@ pub struct SettingsModelRust {
     style: QString,
     device: QString,
     hint_pending: bool,
+    quality: i32,
+    crossfade_ms: f64,
+    nudge_ms: i32,
+    pre_roll: f64,
+    count_in: i32,
+    offset_ms: i32,
+    rewind: f64,
 }
 
 impl Default for SettingsModelRust {
     fn default() -> Self {
         let v = initial();
+        let (p, rewind) = lento_config::load(&lento_config::Overrides {
+            config: crate::style::config_path(),
+            ..Default::default()
+        })
+        .map(|l| {
+            (
+                PlayValues::from_config(&l.config),
+                l.config.playback.rewind_on_stop.unwrap_or(0.0),
+            )
+        })
+        .unwrap_or_default();
         Self {
             theme: QString::from(&v.theme),
             scale: v.scale,
@@ -219,6 +377,13 @@ impl Default for SettingsModelRust {
             style: QString::from(&v.style),
             device: QString::from(&v.device),
             hint_pending: hint_wanted(),
+            quality: i32::from(p.quality == Quality::Fast),
+            crossfade_ms: p.crossfade_ms,
+            nudge_ms: p.nudge_ms as i32,
+            pre_roll: p.pre_roll,
+            count_in: i32::from(p.count_in),
+            offset_ms: p.offset_ms,
+            rewind: rewind.clamp(0.0, 10.0),
         }
     }
 }
@@ -248,6 +413,28 @@ impl qobject::SettingsModel {
         self.as_mut().set_device(QString::from(&v.device));
         if let Some(path) = crate::style::config_path() {
             // A failed save is not fatal: the values stay for this run.
+            write_async(path, v.edits(), |_| {});
+        }
+    }
+
+    pub fn save_playback(mut self: Pin<&mut Self>) {
+        let r = self.rust();
+        let v = PlayValues::default()
+            .with("quality", f64::from(r.quality))
+            .and_then(|v| v.with("crossfade", r.crossfade_ms))
+            .and_then(|v| v.with("nudge", f64::from(r.nudge_ms)))
+            .and_then(|v| v.with("preroll", r.pre_roll))
+            .and_then(|v| v.with("countin", f64::from(r.count_in)))
+            .and_then(|v| v.with("offset", f64::from(r.offset_ms)))
+            .unwrap_or_default();
+        self.as_mut()
+            .set_quality(i32::from(v.quality == Quality::Fast));
+        self.as_mut().set_crossfade_ms(v.crossfade_ms);
+        self.as_mut().set_nudge_ms(v.nudge_ms as i32);
+        self.as_mut().set_pre_roll(v.pre_roll);
+        self.as_mut().set_count_in(i32::from(v.count_in));
+        self.as_mut().set_offset_ms(v.offset_ms);
+        if let Some(path) = crate::style::config_path() {
             write_async(path, v.edits(), |_| {});
         }
     }

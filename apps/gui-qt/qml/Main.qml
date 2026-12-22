@@ -43,6 +43,7 @@ ApplicationWindow {
         // Q11: settings dialog, first-run hint and the window-level requests.
         SettingsDialog {
             id: settingsDialog
+            player: playerModel
         }
         FirstRun {
             id: firstRun

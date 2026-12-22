@@ -15,6 +15,7 @@ Dialog {
     width: Math.min(parent ? parent.width - 40 : 560, 560 * LentoStyle.scale)
 
     property alias form: form
+    property var player: null
 
     function toggle(): void {
         if (visible)
@@ -25,6 +26,7 @@ Dialog {
 
     contentItem: SettingsForm {
         id: form
+        player: root.player
         Accessible.role: Accessible.Pane
         Accessible.name: root.title
     }
