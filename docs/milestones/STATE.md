@@ -10,8 +10,9 @@ Q16 merged; Q21 merged at handover. Last full batch check `m7b8` green (before Q
 | # | Item | Where | Next step |
 |---|---|---|---|
 | 34 | **Qt 6 GUI rewrite (M7 priority 1)** | main | Q17 + Q20 merged session 22. Then full batch check `m7b9` (vps), then Q18 switch (owner: parity audit, delete egui, docs, CLAUDE.md), Q19 Flatpak + M7-13 screenshots. Plan: `docs/research/qt6-rewrite-plan.md` §9 |
+| 44 | Q22 Qt media icons drawn (Sonnet) | `agent/Q22-qt-media-icons` (agent worktree) | fixes CI Qt goldens + debian:12 tofu; agent re-records Qt goldens on the host; leader review, then push and confirm CI green |
 | 43 | Owner checks later | — | S4 Orca/Accerciser (`docs/research/qt-a11y-checklist.md`, approved for now); portal FileDialog on a real desktop; S7 native styles |
-| 6 | batch checks | main | `m7b8` green 2026-12-22; `m7b9b` green 2026-12-22 (m7b9 chime fail was one-off). CI `linux (qt)` red on main since Q7: 12 Qt goldens differ on CI only (host xcb passes) → PR #1 `agent/qt-golden-ci` pins LP_NATIVE_VECTOR_WIDTH=256, CI running |
+| 6 | batch checks | main | `m7b8` green 2026-12-22; `m7b9b` green 2026-12-22 (m7b9 chime fail was one-off). CI `linux (qt)` red on main since Q7: cause = media glyphs (⏮⏪⏸⏹⏩⏭) missing from DejaVu, fallback differs per machine (PR #1 vector-width pin was wrong, closed) |
 | 19 | Public repo | — | ruleset `main`: CI `linux (lint|test|qt)` required; admin bypass (direct pushes OK) |
 | 40 | `release/1.0` | origin | owned by the peer session "Lento 1.0.0-rc1 notes" (rc2/rc3); it merges release/1.0 into main from time to time |
 | 16 | M6-04b onnxruntime from source | `agent/M6-04b-onnxruntime-src` | deferred to M8+ (owner) |
