@@ -172,9 +172,15 @@ pub fn assert_snapshot_env(name: &str, args: &[&str], env: &[(&str, &std::ffi::O
         // DEBUG (throwaway branch, never merged): dump the PNGs into the CI log.
         if name == "settings_dark" || name == "trainer_page" {
             for p in [&actual_path, &diff_path] {
-                let out = std::process::Command::new("base64").arg("-w0").arg(p).output();
+                let out = std::process::Command::new("base64")
+                    .arg("-w76")
+                    .arg(p)
+                    .output();
                 if let Ok(o) = out {
-                    eprintln!("B64DUMP {name} {} {}", p.display(), String::from_utf8_lossy(&o.stdout));
+                    let tag = p.file_name().unwrap().to_string_lossy().into_owned();
+                    for line in String::from_utf8_lossy(&o.stdout).lines() {
+                        eprintln!("B64 {tag} {line}");
+                    }
                 }
             }
         }
