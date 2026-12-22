@@ -135,6 +135,21 @@ TestCase {
         rw.value = 30
         rw.valueModified()
         compare(m.rewind, 3)
+        // The config file is shared by the later cases of this run: put the defaults back.
+        off.value = 0
+        off.valueModified()
+        pre.value = 0
+        pre.valueModified()
+        ci.value = 0
+        ci.valueModified()
+        rw.value = 0
+        rw.valueModified()
+        q.currentIndex = 0
+        q.activated(0)
+        cf.value = 10
+        cf.valueModified()
+        nudge.value = 10
+        nudge.valueModified()
         d.close()
     }
 

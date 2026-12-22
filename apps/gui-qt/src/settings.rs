@@ -359,14 +359,17 @@ pub struct SettingsModelRust {
 impl Default for SettingsModelRust {
     fn default() -> Self {
         let v = initial();
-        let (p, rewind) = lento_config::load(&lento_config::Overrides::default())
-            .map(|l| {
-                (
-                    PlayValues::from_config(&l.config),
-                    l.config.playback.rewind_on_stop.unwrap_or(0.0),
-                )
-            })
-            .unwrap_or_default();
+        let (p, rewind) = lento_config::load(&lento_config::Overrides {
+            config: crate::style::config_path(),
+            ..Default::default()
+        })
+        .map(|l| {
+            (
+                PlayValues::from_config(&l.config),
+                l.config.playback.rewind_on_stop.unwrap_or(0.0),
+            )
+        })
+        .unwrap_or_default();
         Self {
             theme: QString::from(&v.theme),
             scale: v.scale,

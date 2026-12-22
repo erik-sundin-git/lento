@@ -426,7 +426,7 @@ impl Player {
     fn on_event(&mut self, ev: Event, now: Instant) {
         let pending_path = self.pending.as_ref().map(|p| p.0.clone());
         if let Event::LoopChanged(l) = &ev {
-            self.loop_seen = Some(l.clone()); // Q21
+            self.loop_seen = Some(*l); // Q21
         }
         match &ev {
             Event::Loaded { info } if pending_path.as_ref() == Some(&info.path) => {
@@ -950,7 +950,10 @@ impl cxx_qt::Initialize for qobject::PlayerModel {
             let mut p = Player::new(engine, events, setup, deliver);
             p.set_stems_setup(StemsSetup::default()); // Q10
             p.set_status(status);
-            if let Ok(c) = lento_config::load(&lento_config::Overrides::default()) {
+            if let Ok(c) = lento_config::load(&lento_config::Overrides {
+                config: crate::style::config_path(), // Q21: LENTO_CONFIG wins (tests)
+                ..Default::default()
+            }) {
                 p.init_rewind(c.config.playback.rewind_on_stop.unwrap_or(0.0));
                 p.init_playback(&crate::settings::PlayValues::from_config(&c.config)); // Q21
             }
