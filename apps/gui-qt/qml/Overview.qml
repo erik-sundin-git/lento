@@ -31,7 +31,12 @@ Item {
     clip: true
     onWidthChanged: root.fit()
     Accessible.role: Accessible.Slider
-    Accessible.name: Tr.t("transport-waveform")
+    Accessible.name: Tr.t("qt-waveform-overview")
+    // The value interface of a slider reads these.
+    property real spokenPos: 0 // throttled by `Waveform`
+    readonly property real value: root.spokenPos
+    readonly property real minimumValue: 0
+    readonly property real maximumValue: root.player.duration
 
     WaveModel {
         id: ov

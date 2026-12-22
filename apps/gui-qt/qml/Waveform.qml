@@ -28,9 +28,80 @@ Item {
         return (t - wave.viewStart) / wave.secsPerPx
     }
 
+    // Time as a screen reader says it ("0:12.5"): m:ss.d.
+    function spoken(secs: real): string {
+        const ds = Math.round(Math.max(0, secs) * 10)
+        const m = Math.floor(ds / 600)
+        const s = Math.floor(ds / 10) % 60
+        return m + ":" + (s < 10 ? "0" : "") + s + "." + (ds % 10)
+    }
+
     clip: true
+    // The playhead proxy (SPEC-GUI-031): a slider whose value is the position; the A/B and
+    // marker proxies are children below. Arrow keys stay with the window key map.
+    activeFocusOnTab: true
     Accessible.role: Accessible.Slider
     Accessible.name: Tr.t("transport-waveform")
+    // The slider's numeric value, which the Qt value interface reads from these properties.
+    readonly property real value: root.spokenPos
+    // The position a screen reader sees: while playing it moves once a second (a value change
+    // per tick would make Orca talk all the time), else at once; a seek jumps at once.
+    property real spokenPos: root.playerModel.position
+    property alias spokenChanges: spokenCount.n
+    QtObject {
+        id: spokenCount
+        property int n: 0
+    }
+    onSpokenPosChanged: spokenCount.n += 1
+    Timer {
+        interval: 1000
+        repeat: true
+        running: root.playerModel.playing
+        onTriggered: root.spokenPos = root.playerModel.position
+    }
+    Connections {
+        target: root.playerModel
+        function onPositionChanged() {
+            if (!root.playerModel.playing || Math.abs(root.playerModel.position - root.spokenPos) > 5)
+                root.spokenPos = root.playerModel.position
+        }
+        function onPlayingChanged() { root.spokenPos = root.playerModel.position }
+    }
+    readonly property real minimumValue: 0
+    readonly property real maximumValue: root.playerModel.duration
+    readonly property real stepSize: 1
+    Accessible.onIncreaseAction: root.playerModel.seek(Math.min(root.playerModel.duration, root.playerModel.position + 1))
+    Accessible.onDecreaseAction: root.playerModel.seek(Math.max(0, root.playerModel.position - 1))
+
+    // The playhead as text for a screen reader walking the tree ("Playhead 0:12.5").
+    Item {
+        visible: root.hasSong
+        Accessible.role: Accessible.StaticText
+        Accessible.name: Tr.t("transport-playhead") + " " + root.spoken(root.spokenPos)
+    }
+
+    // Loop A and B as named items (they exist only with a loop), pressing one seeks to it.
+    Repeater {
+        model: root.hasLoop ? [true, false] : []
+        Item {
+            id: edge
+            required property bool modelData
+            readonly property real at: modelData ? root.shownA : root.shownB
+            Accessible.role: Accessible.Button
+            Accessible.name: Tr.t(modelData ? "transport-loop-a" : "transport-loop-b") + " " + root.spoken(at)
+            Accessible.onPressAction: root.playerModel.seek(at)
+        }
+    }
+
+    // Visible focus ring (keyboard focus on the waveform).
+    Rectangle {
+        anchors.fill: parent
+        z: 10
+        visible: root.activeFocus
+        color: "transparent"
+        border.color: LentoStyle.accent
+        border.width: 2
+    }
 
     // The session's markers, the dragged one at its preview time (`WaveModel.markersJson`).
     readonly property var markers: JSON.parse(wave.markersJson || "[]")
@@ -48,6 +119,7 @@ Item {
 
     Overview {
         id: overview
+        spokenPos: root.spokenPos
         player: root.playerModel
         detail: wave
         anchors.top: parent.top
@@ -132,7 +204,7 @@ Item {
                 readonly property real edge: Math.round(root.xAt(modelData.t))
                 visible: edge > -200 && edge < detail.width + 8
                 Accessible.role: Accessible.Button
-                Accessible.name: Tr.t("transport-marker-a11y", { label: modelData.label })
+                Accessible.name: Tr.t("transport-marker-a11y", { label: modelData.label }) + " " + root.spoken(modelData.t)
                 Accessible.onPressAction: root.playerModel.seek(modelData.t)
                 Rectangle {
                     x: mark.edge - 0.5

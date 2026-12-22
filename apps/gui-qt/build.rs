@@ -63,6 +63,11 @@ fn main() {
     .file("src/loops.rs")
     .file("src/files.rs")
     .files(["src/trainer.rs", "src/mix.rs", "src/stems.rs"])
-    .cpp_files(["cpp/waveformitem.h", "cpp/waveformitem.cpp"])
+    .cpp_files([
+        "cpp/waveformitem.h",
+        "cpp/waveformitem.cpp",
+        "cpp/a11yprobe.h",
+        "cpp/a11yprobe.cpp",
+    ])
     .build();
 }
