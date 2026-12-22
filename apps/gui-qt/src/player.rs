@@ -288,6 +288,13 @@ impl Player {
     // Q8: a user edit of the loops and markers through control; like the egui window it
     // marks the session changed (`dirty`) and the loop the user's (`keyed`), and clears the
     // message so the edit's own shows. The page's methods are in `loops.rs`.
+    /// Like [`Player::edit`] without marking the session changed (startup values).
+    pub fn edit_quiet(&mut self, f: impl FnOnce(&mut View) -> Vec<Command>) {
+        for c in f(&mut self.view) {
+            self.send(c);
+        }
+    }
+
     pub fn edit(&mut self, f: impl FnOnce(&mut View) -> Vec<Command>) {
         self.clock();
         self.view.msg.clear();
@@ -730,6 +737,9 @@ impl cxx_qt::Initialize for qobject::PlayerModel {
         if let Some((engine, events, status)) = Player::start_engine() {
             let mut p = Player::new(engine, events, setup, deliver);
             p.set_status(status);
+            if let Ok(c) = lento_config::load(&lento_config::Overrides::default()) {
+                p.init_rewind(c.config.playback.rewind_on_stop.unwrap_or(0.0));
+            }
             self.as_mut().rust_mut().player = Some(p);
         }
         self.tick();
@@ -906,7 +916,7 @@ impl qobject::PlayerModel {
     }
 
     pub fn set_rewind_on_stop(self: Pin<&mut Self>, secs: f64) {
-        self.with(|p| p.set_rewind_on_stop(secs));
+        self.with(|p| p.set_rewind_on_stop(secs, crate::style::config_path()));
     }
 
     pub fn loop_from_marker(self: Pin<&mut Self>, id: &QString) {

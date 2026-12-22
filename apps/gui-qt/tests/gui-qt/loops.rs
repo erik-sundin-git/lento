@@ -11,19 +11,15 @@ use lento_control::{Action, Pitch, Speed, new_view};
 use lento_gui_qt::loops::Rows;
 use lento_gui_qt::player::Setup;
 use lento_gui_qt::wave::{Feed, Wave};
-use lento_gui_qt::wave_input::{MarkerFlag, Mods, Out};
+use lento_gui_qt::wave_input::{Mods, Out};
 
 use crate::harness::{run_app, text};
 use crate::player::{Rig, temp_dir, wav};
 use crate::qmltest::parse_failures;
 use crate::snapshot::assert_snapshot;
 
-fn flag(id: &str, t: f64) -> MarkerFlag {
-    MarkerFlag {
-        id: id.into(),
-        label: id.into(),
-        t,
-    }
+fn set(w: &mut Wave, markers: &[(&str, &str, f64)]) {
+    w.set_markers(markers.iter().copied());
 }
 
 /// A 60 s song at 600 logical px (0.1 s per px), 300 px tall, markers at 12 s (x 120), 40 s.
@@ -35,7 +31,7 @@ fn wave() -> Wave {
         duration: 60.0,
         ..Feed::default()
     });
-    w.set_markers(vec![flag("a", 12.0), flag("b", 40.0)]);
+    set(&mut w, &[("a", "a", 12.0), ("b", "b", 40.0)]);
     w
 }
 
@@ -90,9 +86,15 @@ fn a_marker_drag_previews_then_moves_it_on_release() {
             t: 22.0
         }
     );
-    // The preview ends; the session's time is shown until control moves the marker.
-    let json = w.take_markers_json().expect("preview ended");
-    assert!(json.contains("\"t\":12"), "{json}");
+    // The diamond stays where it was dropped until the session shows the new time.
+    set(&mut w, &[("a", "a", 12.0), ("b", "b", 40.0)]);
+    assert!(
+        w.take_markers_json().is_none_or(|j| j.contains("\"t\":22")),
+        "no flash back to 12 s"
+    );
+    set(&mut w, &[("a", "a", 22.0), ("b", "b", 40.0)]);
+    let json = w.take_markers_json().expect("session moved");
+    assert!(json.contains("\"t\":22") && !json.contains("\"t\":12"), "{json}");
     // Above the strip the same x is an ordinary drag start, not the marker.
     w.press(120.0, 100.0, false);
     assert!(matches!(w.drag(220.0), Out::Preview { .. }));
@@ -145,11 +147,7 @@ fn alt_drag_pans_and_never_makes_a_loop_or_seeks() {
 #[test]
 fn marker_json_is_escaped() {
     let mut w = wave();
-    w.set_markers(vec![MarkerFlag {
-        id: "q".into(),
-        label: "say \"hi\"\\".into(),
-        t: 1.0,
-    }]);
+    set(&mut w, &[("q", "say \"hi\"\\", 1.0)]);
     let json = w.take_markers_json().expect("changed");
     assert!(json.contains(r#""label":"say \"hi\"\\""#), "{json}");
     assert!(w.take_markers_json().is_none(), "only once per change");
@@ -196,7 +194,7 @@ fn rig_with_song(name: &str, secs: u32) -> (Rig, PathBuf) {
 }
 
 #[test]
-fn snap_edge_takes_a_marker_then_a_zero_crossing_and_marks_the_session_changed() {
+fn snap_edge_takes_a_marker_then_a_zero_crossing() {
     let (mut r, dir) = rig_with_song("snap", 4);
     r.player.seek(1.0);
     r.player.apply_action(Action::AddMarker);
@@ -215,7 +213,25 @@ fn snap_edge_takes_a_marker_then_a_zero_crossing_and_marks_the_session_changed()
         3.3,
         "no tolerance, nothing to snap to"
     );
-    assert!(r.player.view().aux.dirty && r.player.view().aux.keyed);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn gestures_and_page_edits_mark_the_session_changed_and_the_loop_the_users() {
+    let (mut r, dir) = rig_with_song("dirty", 4);
+    for edit in [0, 1, 2] {
+        r.player.edit_quiet(|v| {
+            (v.aux.dirty, v.aux.keyed) = (false, false);
+            vec![]
+        });
+        match edit {
+            0 => r.player.drag_loop(1.0, 2.0, true),
+            1 => r.player.drag_flag(true, 0.5, true),
+            _ => r.player.save_loop("x"),
+        }
+        let a = &r.player.view().aux;
+        assert!(a.dirty && a.keyed, "edit {edit}");
+    }
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -352,23 +368,54 @@ fn loops_page_matches_golden() {
 }
 
 #[test]
-fn practice_settings_go_through_set_practice_and_show_in_the_rows() {
+fn practice_settings_reach_the_engine_and_the_rows() {
     let (mut r, dir) = rig_with_song("practice", 4);
-    r.player.set_practice("gap", "1.5");
     r.player.set_practice("delay", "2");
     r.player.set_practice("passes", "3");
+    r.player.set_practice("gap", "1.5");
     let pr = &r.player.view().aux.pr;
     assert_eq!((pr.start_delay, pr.loop_count), (2.0, Some(3)));
+    r.until("engine has the delay", |p| {
+        p.engine().snapshot().params.start_delay == 2.0
+    });
     r.player.set_practice("gap", "loop");
     assert!(r.player.view().aux.pr.gap_loop);
-    r.player.set_rewind_on_stop(2.5);
     let rows = Rows::of(r.player.view());
     assert!(rows.practice.contains("\"delay\":2") && rows.practice.contains("\"passes\":3"));
-    assert!(rows.practice.contains("\"gapLoop\":true") && rows.practice.contains("\"rewind\":2.5"));
+    assert!(rows.practice.contains("\"gapLoop\":true"));
     r.player.set_practice("passes", "many");
-    assert!(
-        r.player.view().aux.pr.loop_count == Some(3),
-        "a bad value keeps the old one"
-    );
+    assert!(r.player.view().aux.pr.loop_count == Some(3), "a bad value keeps the old one");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn rewind_on_stop_is_saved_to_the_config_and_wins_over_a_songs_own_value() {
+    let (mut r, dir) = rig_with_song("rewind", 4);
+    let cfg = dir.join("config.toml");
+    r.player.set_rewind_on_stop(2.5, Some(cfg.clone()));
+    r.until("engine rewind", |p| p.engine().snapshot().params.rewind_on_stop == 2.5);
+    assert!(Rows::of(r.player.view()).practice.contains("\"rewind\":2.5"));
+    // The writer thread is async: the file appears shortly, and a reload reads the value.
+    let end = Instant::now() + Duration::from_secs(10);
+    let read = || {
+        lento_config::load(&lento_config::Overrides {
+            config: Some(cfg.clone()),
+            ..Default::default()
+        })
+        .ok()
+        .and_then(|c| c.config.playback.rewind_on_stop)
+    };
+    while read() != Some(2.5) {
+        assert!(Instant::now() < end, "config not written: {:?}", read());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // A song with its own value follows the edit instead of ignoring it.
+    r.player.edit_quiet(|v| {
+        v.session.playback.rewind_on_stop_s = 4.0;
+        vec![v.rewind_command()]
+    });
+    r.player.set_rewind_on_stop(1.0, None);
+    r.until("song value follows", |p| p.engine().snapshot().params.rewind_on_stop == 1.0);
+    assert!(Rows::of(r.player.view()).practice.contains("\"rewind\":1"));
     let _ = std::fs::remove_dir_all(dir);
 }

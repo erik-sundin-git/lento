@@ -88,6 +88,15 @@ impl Rows {
     }
 }
 
+/// The config edit for rewind on stop (`[playback] rewind_on_stop`, seconds).
+pub fn rewind_edit(secs: f64) -> lento_config::Edit {
+    lento_config::Edit::new(
+        "playback",
+        "rewind_on_stop",
+        lento_config::EditValue::Float(secs),
+    )
+}
+
 /// The page's actions: each is one control call on the view, then the commands it returns go to
 /// the engine (`Player::edit` marks the session changed, as a gesture does).
 impl Player {
@@ -178,10 +187,27 @@ impl Player {
         });
     }
 
-    /// Rewind on stop in seconds (the config's default; the song's own value wins).
-    pub fn set_rewind_on_stop(&mut self, secs: f64) {
+    /// Rewind on stop in seconds, as the egui settings do: the config default (written to
+    /// `[playback] rewind_on_stop` in `config` through the settings writer) goes to the engine.
+    /// A song with its own value gets the new value too, so the edit takes effect there.
+    pub fn set_rewind_on_stop(&mut self, secs: f64, config: Option<std::path::PathBuf>) {
+        let secs = if secs.is_finite() { secs.clamp(0.0, 10.0) } else { 0.0 };
         self.edit(|v| {
-            v.aux.mix.rewind_default = secs.clamp(0.0, 60.0);
+            v.aux.mix.rewind_default = secs;
+            if v.session.playback.rewind_on_stop_s > 0.0 {
+                v.session.playback.rewind_on_stop_s = secs;
+            }
+            vec![v.rewind_command()]
+        });
+        if let Some(path) = config {
+            crate::settings::write_async(path, vec![rewind_edit(secs)], |_| {});
+        }
+    }
+
+    /// The config's rewind on stop at startup: the default for songs without their own.
+    pub fn init_rewind(&mut self, secs: f64) {
+        self.edit_quiet(|v| {
+            v.aux.mix.rewind_default = secs.clamp(0.0, 10.0);
             vec![v.rewind_command()]
         });
     }

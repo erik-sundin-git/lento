@@ -56,6 +56,9 @@ pub struct Wave {
     /// The session's markers, in time order, and the one being dragged (id, preview time).
     markers: Vec<MarkerFlag>,
     marker_preview: Option<(String, f64)>,
+    /// The preview stays after a release until the session shows the move (or this many
+    /// `set_markers` calls pass); `None` while a drag runs or nothing waits.
+    preview_wait: Option<u32>,
     markers_changed: bool,
     /// Height of the detail view (logical px), for the marker strip.
     height: f32,
@@ -74,6 +77,7 @@ impl Default for Wave {
             drawn: None,
             markers: Vec::new(),
             marker_preview: None,
+            preview_wait: None,
             markers_changed: true,
             height: 0.0,
         }
@@ -146,8 +150,14 @@ impl Wave {
     }
 
     pub fn release(&mut self, x: f32, free: bool) -> Out {
-        self.set_marker_preview(None);
-        self.input.release(&self.viewport, x, free)
+        let out = self.input.release(&self.viewport, x, free);
+        if matches!(out, Out::MarkerMove { .. }) {
+            // Keep the diamond where it was dropped until the session has the new time.
+            self.preview_wait = Some(0);
+        } else {
+            self.set_marker_preview(None);
+        }
+        out
     }
 
     fn set_marker_preview(&mut self, p: Option<(String, f64)>) {
@@ -157,11 +167,31 @@ impl Wave {
         }
     }
 
-    /// The session's markers (time order). Call each tick; only a change is noticed.
-    pub fn set_markers(&mut self, markers: Vec<MarkerFlag>) {
-        if self.markers != markers {
-            self.markers = markers;
+    /// The session's markers `(id, label, t)`, in any fixed order. Call each tick: nothing is
+    /// allocated while they are unchanged.
+    pub fn set_markers<'a>(&mut self, markers: impl ExactSizeIterator<Item = (&'a str, &'a str, f64)> + Clone) {
+        let same = markers.len() == self.markers.len()
+            && markers
+                .clone()
+                .zip(&self.markers)
+                .all(|((id, label, t), m)| m.id == id && m.label == label && m.t == t);
+        if !same {
+            self.markers = markers
+                .map(|(id, label, t)| MarkerFlag {
+                    id: id.into(),
+                    label: label.into(),
+                    t,
+                })
+                .collect();
             self.markers_changed = true;
+        }
+        if let Some(n) = self.preview_wait {
+            if !same || n >= 30 {
+                self.preview_wait = None;
+                self.set_marker_preview(None);
+            } else {
+                self.preview_wait = Some(n + 1);
+            }
         }
     }
 
@@ -199,6 +229,7 @@ impl Wave {
 
     /// Double-click: ends the gesture the second press began.
     pub fn double_click(&mut self, x: f32) -> Out {
+        self.preview_wait = None;
         self.set_marker_preview(None);
         self.input.double_click(&self.viewport, self.loop_ab, x)
     }
@@ -206,6 +237,7 @@ impl Wave {
     /// Abandon the gesture (the pointer grab was lost); nothing was sent, so nothing to undo.
     pub fn cancel(&mut self) {
         self.input.cancel();
+        self.preview_wait = None;
         self.set_marker_preview(None);
     }
 
@@ -512,16 +544,11 @@ impl qobject::WaveModel {
             playing: s.playing,
             loop_ab: (s.loop_a >= 0.0 && s.loop_b > s.loop_a).then_some((s.loop_a, s.loop_b)),
         };
-        let markers = (p.view().marker_rows().into_iter())
-            .map(|m| MarkerFlag {
-                id: m.id,
-                label: m.label,
-                t: m.t,
-            })
-            .collect();
         let mut r = self.as_mut().rust_mut();
         r.wave.sync(p.engine(), feed);
-        r.wave.set_markers(markers);
+        let ms = &p.view().session.markers;
+        r.wave
+            .set_markers(ms.iter().map(|m| (m.id.as_str(), m.label.as_str(), m.t)));
         self.publish();
     }
 

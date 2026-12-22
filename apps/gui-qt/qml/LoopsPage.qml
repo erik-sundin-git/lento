@@ -55,6 +55,7 @@ Item {
                     id: nameField
                     objectName: "loopName"
                     Layout.fillWidth: true
+                    Layout.preferredWidth: 60
                     Layout.minimumHeight: LentoStyle.minControl
                     placeholderText: loops.suggestedName
                     font.pixelSize: LentoStyle.fontSize
@@ -108,6 +109,7 @@ Item {
                             TextField {
                                 objectName: "loopRowName"
                                 Layout.fillWidth: true
+                                Layout.preferredWidth: 60
                                 Layout.minimumHeight: LentoStyle.minControl
                                 text: row.modelData.name
                                 font.pixelSize: LentoStyle.fontSize
@@ -228,6 +230,7 @@ Item {
                     TextField {
                         objectName: "markerRowName"
                         Layout.fillWidth: true
+                        Layout.preferredWidth: 60
                         Layout.minimumHeight: LentoStyle.minControl
                         text: mrow.modelData.label
                         font.pixelSize: LentoStyle.fontSize
@@ -284,25 +287,25 @@ Item {
                     color: LentoStyle.text
                     font.pixelSize: LentoStyle.fontSize
                 }
-                RowLayout {
-                    TextField {
-                        objectName: "practiceGap"
-                        Layout.preferredWidth: 80
-                        Layout.minimumHeight: LentoStyle.minControl
-                        enabled: !root.practice.gapLoop
-                        text: String(root.practice.gap)
-                        font.pixelSize: LentoStyle.fontSize
-                        Accessible.name: Tr.t("loops-gap")
-                        onEditingFinished: root.player.setPractice("gap", text)
-                    }
-                    CheckBox {
-                        objectName: "practiceGapLoop"
-                        text: Tr.t("loops-gap-is-loop-length")
-                        checked: root.practice.gapLoop
-                        font.pixelSize: LentoStyle.fontSize
-                        Accessible.name: text
-                        onToggled: root.player.setPractice("gap", checked ? "loop" : String(root.practice.gap))
-                    }
+                TextField {
+                    objectName: "practiceGap"
+                    Layout.preferredWidth: 80
+                    Layout.minimumHeight: LentoStyle.minControl
+                    enabled: !root.practice.gapLoop
+                    text: String(root.practice.gap)
+                    font.pixelSize: LentoStyle.fontSize
+                    Accessible.name: Tr.t("loops-gap")
+                    onEditingFinished: root.player.setPractice("gap", text)
+                }
+                CheckBox {
+                    objectName: "practiceGapLoop"
+                    palette.windowText: LentoStyle.text
+                    Layout.columnSpan: 2
+                    text: Tr.t("loops-gap-is-loop-length")
+                    checked: root.practice.gapLoop
+                    font.pixelSize: LentoStyle.fontSize
+                    Accessible.name: text
+                    onToggled: root.player.setPractice("gap", checked ? "loop" : String(root.practice.gap))
                 }
 
                 Label {
