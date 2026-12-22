@@ -115,18 +115,30 @@ Item {
                 palette.buttonText: LentoStyle.text
                 palette.mid: LentoStyle.textDim
                 objectName: "prevTrack"
-                text: "⏮"
+                id: prevBtn
                 enabled: root.rows.length > 0
                 Accessible.name: Tr.t("qt-playlist-prev")
+                MediaIcon {
+                    anchors.centerIn: parent
+                    kind: "prev"
+                    size: prevBtn.font.pixelSize
+                    color: prevBtn.enabled ? LentoStyle.text : LentoStyle.textDim
+                }
                 onClicked: root.step(false)
             }
             ToolButton {
                 palette.buttonText: LentoStyle.text
                 palette.mid: LentoStyle.textDim
                 objectName: "nextTrack"
-                text: "⏭"
+                id: nextBtn
                 enabled: root.rows.length > 0
                 Accessible.name: Tr.t("qt-playlist-next")
+                MediaIcon {
+                    anchors.centerIn: parent
+                    kind: "next"
+                    size: nextBtn.font.pixelSize
+                    color: nextBtn.enabled ? LentoStyle.text : LentoStyle.textDim
+                }
                 onClicked: root.step(true)
             }
             Item {

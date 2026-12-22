@@ -41,6 +41,7 @@ Rectangle {
     }
 
     component Btn: Button {
+        id: btn
         Layout.preferredWidth: root.stage ? LentoStyle.stageControl : LentoStyle.minControl
         Layout.preferredHeight: root.stage ? LentoStyle.stageControl : LentoStyle.minControl
         // In stage mode the targets never shrink below their size (the row overflows instead).
@@ -52,6 +53,15 @@ Rectangle {
         Accessible.role: Accessible.Button
         ToolTip.visible: hovered
         ToolTip.delay: 600
+        // Q22: drawn icon (kind), not a font glyph; buttons with `text` keep the label.
+        property string iconKind: ""
+        MediaIcon {
+            anchors.centerIn: parent
+            visible: btn.iconKind !== ""
+            kind: btn.iconKind
+            size: btn.font.pixelSize
+            color: btn.enabled ? LentoStyle.text : LentoStyle.textDim
+        }
     }
 
     RowLayout {
@@ -61,35 +71,35 @@ Rectangle {
         spacing: LentoStyle.spacing
 
         Btn {
-            text: "⏮"
+            iconKind: "prev"
             ToolTip.text: Tr.t("transport-go-to-start")
             onClicked: root.player.seek(0)
         }
         Btn {
-            text: "⏪"
+            iconKind: "back"
             ToolTip.text: Tr.t("transport-back-2s")
             onClicked: root.player.seek(Math.max(0, root.player.position - 2))
         }
         Btn {
             id: playPause
             objectName: "playPause"
-            text: root.player.playing ? "⏸" : "▶"
+            iconKind: root.player.playing ? "pause" : "play"
             ToolTip.text: root.player.playing ? Tr.t("transport-pause") : Tr.t("transport-play")
             onClicked: root.player.togglePlay()
         }
         Btn {
             objectName: "stop"
-            text: "⏹"
+            iconKind: "stop"
             ToolTip.text: Tr.t("qt-transport-stop")
             onClicked: root.stop()
         }
         Btn {
-            text: "⏩"
+            iconKind: "fwd"
             ToolTip.text: Tr.t("transport-forward-2s")
             onClicked: root.player.seek(Math.min(root.player.duration, root.player.position + 2))
         }
         Btn {
-            text: "⏭"
+            iconKind: "next"
             ToolTip.text: Tr.t("transport-go-to-end")
             onClicked: root.player.seek(root.player.duration)
         }
