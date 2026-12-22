@@ -47,6 +47,10 @@ pub enum Job {
     // worker cancels it too.
     Export(Box<Request>),
     CancelExport,
+    // Q10: one stems request on its own thread (`stems::Run`); the worker polls it like the
+    // export and delivers `Done::Stems`. A new request or `CancelStems` ends the old one.
+    Stems(Box<crate::stems::Request>),
+    CancelStems,
     /// Any other blocking call; `what` names it in the error if it panics.
     Call {
         what: String,
@@ -66,6 +70,8 @@ impl std::fmt::Debug for Job {
             Job::StopAnalysis => f.write_str("StopAnalysis"),
             Job::Export(r) => f.debug_struct("Export").field("out", &r.out).finish(),
             Job::CancelExport => f.write_str("CancelExport"),
+            Job::Stems(r) => f.debug_struct("Stems").field("kind", &r.kind).finish(),
+            Job::CancelStems => f.write_str("CancelStems"),
             Job::Call { what, .. } => f.debug_struct("Call").field("what", what).finish(),
         }
     }
@@ -83,10 +89,14 @@ pub enum Done {
     },
     Analysed {
         song: u64,
+        /// Q10: the detected key (tonic 0 = C, minor).
+        key: Option<(u8, bool)>,
         apply: ApplyAnalysis,
     },
     /// Q11: progress and the outcome of the export.
     Export(Update),
+    /// Q10: an update of the stems job for song number `.0`.
+    Stems(u64, crate::stems::Update),
     /// A job failed without a result of its own (a panic, a failed analysis): show the text.
     Failed(String),
 }
@@ -102,6 +112,7 @@ impl std::fmt::Debug for Done {
             Done::Analysed { song, .. } => f.debug_struct("Analysed").field("song", song).finish(),
             Done::Failed(e) => f.debug_tuple("Failed").field(e).finish(),
             Done::Export(u) => f.debug_tuple("Export").field(u).finish(),
+            Done::Stems(s, u) => f.debug_tuple("Stems").field(s).field(u).finish(),
         }
     }
 }
@@ -156,6 +167,7 @@ macro_rules! analysed {
         let a = $a;
         Done::Analysed {
             song: $song,
+            key: analysis::key_of(&a),
             apply: Box::new(move |v: &mut View| v.apply_analysis(&a)),
         }
     }};
@@ -168,6 +180,8 @@ fn run(rx: &Receiver<Job>, cancel: &AtomicBool, deliver: &dyn Fn(Done)) {
     let mut running: Running = None;
     // Q11: the export in flight.
     let mut export: Option<ExportRun> = None;
+    // Q10: the stems request in flight.
+    let mut stems: Option<crate::stems::Run> = None;
     let send = |d: Done| {
         if !cancel.load(Ordering::Relaxed) {
             deliver(d);
@@ -191,7 +205,17 @@ fn run(rx: &Receiver<Job>, cancel: &AtomicBool, deliver: &dyn Fn(Done)) {
                 export = None;
             }
         }
-        let job = if running.is_some() || export.is_some() {
+        // Q10:
+        if let Some(r) = stems.as_mut() {
+            let (updates, ended) = r.poll();
+            for (song, u) in updates {
+                send(Done::Stems(song, u));
+            }
+            if ended {
+                stems = None;
+            }
+        }
+        let job = if running.is_some() || export.is_some() || stems.is_some() {
             match rx.recv_timeout(Duration::from_millis(20)) {
                 Ok(j) => j,
                 Err(RecvTimeoutError::Timeout) => continue,
@@ -218,6 +242,15 @@ fn run(rx: &Receiver<Job>, cancel: &AtomicBool, deliver: &dyn Fn(Done)) {
                 if let Some(e) = &export {
                     e.cancel();
                 }
+                continue;
+            }
+            // Q10: a new request replaces the old one; dropping a run cancels it.
+            Job::Stems(req) => {
+                stems = Some(crate::stems::Run::start(*req));
+                continue;
+            }
+            Job::CancelStems => {
+                stems = None;
                 continue;
             }
             _ => {}
@@ -262,7 +295,8 @@ fn handle(job: Job, running: &mut Running) -> Option<Done> {
             *running = None;
             None
         }
-        Job::Export(_) | Job::CancelExport => None, // handled by `run` (Q11)
+        // Handled by `run` (Q11, Q10).
+        Job::Export(_) | Job::CancelExport | Job::Stems(_) | Job::CancelStems => None,
         Job::Call { what, f } => catch_unwind(AssertUnwindSafe(f))
             .unwrap_or_else(|e| Some(Done::Failed(panic_text(&what, &*e)))),
     }

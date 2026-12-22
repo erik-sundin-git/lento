@@ -22,6 +22,7 @@ use lento_engine::{Command, Engine, EngineConfig, EngineWarning, Event, PlayStat
 use lento_session::{Session, Store};
 
 use crate::tick::{Changed, FrameTick, Shown};
+use crate::stems::{self, Kind, State as StemsState, StemsSetup};
 use crate::worker::{Done, Job, Worker};
 
 /// Where the player keeps sessions and analyses; `None` turns each off (tests).
@@ -54,6 +55,10 @@ pub struct Player {
     chimes_sent: u32,
     // Q11: the export page's view of the running export (written by `done`, `start_export`).
     export: std::cell::RefCell<crate::export::Report>,
+    // Q10: the stems job and panel state, the setup (`None`: stems off), the detected key.
+    stems: StemsState,
+    stems_setup: Option<StemsSetup>,
+    key: Option<(u8, bool)>,
 }
 
 impl Player {
@@ -82,6 +87,9 @@ impl Player {
             driver: TrainerDriver::default(),
             chimes_sent: 0,
             export: Default::default(),
+            stems: StemsState::default(),
+            stems_setup: None,
+            key: None,
         }
     }
 
@@ -153,7 +161,8 @@ impl Player {
                 );
                 self.status = now_args("files-cannot-open", &[("name", name), ("why", e)]);
             }
-            Done::Analysed { song, apply } if song == self.engine.snapshot().song => {
+            Done::Analysed { song, key, apply } if song == self.engine.snapshot().song => {
+                self.key = key; // Q10
                 if let Some(c) = apply(&mut self.view) {
                     self.view.aux.dirty = true;
                     self.send(c);
@@ -163,6 +172,9 @@ impl Player {
             Done::Failed(e) => self.status = now_args("qt-job-failed", &[("error", e)]),
             // Q11:
             Done::Export(u) => self.export.get_mut().apply(u),
+            // Q10:
+            Done::Stems(song, u) if song == self.engine.snapshot().song => self.stems_update(u),
+            Done::Stems(..) => {} // a song replaced meanwhile
         }
     }
 
@@ -380,7 +392,10 @@ impl Player {
                     self.send(c);
                 }
             }
-            Event::Decoded { .. } => self.analyse(),
+            Event::Decoded { .. } => {
+                self.analyse();
+                self.start_stems(Kind::Lookup); // Q10: cached stems load by themselves
+            }
             _ => {}
         }
         if self.song.is_some() {
@@ -416,6 +431,10 @@ impl Player {
         // The previous song's analysis is of no use now (its result would be dropped).
         let ok = self.worker.submit(Job::StopAnalysis);
         self.worker_alive(ok);
+        // Q10: nor are its stems job, its key or its panel state.
+        let _ = self.worker.submit(Job::CancelStems);
+        self.stems = StemsState::default();
+        self.key = None;
         if let Some(w) = ctx.as_ref().map(|c| c.warnings.join("; ")) {
             self.status = w;
         }
@@ -486,6 +505,73 @@ impl Player {
         self.send_chimes();
     }
     // End Q9.
+
+    // Q10: stems panel, mixer strip and key label (`stems.rs`); the jobs run on the worker.
+    pub fn stems_state(&self) -> &StemsState {
+        &self.stems
+    }
+
+    pub fn stems_setup(&self) -> Option<&StemsSetup> {
+        self.stems_setup.as_ref()
+    }
+
+    /// Turns the stems panel on with `setup` (the app does; tests inject fakes).
+    pub fn set_stems_setup(&mut self, setup: StemsSetup) {
+        self.stems_setup = Some(setup);
+    }
+
+    /// The song's detected key: tonic (0 = C) and minor.
+    pub fn key(&self) -> Option<(u8, bool)> {
+        self.key
+    }
+
+    /// Queues a stems job for the loaded, decoded song; a running one is replaced.
+    pub fn start_stems(&mut self, kind: Kind) {
+        let (Some(setup), Some((path, _))) = (self.stems_setup.clone(), self.song.as_ref()) else {
+            return;
+        };
+        let lookup = matches!(kind, Kind::Lookup);
+        let resplit = match &kind {
+            Kind::Resplit { parent, .. } => Some(parent.clone()),
+            _ => None,
+        };
+        let req = stems::Request {
+            song: self.engine.snapshot().song,
+            path: path.clone(),
+            pcm: if lookup { None } else { self.engine.song_pcm() },
+            setup,
+            model: self.view.session.stems.model.clone(),
+            kind,
+        };
+        if self.worker.submit(Job::Stems(Box::new(req))) {
+            // A look-up is quiet: the panel is not busy until the user asks for a split.
+            if !lookup {
+                self.stems.begin(resplit);
+            }
+        } else {
+            self.worker_alive(false);
+        }
+    }
+
+    /// Stops the running stems job.
+    pub fn cancel_stems(&mut self) {
+        let _ = self.worker.submit(Job::CancelStems);
+        self.stems.busy = false;
+    }
+
+    fn stems_update(&mut self, u: stems::Update) {
+        if let stems::Update::Failed(e) = &u {
+            self.status = e.clone();
+        }
+        let Some(l) = self.stems.apply(u) else {
+            return;
+        };
+        let l = *l;
+        lento_control::session::load_stems(&self.engine, &mut self.view, l.tracks, l.names, &l.model);
+        self.view.aux.dirty = true;
+        self.status = l.warning.unwrap_or_else(|| now("stems-ready"));
+    }
+    // End Q10.
 
     /// Run a player action through the planner (a key, a button).
     pub fn apply_action(&mut self, a: Action) {
@@ -588,6 +674,11 @@ pub mod qobject {
         #[cxx_name = "mixAct"]
         fn mix_act(self: Pin<&mut PlayerModel>, name: &QString, value: f64) -> bool;
         // End Q9.
+        // Q10: the stems panel and strip (`stems::apply`); true when the name is known.
+        #[qinvokable]
+        #[cxx_name = "stemsAct"]
+        fn stems_act(self: Pin<&mut PlayerModel>, name: &QString, row: i32, value: f64) -> bool;
+        // End Q10.
         /// A key press (`QKeyEvent` key, modifiers, text) from the window-level filter: runs
         /// the bound player action and returns "act"; a window-level action returns its name
         /// (`keys::ui_name`); "" when the key is not bound (SPEC-GUI-020).
@@ -680,6 +771,7 @@ impl cxx_qt::Initialize for qobject::PlayerModel {
         };
         if let Some((engine, events, status)) = Player::start_engine() {
             let mut p = Player::new(engine, events, setup, deliver);
+            p.set_stems_setup(StemsSetup::default()); // Q10
             p.set_status(status);
             self.as_mut().rust_mut().player = Some(p);
         }
@@ -822,6 +914,15 @@ impl qobject::PlayerModel {
         ok
     }
     // End Q9.
+
+    // Q10:
+    pub fn stems_act(self: Pin<&mut Self>, name: &QString, row: i32, value: f64) -> bool {
+        let name = name.to_string();
+        let mut ok = false;
+        self.with(|p| ok = crate::stems::apply(p, &name, row, value));
+        ok
+    }
+    // End Q10.
 
     pub fn handle_key(
         self: Pin<&mut Self>,

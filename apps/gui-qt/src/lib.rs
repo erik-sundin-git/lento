@@ -11,6 +11,7 @@ pub mod keys_help;
 pub mod mix;
 pub mod player;
 pub mod settings;
+pub mod stems;
 pub mod style;
 pub mod tick;
 pub mod tr;

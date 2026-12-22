@@ -115,6 +115,13 @@ Rectangle {
             Accessible.role: Accessible.StaticText
         }
 
+        // Q10: the detected key and the key after the pitch shift.
+        KeyLabel {
+            objectName: "keyLabel"
+            player: root.player
+            Layout.leftMargin: LentoStyle.spacing
+        }
+
         Item {
             Layout.fillWidth: true
         }
