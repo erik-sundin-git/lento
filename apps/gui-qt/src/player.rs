@@ -6,6 +6,10 @@
 //! reads the engine's lock-free snapshot and drains events with `try_recv`; commands go out
 //! with `engine.send`, which never blocks. Slow jobs run on the [`Worker`].
 
+// cxx-qt 0.10 generates a public handler type per `#[qsignal]` without `Debug`; the
+// attribute is not allowed on the bridge module itself.
+#![allow(missing_debug_implementations)]
+
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -75,8 +79,12 @@ impl Player {
     }
 
     /// The system's audio output, else an engine without sound (and a status line saying so).
+    /// `LENTO_QT_NO_AUDIO=1` skips the device (tests: no sound from a test run).
     pub fn start_engine() -> Option<(Engine, Receiver<Event>, String)> {
         let cfg = EngineConfig::default();
+        if std::env::var_os("LENTO_QT_NO_AUDIO").is_some_and(|v| v == "1") {
+            return Engine::new(cfg).ok().map(|(e, r)| (e, r, String::new()));
+        }
         match Engine::live(cfg.clone(), None) {
             Ok((e, r)) => Some((e, r, String::new())),
             Err(err) => Engine::new(cfg).ok().map(|(e, r)| {
@@ -309,6 +317,9 @@ impl Player {
             offset_ms: 0,
         };
         restore(&self.engine, &mut self.view, &init);
+        // The previous song's analysis is of no use now (its result would be dropped).
+        let ok = self.worker.submit(Job::StopAnalysis);
+        self.worker_alive(ok);
         if let Some(w) = ctx.as_ref().map(|c| c.warnings.join("; ")) {
             self.status = w;
         }
@@ -429,6 +440,12 @@ pub mod qobject {
             text: &QString,
             repeat: bool,
         ) -> QString;
+
+        // After every tick, changed or not: views that read the engine themselves (the
+        // waveform's `WaveModel.sync`) follow it here. (A `///` comment on a signal makes
+        // cxx-qt emit a public type without `Debug`.)
+        #[qsignal]
+        fn ticked(self: Pin<&mut PlayerModel>);
     }
 
     impl cxx_qt::Threading for PlayerModel {}
@@ -455,6 +472,13 @@ pub struct PlayerModelRust {
     frame_driven: bool,
     idle_interval: i32,
     player: Option<Player>,
+}
+
+impl PlayerModelRust {
+    /// The presenter (`None` when no engine could start); `WaveModel.sync` reads it.
+    pub fn player(&self) -> Option<&Player> {
+        self.player.as_ref()
+    }
 }
 
 impl Default for PlayerModelRust {
@@ -520,6 +544,7 @@ impl qobject::PlayerModel {
             ticked = (!c.is_empty()).then(|| (c, p.shown().clone()));
         });
         let Some((c, s)) = ticked else {
+            self.emit_ticked_later();
             return;
         };
         // Copy only what changed, then emit its signal (QML re-reads nothing else).
@@ -547,6 +572,17 @@ impl qobject::PlayerModel {
                 signal(self.as_mut());
             }
         }
+        self.emit_ticked_later();
+    }
+
+    /// `ticked` is emitted from a queued call, after `tick` has returned: its QML handler calls
+    /// `WaveModel::sync`, which reads this object through a shared reference, and no
+    /// `Pin<&mut Self>` may be live then. If queueing fails the model is being destroyed, and
+    /// nothing needs the signal.
+    fn emit_ticked_later(self: Pin<&mut Self>) {
+        let _ = self
+            .qt_thread()
+            .queue(|m: Pin<&mut qobject::PlayerModel>| m.ticked());
     }
 
     pub fn open(self: Pin<&mut Self>, path: &QString) {

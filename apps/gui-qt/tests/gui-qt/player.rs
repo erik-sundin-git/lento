@@ -207,22 +207,104 @@ fn analysis_runs_on_the_worker_after_decode() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// A worker whose results arrive on a channel.
+fn worker() -> (Worker, Receiver<Done>) {
+    let (tx, rx) = mpsc::channel();
+    let w = Worker::new(move |d| {
+        let _ = tx.send(d);
+    });
+    (w, rx)
+}
+
+/// `wav(dir, secs)` decoded, and an `Analyse` job for it as song 1 (fresh cache: it runs).
+fn analyse_job(dir: &Path, secs: u32) -> Job {
+    let path = wav(dir, secs);
+    let (_, job) = lento_engine::start_decode(&path).expect("decode");
+    Job::Analyse {
+        song: 1,
+        path,
+        pcm: job.join().expect("decoded"),
+        cache: dir.join("cache"),
+    }
+}
+
+fn next(rx: &Receiver<Done>) -> Done {
+    rx.recv_timeout(Duration::from_secs(20)).expect("a result")
+}
+
+// The analysis job is queued before the open, so the worker has started it when the open
+// runs; a 60 s song takes far longer to analyse than a probe, so the order is fixed.
 #[test]
 fn a_failed_open_does_not_cancel_the_running_analysis() {
     let dir = temp_dir("keep");
-    let song = wav(&dir, 12);
     let bad = dir.join("not-audio.wav");
     std::fs::write(&bad, b"nothing here").expect("write");
-    let mut r = Rig::new(Setup {
+    let (w, rx) = worker();
+    assert!(w.submit(analyse_job(&dir, 60)));
+    assert!(w.submit(Job::Open {
+        path: bad,
         store: None,
-        analysis_cache: Some(dir.join("cache")),
-    });
-    r.player.open(song);
-    r.until("loaded", |p| p.shown().duration > 11.9);
-    // Decoded has started the analysis; a bad file's probe fails meanwhile.
-    r.player.open(bad);
-    r.until("status", |p| p.shown().status.contains("Cannot open"));
-    r.until("analysis still applied", |p| p.view().aux.grid.is_some());
+    }));
+    assert!(matches!(next(&rx), Done::Opened { result: Err(_), .. }));
+    assert!(matches!(next(&rx), Done::Analysed { song: 1, .. }));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+// The engine may still fail to load the opened song, so only `StopAnalysis` (sent on the new
+// song's `Loaded`) ends the old analysis.
+#[test]
+fn a_successful_open_does_not_cancel_the_running_analysis_either() {
+    let dir = temp_dir("keep-ok");
+    let other = temp_dir("keep-ok-other");
+    let (w, rx) = worker();
+    assert!(w.submit(analyse_job(&dir, 60)));
+    assert!(w.submit(Job::Open {
+        path: wav(&other, 1),
+        store: None,
+    }));
+    assert!(matches!(next(&rx), Done::Opened { result: Ok(_), .. }));
+    assert!(matches!(next(&rx), Done::Analysed { song: 1, .. }));
+    let _ = std::fs::remove_dir_all(dir);
+    let _ = std::fs::remove_dir_all(other);
+}
+
+#[test]
+fn stop_analysis_drops_the_running_analysis() {
+    let dir = temp_dir("stop");
+    let (w, rx) = worker();
+    assert!(w.submit(analyse_job(&dir, 60)));
+    assert!(w.submit(Job::StopAnalysis));
+    assert!(w.submit(Job::Call {
+        what: "marker".into(),
+        f: Box::new(|| Some(Done::Failed("marker".into()))),
+    }));
+    assert!(matches!(next(&rx), Done::Failed(m) if m == "marker"));
+    // The 60 s analysis would deliver within this wait if it were still running.
+    let late = rx.recv_timeout(Duration::from_secs(3));
+    assert!(late.is_err(), "stopped analysis delivered {late:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn an_analysis_of_an_unreadable_file_is_reported() {
+    let dir = temp_dir("no-id");
+    let (w, rx) = worker();
+    let Job::Analyse {
+        song, pcm, cache, ..
+    } = analyse_job(&dir, 1)
+    else {
+        unreachable!()
+    };
+    assert!(w.submit(Job::Analyse {
+        song,
+        path: dir.join("gone.wav"),
+        pcm,
+        cache,
+    }));
+    match next(&rx) {
+        Done::Failed(e) => assert!(e.starts_with("analysis failed"), "{e}"),
+        d => panic!("expected Failed, got {d:?}"),
+    }
     let _ = std::fs::remove_dir_all(dir);
 }
 
