@@ -338,7 +338,7 @@ mod tests {
         assert!(touches_qt(&f(&["flake.lock"])));
         assert!(touches_qt(&f(&["Cargo.lock", "crates/dsp/src/lib.rs"])));
         assert!(!touches_qt(&f(&["Cargo.toml", "xtask/src/main.rs"])));
-        assert!(!touches_qt(&f(&["apps/gui/src/app.rs", "apps/guix/a"])));
+        assert!(!touches_qt(&f(&["apps/cli/src/main.rs", "apps/guix/a"])));
     }
 
     fn pkg(name: &str, dir: &str, deps: &[&str]) -> Pkg {
