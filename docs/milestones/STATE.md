@@ -5,12 +5,12 @@ One row per open branch or run; the leader updates it on every state change. Dec
 follow-ups: `M7.md` (newest at the end). Closed rows: `M7-archive.md`, `M4-archive.md`.
 
 _Session 22 (2026-12-22) handover._ Q17, Q18 (switch: the Qt app is `lento-gui` in `apps/gui`,
-egui gone), Q20, Q22–Q27 merged. Next: confirm CI on main after Q18, then Q19 Flatpak + M7-13 screenshots.
+egui gone), Q20, Q22–Q27 merged. Next: Q19 Flatpak + M7-13 screenshots.
 
 | # | Item | Where | Next step |
 |---|---|---|---|
 | 34 | **Qt 6 GUI rewrite (M7 priority 1)** | main | Q18 merged; next Q19 Flatpak + M7-13 screenshots. Plan: `docs/research/qt6-rewrite-plan.md` §9 |
-| 45 | Q18 switch | main | merged 2026-12-22 (`q18a` green); check CI on main |
+| 45 | Q18 switch | main | merged 2026-12-22; `q18a` + CI on main green |
 | 43 | Owner checks later | — | S4 Orca/Accerciser (`docs/research/qt-a11y-checklist.md`, approved for now); portal FileDialog on a real desktop; S7 native styles |
 | 6 | batch checks | main | `m7b8` green 2026-12-22; `m7b10b` green 2026-12-22 (after Q23-Q26); CI `linux (qt)` green again (PR #3). After each batch also check CI on main |
 | 19 | Public repo | — | ruleset `main`: CI `linux (lint|test|qt)` required; admin bypass (direct pushes OK) |
