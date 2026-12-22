@@ -10,9 +10,9 @@ Q16 merged; Q21 merged at handover. Last full batch check `m7b8` green (before Q
 | # | Item | Where | Next step |
 |---|---|---|---|
 | 34 | **Qt 6 GUI rewrite (M7 priority 1)** | main | Q17 + Q20 merged session 22. Then full batch check `m7b9` (vps), then Q18 switch (owner: parity audit, delete egui, docs, CLAUDE.md), Q19 Flatpak + M7-13 screenshots. Plan: `docs/research/qt6-rewrite-plan.md` §9 |
-| 45 | Qt parity gaps before Q18 | main | Q23-Q26 merged, goldens re-recorded. `m7b10` running (vps) + CI on main; then Q18 |
+| 45 | Qt parity gaps before Q18 | main | Q23-Q26 merged; `m7b10b` green + CI green 2026-12-22. **Q18 waits for owner approval** (deletes egui, edits CLAUDE.md) |
 | 43 | Owner checks later | — | S4 Orca/Accerciser (`docs/research/qt-a11y-checklist.md`, approved for now); portal FileDialog on a real desktop; S7 native styles |
-| 6 | batch checks | main | `m7b8` green 2026-12-22; `m7b9b` green 2026-12-22; CI `linux (qt)` green again (PR #3). After each batch also check CI on main |
+| 6 | batch checks | main | `m7b8` green 2026-12-22; `m7b10b` green 2026-12-22 (after Q23-Q26); CI `linux (qt)` green again (PR #3). After each batch also check CI on main |
 | 19 | Public repo | — | ruleset `main`: CI `linux (lint|test|qt)` required; admin bypass (direct pushes OK) |
 | 40 | `release/1.0` | origin | owned by the peer session "Lento 1.0.0-rc1 notes" (rc2/rc3); it merges release/1.0 into main from time to time |
 | 16 | M6-04b onnxruntime from source | `agent/M6-04b-onnxruntime-src` | deferred to M8+ (owner) |
