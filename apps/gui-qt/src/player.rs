@@ -67,6 +67,8 @@ pub struct Player {
     stems: StemsState,
     stems_setup: Option<StemsSetup>,
     key: Option<(u8, bool)>,
+    /// Q21: the engine's last loop settings echo (crossfade, pre-roll, count-in); tests read it.
+    loop_seen: Option<lento_engine::LoopSettings>,
 }
 
 impl Player {
@@ -86,6 +88,7 @@ impl Player {
             events,
             view: new_view(Session::default(), Default::default(), Default::default()),
             head: PlayheadEstimator::new(now),
+            loop_seen: None,
             t0: now,
             setup,
             pending: None,
@@ -422,6 +425,9 @@ impl Player {
 
     fn on_event(&mut self, ev: Event, now: Instant) {
         let pending_path = self.pending.as_ref().map(|p| p.0.clone());
+        if let Event::LoopChanged(l) = &ev {
+            self.loop_seen = Some(l.clone()); // Q21
+        }
         match &ev {
             Event::Loaded { info } if pending_path.as_ref() == Some(&info.path) => {
                 if let Some((path, ctx)) = self.pending.take() {
@@ -825,6 +831,9 @@ pub mod qobject {
         #[cxx_name = "setRewindOnStop"]
         fn set_rewind_on_stop(self: Pin<&mut PlayerModel>, secs: f64);
         #[qinvokable]
+        #[cxx_name = "applyPlayback"]
+        fn apply_playback(self: Pin<&mut PlayerModel>, key: &QString, value: f64);
+        #[qinvokable]
         #[cxx_name = "loopFromMarker"]
         fn loop_from_marker(self: Pin<&mut PlayerModel>, id: &QString);
 
@@ -943,6 +952,7 @@ impl cxx_qt::Initialize for qobject::PlayerModel {
             p.set_status(status);
             if let Ok(c) = lento_config::load(&lento_config::Overrides::default()) {
                 p.init_rewind(c.config.playback.rewind_on_stop.unwrap_or(0.0));
+                p.init_playback(&crate::settings::PlayValues::from_config(&c.config)); // Q21
             }
             self.as_mut().rust_mut().player = Some(p);
         }
@@ -1135,6 +1145,10 @@ impl qobject::PlayerModel {
         self.with(|p| p.set_rewind_on_stop(secs, crate::style::config_path()));
     }
 
+    pub fn apply_playback(self: Pin<&mut Self>, key: &QString, value: f64) {
+        self.with(|p| p.apply_playback(&key.to_string(), value)); // Q21
+    }
+
     pub fn loop_from_marker(self: Pin<&mut Self>, id: &QString) {
         self.with(|p| p.loop_from_marker(&id.to_string()));
     }
@@ -1179,5 +1193,63 @@ impl qobject::PlayerModel {
             }
             crate::keys::Outcome::Ui(u) => QString::from(crate::keys::ui_name(u)),
         }
+    }
+}
+
+// Q21: the playback settings of the settings dialog reach the engine and the view as egui's
+// `apply_change` does (`apps/gui/src/app.rs`): quality, loop crossfade, pre-roll and count-in
+// are engine commands (a quality change takes the engine's own off-RT stretcher swap), the
+// nudge step is a view field and the playhead offset goes to the estimator.
+impl Player {
+    /// One setting by its `PlayValues::KEYS` name; unknown names and bad numbers are ignored.
+    pub fn apply_playback(&mut self, key: &str, value: f64) {
+        let v = crate::settings::PlayValues::default().with(key, value);
+        if let Some(v) = v {
+            self.apply_play_one(key, &v);
+        }
+    }
+
+    fn apply_play_one(&mut self, key: &str, v: &crate::settings::PlayValues) {
+        match key {
+            "quality" => self.edit_quiet(|_| vec![Command::SetQuality(v.quality)]),
+            "crossfade" => self.edit_quiet(|_| vec![Command::SetLoopCrossfade(v.crossfade_ms)]),
+            "nudge" => self.edit_quiet(|view| {
+                view.aux.nudge_step = f64::from(v.nudge_ms) / 1000.0;
+                Vec::new()
+            }),
+            "preroll" => self.edit_quiet(|view| {
+                view.aux.pr.pre_roll = v.pre_roll;
+                vec![Command::SetPreRoll {
+                    secs: v.pre_roll,
+                    every_pass: view.aux.pr.every_pass,
+                }]
+            }),
+            "countin" => self.edit_quiet(|view| {
+                view.aux.pr.count_in = v.count_in;
+                vec![Command::SetCountIn {
+                    beats: v.count_in,
+                    every_pass: view.aux.pr.every_pass,
+                }]
+            }),
+            "offset" => self.head.set_offset_ms(v.offset_ms),
+            _ => {}
+        }
+    }
+
+    /// The config's values at startup (egui's init path): every key once.
+    pub fn init_playback(&mut self, v: &crate::settings::PlayValues) {
+        for key in crate::settings::PlayValues::KEYS {
+            self.apply_play_one(key, v);
+        }
+    }
+
+    /// The playhead offset in use, ms.
+    pub fn offset_ms(&self) -> i32 {
+        self.head.offset_ms()
+    }
+
+    /// The engine's last loop echo (crossfade, pre-roll, count-in); `None` before any.
+    pub fn loop_seen(&self) -> Option<&lento_engine::LoopSettings> {
+        self.loop_seen.as_ref()
     }
 }

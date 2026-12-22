@@ -8,7 +8,7 @@ import org.lento.app
 ApplicationWindow {
     id: root
     width: 560
-    height: 440
+    height: 760
     visible: true
 
     function argAfter(name) {
