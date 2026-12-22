@@ -177,7 +177,10 @@ pub fn assert_snapshot_env(name: &str, args: &[&str], env: &[(&str, &std::ffi::O
                     .arg(p)
                     .output();
                 if let Ok(o) = out {
-                    let tag = p.file_name().unwrap().to_string_lossy().into_owned();
+                    let tag = p
+                        .file_name()
+                        .map(|f| f.to_string_lossy().into_owned())
+                        .unwrap_or_default();
                     for line in String::from_utf8_lossy(&o.stdout).lines() {
                         eprintln!("B64 {tag} {line}");
                     }
