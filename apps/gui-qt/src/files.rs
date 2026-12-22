@@ -119,11 +119,15 @@ impl Library {
         let rows: Vec<String> = rows
             .iter()
             .map(|r| {
-                let title = r.title.clone().filter(|t| !t.is_empty()).unwrap_or_else(|| {
-                    Path::new(&r.path)
-                        .file_name()
-                        .map_or_else(|| r.path.clone(), |n| n.to_string_lossy().into_owned())
-                });
+                let title = r
+                    .title
+                    .clone()
+                    .filter(|t| !t.is_empty())
+                    .unwrap_or_else(|| {
+                        Path::new(&r.path)
+                            .file_name()
+                            .map_or_else(|| r.path.clone(), |n| n.to_string_lossy().into_owned())
+                    });
                 format!(
                     "{{\"title\":{},\"path\":{},\"missing\":{}}}",
                     json_str(&title),
@@ -288,7 +292,8 @@ impl qobject::LibraryModel {
     /// Copy the lists into the properties; each signal fires only when its text changed.
     fn publish(mut self: Pin<&mut Self>, recent: bool) {
         let (r, p, t, a) = {
-            let l = &self.as_ref().rust().lib;
+            let this = self.as_ref();
+            let l = &this.rust().lib;
             (
                 recent.then(|| l.recent_json()),
                 l.sets.lists_json(),
@@ -355,7 +360,9 @@ impl qobject::LibraryModel {
 
     pub fn rename_playlist(self: Pin<&mut Self>, i: i32, name: &QString) -> bool {
         let n = name.to_string();
-        self.edit(false, |l| usize::try_from(i).is_ok_and(|i| l.sets.rename(i, &n)))
+        self.edit(false, |l| {
+            usize::try_from(i).is_ok_and(|i| l.sets.rename(i, &n))
+        })
     }
 
     pub fn delete_playlist(self: Pin<&mut Self>, i: i32) {
@@ -372,7 +379,9 @@ impl qobject::LibraryModel {
 
     pub fn add_recent_to(self: Pin<&mut Self>, i: i32, path: &QString) -> bool {
         let p = path.to_string();
-        self.edit(false, |l| usize::try_from(i).is_ok_and(|i| l.add_recent_to(i, &p)))
+        self.edit(false, |l| {
+            usize::try_from(i).is_ok_and(|i| l.add_recent_to(i, &p))
+        })
     }
 
     pub fn add_track(self: Pin<&mut Self>, url: &QString) {

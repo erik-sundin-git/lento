@@ -23,7 +23,9 @@ pub fn clean_name(name: &str) -> Option<String> {
     let n: String = name
         .trim()
         .chars()
-        .filter(|c| !matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') && !c.is_control())
+        .filter(|c| {
+            !matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') && !c.is_control()
+        })
         .collect();
     let n = n.trim().trim_start_matches('.').to_owned();
     (!n.is_empty()).then_some(n)
@@ -52,7 +54,7 @@ impl PlaylistSet {
                 }
             }
         }
-        lists.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+        lists.sort_by_key(|l| l.0.to_lowercase());
         PlaylistSet {
             dir,
             lists,
@@ -132,10 +134,9 @@ impl PlaylistSet {
         let (from, to) = (self.file(&old), self.file(&n));
         if let (Some(from), Some(to)) = (from, to)
             && from.exists()
+            && std::fs::rename(&from, &to).is_err()
         {
-            if std::fs::rename(&from, &to).is_err() {
-                return false;
-            }
+            return false;
         }
         self.lists[i].0.clone_from(&n);
         self.lists[i].1.list.name = n;
@@ -196,7 +197,10 @@ impl PlaylistSet {
         let Ok(mut nav) = Nav::from_file(file) else {
             return false;
         };
-        let stem = file.file_stem().and_then(|s| s.to_str()).unwrap_or("Playlist");
+        let stem = file
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("Playlist");
         let base = clean_name(stem).unwrap_or_else(|| "Playlist".into());
         let mut n = base.clone();
         let mut k = 2;
@@ -262,11 +266,15 @@ impl PlaylistSet {
             .iter()
             .enumerate()
             .map(|(i, t)| {
-                let title = t.title.clone().filter(|s| !s.is_empty()).unwrap_or_else(|| {
-                    Path::new(&t.path)
-                        .file_name()
-                        .map_or_else(|| t.path.clone(), |n| n.to_string_lossy().into_owned())
-                });
+                let title = t
+                    .title
+                    .clone()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| {
+                        Path::new(&t.path)
+                            .file_name()
+                            .map_or_else(|| t.path.clone(), |n| n.to_string_lossy().into_owned())
+                    });
                 format!(
                     "{{\"title\":{},\"path\":{},\"missing\":{},\"current\":{}}}",
                     json_str(&title),

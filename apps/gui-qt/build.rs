@@ -19,6 +19,8 @@ fn main() {
             .qml_file("qml/RecentList.qml")
             .qml_file("qml/Playlists.qml")
             .qml_file("qml/Relink.qml")
+            .qml_file("qml/NameDialog.qml")
+            .qml_file("qml/ConfirmDialog.qml")
             .qml_file("qml/FileDrop.qml")
             .qml_file(QmlFile::from("qml/LentoStyle.qml").singleton(true))
             .qml_file(QmlFile::from("qml/Tr.qml").singleton(true)),

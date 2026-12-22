@@ -14,6 +14,8 @@ Rectangle {
     required property LibraryModel library
 
     signal openRequested(string path)
+    signal addSongRequested
+    signal importRequested
 
     color: LentoStyle.panel
     Accessible.role: Accessible.Pane
@@ -54,6 +56,8 @@ Rectangle {
             Layout.fillHeight: true
             Layout.preferredHeight: 1
             onOpenRequested: path => root.openRequested(path)
+            onAddSongRequested: root.addSongRequested()
+            onImportRequested: root.importRequested()
         }
     }
 }

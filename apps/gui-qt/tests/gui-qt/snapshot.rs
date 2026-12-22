@@ -8,7 +8,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::harness::{is_xcb, run_app, text};
+use crate::harness::{is_xcb, text};
 
 /// Allowed share of differing pixels (0.01 %).
 const TOLERANCE: f64 = 0.0001;

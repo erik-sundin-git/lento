@@ -83,8 +83,8 @@ TestCase {
         const pl = find(s, "playlists")
         pl.askName(false)
         verify(pl.nameDialog.visible)
-        pl.nameField.text = "Practice"
-        pl.commitName()
+        pl.nameDialog.field.text = "Practice"
+        pl.nameDialog.chosen("Practice")
         tryVerify(() => !pl.nameDialog.visible)
         compare(JSON.parse(lib.playlists).length, 1)
         compare(lib.active, 0)
@@ -119,10 +119,10 @@ TestCase {
         const s = sidebar()
         const list = find(s, "recentList")
         compare(list.count, 2)
+        tryVerify(() => find(list, "recentRow1") !== null) // delegates appear after the layout
         const gone = find(list, "recentRow0")
         const row = find(list, "recentRow1")
-        verify(gone !== null && row !== null)
-        verify(gone.Accessible.name.indexOf("seed-gone") >= 0)
+        verify(gone.Accessible.name.indexOf("seed-gone") >= 0, "name=[" + gone.Accessible.name + "]")
         const spy = createTemporaryObject(spyComp, tc, { target: s })
         mouseClick(gone)
         compare(spy.count, 0) // a missing file does not open

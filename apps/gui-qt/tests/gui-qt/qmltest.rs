@@ -2,7 +2,7 @@
 //! Qt Quick Test runner: `lento-gui-qt --qmltest <dir>` runs every `tst_*.qml` in `<dir>`.
 //! New QML tests go into `qml/pass/`; `qml/expected_fail/` only proves failures are reported.
 
-use crate::harness::{run_app, text};
+use crate::harness::text;
 
 /// One failed QML test: `test` is `case::function()`, `message` Qt's text (with Actual/Expected
 /// and `Loc:` lines).

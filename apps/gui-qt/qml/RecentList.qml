@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import org.lento.app
@@ -14,7 +15,7 @@ ListView {
     readonly property var rows: JSON.parse(library.recent)
     readonly property var lists: JSON.parse(library.playlists)
 
-    property alias contextMenu: menu
+    property alias contextMenu: ctxMenu
 
     signal openRequested(string path)
 
@@ -25,8 +26,8 @@ ListView {
     Accessible.name: Tr.t("qt-recent-list")
 
     function showMenu(row: int): void {
-        menu.row = row
-        menu.popup()
+        ctxMenu.row = row
+        ctxMenu.popup()
     }
 
     Label {
@@ -51,6 +52,18 @@ ListView {
         font.pixelSize: LentoStyle.fontSize
         Accessible.name: modelData.missing
                          ? Tr.t("playlist-not-found", { path: modelData.title }) : modelData.title
+        background: Rectangle {
+            color: row.hovered || row.visualFocus ? LentoStyle.surface : "transparent"
+            border.color: LentoStyle.focusRing
+            border.width: row.visualFocus ? LentoStyle.focusRingWidth : 0
+        }
+        contentItem: Label {
+            text: row.text
+            elide: Text.ElideRight
+            verticalAlignment: Text.AlignVCenter
+            color: LentoStyle.text
+            font: row.font
+        }
         onClicked: if (!modelData.missing) root.openRequested(modelData.path)
         Keys.onMenuPressed: root.showMenu(index)
         TapHandler {
@@ -60,7 +73,7 @@ ListView {
     }
 
     Menu {
-        id: menu
+        id: ctxMenu
         objectName: "recentMenu"
         property int row: -1
         readonly property string path: row >= 0 && row < root.rows.length ? root.rows[row].path : ""
@@ -77,7 +90,7 @@ ListView {
                     required property var modelData
                     objectName: "addTo" + index
                     text: modelData.name
-                    onTriggered: root.library.addRecentTo(index, menu.path)
+                    onTriggered: root.library.addRecentTo(index, ctxMenu.path)
                 }
                 onObjectAdded: (i, o) => addTo.insertItem(i, o)
                 onObjectRemoved: (i, o) => addTo.removeItem(o)
@@ -86,7 +99,7 @@ ListView {
         MenuItem {
             objectName: "removeRecent"
             text: Tr.t("qt-recent-remove")
-            onTriggered: root.library.removeRecent(menu.path)
+            onTriggered: root.library.removeRecent(ctxMenu.path)
         }
     }
 }

@@ -371,3 +371,47 @@ fn dropping_the_worker_cancels_its_jobs() {
     );
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// Q12: a song whose file changed since its session was saved asks "same song?"; the answer
+/// picks the session (yes: the saved speed comes back, no: a fresh one).
+fn relink_case(yes: bool, speed: f64) {
+    use lento_control::session::{Opened, open_song};
+    let dir = temp_dir(if yes { "relink-yes" } else { "relink-no" });
+    let store = lento_session::Store::new(dir.join("sessions"));
+    let song = wav(&dir, 1);
+    let Ok(Opened::Ready(c)) = open_song(&store, &song) else {
+        panic!("fresh session")
+    };
+    let mut s = c.session.clone();
+    s.playback.speed = 0.6;
+    c.save(&s).expect("save");
+    wav(&dir, 2); // same path, new content
+    let mut r = Rig::new(Setup {
+        store: Some(store),
+        analysis_cache: None,
+    });
+    assert_eq!(r.player.relink_name(), None);
+    r.player.open(song);
+    r.until("the question", |p| p.relink_name().is_some());
+    assert_eq!(r.player.relink_name().as_deref(), Some("song.wav"));
+    assert!(!r.player.shown().playing, "nothing loads before the answer");
+    r.player.answer_relink(yes);
+    assert_eq!(r.player.relink_name(), None);
+    r.until("playing", |p| p.shown().playing && p.shown().duration > 1.9);
+    assert!(
+        (r.player.shown().speed - speed).abs() < 1e-6,
+        "{}",
+        r.player.shown().speed
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn relink_yes_restores_the_saved_session() {
+    relink_case(true, 60.0);
+}
+
+#[test]
+fn relink_no_starts_a_fresh_session() {
+    relink_case(false, 100.0);
+}

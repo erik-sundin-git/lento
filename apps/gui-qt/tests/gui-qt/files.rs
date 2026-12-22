@@ -64,7 +64,10 @@ fn a_recent_song_goes_to_the_chosen_playlist_with_its_title() {
     assert!(l.add_recent_to(0, &a.to_string_lossy()));
     assert!(!l.add_recent_to(5, &a.to_string_lossy()));
     l.sets.select(0);
-    assert_eq!(rows(&l.sets.tracks_json()), vec![("Song A".to_owned(), false)]);
+    assert_eq!(
+        rows(&l.sets.tracks_json()),
+        vec![("Song A".to_owned(), false)]
+    );
     l.sets.select(1);
     assert!(rows(&l.sets.tracks_json()).is_empty());
 }
@@ -74,7 +77,10 @@ fn playlists_create_rename_delete_and_survive_a_restart() {
     let d = temp("lists");
     let (mut l, _) = lib(&d);
     assert!(l.sets.create("Jazz"));
-    assert!(!l.sets.create("jazz"), "names are unique, case-insensitively");
+    assert!(
+        !l.sets.create("jazz"),
+        "names are unique, case-insensitively"
+    );
     assert!(!l.sets.create("  "));
     assert!(l.sets.create("Rock/Pop"));
     let t = file(&d, "t.wav");
@@ -82,7 +88,12 @@ fn playlists_create_rename_delete_and_survive_a_restart() {
     assert!(l.sets.rename(1, "Rock"));
     let (again, _) = lib(&d);
     assert_eq!(again.sets.lists_json().matches("\"name\"").count(), 2);
-    assert!(again.sets.lists_json().contains("\"name\":\"Rock\",\"count\":1"));
+    assert!(
+        again
+            .sets
+            .lists_json()
+            .contains("\"name\":\"Rock\",\"count\":1")
+    );
     l.sets.delete(0);
     let (again, _) = lib(&d);
     assert_eq!(again.sets.len(), 1);
@@ -99,7 +110,10 @@ fn tracks_reorder_remove_and_step_through_the_list() {
     }
     l.sets.move_track(2, 0);
     assert_eq!(
-        rows(&l.sets.tracks_json()).iter().map(|r| r.0.as_str()).collect::<Vec<_>>(),
+        rows(&l.sets.tracks_json())
+            .iter()
+            .map(|r| r.0.as_str())
+            .collect::<Vec<_>>(),
         ["c.wav", "a.wav", "b.wav"]
     );
     l.sets.remove_track(1);
@@ -116,7 +130,10 @@ fn a_missing_track_is_greyed_and_refused() {
     let (mut l, _) = lib(&d);
     l.sets.create("L");
     l.sets.add_active(&d.join("gone.wav"));
-    assert_eq!(rows(&l.sets.tracks_json()), vec![("gone.wav".to_owned(), true)]);
+    assert_eq!(
+        rows(&l.sets.tracks_json()),
+        vec![("gone.wav".to_owned(), true)]
+    );
     assert!(l.sets.play_track(0).is_none());
 }
 
@@ -135,10 +152,18 @@ fn urls_decode_and_drops_open_the_first_song_and_queue_the_rest() {
     let d = temp("drop");
     let (mut l, _) = lib(&d);
     let (a, b) = (file(&d, "a.wav"), file(&d, "b.wav"));
-    let urls = format!("file://{}\nfile://{}\nfile://{}/notes.txt", a.display(), b.display(), d.display());
+    let urls = format!(
+        "file://{}\nfile://{}\nfile://{}/notes.txt",
+        a.display(),
+        b.display(),
+        d.display()
+    );
     let open = l.drop_urls(&urls).expect("a song to open");
     assert_eq!(open, a);
-    assert_eq!(rows(&l.sets.tracks_json()), vec![("b.wav".to_owned(), false)]);
+    assert_eq!(
+        rows(&l.sets.tracks_json()),
+        vec![("b.wav".to_owned(), false)]
+    );
 }
 
 #[test]

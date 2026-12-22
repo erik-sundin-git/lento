@@ -39,12 +39,17 @@ Dialog {
 
     onRejected: answer(false)
 
-    contentItem: Label {
-        text: Tr.t("dialog-relink-text", { name: root.name })
-        wrapMode: Text.Wrap
-        color: LentoStyle.text
-        font.pixelSize: LentoStyle.fontSize
+    contentItem: Item {
         implicitWidth: 360 * LentoStyle.scale
+        implicitHeight: question.implicitHeight
+        Label {
+            id: question
+            width: parent.width
+            text: Tr.t("dialog-relink-text", { name: root.name })
+            wrapMode: Text.Wrap
+            color: LentoStyle.text
+            font.pixelSize: LentoStyle.fontSize
+        }
     }
 
     footer: DialogButtonBox {

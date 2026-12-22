@@ -165,8 +165,10 @@ impl Player {
     /// `None` when no question is open.
     pub fn relink_name(&self) -> Option<String> {
         self.ask.as_ref().map(|(p, ..)| {
-            p.file_name()
-                .map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into_owned())
+            p.file_name().map_or_else(
+                || p.display().to_string(),
+                |n| n.to_string_lossy().into_owned(),
+            )
         })
     }
 
