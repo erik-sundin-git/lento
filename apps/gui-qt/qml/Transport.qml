@@ -43,6 +43,9 @@ Rectangle {
     component Btn: Button {
         Layout.preferredWidth: root.stage ? LentoStyle.stageControl : LentoStyle.minControl
         Layout.preferredHeight: root.stage ? LentoStyle.stageControl : LentoStyle.minControl
+        // In stage mode the targets never shrink below their size (the row overflows instead).
+        Layout.minimumWidth: root.stage ? LentoStyle.stageControl : -1
+        Layout.minimumHeight: root.stage ? LentoStyle.stageControl : -1
         enabled: root.hasSong
         font.pixelSize: root.stage ? LentoStyle.stageLabel : LentoStyle.fontSize
         Accessible.name: ToolTip.text

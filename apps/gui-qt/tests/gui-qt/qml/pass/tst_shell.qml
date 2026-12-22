@@ -130,11 +130,12 @@ TestCase {
         const s = shell()
         s.stageMode = true
         const play = find(s, "playPause")
-        verify(play.width >= 64 && play.height >= 64)
+        // The row lays out on the next polish: wait for the new sizes.
+        tryVerify(() => play.width >= 64 && play.height >= 64, 2000)
         const stop = find(s, "stop")
-        verify(stop.width >= 64 && stop.height >= 64)
+        tryVerify(() => stop.width >= 64 && stop.height >= 64, 2000)
         s.stageMode = false
-        verify(find(s, "playPause").width < 64)
+        tryVerify(() => play.width < 64, 2000)
     }
 
     function test_stage_readouts_are_named_and_big() {
