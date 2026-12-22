@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Test root for the stem strip and the key label (tests/gui-qt/stems.rs): `--item strip|key`
-// shows one of them with fixed content on a 1000x160 scene; `--shot <png>` saves it after 5
+// shows one of them with fixed content on a 1000x220 scene; `--shot <png>` saves it after 5
 // frames.
 import QtQuick
 import QtQuick.Controls
@@ -9,7 +9,7 @@ import org.lento.app
 ApplicationWindow {
     id: root
     width: 1000
-    height: 160
+    height: 220
     visible: true
 
     function argAfter(name) {

@@ -21,7 +21,7 @@ Rectangle {
             return []
         }
     }
-    readonly property real cellMin: 300 * LentoStyle.scale
+    readonly property real cellMin: 340 * LentoStyle.scale
     readonly property int columns: Math.max(1, Math.min(rows.length, Math.floor(width / cellMin)))
     readonly property real cellWidth: (width - 2 * LentoStyle.spacing - (columns - 1) * LentoStyle.spacing) / columns
 
@@ -71,7 +71,7 @@ Rectangle {
                 spacing: LentoStyle.spacing
 
                 Label {
-                    Layout.preferredWidth: 84 * LentoStyle.scale
+                    Layout.preferredWidth: 72 * LentoStyle.scale
                     Layout.leftMargin: cell.modelData.depth * 12 * LentoStyle.scale
                     text: (cell.modelData.depth > 0 ? "↳ " : "") + cell.modelData.label
                     color: LentoStyle.text
