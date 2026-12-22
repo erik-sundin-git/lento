@@ -30,7 +30,7 @@ TestCase {
     Component {
         id: loopsComp
         LoopsPage {
-            width: 340 * 2
+            width: 340 * 2 * 1.2
             height: 1200
             player: model
         }

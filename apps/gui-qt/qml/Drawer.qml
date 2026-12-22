@@ -13,6 +13,15 @@ Rectangle {
     property alias currentIndex: tabs.currentIndex
     property PlayerModel player: null
 
+    // The tabs' natural widths added up: they share the bar when it is wider, and the bar
+    // scrolls when it is not.
+    property real tabsNeed: {
+        let w = 0
+        for (let i = 0; i < tabs.contentChildren.length; i++)
+            w += tabs.contentChildren[i].implicitWidth
+        return Math.max(1, w)
+    }
+
     color: LentoStyle.panel
     Accessible.role: Accessible.Pane
     Accessible.name: Tr.t("menu-item-drawer")
@@ -29,28 +38,32 @@ Rectangle {
             TabButton {
                 text: Tr.t("drawer-tab-loops").replace("&", "&&")
                 implicitHeight: LentoStyle.minControl
-                width: Math.max(implicitWidth, tabs.width / tabs.count)
+                width: implicitWidth * Math.max(1, tabs.width / root.tabsNeed)
+                horizontalPadding: LentoStyle.spacing / 2
                 font.pixelSize: LentoStyle.fontSize
                 Accessible.name: text.replace("&&", "&")
             }
             TabButton {
                 text: Tr.t("drawer-tab-eq").replace("&", "&&")
                 implicitHeight: LentoStyle.minControl
-                width: Math.max(implicitWidth, tabs.width / tabs.count)
+                width: implicitWidth * Math.max(1, tabs.width / root.tabsNeed)
+                horizontalPadding: LentoStyle.spacing / 2
                 font.pixelSize: LentoStyle.fontSize
                 Accessible.name: text.replace("&&", "&")
             }
             TabButton {
                 text: Tr.t("drawer-tab-trainer").replace("&", "&&")
                 implicitHeight: LentoStyle.minControl
-                width: Math.max(implicitWidth, tabs.width / tabs.count)
+                width: implicitWidth * Math.max(1, tabs.width / root.tabsNeed)
+                horizontalPadding: LentoStyle.spacing / 2
                 font.pixelSize: LentoStyle.fontSize
                 Accessible.name: text.replace("&&", "&")
             }
             TabButton {
                 text: Tr.t("drawer-tab-export").replace("&", "&&")
                 implicitHeight: LentoStyle.minControl
-                width: Math.max(implicitWidth, tabs.width / tabs.count)
+                width: implicitWidth * Math.max(1, tabs.width / root.tabsNeed)
+                horizontalPadding: LentoStyle.spacing / 2
                 font.pixelSize: LentoStyle.fontSize
                 Accessible.name: text.replace("&&", "&")
             }
@@ -58,7 +71,8 @@ Rectangle {
             TabButton {
                 text: Tr.t("drawer-tab-stems").replace("&", "&&")
                 implicitHeight: LentoStyle.minControl
-                width: Math.max(implicitWidth, tabs.width / tabs.count)
+                width: implicitWidth * Math.max(1, tabs.width / root.tabsNeed)
+                horizontalPadding: LentoStyle.spacing / 2
                 font.pixelSize: LentoStyle.fontSize
                 Accessible.name: text.replace("&&", "&")
             }
