@@ -33,7 +33,8 @@ Item {
     Accessible.role: Accessible.Slider
     Accessible.name: Tr.t("qt-waveform-overview")
     // The value interface of a slider reads these.
-    readonly property real value: root.player.position
+    property real spokenPos: 0 // throttled by `Waveform`
+    readonly property real value: root.spokenPos
     readonly property real minimumValue: 0
     readonly property real maximumValue: root.player.duration
 

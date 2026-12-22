@@ -97,31 +97,57 @@ TestCase {
         verify(buttons.length >= 5, "buttons: " + buttons.length)
     }
 
-    // AC3: Tab walks the shell in reading order: menu, library, waveform, drawer, transport;
+    // AC3: Tab walks the shell in reading order: library, waveform, drawer, transport (menus open with Alt, they are not Tab stops);
     // every stop is named.
     function test_tab_order_follows_the_layout() {
-        tc.Window.window.contentItem.forceActiveFocus()
+        // The order Tab takes: Qt's own focus chain (`nextItemInFocusChain`, the walk a Tab
+        // key press does; synthetic Tab key events do not move focus in a headless window).
+        const root = tc.Window.window.contentItem
         const seen = []
         const names = []
-        for (let i = 0; i < 80; i++) {
-            keyClick(Qt.Key_Tab)
-            const f = tc.Window.window.activeFocusItem
-            if (!f)
-                continue
+        const visited = []
+        let f = root
+        for (let i = 0; i < 200; i++) {
+            f = f.nextItemInFocusChain(true)
+            if (!f || f === root || visited.includes(f))
+                break
+            visited.push(f)
             const d = A11yProbe.describe(f)
             const where = region(f)
             if (where !== "" && seen[seen.length - 1] !== where)
                 seen.push(where)
             names.push(where + ":" + d.role + ":" + d.name)
-            if (names.length > 2 && names[0] === names[names.length - 1])
-                break
         }
+        verify(names.length > 10, "Tab stops: " + names.length)
         compare(names.filter(n => n.endsWith(":")).length, 0, "unnamed stops: " + names.join(" | "))
-        const order = ["menu", "sidebar", "waveform", "drawer", "transport"]
-        const idx = seen.map(s => order.indexOf(s))
-        verify(!idx.includes(-1), seen.join(","))
-        for (let i = 1; i < idx.length; i++)
-            verify(idx[i] > idx[i - 1] || i >= order.length, "order " + seen.join(",") + " via " + names.join(" | "))
+        const order = ["sidebar", "waveform", "drawer", "transport"]
+        compare(seen, order, "regions in order: " + names.join(" | "))
+    }
+
+    function find(item, objectName) {
+        if (item.objectName === objectName)
+            return item
+        for (let i = 0; i < item.children.length; i++) {
+            const r = find(item.children[i], objectName)
+            if (r)
+                return r
+        }
+        return null
+    }
+
+    // Orca must not talk all the time while playing: the exposed position changes at most
+    // about once a second.
+    function test_zz_playback_does_not_flood_the_value() {
+        const wf = find(shell, "waveform")
+        verify(wf !== null)
+        model.seek(1)
+        wait(200)
+        const before = wf.spokenChanges
+        model.togglePlay()
+        wait(2000)
+        const during = wf.spokenChanges - before
+        model.togglePlay()
+        verify(during >= 1 && during <= 3, "value changes in 2 s: " + during)
     }
 
     function region(item) {

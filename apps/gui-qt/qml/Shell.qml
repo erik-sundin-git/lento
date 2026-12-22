@@ -141,6 +141,49 @@ Item {
         onFinished: root.saveWidths()
     }
 
+    // Stage mode readouts sit under the menu bar, above the waveform.
+    StageReadout {
+        id: stageReadout
+        objectName: "stageReadout"
+        visible: root.stageMode
+        player: root.player
+        anchors.top: menu.bottom
+        anchors.left: parent.left
+        anchors.right: parent.right
+    }
+
+    // The central area: the waveform (Q3) fills it.
+    Rectangle {
+        id: waveArea
+        color: LentoStyle.bg
+        objectName: "waveArea"
+        anchors.top: root.stageMode ? stageReadout.bottom : menu.bottom
+        anchors.bottom: transport.top
+        anchors.left: root.sidebarShown ? sidebarEdge.right : parent.left
+        anchors.right: root.drawerShown ? drawerEdge.left : parent.right
+
+        Waveform {
+            objectName: "waveform"
+            anchors.top: parent.top
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: stemStrip.top
+            playerModel: root.player
+        }
+
+        // Q10: the stem mixer strip (no height without stems).
+        StemStrip {
+            id: stemStrip
+            objectName: "stemStrip"
+            player: root.player
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            height: implicitHeight
+        }
+    }
+
+    // After the waveform in declaration order, which is the Tab order: library, waveform, drawer.
     Drawer {
         id: drawer
         objectName: "drawer"
@@ -166,47 +209,6 @@ Item {
         label: Tr.t("qt-drawer-resize")
         onResized: w => root.drawerWidth = w
         onFinished: root.saveWidths()
-    }
-
-    // Stage mode readouts sit under the menu bar, above the waveform.
-    StageReadout {
-        id: stageReadout
-        objectName: "stageReadout"
-        visible: root.stageMode
-        player: root.player
-        anchors.top: menu.bottom
-        anchors.left: parent.left
-        anchors.right: parent.right
-    }
-
-    // The central area: the waveform (Q3) fills it.
-    Rectangle {
-        id: waveArea
-        color: LentoStyle.bg
-        objectName: "waveArea"
-        anchors.top: root.stageMode ? stageReadout.bottom : menu.bottom
-        anchors.bottom: transport.top
-        anchors.left: root.sidebarShown ? sidebarEdge.right : parent.left
-        anchors.right: root.drawerShown ? drawerEdge.left : parent.right
-
-        Waveform {
-            anchors.top: parent.top
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.bottom: stemStrip.top
-            playerModel: root.player
-        }
-
-        // Q10: the stem mixer strip (no height without stems).
-        StemStrip {
-            id: stemStrip
-            objectName: "stemStrip"
-            player: root.player
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.bottom: parent.bottom
-            height: implicitHeight
-        }
     }
 
     Transport {

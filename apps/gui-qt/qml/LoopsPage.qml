@@ -337,6 +337,8 @@ Item {
                     Layout.minimumHeight: LentoStyle.minControl
                     font.pixelSize: LentoStyle.fontSize
                     Accessible.name: Tr.t("loops-loop-count")
+                    // The Tab stop is the editor inside; it needs the name too.
+                    Component.onCompleted: contentItem.Accessible.name = Tr.t("loops-loop-count")
                     onValueModified: root.player.setPractice("passes", String(value))
                 }
 

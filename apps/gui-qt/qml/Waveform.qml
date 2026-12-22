@@ -43,7 +43,30 @@ Item {
     Accessible.role: Accessible.Slider
     Accessible.name: Tr.t("transport-waveform")
     // The slider's numeric value, which the Qt value interface reads from these properties.
-    readonly property real value: root.playerModel.position
+    readonly property real value: root.spokenPos
+    // The position a screen reader sees: while playing it moves once a second (a value change
+    // per tick would make Orca talk all the time), else at once; a seek jumps at once.
+    property real spokenPos: root.playerModel.position
+    property alias spokenChanges: spokenCount.n
+    QtObject {
+        id: spokenCount
+        property int n: 0
+    }
+    onSpokenPosChanged: spokenCount.n += 1
+    Timer {
+        interval: 1000
+        repeat: true
+        running: root.playerModel.playing
+        onTriggered: root.spokenPos = root.playerModel.position
+    }
+    Connections {
+        target: root.playerModel
+        function onPositionChanged() {
+            if (!root.playerModel.playing || Math.abs(root.playerModel.position - root.spokenPos) > 5)
+                root.spokenPos = root.playerModel.position
+        }
+        function onPlayingChanged() { root.spokenPos = root.playerModel.position }
+    }
     readonly property real minimumValue: 0
     readonly property real maximumValue: root.playerModel.duration
     readonly property real stepSize: 1
@@ -54,7 +77,7 @@ Item {
     Item {
         visible: root.hasSong
         Accessible.role: Accessible.StaticText
-        Accessible.name: Tr.t("transport-playhead") + " " + root.spoken(root.playerModel.position)
+        Accessible.name: Tr.t("transport-playhead") + " " + root.spoken(root.spokenPos)
     }
 
     // Loop A and B as named items (they exist only with a loop), pressing one seeks to it.
@@ -96,6 +119,7 @@ Item {
 
     Overview {
         id: overview
+        spokenPos: root.spokenPos
         player: root.playerModel
         detail: wave
         anchors.top: parent.top

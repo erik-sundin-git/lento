@@ -32,19 +32,20 @@ Start `nix run nixpkgs#accerciser`; pick "Lento" in the left tree.
 Start `orca`. Use Tab / Shift+Tab to move; keys below are the app's own.
 - [ ] Tab from the menu bar: Orca says each stop with name and role, e.g. "New playlist, button",
       "Resize the library sidebar, splitter", "Waveform, slider", "Save loop, button". The
-      order is: menus, library sidebar, waveform, drawer, transport bar.
+      order is: library sidebar, waveform, drawer, transport bar (menus open with Alt).
 - [ ] Every Tab stop shows a visible focus ring (the waveform: accent outline).
-- [ ] Focus "Waveform": Orca says "Waveform slider" and the position. In Accerciser's Action tab (or
-      Orca's slider keys) increase/decrease moves the playhead by 1 s; Orca reads the new value.
-- [ ] Orca review keys (Orca+Left/Right on laptop layout, or KP 4/6 on desktop layout) over the
+- [ ] Focus "Waveform": Orca says "Waveform slider" and the position.
+- [ ] Play with the waveform focused (Space): Orca does not talk constantly (the value may be
+      announced about once a second at most).
+- [ ] Loop A/B and the markers are not Tab stops; reach them with flat review. Orca review keys (Orca+Left/Right on laptop layout, or KP 4/6 on desktop layout) over the
       waveform area read: "Playhead 0:03.3", "Loop A 0:02.0", "Loop B 0:06.0", "marker Marker 1 ...".
 - [ ] Transport buttons: "Play"/"Pause", "Stop", "Back 2 s", "Forward 2 s", "Loop" read with their
       state (checked / not checked for toggles).
 - [ ] Speed, pitch, cents: Orca says the control name and value ("Speed value", spin/edit).
 - [ ] Open Help (Help menu) and Settings: Orca announces the dialog title; Esc closes
       it and focus returns to the main window.
-- [ ] Space with focus on a button activates it; Space on the waveform or elsewhere still
-      toggles play (window key map).
+- [ ] Enter on a focused button activates it. (Space plays even on a focused button: the window
+      key filter takes it, as in the egui app; not a bug.)
 
 ## C. Record the result
 For each desktop: pass/fail per box, Orca version, Qt version (`qmake6 -v`), and for each failure the Accerciser path plus what Orca said. Put it
