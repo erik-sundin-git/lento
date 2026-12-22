@@ -13,6 +13,7 @@ MenuBar {
     required property PlayerModel player
     property bool sidebarOpen: true
     property bool drawerOpen: true
+    property bool stageMode: false
 
     signal openRequested
     signal toggleSidebar
@@ -57,6 +58,14 @@ MenuBar {
             checkable: true
             checked: root.drawerOpen
             onTriggered: root.toggleDrawer()
+        }
+        MenuSeparator {}
+        MenuItem {
+            objectName: "stageMode"
+            text: Tr.t("menu-item-stage-mode")
+            checkable: true
+            checked: root.stageMode
+            onTriggered: Actions.trigger("toggleStage")
         }
     }
 

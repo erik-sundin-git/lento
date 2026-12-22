@@ -12,6 +12,8 @@ Rectangle {
     id: root
 
     required property PlayerModel player
+    // Stage mode (Q13): bigger targets (at least 64 px).
+    property bool stage: false
 
     readonly property bool hasSong: player.state === "ready" || player.state === "playing"
                                     || player.state === "paused"
@@ -39,10 +41,10 @@ Rectangle {
     }
 
     component Btn: Button {
-        Layout.preferredWidth: LentoStyle.minControl
-        Layout.preferredHeight: LentoStyle.minControl
+        Layout.preferredWidth: root.stage ? LentoStyle.stageControl : LentoStyle.minControl
+        Layout.preferredHeight: root.stage ? LentoStyle.stageControl : LentoStyle.minControl
         enabled: root.hasSong
-        font.pixelSize: LentoStyle.fontSize
+        font.pixelSize: root.stage ? LentoStyle.stageLabel : LentoStyle.fontSize
         Accessible.name: ToolTip.text
         Accessible.role: Accessible.Button
         ToolTip.visible: hovered

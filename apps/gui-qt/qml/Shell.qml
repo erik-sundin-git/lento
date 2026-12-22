@@ -22,6 +22,11 @@ Item {
 
     property bool sidebarOpen: true
     property bool drawerOpen: true
+    // Stage mode (Q13, SPEC-GUI-003): hides the sidebar and drawer, shows the readouts and
+    // bigger transport targets. The menu's View entry, F11 and Esc reach it through `Actions`.
+    property bool stageMode: false
+    readonly property bool sidebarShown: sidebarOpen && !stageMode
+    readonly property bool drawerShown: drawerOpen && !stageMode
     property real sidebarWidth: clampWidth(LentoStyle.config.sidebarWidth, sidebarMin, sidebarMax)
     property real drawerWidth: clampWidth(LentoStyle.config.drawerWidth, drawerMin, drawerMax)
 
@@ -36,11 +41,23 @@ Item {
         LentoStyle.config.saveWidths(sidebarWidth, drawerWidth)
     }
 
+    // The window-level stage requests (the key filter and the View menu send them).
+    Connections {
+        target: Actions
+        function onRequested(name) {
+            if (name === "toggleStage")
+                root.stageMode = !root.stageMode
+            else if (name === "leaveStage")
+                root.stageMode = false
+        }
+    }
+
     AppMenuBar {
         id: menu
         player: root.player
         sidebarOpen: root.sidebarOpen
         drawerOpen: root.drawerOpen
+        stageMode: root.stageMode
         anchors.top: parent.top
         anchors.left: parent.left
         anchors.right: parent.right
@@ -57,7 +74,8 @@ Item {
 
     Sidebar {
         id: sidebar
-        visible: root.sidebarOpen
+        objectName: "sidebar"
+        visible: root.sidebarShown
         anchors.top: menu.bottom
         anchors.bottom: transport.top
         anchors.left: parent.left
@@ -67,7 +85,7 @@ Item {
     ResizeEdge {
         id: sidebarEdge
         objectName: "sidebarEdge"
-        visible: root.sidebarOpen
+        visible: root.sidebarShown
         anchors.top: sidebar.top
         anchors.bottom: sidebar.bottom
         anchors.left: sidebar.right
@@ -82,8 +100,9 @@ Item {
 
     Drawer {
         id: drawer
+        objectName: "drawer"
         player: root.player
-        visible: root.drawerOpen
+        visible: root.drawerShown
         anchors.top: menu.bottom
         anchors.bottom: transport.top
         anchors.right: parent.right
@@ -93,7 +112,7 @@ Item {
     ResizeEdge {
         id: drawerEdge
         objectName: "drawerEdge"
-        visible: root.drawerOpen
+        visible: root.drawerShown
         anchors.top: drawer.top
         anchors.bottom: drawer.bottom
         anchors.right: drawer.left
@@ -106,15 +125,26 @@ Item {
         onFinished: root.saveWidths()
     }
 
+    // Stage mode readouts sit under the menu bar, above the waveform.
+    StageReadout {
+        id: stageReadout
+        objectName: "stageReadout"
+        visible: root.stageMode
+        player: root.player
+        anchors.top: menu.bottom
+        anchors.left: parent.left
+        anchors.right: parent.right
+    }
+
     // The central area: the waveform (Q3) fills it.
     Rectangle {
         id: waveArea
         color: LentoStyle.bg
         objectName: "waveArea"
-        anchors.top: menu.bottom
+        anchors.top: root.stageMode ? stageReadout.bottom : menu.bottom
         anchors.bottom: transport.top
-        anchors.left: root.sidebarOpen ? sidebarEdge.right : parent.left
-        anchors.right: root.drawerOpen ? drawerEdge.left : parent.right
+        anchors.left: root.sidebarShown ? sidebarEdge.right : parent.left
+        anchors.right: root.drawerShown ? drawerEdge.left : parent.right
 
         Waveform {
             anchors.fill: parent
@@ -125,6 +155,7 @@ Item {
     Transport {
         id: transport
         player: root.player
+        stage: root.stageMode
         anchors.bottom: parent.bottom
         anchors.left: parent.left
         anchors.right: parent.right

@@ -107,8 +107,10 @@ public:
                 return true;
             }
         }
-        // Q11: the window actions that open a dialog or a page go through `lentoActions`.
-        if (answer == QLatin1String("settings") || answer == QLatin1String("export")) {
+        // Q11: the window actions that open a dialog or a page go through `lentoActions`; Shell
+        // owns stage mode (Q13) and gets the same two names from it.
+        if (answer == QLatin1String("settings") || answer == QLatin1String("export")
+            || answer == QLatin1String("toggleStage") || answer == QLatin1String("leaveStage")) {
             if (QObject *actions = findNamed(win, QStringLiteral("lentoActions"))) {
                 if (!ke->isAutoRepeat())
                     QMetaObject::invokeMethod(actions, "trigger", Q_ARG(QVariant, QVariant(answer)));

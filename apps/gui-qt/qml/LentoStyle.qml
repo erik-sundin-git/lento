@@ -35,6 +35,11 @@ QtObject {
     readonly property real focusRingOffset: 2 * scale
     readonly property real waveLineWidth: (highContrast ? 2 : 1) * scale
 
+    // Stage mode (SPEC-GUI-003): transport targets of at least 64 px, numerals of 32 to 72 px.
+    readonly property real stageControl: 88 * scale
+    readonly property real stageNumeral: Math.max(32, Math.min(72, 64 * scale))
+    readonly property real stageLabel: Math.max(24, Math.min(48, 32 * scale))
+
     // Colour tokens of the resolved theme.
     readonly property var palette: ({
         "dark": {
