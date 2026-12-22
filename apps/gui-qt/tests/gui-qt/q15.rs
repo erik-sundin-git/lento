@@ -242,7 +242,9 @@ fn s14_a_loop_times_four_exports_to_flac_and_ogg_with_the_right_length() {
         r.player.set_loop(2.0, 4.0);
         r.until("loop", |p| p.view().region.is_some());
         settle(&mut r);
-        r.player.start_export(&opts(fmt, 2, 4), false).expect("start");
+        r.player
+            .start_export(&opts(fmt, 2, 4), false)
+            .expect("start");
         r.until("done", |p| p.export_report().finished > 0);
         let out = std::fs::read_dir(&dir)
             .expect("dir")

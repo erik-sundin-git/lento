@@ -459,7 +459,9 @@ mod q25 {
         let (mut r, dir) = rig_missing_model("q25-cancel", 50, None);
         offered(&mut r);
         assert!(stems::apply(&mut r.player, "download", 0, 0.0));
-        r.until("downloading", |p| p.stems_state().stage == Stage::Downloading);
+        r.until("downloading", |p| {
+            p.stems_state().stage == Stage::Downloading
+        });
         assert!(stems::apply(&mut r.player, "cancel", 0, 0.0));
         assert!(!r.player.stems_state().busy);
         let end = Instant::now() + Duration::from_millis(600);
@@ -506,7 +508,12 @@ mod q25 {
                     && !p.to_string_lossy().contains("kept-")
             })
             .collect();
-        assert_eq!(out.len(), 1, "{out:?}; {}", r.player.export_report().message);
+        assert_eq!(
+            out.len(),
+            1,
+            "{out:?}; {}",
+            r.player.export_report().message
+        );
         let kept = dir.join(format!("kept-{keep}"));
         std::fs::rename(&out[0], &kept).expect("rename");
         let s: Vec<f64> = hound::WavReader::open(&kept)

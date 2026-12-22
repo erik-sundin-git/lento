@@ -603,9 +603,13 @@ fn bpm_typed_sets_the_grid_and_tap_needs_playback() {
     let song = wav(&dir, 4);
     let mut r = Rig::new(Setup::default());
     r.player.open(song);
-    r.until("loaded", |p| p.shown().duration > 3.9);
+    // Opening starts playback once the song is loaded: wait for it, or the pause can come
+    // first and the autoplay then turns the paused tap below into a real tap.
+    r.until("playing", |p| p.shown().playing && p.shown().duration > 3.9);
     r.player.pause();
-    r.until("paused", |p| !p.shown().playing);
+    r.until("paused", |p| {
+        !p.shown().playing && p.view().state != lento_engine::PlayState::Playing
+    });
 
     r.player.set_bpm(96.0);
     assert_eq!(r.player.view().aux.grid.map(|g| g.bpm()), Some(96.0));
@@ -613,7 +617,9 @@ fn bpm_typed_sets_the_grid_and_tap_needs_playback() {
 
     // Tap while paused: refused with the control message, the grid stays.
     r.player.tap();
-    r.until("tap message", |p| p.shown().status == "tap tempo while playing");
+    r.until("tap message", |p| {
+        p.shown().status == "tap tempo while playing"
+    });
     assert_eq!(r.player.shown().bpm, 96.0);
 
     // Not a number or not positive: refused, the grid stays.
