@@ -115,6 +115,7 @@ public:
         // owns the file dialog (Q12) and stage mode (Q13) and gets those names from it.
         if (answer == QLatin1String("settings") || answer == QLatin1String("export")
             || answer == QLatin1String("open") || answer == QLatin1String("save")
+            || answer == QLatin1String("toggleSidebar") || answer == QLatin1String("toggleDrawer")
             || answer == QLatin1String("toggleStage")
             || answer == QLatin1String("leaveStage")) {
             if (QObject *actions = findNamed(win, QStringLiteral("lentoActions"))) {

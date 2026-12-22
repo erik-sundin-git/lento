@@ -237,4 +237,36 @@ TestCase {
         mouseRelease(wf, 300, tc.dtop + 100)
         tryVerify(function() { return !player.frameDriven })
     }
+
+    // Q23 (egui `ctrl_z_and_ctrl_shift_z_undo_and_redo`): the keys undo and redo the loop edges.
+    function test_zz1_ctrl_z_and_ctrl_shift_z_undo_and_redo_the_loop() {
+        player.setLoop(1, 5)
+        tryVerify(function() { return Math.abs(player.loopA - 1) < 0.05 && Math.abs(player.loopB - 5) < 0.05 })
+        player.setLoop(2, 6)
+        tryVerify(function() { return Math.abs(player.loopA - 2) < 0.05 && Math.abs(player.loopB - 6) < 0.05 })
+        tc.forceActiveFocus()
+        keyClick(Qt.Key_Z, Qt.ControlModifier)
+        tryVerify(function() { return Math.abs(player.loopA - 1) < 0.05 && Math.abs(player.loopB - 5) < 0.05 })
+        keyClick(Qt.Key_Z, Qt.ControlModifier | Qt.ShiftModifier)
+        tryVerify(function() { return Math.abs(player.loopA - 2) < 0.05 && Math.abs(player.loopB - 6) < 0.05 })
+    }
+
+    Component {
+        id: stageComp
+        StageReadout {
+            width: 800
+            height: 100
+            player: tc.pm
+        }
+    }
+
+    // Q23 (egui `the_loop_name_is_shown_in_stage_mode`): the active loop's name is in the readout.
+    function test_zz2_the_active_loop_name_is_in_the_stage_readout() {
+        player.setLoop(3, 7)
+        tryVerify(function() { return Math.abs(player.loopA - 3) < 0.05 })
+        player.saveLoop("Verse solo")
+        const r = createTemporaryObject(stageComp, tc)
+        const label = find(r, "stageLoop")
+        tryVerify(function() { return label.visible && label.text === "Verse solo" })
+    }
 }

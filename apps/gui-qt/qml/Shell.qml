@@ -59,6 +59,11 @@ Item {
                 root.stageMode = !root.stageMode
             else if (name === "leaveStage")
                 root.stageMode = false
+            // Q23: the panel keys are inert on stage (nothing is queued for later).
+            else if (name === "toggleSidebar" && !root.stageMode)
+                root.sidebarOpen = !root.sidebarOpen
+            else if (name === "toggleDrawer" && !root.stageMode)
+                root.drawerOpen = !root.drawerOpen
         }
     }
 
