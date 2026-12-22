@@ -94,10 +94,8 @@ pub fn run_app_env(args: &[&str], env: &[(&str, &std::ffi::OsStr)]) -> Output {
             grayscale_fontconfig(std::path::Path::new(&v)),
         );
     }
-    for (from, to) in [("LENTO_QT_TEST_EGL_VENDOR", "MESA_EGL_VENDOR")] {
-        if let Some(v) = std::env::var_os(from) {
-            cmd.env(to, v);
-        }
+    if let Some(v) = std::env::var_os("LENTO_QT_TEST_EGL_VENDOR") {
+        cmd.env("MESA_EGL_VENDOR", v);
     }
     let child = cmd
         .stdout(std::process::Stdio::piped())
