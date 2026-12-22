@@ -17,7 +17,7 @@ use lento_control::i18n::now_args;
 use lento_control::session::{
     Init, SessionCtx, apply, new_view, param_commands, restore, send_counted,
 };
-use lento_control::{Action, PlayheadEstimator, View, plan};
+use lento_control::{Action, PlayheadEstimator, TrainerDriver, View, plan};
 use lento_engine::{Command, Engine, EngineConfig, EngineWarning, Event, PlayState, Receiver};
 use lento_session::{Session, Store};
 
@@ -50,6 +50,7 @@ pub struct Player {
     drive: FrameTick,
     shown: Shown,
     drained: u64,
+    driver: TrainerDriver,
 }
 
 impl Player {
@@ -75,6 +76,7 @@ impl Player {
             drive: FrameTick::default(),
             shown: Shown::default(),
             drained: 0,
+            driver: TrainerDriver::default(),
         }
     }
 
@@ -237,6 +239,10 @@ impl Player {
             now,
         );
         self.view.take_pos(self.head.at(now));
+        for c in self.driver.observe(&mut self.view) {
+            self.send(c);
+        }
+        while self.driver.take_chime() {} // no chime sound yet
         if !self.view.msg.is_empty() {
             self.status = std::mem::take(&mut self.view.msg);
         }
@@ -283,7 +289,12 @@ impl Player {
                 self.pending = None;
                 self.status = e.to_string();
             }
-            Event::LoopWrapped { .. } => self.head.wrapped(now),
+            Event::LoopWrapped { .. } => {
+                self.head.wrapped(now);
+                for c in self.driver.on_wrap(&mut self.view) {
+                    self.send(c);
+                }
+            }
             Event::Decoded { .. } => self.analyse(),
             _ => {}
         }
@@ -352,6 +363,25 @@ impl Player {
     fn clock(&mut self) {
         self.view.aux.clock = self.t0.elapsed().as_secs_f64();
     }
+
+    // Q9: the trainer and mix pages (`trainer.rs`, `mix.rs`).
+    pub fn driver(&self) -> &TrainerDriver {
+        &self.driver
+    }
+
+    /// Run `f` on the trainer driver and the view; send the commands it returns.
+    pub fn run_driver(&mut self, f: impl FnOnce(&mut TrainerDriver, &mut View) -> Vec<Command>) {
+        self.clock();
+        for c in f(&mut self.driver, &mut self.view) {
+            self.send(c);
+        }
+    }
+
+    /// Change the view directly (settings that have no command, saved with the session).
+    pub fn edit_view(&mut self, f: impl FnOnce(&mut View)) {
+        f(&mut self.view);
+    }
+    // End Q9.
 
     /// Run a player action through the planner (a key, a button).
     pub fn apply_action(&mut self, a: Action) {
@@ -479,6 +509,22 @@ impl PlayerModelRust {
     pub fn player(&self) -> Option<&Player> {
         self.player.as_ref()
     }
+}
+
+/// Run `f` on the player behind `model` (null or no engine: `None`).
+///
+/// # Safety
+/// `model` is null or points to a live `PlayerModel`, on the GUI thread, with no other
+/// borrow of it live (QML calls from its own handlers, never from inside `PlayerModel`).
+pub unsafe fn with_model_player<R>(
+    model: *mut qobject::PlayerModel,
+    f: impl FnOnce(&mut Player) -> R,
+) -> Option<R> {
+    // SAFETY: the caller's contract.
+    let m = unsafe { model.as_mut() }?;
+    // SAFETY: the object is not moved out of the pin.
+    let mut pin = unsafe { Pin::new_unchecked(m) };
+    pin.as_mut().rust_mut().player.as_mut().map(f)
 }
 
 impl Default for PlayerModelRust {

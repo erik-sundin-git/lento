@@ -16,6 +16,8 @@ fn main() {
             .qml_file("qml/ValueControl.qml")
             .qml_file("qml/Help.qml")
             .qml_file("qml/Waveform.qml")
+            .qml_file("qml/TrainerPage.qml")
+            .qml_file("qml/MixPage.qml")
             .qml_file(QmlFile::from("qml/LentoStyle.qml").singleton(true))
             .qml_file(QmlFile::from("qml/Tr.qml").singleton(true)),
     )
@@ -37,6 +39,7 @@ fn main() {
     .cpp_file("cpp/qmltest.cpp")
     .file("src/player.rs")
     .file("src/wave.rs")
+    .files(["src/trainer.rs", "src/mix.rs"])
     .cpp_files(["cpp/waveformitem.h", "cpp/waveformitem.cpp"])
     .build();
 }
