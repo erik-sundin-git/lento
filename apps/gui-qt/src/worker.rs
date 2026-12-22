@@ -246,7 +246,7 @@ fn run(rx: &Receiver<Job>, cancel: &AtomicBool, deliver: &dyn Fn(Done)) {
             }
             // Q10: a new request replaces the old one; dropping a run cancels it.
             Job::Stems(req) => {
-                stems = None; // joins the old run first: model runs never overlap
+                drop(stems.take()); // joins the old run first: model runs never overlap
                 stems = Some(crate::stems::Run::start(*req));
                 continue;
             }
