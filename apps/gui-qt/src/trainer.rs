@@ -64,7 +64,7 @@ pub fn state(p: &Player) -> TrainerState {
                     ("every", r.settings.every.to_string()),
                 ],
             ),
-            r.progress.clamp(0.0, 1.0),
+            f64::from(r.progress.clamp(0.0, 1.0)),
         )
     } else {
         (lento_control::i18n::now("trainer-not-running"), -1.0)
@@ -170,20 +170,20 @@ pub mod qobject {
         /// from `PlayerModel.ticked` and `act(player, name, value)` for every change.
         #[qobject]
         #[qml_element]
-        #[qproperty(f64, start, READ, NOTIFY)]
-        #[qproperty(f64, target, READ, NOTIFY)]
-        #[qproperty(f64, step, READ, NOTIFY)]
-        #[qproperty(i32, every, READ, NOTIFY)]
-        #[qproperty(bool, running, READ, NOTIFY)]
-        #[qproperty(bool, can_start, cxx_name = "canStart", READ, NOTIFY)]
-        #[qproperty(f64, gate_speed, cxx_name = "gateSpeed", READ, NOTIFY)]
-        #[qproperty(bool, confirmed, READ, NOTIFY)]
-        #[qproperty(i32, at_target, cxx_name = "atTarget", READ, NOTIFY)]
-        #[qproperty(bool, gate, READ, NOTIFY)]
-        #[qproperty(bool, resume, READ, NOTIFY)]
-        #[qproperty(bool, chime, READ, NOTIFY)]
-        #[qproperty(QString, status, READ, NOTIFY)]
-        #[qproperty(f64, progress, READ, NOTIFY)]
+        #[qproperty(f64, start, READ, WRITE, NOTIFY)]
+        #[qproperty(f64, target, READ, WRITE, NOTIFY)]
+        #[qproperty(f64, step, READ, WRITE, NOTIFY)]
+        #[qproperty(i32, every, READ, WRITE, NOTIFY)]
+        #[qproperty(bool, running, READ, WRITE, NOTIFY)]
+        #[qproperty(bool, can_start, cxx_name = "canStart", READ, WRITE, NOTIFY)]
+        #[qproperty(f64, gate_speed, cxx_name = "gateSpeed", READ, WRITE, NOTIFY)]
+        #[qproperty(bool, confirmed, READ, WRITE, NOTIFY)]
+        #[qproperty(i32, at_target, cxx_name = "atTarget", READ, WRITE, NOTIFY)]
+        #[qproperty(bool, gate, READ, WRITE, NOTIFY)]
+        #[qproperty(bool, resume, READ, WRITE, NOTIFY)]
+        #[qproperty(bool, chime, READ, WRITE, NOTIFY)]
+        #[qproperty(QString, status, READ, WRITE, NOTIFY)]
+        #[qproperty(f64, progress, READ, WRITE, NOTIFY)]
         type TrainerModel = super::TrainerModelRust;
 
         /// Read the page state from `player`. Null: ignored.
@@ -234,10 +234,10 @@ pub struct TrainerModelRust {
 impl Default for TrainerModelRust {
     fn default() -> Self {
         TrainerModelRust {
-            start: 70.0,
+            start: 60.0,
             target: 100.0,
             step: 5.0,
-            every: 3,
+            every: 2,
             running: false,
             can_start: false,
             gate_speed: -1.0,

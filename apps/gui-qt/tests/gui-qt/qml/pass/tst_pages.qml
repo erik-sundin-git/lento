@@ -12,7 +12,7 @@ TestCase {
     when: windowShown
 
     PlayerModel {
-        id: player
+        id: pm
     }
 
     Component {
@@ -20,7 +20,7 @@ TestCase {
         MixPage {
             width: 380
             height: 780
-            player: player
+            player: pm
         }
     }
     Component {
@@ -28,14 +28,21 @@ TestCase {
         TrainerPage {
             width: 380
             height: 780
-            player: player
+            player: pm
         }
+    }
+
+    function kidsOf(item) {
+        const kids = item.children ? Array.from(item.children) : []
+        if (item.contentItem)
+            kids.push(item.contentItem)
+        return kids
     }
 
     function find(item, objectName) {
         if (item.objectName === objectName)
             return item
-        const kids = item.data !== undefined ? item.data : item.children
+        const kids = kidsOf(item)
         for (let i = 0; i < kids.length; i++) {
             const r = find(kids[i], objectName)
             if (r)
@@ -46,10 +53,10 @@ TestCase {
 
     // Every interactive control has an accessible name.
     function checkNames(item, path) {
-        const kids = item.data !== undefined ? item.data : item.children
+        const kids = kidsOf(item)
         for (let i = 0; i < kids.length; i++) {
             const k = kids[i]
-            const isControl = k.hasOwnProperty("clicked") || k.hasOwnProperty("moved")
+            const isControl = typeof k.clicked === "function" || typeof k.moved === "function"
             if (isControl && k.Accessible.name === "")
                 fail("control without Accessible.name: " + path + "/" + (k.objectName || k))
             checkNames(k, path + "/" + k.objectName)

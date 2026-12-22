@@ -66,14 +66,11 @@ Item {
                     Accessible.name: text
                     onClicked: root.act("reset", 0)
                 }
-                Button {
+                ToggleButton {
                     objectName: "confirm"
                     visible: trainer.gateSpeed >= 0
                     text: Tr.t("trainer-clean-pass")
-                    highlighted: trainer.confirmed
-                    implicitHeight: LentoStyle.minControl
-                    font.pixelSize: LentoStyle.fontSize
-                    Accessible.name: text
+                    on: trainer.confirmed
                     onClicked: root.act("confirm", 0)
                 }
             }
@@ -121,7 +118,7 @@ Item {
                     to: 200
                     step: 5
                     fineStep: 1
-                    defaultValue: 100
+                    defaultValue: 60
                     suffix: " %"
                     onRequested: v => root.act("start", v)
                 }
@@ -172,7 +169,7 @@ Item {
                     from: 1
                     to: 99
                     step: 1
-                    defaultValue: 3
+                    defaultValue: 2
                     suffix: " " + Tr.t("trainer-passes-suffix")
                     onRequested: v => root.act("every", v)
                 }
@@ -200,18 +197,14 @@ Item {
 
                 Repeater {
                     model: ["trainer-at-keep", "trainer-at-stop", "trainer-at-again"]
-                    delegate: Button {
+                    delegate: ToggleButton {
                         id: choice
                         required property int index
                         required property string modelData
                         objectName: "at-target-" + index
                         text: Tr.t(modelData)
-                        highlighted: trainer.atTarget === index
-                        implicitHeight: LentoStyle.minControl
-                        font.pixelSize: LentoStyle.fontSize
-                        Accessible.name: text
-                        Accessible.role: Accessible.RadioButton
-                        Accessible.checked: trainer.atTarget === index
+                        on: trainer.atTarget === index
+                        radio: true
                         onClicked: root.act("atTarget", index)
                     }
                 }
@@ -225,6 +218,7 @@ Item {
                 Layout.leftMargin: LentoStyle.spacing
                 implicitHeight: LentoStyle.minControl
                 font.pixelSize: LentoStyle.fontSize
+                palette.windowText: LentoStyle.text
                 Accessible.name: text
                 ToolTip.visible: hovered
                 ToolTip.text: Tr.t("trainer-manual-gate-tip")
@@ -241,6 +235,7 @@ Item {
                 Layout.leftMargin: LentoStyle.spacing
                 implicitHeight: LentoStyle.minControl
                 font.pixelSize: LentoStyle.fontSize
+                palette.windowText: LentoStyle.text
                 Accessible.name: text
                 ToolTip.visible: hovered
                 ToolTip.text: Tr.t("trainer-resume-tip")
@@ -257,6 +252,7 @@ Item {
                 Layout.leftMargin: LentoStyle.spacing
                 implicitHeight: LentoStyle.minControl
                 font.pixelSize: LentoStyle.fontSize
+                palette.windowText: LentoStyle.text
                 Accessible.name: text
                 onClicked: {
                     root.act("chime", checked ? 1 : 0)

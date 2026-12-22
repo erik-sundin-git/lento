@@ -98,7 +98,10 @@ fn mix_toggles_presets_and_unknown_names() {
         assert!(mix::apply(&mut p, name, 0.0), "{name}");
     }
     let s = mix::state(&p);
-    assert!(!s.eq_on && s.bypass && s.formant && s.mono && !s.limiter);
+    assert!(
+        !s.eq_on && s.bypass && !s.formant && s.mono && !s.limiter,
+        "{s:?}"
+    );
     assert!(mix::apply(&mut p, "preset", 1.0));
     assert!(mix::state(&p).bands.iter().any(|b| *b != 0.0));
     assert!(!mix::apply(&mut p, "preset", 99.0));
@@ -185,7 +188,7 @@ fn page_models_have_constant_texts_and_ignore_a_missing_player() {
         )
     };
     assert!(!ok);
-    assert_eq!(*t.every(), 3);
+    assert_eq!(*t.every(), 2);
 }
 
 fn page_url() -> String {

@@ -38,17 +38,6 @@ Item {
 
     Component.onCompleted: mix.sync(root.player)
 
-    component Toggle: Button {
-        property bool on: false
-        highlighted: on
-        implicitHeight: LentoStyle.minControl
-        font.pixelSize: LentoStyle.fontSize
-        Accessible.name: text
-        Accessible.role: Accessible.CheckBox
-        Accessible.checkable: true
-        Accessible.checked: on
-    }
-
     component Caption: Label {
         color: LentoStyle.text
         font.pixelSize: LentoStyle.fontSize
@@ -68,19 +57,19 @@ Item {
                 Layout.margins: LentoStyle.spacing
                 spacing: LentoStyle.spacing
 
-                Toggle {
+                ToggleButton {
                     objectName: "eqOn"
                     text: Tr.t("mix-eq-on")
                     on: mix.eqOn
                     onClicked: root.act("eqOn", 0)
                 }
-                Toggle {
+                ToggleButton {
                     objectName: "bypass"
                     text: Tr.t("mix-bypass-all")
                     on: mix.bypass
                     onClicked: root.act("bypass", 0)
                 }
-                Toggle {
+                ToggleButton {
                     objectName: "formant"
                     text: Tr.t("mix-formant")
                     on: mix.formant
@@ -262,16 +251,16 @@ Item {
 
                 Repeater {
                     model: mix.modeCount()
-                    delegate: Toggle {
+                    delegate: ToggleButton {
                         required property int index
                         objectName: "mode-" + index
                         text: mix.modeName(index)
                         on: mix.mode === index
-                        Accessible.role: Accessible.RadioButton
+                        radio: true
                         onClicked: root.act("mode", index)
                     }
                 }
-                Toggle {
+                ToggleButton {
                     objectName: "mono"
                     text: Tr.t("mix-mono-processing")
                     on: mix.mono
@@ -284,7 +273,7 @@ Item {
                 Layout.margins: LentoStyle.spacing
                 spacing: LentoStyle.spacing
 
-                Toggle {
+                ToggleButton {
                     objectName: "limiter"
                     text: Tr.t("mix-limiter")
                     on: mix.limiter

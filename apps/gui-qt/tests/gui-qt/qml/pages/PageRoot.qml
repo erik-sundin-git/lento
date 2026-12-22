@@ -20,7 +20,7 @@ ApplicationWindow {
     readonly property bool mixPage: argAfter("--page") === "mix"
 
     PlayerModel {
-        id: player
+        id: pm
     }
 
     Item {
@@ -40,7 +40,7 @@ ApplicationWindow {
         id: mixComp
         MixPage {
             id: page
-            player: player
+            player: pm
             Component.onCompleted: {
                 page.act("preset", 4)
                 page.act("preamp", -2)
@@ -53,7 +53,7 @@ ApplicationWindow {
         id: trainerComp
         TrainerPage {
             id: page
-            player: player
+            player: pm
             Component.onCompleted: {
                 page.act("start", 60)
                 page.act("target", 90)

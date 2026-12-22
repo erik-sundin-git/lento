@@ -18,6 +18,7 @@ fn main() {
             .qml_file("qml/Waveform.qml")
             .qml_file("qml/TrainerPage.qml")
             .qml_file("qml/MixPage.qml")
+            .qml_file("qml/ToggleButton.qml")
             .qml_file(QmlFile::from("qml/LentoStyle.qml").singleton(true))
             .qml_file(QmlFile::from("qml/Tr.qml").singleton(true)),
     )
