@@ -11,8 +11,7 @@ Rectangle {
     id: root
 
     property alias currentIndex: tabs.currentIndex
-    // Q8: the pages that edit the song (Loops & markers, ...) act through it.
-    property PlayerModel player
+    property PlayerModel player: null
 
     color: LentoStyle.panel
     Accessible.role: Accessible.Pane
@@ -62,9 +61,22 @@ Rectangle {
                 active: root.player !== null
                 sourceComponent: LoopsPage { player: root.player }
             }
-            Item {}
-            Item {}
-            Item {}
+            MixPage {
+                player: root.player
+            }
+            TrainerPage {
+                player: root.player
+            }
+            ExportPage {}
+        }
+    }
+
+    // Q11: the export key and menu entry select this tab (the shell opens the drawer).
+    Connections {
+        target: Actions
+        function onRequested(name) {
+            if (name === "export")
+                tabs.currentIndex = 3
         }
     }
 }

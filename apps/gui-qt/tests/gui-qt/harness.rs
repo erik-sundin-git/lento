@@ -46,6 +46,7 @@ pub fn run_app(args: &[&str]) -> Output {
         .env("QT_QPA_PLATFORMTHEME", "")
         .env("QT_FORCE_STDERR_LOGGING", "1")
         .env("LENTO_QT_NO_AUDIO", "1")
+        .env("QML_DISABLE_DISTANCEFIELD", "1")
         .env(
             "XDG_CONFIG_HOME",
             std::env::temp_dir().join("lento-gui-qt-test-config"),

@@ -28,6 +28,15 @@ MenuBar {
             text: Tr.t("menu-item-open")
             onTriggered: root.openRequested()
         }
+        MenuItem {
+            text: Tr.t("menu-item-export")
+            enabled: root.hasSong
+            onTriggered: Actions.trigger("export")
+        }
+        MenuItem {
+            text: Tr.t("menu-item-settings")
+            onTriggered: Actions.trigger("settings")
+        }
         MenuSeparator {}
         MenuItem {
             text: Tr.t("qt-menu-quit")

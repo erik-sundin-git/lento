@@ -13,11 +13,11 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
-use lento_control::i18n::now_args;
+use lento_control::i18n::{now, now_args};
 use lento_control::session::{
     Init, SessionCtx, apply, new_view, param_commands, restore, send_counted,
 };
-use lento_control::{Action, PlayheadEstimator, View, plan};
+use lento_control::{Action, PlayheadEstimator, TrainerDriver, View, plan};
 use lento_engine::{Command, Engine, EngineConfig, EngineWarning, Event, PlayState, Receiver};
 use lento_session::{Session, Store};
 
@@ -50,6 +50,10 @@ pub struct Player {
     drive: FrameTick,
     shown: Shown,
     drained: u64,
+    driver: TrainerDriver,
+    chimes_sent: u32,
+    // Q11: the export page's view of the running export (written by `done`, `start_export`).
+    export: std::cell::RefCell<crate::export::Report>,
 }
 
 impl Player {
@@ -75,6 +79,9 @@ impl Player {
             drive: FrameTick::default(),
             shown: Shown::default(),
             drained: 0,
+            driver: TrainerDriver::default(),
+            chimes_sent: 0,
+            export: Default::default(),
         }
     }
 
@@ -154,7 +161,58 @@ impl Player {
             }
             Done::Analysed { .. } => {} // a song replaced meanwhile
             Done::Failed(e) => self.status = now_args("qt-job-failed", &[("error", e)]),
+            // Q11:
+            Done::Export(u) => self.export.get_mut().apply(u),
         }
+    }
+
+    // Q11: export (the page is `export.rs`; the job runs on the worker, never on this thread).
+
+    /// The loaded song's path.
+    pub fn song_path(&self) -> Option<&std::path::Path> {
+        self.song.as_ref().map(|(p, _)| p.as_path())
+    }
+
+    /// The running export's progress, or the last outcome.
+    pub fn export_report(&self) -> crate::export::Report {
+        self.export.borrow().clone()
+    }
+
+    /// Queues an export of the loaded song with `o` and the view's speed, pitch and effects.
+    /// An existing target is refused unless `replace`.
+    pub fn start_export(
+        &self,
+        o: &lento_control::ExportOpts,
+        replace: bool,
+    ) -> Result<(), crate::export::StartError> {
+        use crate::export::StartError;
+        if self.export.borrow().running {
+            return Err(StartError::Other(now("qt-export-busy")));
+        }
+        let mut req =
+            crate::export::request(o, &self.view, self.song_path()).map_err(StartError::Other)?;
+        req.overwrite = replace;
+        if req.needs_confirm() {
+            return Err(StartError::Exists);
+        }
+        if !self.worker.submit(Job::Export(Box::new(req))) {
+            return Err(StartError::Other(now_args(
+                "qt-job-failed",
+                &[("error", "no worker thread".into())],
+            )));
+        }
+        let mut rep = self.export.borrow_mut();
+        *rep = crate::export::Report {
+            running: true,
+            finished: rep.finished,
+            ..Default::default()
+        };
+        Ok(())
+    }
+
+    /// Asks the running export to stop; the report says when it has.
+    pub fn cancel_export(&self) {
+        let _ = self.worker.submit(Job::CancelExport);
     }
 
     pub fn toggle_play(&mut self) {
@@ -266,6 +324,10 @@ impl Player {
             now,
         );
         self.view.take_pos(self.head.at(now));
+        for c in self.driver.observe(&mut self.view) {
+            self.send(c);
+        }
+        self.send_chimes();
         if !self.view.msg.is_empty() {
             self.status = std::mem::take(&mut self.view.msg);
         }
@@ -312,7 +374,16 @@ impl Player {
                 self.pending = None;
                 self.status = e.to_string();
             }
-            Event::LoopWrapped { .. } => self.head.wrapped(now),
+            // Q11: readable texts for the other engine warnings (clamped values, rejections).
+            Event::Warning(w) if !matches!(w, EngineWarning::LoadFailed(_)) => {
+                self.status = crate::errtext::engine_warning(w);
+            }
+            Event::LoopWrapped { .. } => {
+                self.head.wrapped(now);
+                for c in self.driver.on_wrap(&mut self.view) {
+                    self.send(c);
+                }
+            }
             Event::Decoded { .. } => self.analyse(),
             _ => {}
         }
@@ -381,6 +452,44 @@ impl Player {
     fn clock(&mut self) {
         self.view.aux.clock = self.t0.elapsed().as_secs_f64();
     }
+
+    // Q9: the trainer and mix pages (`trainer.rs`, `mix.rs`).
+    pub fn driver(&self) -> &TrainerDriver {
+        &self.driver
+    }
+
+    /// Run `f` on the trainer driver and the view; send the commands it returns.
+    pub fn run_driver(&mut self, f: impl FnOnce(&mut TrainerDriver, &mut View) -> Vec<Command>) {
+        self.clock();
+        for c in f(&mut self.driver, &mut self.view) {
+            self.send(c);
+        }
+    }
+
+    /// Change the view directly (settings that have no command, saved with the session).
+    pub fn edit_view(&mut self, f: impl FnOnce(&mut View)) {
+        f(&mut self.view);
+    }
+
+    /// One chime cue per target reached (TRAIN-002 AC4); the driver checks the setting.
+    fn send_chimes(&mut self) {
+        while self.driver.take_chime() {
+            self.chimes_sent += 1;
+            self.send(lento_control::trainer_ui::chime());
+        }
+    }
+
+    /// Chime cues sent to the engine so far (tests).
+    pub fn chimes_sent(&self) -> u32 {
+        self.chimes_sent
+    }
+
+    /// An engine event as `tick` handles it (tests send `LoopWrapped` this way).
+    pub fn handle_event(&mut self, ev: Event, now: Instant) {
+        self.on_event(ev, now);
+        self.send_chimes();
+    }
+    // End Q9.
 
     /// Run a player action through the planner (a key, a button).
     pub fn apply_action(&mut self, a: Action) {
@@ -518,6 +627,16 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "loopFromMarker"]
         fn loop_from_marker(self: Pin<&mut PlayerModel>, id: &QString);
+
+        // Q9: the drawer pages' commands (`trainer::apply`, `mix::apply`); true when the
+        // name is known.
+        #[qinvokable]
+        #[cxx_name = "trainerAct"]
+        fn trainer_act(self: Pin<&mut PlayerModel>, name: &QString, value: f64) -> bool;
+        #[qinvokable]
+        #[cxx_name = "mixAct"]
+        fn mix_act(self: Pin<&mut PlayerModel>, name: &QString, value: f64) -> bool;
+        // End Q9.
         /// A key press (`QKeyEvent` key, modifiers, text) from the window-level filter: runs
         /// the bound player action and returns "act"; a window-level action returns its name
         /// (`keys::ui_name`); "" when the key is not bound (SPEC-GUI-020).
@@ -793,6 +912,21 @@ impl qobject::PlayerModel {
     pub fn loop_from_marker(self: Pin<&mut Self>, id: &QString) {
         self.with(|p| p.loop_from_marker(&id.to_string()));
     }
+    // Q9:
+    pub fn trainer_act(self: Pin<&mut Self>, name: &QString, value: f64) -> bool {
+        let name = name.to_string();
+        let mut ok = false;
+        self.with(|p| ok = crate::trainer::apply(p, &name, value));
+        ok
+    }
+
+    pub fn mix_act(self: Pin<&mut Self>, name: &QString, value: f64) -> bool {
+        let name = name.to_string();
+        let mut ok = false;
+        self.with(|p| ok = crate::mix::apply(p, &name, value));
+        ok
+    }
+    // End Q9.
 
     pub fn handle_key(
         self: Pin<&mut Self>,

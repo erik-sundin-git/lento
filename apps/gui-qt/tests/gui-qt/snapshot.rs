@@ -96,8 +96,8 @@ pub fn compare(actual: &Rgba, golden: &Rgba) -> Option<Diff> {
     })
 }
 
-fn within_tolerance(d: &Diff) -> bool {
-    (d.differing as f64) <= (d.total as f64) * TOLERANCE
+fn within_tolerance(d: &Diff, tolerance: f64) -> bool {
+    (d.differing as f64) <= (d.total as f64) * tolerance
 }
 
 fn out_dir() -> PathBuf {
@@ -159,7 +159,7 @@ pub fn assert_snapshot(name: &str, args: &[&str]) {
             actual_path.display()
         );
     };
-    if !within_tolerance(&diff) {
+    if !within_tolerance(&diff, TOLERANCE) {
         let diff_path = dir.join(format!("{name}.diff.png"));
         if let Some(img) = &diff.image {
             save_png(&diff_path, img);
@@ -189,16 +189,17 @@ fn compare_counts_differing_pixels_and_respects_tolerance() {
     };
     let same = compare(&blank(7), &blank(7)).expect("same size");
     assert_eq!(same.differing, 0);
-    assert!(within_tolerance(&same));
+    assert!(within_tolerance(&same, TOLERANCE));
     // 10_000 px: 0.01 % is 1 px.
     let mut one = blank(7);
     one.data[0] = 9;
     let d = compare(&one, &blank(7)).expect("same size");
     assert_eq!(d.differing, 1);
-    assert!(within_tolerance(&d));
+    assert!(within_tolerance(&d, TOLERANCE));
     one.data[4] = 9;
     assert!(!within_tolerance(
-        &compare(&one, &blank(7)).expect("same size")
+        &compare(&one, &blank(7)).expect("same size"),
+        TOLERANCE
     ));
     let small = Rgba {
         width: 1,
