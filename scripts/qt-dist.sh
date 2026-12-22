@@ -56,7 +56,7 @@ build() {
   rsync -a --delete --exclude /target --exclude /dist --exclude /.git "$repo/" "$W/work/src/"
   local t0=$SECONDS
   ct ubuntu:22.04 "
-    $(apt_install ca-certificates curl git rsync xz-utils build-essential cmake pkg-config meson \
+    $(apt_install ca-certificates curl git rsync xz-utils build-essential cmake lld pkg-config meson \
       ninja-build libclang-dev libasound2-dev libdbus-1-dev libxkbcommon-dev libwayland-dev \
       libx11-dev libgl-dev libegl-dev libfontconfig1-dev libvulkan-dev patchelf jq python3-pip)
     [ -x /root/.cargo/bin/cargo ] || curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal >/dev/null

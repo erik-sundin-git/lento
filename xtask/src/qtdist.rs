@@ -373,6 +373,22 @@ pub fn qt_components(version: &str, sources: &[(String, String)]) -> String {
     format!("[{}]", items.join(","))
 }
 
+/// GNU ld drops the cxx-qt init calls: cxx-qt-build links them as a `+whole-archive` library
+/// that refers back to the crate's own C++ library, which GNU ld has already passed (archive
+/// order). lld (and the dev shell's mold) resolve across archives, so the Qt build uses lld
+/// unless the target's RUSTFLAGS are already set.
+fn linker_env() -> Vec<(String, String)> {
+    let key = format!(
+        "CARGO_TARGET_{}_UNKNOWN_LINUX_GNU_RUSTFLAGS",
+        std::env::consts::ARCH.to_uppercase()
+    );
+    if std::env::var_os(&key).is_some() {
+        Vec::new()
+    } else {
+        vec![(key, "-C link-arg=-fuse-ld=lld".into())]
+    }
+}
+
 /// Build the Qt tarball and the Qt source asset into `out`; returns their paths. `notice_head`
 /// is the generic part of `THIRD-PARTY.txt`, `native` the native-library table.
 pub fn build(
@@ -403,6 +419,7 @@ pub fn build(
         .args(["--no-default-features", "--features"])
         .arg("lento-dsp/static,lento-gui-qt/pulseaudio")
         .env("QMAKE", &qmake)
+        .envs(linker_env())
         .current_dir(root))?;
     let name = format!("lento-gui-qt-{v}-linux-{arch}");
     let b = stage.join(&name);
