@@ -802,6 +802,7 @@ cli-info-bpm = BPM
 qt-window-title = Lento
 qt-job-failed = Bakgrundsjobbet misslyckades: { $error }
 qt-menu-quit = Avsluta
+qt-waveform-overview = Vågformsöversikt
 qt-transport-bar = Uppspelning
 qt-transport-stop = Stopp
 qt-transport-time = Position och längd
