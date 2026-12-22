@@ -58,7 +58,16 @@ Rectangle {
             Item {}
             Item {}
             Item {}
-            Item {}
+            ExportPage {}
+        }
+    }
+
+    // Q11: the export key and menu entry select this tab (the shell opens the drawer).
+    Connections {
+        target: Actions
+        function onRequested(name) {
+            if (name === "export")
+                tabs.currentIndex = 3
         }
     }
 }

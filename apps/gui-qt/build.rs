@@ -16,6 +16,11 @@ fn main() {
             .qml_file("qml/ValueControl.qml")
             .qml_file("qml/Help.qml")
             .qml_file("qml/Waveform.qml")
+            .qml_file("qml/ExportPage.qml")
+            .qml_file("qml/SettingsForm.qml")
+            .qml_file("qml/SettingsDialog.qml")
+            .qml_file("qml/FirstRun.qml")
+            .qml_file(QmlFile::from("qml/Actions.qml").singleton(true))
             .qml_file(QmlFile::from("qml/LentoStyle.qml").singleton(true))
             .qml_file(QmlFile::from("qml/Tr.qml").singleton(true)),
     )
@@ -29,6 +34,8 @@ fn main() {
     .crate_include_root(Some("cpp".to_owned()))
     .files([
         "src/bridge.rs",
+        "src/export.rs",
+        "src/settings.rs",
         "src/keys_help.rs",
         "src/style.rs",
         "src/tr.rs",

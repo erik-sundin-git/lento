@@ -24,7 +24,9 @@ cxx-qt-lib = { version = "=0.10.0", features = ["qt_gui", "qt_qml", "qt_quickcon
 lento-config = { path = "../../crates/config" }
 lento-control = { path = "../../crates/control", default-features = false }
 lento-engine = { path = "../../crates/engine", default-features = false }
+lento-render = { path = "../../crates/render" }
 lento-session = { path = "../../crates/session" }
+lento-types = { path = "../../crates/types" }
 
 [features]
 default = ["pipewire", "pulseaudio"]

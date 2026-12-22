@@ -371,3 +371,73 @@ fn dropping_the_worker_cancels_its_jobs() {
     );
     let _ = std::fs::remove_dir_all(dir);
 }
+
+// Q11: the export runs on the worker.
+
+fn finished_export(r: &mut Rig, since: u64) {
+    r.until("the export finishes", |p| p.export_report().finished > since);
+}
+
+#[test]
+fn export_runs_on_the_worker_and_writes_the_file() {
+    let dir = temp_dir("export");
+    let song = wav(&dir, 3);
+    let mut r = Rig::new(Setup::default());
+    assert!(
+        r.player.start_export(&Default::default(), false).is_err(),
+        "no song: refused"
+    );
+    r.player.open(song.clone());
+    r.until("loaded", |p| p.shown().duration > 2.9);
+    r.player.set_speed(80.0);
+    r.until("speed", |p| (p.shown().speed - 80.0).abs() < 1e-6);
+    let o = lento_gui_qt::export::opts(0, 0, 1);
+    r.player.start_export(&o, false).expect("start");
+    assert!(r.player.export_report().running);
+    assert!(
+        r.player.start_export(&o, false).is_err(),
+        "a second export while one runs"
+    );
+    finished_export(&mut r, 0);
+    let rep = r.player.export_report();
+    assert!(!rep.running && rep.message.contains(".wav"), "{rep:?}");
+    let out = std::fs::read_dir(&dir)
+        .expect("dir")
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .find(|p| p != &song && p.extension().is_some_and(|e| e == "wav"))
+        .expect("an exported file");
+    // 3 s at 80 % speed is 3.75 s of 8 kHz audio.
+    let n = hound::WavReader::open(&out).expect("wav").duration();
+    assert!((n as f64 - 30_000.0).abs() < 400.0, "{n} frames");
+    // The file exists now: refused until replace is set.
+    assert_eq!(
+        r.player.start_export(&o, false),
+        Err(lento_gui_qt::export::StartError::Exists)
+    );
+    r.player.start_export(&o, true).expect("replace");
+    finished_export(&mut r, 1);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn export_can_be_cancelled_and_leaves_no_file() {
+    let dir = temp_dir("export-cancel");
+    let song = wav(&dir, 60);
+    let mut r = Rig::new(Setup::default());
+    r.player.open(song.clone());
+    r.until("loaded", |p| p.shown().duration > 59.0);
+    r.player
+        .start_export(&lento_gui_qt::export::opts(0, 0, 1), false)
+        .expect("start");
+    r.player.cancel_export();
+    finished_export(&mut r, 0);
+    assert!(r.player.export_report().message.to_lowercase().contains("cancel"));
+    let wavs = std::fs::read_dir(&dir)
+        .expect("dir")
+        .filter_map(Result::ok)
+        .filter(|e| e.path() != song)
+        .count();
+    assert_eq!(wavs, 0, "a partial file was left");
+    let _ = std::fs::remove_dir_all(dir);
+}
