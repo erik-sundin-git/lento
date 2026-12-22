@@ -4,14 +4,13 @@
 One row per open branch or run; the leader updates it on every state change. Decisions and
 follow-ups: `M7.md` (newest at the end). Closed rows: `M7-archive.md`, `M4-archive.md`.
 
-_Session 22 (2026-12-22) handover._ Q17, Q20, Q22–Q27 merged; CI green on main. Q18 approved and
-running: if the agent is gone, check `../asdcp-wt/Q18-switch` (`git log`), finish its steps
-(M7.md 2026-12-22 Q18 entry), then leader: CLAUDE.md + ADR 0012 status, full check (vps), merge.
+_Session 22 (2026-12-22) handover._ Q17, Q18 (switch: the Qt app is `lento-gui` in `apps/gui`,
+egui gone), Q20, Q22–Q27 merged. Next: confirm CI on main after Q18, then Q19 Flatpak + M7-13 screenshots.
 
 | # | Item | Where | Next step |
 |---|---|---|---|
-| 34 | **Qt 6 GUI rewrite (M7 priority 1)** | main | Q18 switch running (row 45), then Q19 Flatpak + M7-13 screenshots. Plan: `docs/research/qt6-rewrite-plan.md` §9 |
-| 45 | Q18 switch (owner approved 2026-12-22) | `agent/Q18-switch` | Sonnet agent: delete egui, rename + move Qt app to `apps/gui` as `lento-gui`, CI/xtask/flake/packaging/docs; then leader edits CLAUDE.md + ADR 0012 status, batch check |
+| 34 | **Qt 6 GUI rewrite (M7 priority 1)** | main | Q18 merged; next Q19 Flatpak + M7-13 screenshots. Plan: `docs/research/qt6-rewrite-plan.md` §9 |
+| 45 | Q18 switch | main | merged 2026-12-22 (`q18a` green); check CI on main |
 | 43 | Owner checks later | — | S4 Orca/Accerciser (`docs/research/qt-a11y-checklist.md`, approved for now); portal FileDialog on a real desktop; S7 native styles |
 | 6 | batch checks | main | `m7b8` green 2026-12-22; `m7b10b` green 2026-12-22 (after Q23-Q26); CI `linux (qt)` green again (PR #3). After each batch also check CI on main |
 | 19 | Public repo | — | ruleset `main`: CI `linux (lint|test|qt)` required; admin bypass (direct pushes OK) |
