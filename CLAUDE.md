@@ -8,18 +8,18 @@
 - It ships as a GUI (`lento-gui`) and a CLI (`lento`) that share one engine.
 - It is Linux first and portable to macOS and Windows later.
 
-**Status: M4 (feature parity, then `v0.2.0`).** Current state, open branches and next steps: `docs/milestones/STATE.md` (read first); milestone goals and decisions: `docs/milestones/M4.md`. Roadmap: `PLAN.md`. Background research: `docs/research/` (read only when an issue points to it).
+**Status: M7 (Qt 6 GUI, then the next release).** Current state, open branches and next steps: `docs/milestones/STATE.md` (read first); milestone goals and decisions: `docs/milestones/M7.md`. Roadmap: `PLAN.md`. Background research: `docs/research/` (read only when an issue points to it).
 
 ## Stack
-- Rust Cargo workspace. GUI: egui/eframe (`apps/gui`), being replaced by Qt 6 / QML through cxx-qt (`apps/gui-qt`, ADR 0012). CLI: clap + ratatui.
+- Rust Cargo workspace. GUI: Qt 6 / QML through cxx-qt (`apps/gui`, ADR 0012; the egui GUI was removed in M7 Q18). CLI: clap + ratatui.
 - Time-stretch: Rubber Band v3 (R3 finer by default, R3 short-window for slider drags and low-CPU use), behind a `Stretcher` trait. Signalsmith Stretch is the second engine.
-- Decisions with measurements are in `docs/adr/` (0001 stretch, 0002 decoder, 0003 audio out, 0004 GUI, 0012 Qt 6 GUI). Read the relevant ADR before touching that area.
+- Decisions with measurements are in `docs/adr/` (0001 stretch, 0002 decoder, 0003 audio out, 0012 Qt 6 GUI; 0004 egui is superseded). Read the relevant ADR before touching that area.
 - Decoding: Symphonia, with FFmpeg as an optional cargo feature.
 - Audio output: cpal, behind an `AudioOutput` trait.
 - License: **GPL-3.0-or-later**. Every source file gets an SPDX header.
 
 ## Layout (planned, see PLAN.md §4)
-`crates/{types,decode,dsp,audio-out,analysis,session,engine,control,render,config,platform}`, `apps/{cli,gui,gui-qt}`, `tests/`, `docs/{spec,adr,legal,research}`, `packaging/`, `xtask/`.
+`crates/{types,decode,dsp,audio-out,analysis,session,engine,control,render,config,platform}`, `apps/{cli,gui}`, `tests/`, `docs/{spec,adr,legal,research}`, `packaging/`, `xtask/`.
 - Frontends (`apps/*`) depend only on `engine`, `render`, `session`, `config` and `control`, never on `dsp` or `audio-out` directly.
 - `control` is the toolkit-free action set shared by the GUI and the terminal player (ADR 0006).
 - `dsp` has no I/O and starts no threads.
@@ -39,8 +39,7 @@ Commands:
 - `cargo nextest run -p lento-<crate>` (or `cargo test -p`) tests one crate (packages are `lento-<dir>`). `cargo run -p lento-cli -- render in.wav -o out.wav --speed 70%` renders a file (from M1).
 - Tests run headless on a null audio backend. Don't rely on a real sound card in tests.
 - **Keep tool output small.** `cargo xtask check` prints only failures and a summary. For other cargo commands use `-q` and filter, e.g. `cargo test -q -p lento-dsp 2>&1 | tail -20` or `| grep -E 'test result|FAILED|panicked|error'`. Never paste full build logs into your context.
-- GUI snapshot tests (`egui_kittest`) can render in software: `VK_DRIVER_FILES=$LAVAPIPE_ICD cargo test`.
-- Qt GUI (`apps/gui-qt`, not in `default-members`): `cargo xtask check --part qt` runs its clippy, `qmllint` and tests; `--changed` includes it only when `apps/gui-qt/`, `flake.*` or `Cargo.lock` change. Its tests run headless on Qt's `offscreen` platform (`LENTO_QT_TEST_PLATFORM=xcb` under Xvfb for snapshots). The first Qt build in a new worktree takes about 4–5 min (the build cache is per worktree).
+- Qt GUI (`apps/gui`, package `lento-gui`, not in `default-members`): `cargo xtask check --part qt` runs its clippy, `qmllint` and tests; `--changed` includes it only when `apps/gui/`, `flake.*` or `Cargo.lock` change. Its tests run headless on Qt's `offscreen` platform. Goldens (exact) run under Xvfb with lavapipe: `xvfb-run -a -s "-screen 0 1920x1080x24 -dpi 96" env LENTO_QT_TEST_PLATFORM=xcb QSG_RHI_BACKEND=vulkan VK_DRIVER_FILES=$LAVAPIPE_ICD cargo nextest run -p lento-gui -E "test(golden)"` (re-record with `LENTO_QT_UPDATE_SNAPSHOTS=1`). The first Qt build in a new worktree takes about 4–5 min (the build cache is per worktree).
 - `spikes/` holds throwaway prototypes, outside the workspace. **Gotcha:** `cargo new` or `cargo add` inside `spikes/` silently adds the project to the root `Cargo.toml` `members`, despite `exclude`. Revert that edit every time.
 
 ## Rules you must not break

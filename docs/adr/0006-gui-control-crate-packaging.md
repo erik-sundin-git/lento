@@ -2,6 +2,7 @@
 
 - Status: accepted (owner approved items 1–7 of `docs/milestones/M3.md` on 2026-11-14, and the font-licence exception the same day)
 - Date: 2026-11-14
+- Amended by ADR 0012: the egui/eframe/egui_kittest crates, the font exception and `rfd` were removed 2026-12-22 (M7 Q18); the `control` crate part stands.
 
 ## Context
 M3 builds the desktop app (`lento-gui`) and ships release 0.1 (PLAN.md M3). ADR 0004 chose
