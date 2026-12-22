@@ -1,4 +1,4 @@
-ICU 73.2 licence (icu4c-73_2-src.tgz, LICENSE), for the ICU libraries bundled with lento-gui-qt.
+ICU 73.2 licence (icu4c-73_2-src.tgz, LICENSE), for the ICU libraries bundled with lento-gui.
 
 UNICODE, INC. LICENSE AGREEMENT - DATA FILES AND SOFTWARE
 

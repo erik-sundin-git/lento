@@ -1,569 +1,470 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Open, drop, recent files and per-song sessions in the window (SPEC-GUI-012, SPEC-SESS-001,
-//! SPEC-SESS-020/023). All file I/O (probing, the session lookup, saving, the recent list)
-//! runs on helper threads; results come back through a channel and wake the UI.
+//! Files, recent songs and playlists for the sidebar (SPEC-GUI-012): [`Library`], the plain-Rust
+//! presenter, and `LibraryModel`, the QObject QML sees. The file dialogs are QML
+//! (`FileDialog`); their results arrive here as URLs ([`local_path`]). Lists go to QML as JSON
+//! text (`JSON.parse` in the view), which keeps the bridge small.
+
+// cxx-qt 0.10 generates a public handler type per `#[qsignal]` without `Debug`.
+#![allow(missing_debug_implementations)]
 
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
-use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
-use lento_control::session::{Init, apply, restore, send_counted};
-use lento_control::{Opened, SessionCtx, View, new_view, open_song, param_commands, session::sync};
-use lento_engine::{Command, Engine, EngineWarning, Event};
-use lento_session::{Autosave, QUIET_S, Recent, Session, Store};
+use lento_session::Store;
 
-/// What a helper thread reports back.
-enum Msg {
-    /// A file was chosen in the dialog.
-    Picked(PathBuf),
-    /// The file decodes; `None` = no session store.
-    Opened(PathBuf, Option<Opened>),
-    /// The file cannot be opened: the reason for the user.
-    Failed(PathBuf, String),
-    Recent(Vec<Recent>),
-    Saved {
-        manual: bool,
-    },
-    SaveFailed(String),
-    /// A note for the status line.
-    Status(String),
-    /// A playlist helper finished (`playlists.rs`).
-    Playlist(crate::playlists::PlMsg),
+use crate::playlist::PlaylistSet;
+
+/// File name extensions the open dialog and a drop accept (as the egui window's filter).
+pub const AUDIO_EXTS: &[&str] = &[
+    "wav", "flac", "mp3", "ogg", "oga", "opus", "m4a", "mp4", "mov", "aac", "aif", "aiff",
+];
+
+/// A JSON string literal.
+pub fn json_str(s: &str) -> String {
+    let mut o = String::with_capacity(s.len() + 2);
+    o.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => o.push_str("\\\""),
+            '\\' => o.push_str("\\\\"),
+            '\n' => o.push_str("\\n"),
+            '\r' => o.push_str("\\r"),
+            '\t' => o.push_str("\\t"),
+            c if (c as u32) < 0x20 => o.push_str(&format!("\\u{:04x}", c as u32)),
+            c => o.push(c),
+        }
+    }
+    o.push('"');
+    o
 }
 
-/// What the dialog's outcome means: a file, a message, or nothing (cancelled).
-fn dialog_msg(r: crate::dialog::Picked) -> Option<Msg> {
-    match r {
-        Ok(p) => p.map(Msg::Picked),
-        Err(e) => Some(Msg::Status(e)),
-    }
+fn ext(p: &Path) -> String {
+    p.extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_lowercase()
 }
 
-/// A song asked of the engine; its session takes over only when the engine has it.
-struct Pending {
-    init: Init,
-    ctx: Option<SessionCtx>,
+pub fn is_audio(p: &Path) -> bool {
+    AUDIO_EXTS.contains(&ext(p).as_str())
 }
 
-/// What the writer thread is asked to do, in order.
-enum Job {
-    Switch(Option<Box<SessionCtx>>),
-    Save { session: Box<Session>, manual: bool },
-    Refresh,
+pub fn is_playlist(p: &Path) -> bool {
+    matches!(ext(p).as_str(), "m3u" | "m3u8")
 }
 
-/// A changed file whose old session may be reused (SPEC-SESS-023).
-struct Ask {
-    path: PathBuf,
-    yes: SessionCtx,
-    no: SessionCtx,
-}
-
-pub struct Files {
-    pub(crate) store: Option<Store>,
-    wake: egui::Context,
-    tx: mpsc::Sender<Msg>,
-    rx: mpsc::Receiver<Msg>,
-    writer: Option<mpsc::Sender<Job>>,
-    writer_thread: Option<JoinHandle<()>>,
-    /// The one player view: the session wiring here, the waveform and gestures in `App`.
-    pub(crate) view: View,
-    auto: Autosave,
-    t0: Instant,
-    /// The song is loading: switch to its session when its `Loaded` arrives. Until then
-    /// (and if the load fails) the old song and its session stay.
-    pending: Option<Pending>,
-    ask: Option<Ask>,
-    recent: Vec<Recent>,
-    status: Option<String>,
-    /// There is a session to save to.
-    has_session: bool,
-    song_loaded: bool,
-    /// The open song's path (the Export tab reads it).
-    pub(crate) song: Option<PathBuf>,
-    /// Where stems are cached and which backend splits (M5-09a).
-    pub(crate) stems: crate::stems_panel::StemsSetup,
-    /// The cached-stems look-up started by the last `switch` (taken by the Stems panel).
-    pub(crate) stems_load: Option<crate::stems_panel::CachedLoad>,
-    /// The sidebar asked for "Batch export playlist..." (the app starts it).
-    pub(crate) batch_request: bool,
-    /// Where the sidebar was drawn last frame (a drop there adds to the playlist).
-    pub(crate) list_rect: Option<egui::Rect>,
-}
-
-impl std::fmt::Debug for Files {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Files").finish_non_exhaustive()
-    }
-}
-
-impl Files {
-    pub fn new(wake: egui::Context) -> Self {
-        let (tx, rx) = mpsc::channel();
-        Self {
-            store: None,
-            wake,
-            tx,
-            rx,
-            writer: None,
-            writer_thread: None,
-            view: new_view(Session::default(), Default::default(), Default::default()),
-            auto: Autosave::new(),
-            t0: Instant::now(),
-            pending: None,
-            ask: None,
-            recent: Vec::new(),
-            status: None,
-            has_session: false,
-            song_loaded: false,
-            song: None,
-            stems: Default::default(),
-            stems_load: None,
-            batch_request: false,
-            list_rect: None,
-        }
-    }
-
-    /// Where sessions are kept (`None` = no sessions, no recent list). Starts the writer.
-    pub fn set_session_dir(&mut self, dir: Option<PathBuf>) {
-        self.finish();
-        self.store = dir.map(Store::new);
-        let Some(store) = self.store.clone() else {
-            return;
-        };
-        let (jtx, jrx) = mpsc::channel::<Job>();
-        let (tx, wake) = (self.tx.clone(), self.wake.clone());
-        self.writer_thread = Some(std::thread::spawn(move || writer(store, jrx, tx, wake)));
-        let _ = jtx.send(Job::Refresh);
-        self.writer = Some(jtx);
-    }
-
-    /// Seconds since start: `View::aux.clock` for the autosave and the loop keys.
-    pub(crate) fn clock(&self) -> f64 {
-        self.t0.elapsed().as_secs_f64()
-    }
-
-    /// The recent songs, newest first.
-    pub fn recent(&self) -> &[Recent] {
-        &self.recent
-    }
-
-    /// Whether the open song's session is set up (its `Loaded` switch ran), so a save writes it.
-    /// `view().duration` alone can come first: `App` copies it from the engine every frame.
-    pub fn has_session(&self) -> bool {
-        self.song_loaded && self.has_session
-    }
-
-    /// Whether the open song is fully set up: its `Loaded` switch ran, no other open is pending
-    /// and the engine has echoed every params command of the restore. Tests wait for this, not
-    /// for `view().duration`, which `App` copies from the engine before the switch.
-    pub fn ready(&self) -> bool {
-        self.song_loaded && self.pending.is_none() && self.view.aux.pending_params == 0
-    }
-
-    /// The session view of the open song (what is saved).
-    pub fn view(&self) -> &View {
-        &self.view
-    }
-
-    /// Shows a message on the status line.
-    pub(crate) fn set_status(&mut self, m: String) {
-        self.status = Some(m);
-    }
-
-    /// A message for the status line, once.
-    pub fn take_status(&mut self) -> Option<String> {
-        self.status.take()
-    }
-
-    /// The relink question is showing.
-    pub fn asking(&self) -> bool {
-        self.ask.is_some()
-    }
-
-    /// The file dialog (portal) runs on its own thread.
-    pub fn open_dialog(&self) {
-        let (tx, wake) = (self.tx.clone(), self.wake.clone());
-        std::thread::spawn(move || {
-            if let Some(m) = dialog_msg(crate::dialog::pick_file()) {
-                let _ = tx.send(m);
-                wake.request_repaint();
-            }
-        });
-    }
-
-    /// Opens `path`: probe and session lookup off the UI thread. A file that cannot be
-    /// opened is a message and the current song keeps playing (SPEC-PLAY-001 AC4).
-    pub fn open(&self, path: PathBuf) {
-        let (tx, wake, store) = (self.tx.clone(), self.wake.clone(), self.store.clone());
-        std::thread::spawn(move || {
-            let msg = match lento_engine::probe(&path) {
-                Err(e) => Msg::Failed(path, e.to_string()),
-                Ok(_) => match store.as_ref().map(|s| open_song(s, &path)).transpose() {
-                    Ok(o) => Msg::Opened(path, o),
-                    // A broken store must not stop the song: play without a session.
-                    Err(e) => {
-                        let _ =
-                            tx.send(Msg::Status(tr!("files-sessions-unavailable", "error" => e)));
-                        Msg::Opened(path, None)
-                    }
-                },
-            };
-            let _ = tx.send(msg);
-            wake.request_repaint();
-        });
-    }
-
-    /// A file dropped on the window. Ctrl+O and Ctrl+S come through the key map (`keys`).
-    pub fn handle_input(&mut self, ctx: &egui::Context) {
-        let dropped: Vec<_> = ctx.input(|i| {
-            i.raw
-                .dropped_files
-                .iter()
-                .map(|f| f.path().to_path_buf())
-                .collect()
-        });
-        let over = self
-            .list_rect
-            .take()
-            .zip(ctx.pointer_latest_pos())
-            .is_some_and(|(r, p)| r.contains(p));
-        crate::playlists::dropped(self, dropped, over);
-    }
-
-    /// Runs `f` on a helper thread; its message comes back through `tick`.
-    pub(crate) fn spawn_list(
-        &self,
-        f: impl FnOnce() -> Option<crate::playlists::PlMsg> + Send + 'static,
-    ) {
-        self.spawn_lists(move || f().into_iter().collect());
-    }
-
-    /// Like `spawn_list`, with any number of messages, delivered in order.
-    pub(crate) fn spawn_lists(
-        &self,
-        f: impl FnOnce() -> Vec<crate::playlists::PlMsg> + Send + 'static,
-    ) {
-        let (tx, wake) = (self.tx.clone(), self.wake.clone());
-        std::thread::spawn(move || {
-            let msgs = f();
-            if !msgs.is_empty() {
-                for m in msgs {
-                    let _ = tx.send(Msg::Playlist(m));
-                }
-                wake.request_repaint();
-            }
-        });
-    }
-
-    /// Ctrl+S: save the session now.
-    pub fn save_now(&mut self, engine: &Engine) {
-        self.queue_save(engine, true);
-    }
-
-    /// Once per frame: helper results, the clock, the autosave.
-    pub fn tick(&mut self, engine: &Engine) {
-        while let Ok(m) = self.rx.try_recv() {
-            match m {
-                Msg::Picked(p) => self.open(p),
-                Msg::Failed(p, why) => {
-                    let name = p.file_name().map_or_else(
-                        || p.display().to_string(),
-                        |n| n.to_string_lossy().into_owned(),
-                    );
-                    self.status = Some(tr!("files-cannot-open", "name" => name, "why" => why));
-                    self.view.aux.nav.failed(&p);
-                }
-                Msg::Opened(p, Some(Opened::Relink { yes, no })) => {
-                    self.ask = Some(Ask {
-                        path: p,
-                        yes: *yes,
-                        no: *no,
-                    });
-                }
-                Msg::Opened(p, Some(Opened::Ready(c))) => self.commit(engine, p, Some(*c)),
-                Msg::Opened(p, None) => self.commit(engine, p, None),
-                Msg::Recent(r) => self.recent = r,
-                Msg::Status(m) => self.status = Some(m),
-                Msg::Playlist(m) => crate::playlists::done(self, m),
-                Msg::Saved { manual } => {
-                    if manual {
-                        self.status = Some(tr!("files-session-saved"));
-                    }
-                }
-                Msg::SaveFailed(e) => {
-                    self.auto.failed(self.t0.elapsed().as_secs_f64());
-                    self.status = Some(tr!("files-session-not-saved", "error" => e));
-                }
-            }
-        }
-        // The playlist asked for a track (the end of a song, next/previous, a click).
-        if let Some(p) = self.view.aux.nav.take_request() {
-            self.open(p);
-        }
-        // A gap equal to the loop follows the loop and the speed (SPEC-LOOP-011 AC1).
-        if let Some(c) = self.view.sync_gap() {
-            engine.send(c);
-        }
-        if !self.song_loaded {
-            return;
-        }
-        self.view.aux.clock = self.clock();
-        // `view.pos` is the estimated playhead, set by `App::feed`.
-        if std::mem::take(&mut self.view.aux.dirty) {
-            self.auto.changed(self.view.aux.clock);
-        }
-        if self.auto.due(self.view.aux.clock) {
-            self.queue_save(engine, false);
-            self.auto.saved();
-        } else if self.auto.dirty() {
-            self.wake
-                .request_repaint_after(Duration::from_secs_f64(QUIET_S));
-        }
-    }
-
-    /// An engine event: the loaded song switches to its session and restores it; a failed
-    /// load keeps the old one; the rest is the engine's echo.
-    pub fn on_event(&mut self, engine: &Engine, ev: &Event) {
-        match ev {
-            Event::Loaded { info }
-                if self
-                    .pending
-                    .as_ref()
-                    .is_some_and(|p| p.init.path == info.path) =>
-            {
-                if let Some(p) = self.pending.take() {
-                    self.switch(engine, p);
-                }
-            }
-            // A song superseded by a later open: its session is not the one to restore.
-            Event::Loaded { .. } if self.pending.is_some() => {}
-            Event::Warning(EngineWarning::LoadFailed(_)) | Event::Error(_)
-                if self.pending.is_some() =>
-            {
-                if let Some(p) = self.pending.take() {
-                    self.view.aux.nav.failed(&p.init.path);
-                }
-                if self.song_loaded {
-                    apply(ev.clone(), &mut self.view);
-                }
-            }
-            e if self.song_loaded => apply(e.clone(), &mut self.view),
-            _ => {}
-        }
-    }
-
-    /// The song was probed: ask the engine for it. The session switches on `Loaded`.
-    fn commit(&mut self, engine: &Engine, path: PathBuf, ctx: Option<SessionCtx>) {
-        self.pending = Some(Pending {
-            init: Init {
-                path: path.clone(),
-                start: None,
-                paused: false,
-                flags: Default::default(),
-                loop_name: None,
-                offset_ms: 0,
-            },
-            ctx,
-        });
-        engine.send(Command::Load { path });
-    }
-
-    /// The engine has the new song: save the old session, start and restore the new one.
-    fn switch(&mut self, engine: &Engine, Pending { init, ctx }: Pending) {
-        if self.song_loaded {
-            self.queue_save(engine, false);
-        }
-        self.song = Some(init.path.clone());
-        let warnings = ctx.as_ref().map(|c| c.warnings.join("; "));
-        let existed = ctx.as_ref().is_some_and(|c| c.existed);
-        let session = ctx.as_ref().map(|c| c.session.clone()).unwrap_or_default();
-        let mut nav = std::mem::take(&mut self.view.aux.nav);
-        nav.note_opened(&init.path);
-        // A song of the playlist starts from its own session (defaults if it has none); a
-        // song opened by hand keeps the speed and pitch it was playing at.
-        let reset = nav.current.is_some();
-        let (speed, pitch) = if reset {
-            Default::default()
-        } else {
-            (self.view.speed, self.view.pitch)
-        };
-        self.view = new_view(
-            if existed { session } else { Session::default() },
-            speed,
-            pitch,
-        );
-        self.view.aux.nav = nav;
-        self.has_session = ctx.is_some();
-        self.auto = Autosave::new();
-        if let Some(w) = &self.writer {
-            let _ = w.send(Job::Switch(ctx.map(Box::new)));
-        }
-        if let Some(w) = warnings.filter(|w| !w.is_empty()) {
-            self.status = Some(tr!("files-session-warning", "warning" => w));
-        }
-        self.song_loaded = true;
-        self.view.duration = engine.snapshot().duration.map_or(0.0, |d| d.secs());
-        if self.view.session != Session::default() || reset {
-            // Speed and pitch: `param_commands` updates the view and returns the commands.
-            for c in param_commands(&mut self.view) {
-                send_counted(engine, &mut self.view, c);
-            }
-        }
-        // Cached stems load off the UI thread; the Stems panel takes the result.
-        self.stems_load = Some(crate::stems_panel::start_cached(
-            &self.stems,
-            &init.path,
-            self.view.session.stems.model.clone(),
-            engine.snapshot().song,
-        ));
-        restore(engine, &mut self.view, &init);
-        if !self.view.msg.is_empty() {
-            self.status = Some(std::mem::take(&mut self.view.msg));
-        }
-    }
-
-    /// Syncs the view into the session and hands it to the writer.
-    fn queue_save(&mut self, _engine: &Engine, manual: bool) {
-        if !self.has_session {
-            if manual {
-                self.status = Some(tr!("files-sessions-off"));
-            }
-            return;
-        }
-        if !self.song_loaded {
-            return;
-        }
-        sync(&mut self.view);
-        self.view.session.position_s = self.view.pos;
-        if let Some(w) = &self.writer {
-            let session = Box::new(self.view.session.clone());
-            let _ = w.send(Job::Save { session, manual });
-        }
-    }
-
-    /// The small relink dialog ("Is this the same song?").
-    pub fn dialog(&mut self, ctx: &egui::Context, engine: &Engine) {
-        let Some(ask) = &self.ask else { return };
-        let name = ask
-            .path
-            .file_name()
-            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-        let mut answer = None;
-        egui::Window::new(tr!("dialog-relink-title"))
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-            .show(ctx, |ui| {
-                ui.label(tr!("dialog-relink-text", "name" => name));
-                ui.horizontal(|ui| {
-                    if ui.button(tr!("dialog-yes")).clicked() {
-                        answer = Some(true);
-                    }
-                    if ui.button(tr!("dialog-no")).clicked() {
-                        answer = Some(false);
-                    }
-                });
-            });
-        if let Some(yes) = answer
-            && let Some(ask) = self.ask.take()
-        {
-            let c = if yes { ask.yes } else { ask.no };
-            self.commit(engine, ask.path, Some(c));
-        }
-    }
-
-    /// The File > Open Recent submenu; a click opens the file. Disabled while the list is empty.
-    pub fn recent_menu(&self, ui: &mut egui::Ui) {
-        ui.add_enabled_ui(!self.recent.is_empty(), |ui| {
-            ui.menu_button(tr!("files-open-recent"), |ui| self.recent_items(ui));
-        });
-    }
-
-    fn recent_items(&self, ui: &mut egui::Ui) {
-        {
-            for r in &self.recent {
-                let name = r.title.clone().unwrap_or_else(|| {
-                    Path::new(&r.path)
-                        .file_name()
-                        .map_or_else(|| r.path.clone(), |n| n.to_string_lossy().into_owned())
-                });
-                let b = ui.add_enabled(!r.missing, egui::Button::new(name));
-                if b.on_hover_text(&r.path).clicked() {
-                    self.open(PathBuf::from(&r.path));
-                    ui.close();
-                }
-            }
-        }
-    }
-
-    /// Saves the open song's session and stops the writer (the window is closing).
-    pub fn finish(&mut self) {
-        if self.song_loaded && self.has_session {
-            sync(&mut self.view);
-            self.view.session.position_s = self.view.pos;
-            if let Some(w) = &self.writer {
-                let session = Box::new(self.view.session.clone());
-                let _ = w.send(Job::Save {
-                    session,
-                    manual: false,
-                });
-            }
-        }
-        self.writer = None;
-        if let Some(t) = self.writer_thread.take() {
-            let _ = t.join();
-        }
-    }
-}
-
-impl Drop for Files {
-    /// The last save also happens when the window goes away without `on_exit`.
-    fn drop(&mut self) {
-        self.finish();
-    }
-}
-
-/// The session writer: owns the `SessionCtx` of the open song.
-fn writer(store: Store, jobs: mpsc::Receiver<Job>, tx: mpsc::Sender<Msg>, wake: egui::Context) {
-    let mut ctx: Option<SessionCtx> = None;
-    let send = |m: Msg| {
-        let _ = tx.send(m);
-        wake.request_repaint();
+/// The local path of a `file://` URL (percent-decoded) or a plain path; `None` for another
+/// scheme.
+pub fn local_path(url: &str) -> Option<PathBuf> {
+    let rest = match url.strip_prefix("file://") {
+        Some(r) => r,
+        None if url.contains("://") => return None,
+        None => return Some(PathBuf::from(url)),
     };
-    while let Ok(job) = jobs.recv() {
-        match job {
-            Job::Switch(c) => ctx = c.map(|c| *c),
-            Job::Refresh => send(Msg::Recent(store.recent().unwrap_or_default())),
-            Job::Save { session, manual } => {
-                let Some(c) = ctx.as_mut() else { continue };
-                match c.save(&session) {
-                    Ok(()) => {
-                        // The relink and the set-aside happened with this save.
-                        (c.relink, c.corrupt, c.existed) = (None, false, true);
-                        send(Msg::Saved { manual });
-                        send(Msg::Recent(store.recent().unwrap_or_default()));
-                    }
-                    Err(e) => send(Msg::SaveFailed(e)),
+    // `file://host/path` is not local; `file:///path` and `file://localhost/path` are.
+    let rest = rest.strip_prefix("localhost").unwrap_or(rest);
+    if !rest.starts_with('/') {
+        return None;
+    }
+    let b = rest.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%'
+            && let Some(v) = rest
+                .get(i + 1..i + 3)
+                .and_then(|h| u8::from_str_radix(h, 16).ok())
+        {
+            out.push(v);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok().map(PathBuf::from)
+}
+
+/// Where the playlists live: `LENTO_PLAYLIST_DIR`, else `playlists` beside the session store.
+pub fn playlist_dir(store: Option<&Store>) -> Option<PathBuf> {
+    std::env::var_os("LENTO_PLAYLIST_DIR")
+        .map(PathBuf::from)
+        .or_else(|| store.map(|s| s.dir().with_file_name("playlists")))
+}
+
+/// The playlists, shared by the library model and the player.
+pub type Shared = Arc<Mutex<PlaylistSet>>;
+
+/// The process-wide playlists (loaded from the environment's directory on first use).
+pub fn shared() -> Shared {
+    static SET: OnceLock<Shared> = OnceLock::new();
+    SET.get_or_init(|| {
+        let store = Store::from_env();
+        Arc::new(Mutex::new(PlaylistSet::load(playlist_dir(store.as_ref()))))
+    })
+    .clone()
+}
+
+/// The sidebar's data: the recent songs (from the session store) and the playlists.
+#[derive(Debug, Default)]
+pub struct Library {
+    store: Option<Store>,
+    sets: Shared,
+}
+
+impl Library {
+    pub fn new(store: Option<Store>) -> Self {
+        let sets = PlaylistSet::load(playlist_dir(store.as_ref()));
+        Library {
+            store,
+            sets: Arc::new(Mutex::new(sets)),
+        }
+    }
+
+    /// The app's library: the playlists are the process-wide [`shared`] set, the same one the
+    /// player (`PlayerModel`) steps through with the keys and at the end of a song.
+    pub fn from_env() -> Self {
+        Library {
+            store: Store::from_env(),
+            sets: shared(),
+        }
+    }
+
+    /// The playlists (locked; GUI thread only, so never contended).
+    pub fn sets(&self) -> MutexGuard<'_, PlaylistSet> {
+        self.sets.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// `[{"title", "path", "missing"}]`, newest first; the title is the stored one, else the
+    /// file name.
+    pub fn recent_json(&self) -> String {
+        let rows = self
+            .store
+            .as_ref()
+            .and_then(|s| s.recent().ok())
+            .unwrap_or_default();
+        let rows: Vec<String> = rows
+            .iter()
+            .map(|r| {
+                let title = r
+                    .title
+                    .clone()
+                    .filter(|t| !t.is_empty())
+                    .unwrap_or_else(|| {
+                        Path::new(&r.path)
+                            .file_name()
+                            .map_or_else(|| r.path.clone(), |n| n.to_string_lossy().into_owned())
+                    });
+                format!(
+                    "{{\"title\":{},\"path\":{},\"missing\":{}}}",
+                    json_str(&title),
+                    json_str(&r.path),
+                    r.missing
+                )
+            })
+            .collect();
+        format!("[{}]", rows.join(","))
+    }
+
+    pub fn remove_recent(&self, path: &str) {
+        if let Some(s) = &self.store {
+            let _ = s.remove_recent(path);
+        }
+    }
+
+    /// Adds a recent song (with its stored title) to playlist `i`.
+    pub fn add_recent_to(&mut self, i: usize, path: &str) -> bool {
+        let title = self
+            .store
+            .as_ref()
+            .and_then(|s| s.recent().ok())
+            .and_then(|v| v.into_iter().find(|r| r.path == path))
+            .and_then(|r| r.title);
+        self.sets().add(i, Path::new(path), title)
+    }
+
+    /// A drop of `urls` (newline-separated): playlist files are imported, audio files after
+    /// the first are added to the active playlist. Returns the song to open, if any.
+    pub fn drop_urls(&mut self, urls: &str) -> Option<PathBuf> {
+        let mut first = None;
+        for p in urls.lines().filter_map(local_path) {
+            if is_playlist(&p) {
+                self.sets().import(&p);
+            } else if is_audio(&p) {
+                if first.is_none() {
+                    first = Some(p);
+                } else {
+                    self.sets().add_active(&p);
                 }
             }
         }
+        first
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+#[cxx_qt::bridge]
+pub mod qobject {
+    // SAFETY: only declares `QString` as cxx-qt-lib's own type; no foreign function here.
+    unsafe extern "C++" {
+        include!("cxx-qt-lib/qstring.h");
+        type QString = cxx_qt_lib::QString;
+    }
 
-    #[test]
-    fn dialog_error_is_a_status_message() {
-        let err = dialog_msg(Err("no dialog".into()));
-        assert!(matches!(err, Some(Msg::Status(m)) if m == "no dialog"));
-        assert!(dialog_msg(Ok(None)).is_none());
-        assert!(matches!(
-            dialog_msg(Ok(Some("/a.wav".into()))),
-            Some(Msg::Picked(_))
-        ));
+    extern "RustQt" {
+        /// Recent songs and playlists as QML sees them (`LibraryModel { }`). `recent`,
+        /// `playlists` and `tracks` are JSON arrays (see `Library`), `tracks` those of the
+        /// playlist `active` (-1 without one). Opening a song stays with `PlayerModel.open`;
+        /// the methods that pick a track return its path.
+        #[qobject]
+        #[qml_element]
+        #[qproperty(QString, recent, READ, NOTIFY)]
+        #[qproperty(QString, playlists, READ, NOTIFY)]
+        #[qproperty(QString, tracks, READ, NOTIFY)]
+        #[qproperty(i32, active, READ, NOTIFY)]
+        type LibraryModel = super::LibraryModelRust;
+
+        /// Reads the recent list again (after a song opened).
+        #[qinvokable]
+        #[cxx_name = "refreshRecent"]
+        fn refresh_recent(self: Pin<&mut LibraryModel>);
+        #[qinvokable]
+        #[cxx_name = "removeRecent"]
+        fn remove_recent(self: Pin<&mut LibraryModel>, path: &QString);
+        /// A name for the new playlist; false when it is empty or taken.
+        #[qinvokable]
+        #[cxx_name = "createPlaylist"]
+        fn create_playlist(self: Pin<&mut LibraryModel>, name: &QString) -> bool;
+        #[qinvokable]
+        #[cxx_name = "renamePlaylist"]
+        fn rename_playlist(self: Pin<&mut LibraryModel>, i: i32, name: &QString) -> bool;
+        #[qinvokable]
+        #[cxx_name = "deletePlaylist"]
+        fn delete_playlist(self: Pin<&mut LibraryModel>, i: i32);
+        #[qinvokable]
+        #[cxx_name = "selectPlaylist"]
+        fn select_playlist(self: Pin<&mut LibraryModel>, i: i32);
+        /// Adds a recent song to playlist `i`.
+        #[qinvokable]
+        #[cxx_name = "addRecentTo"]
+        fn add_recent_to(self: Pin<&mut LibraryModel>, i: i32, path: &QString) -> bool;
+        /// Adds a file (path or URL) to the active playlist (made when there is none).
+        #[qinvokable]
+        #[cxx_name = "addTrack"]
+        fn add_track(self: Pin<&mut LibraryModel>, url: &QString);
+        #[qinvokable]
+        #[cxx_name = "removeTrack"]
+        fn remove_track(self: Pin<&mut LibraryModel>, i: i32);
+        #[qinvokable]
+        #[cxx_name = "moveTrack"]
+        fn move_track(self: Pin<&mut LibraryModel>, from: i32, to: i32);
+        /// Imports a `.m3u`/`.m3u8` (path or URL) as a playlist.
+        #[qinvokable]
+        #[cxx_name = "importPlaylist"]
+        fn import_playlist(self: Pin<&mut LibraryModel>, url: &QString) -> bool;
+        /// Track `i` of the active playlist becomes current: its path, "" when it is missing.
+        #[qinvokable]
+        #[cxx_name = "playTrack"]
+        fn play_track(self: Pin<&mut LibraryModel>, i: i32) -> QString;
+        /// The next or previous playable track's path, "" when there is none.
+        #[qinvokable]
+        fn step(self: Pin<&mut LibraryModel>, forward: bool) -> QString;
+        /// A song was opened (by any route): mark it current in the active playlist.
+        #[qinvokable]
+        #[cxx_name = "noteOpened"]
+        fn note_opened(self: Pin<&mut LibraryModel>, path: &QString);
+        /// The audio file patterns for a dialog filter: "*.wav *.flac ...".
+        #[qinvokable]
+        #[cxx_name = "audioGlobs"]
+        fn audio_globs(self: &LibraryModel) -> QString;
+        /// A local path for a dialog's or a drop's URL, "" for a non-local one.
+        #[qinvokable]
+        #[cxx_name = "localPath"]
+        fn local_path(self: &LibraryModel, url: &QString) -> QString;
+        /// Dropped URLs (newline-separated): playlists import, audio after the first is added
+        /// to the active playlist; returns the song to open ("" for none).
+        #[qinvokable]
+        #[cxx_name = "dropUrls"]
+        fn drop_urls(self: Pin<&mut LibraryModel>, urls: &QString) -> QString;
+    }
+
+    impl cxx_qt::Initialize for LibraryModel {}
+}
+
+use core::pin::Pin;
+use cxx_qt::CxxQtType;
+use cxx_qt_lib::QString;
+
+/// Rust state behind `LibraryModel`.
+#[derive(Debug, Default)]
+pub struct LibraryModelRust {
+    recent: QString,
+    playlists: QString,
+    tracks: QString,
+    active: i32,
+    lib: Library,
+}
+
+impl cxx_qt::Initialize for qobject::LibraryModel {
+    fn initialize(mut self: Pin<&mut Self>) {
+        self.as_mut().rust_mut().lib = Library::from_env();
+        self.as_mut().publish(true);
+    }
+}
+
+fn path_text(p: Option<PathBuf>) -> QString {
+    p.map_or_else(QString::default, |p| QString::from(&*p.to_string_lossy()))
+}
+
+impl qobject::LibraryModel {
+    /// Copy the lists into the properties; each signal fires only when its text changed.
+    fn publish(mut self: Pin<&mut Self>, recent: bool) {
+        let (r, p, t, a) = {
+            let this = self.as_ref();
+            let l = &this.rust().lib;
+            // One lock for all three (a second `sets()` in the same expression would deadlock).
+            let sets = l.sets();
+            (
+                recent.then(|| l.recent_json()),
+                sets.lists_json(),
+                sets.tracks_json(),
+                sets.active().map_or(-1, |a| a as i32),
+            )
+        };
+        if let Some(r) = r {
+            self.as_mut().set_recent_text(QString::from(&r));
+        }
+        self.as_mut().set_playlists_text(QString::from(&p));
+        self.as_mut().set_tracks_text(QString::from(&t));
+        self.as_mut().set_active_value(a);
+    }
+
+    fn set_recent_text(mut self: Pin<&mut Self>, v: QString) {
+        if self.rust().recent != v {
+            self.as_mut().rust_mut().recent = v;
+            self.recent_changed();
+        }
+    }
+
+    fn set_playlists_text(mut self: Pin<&mut Self>, v: QString) {
+        if self.rust().playlists != v {
+            self.as_mut().rust_mut().playlists = v;
+            self.playlists_changed();
+        }
+    }
+
+    fn set_tracks_text(mut self: Pin<&mut Self>, v: QString) {
+        if self.rust().tracks != v {
+            self.as_mut().rust_mut().tracks = v;
+            self.tracks_changed();
+        }
+    }
+
+    fn set_active_value(mut self: Pin<&mut Self>, v: i32) {
+        if self.rust().active != v {
+            self.as_mut().rust_mut().active = v;
+            self.active_changed();
+        }
+    }
+
+    /// Run `f` on the library, then publish (the recent list too when `recent`).
+    fn edit<T>(mut self: Pin<&mut Self>, recent: bool, f: impl FnOnce(&mut Library) -> T) -> T {
+        let out = f(&mut self.as_mut().rust_mut().lib);
+        self.publish(recent);
+        out
+    }
+
+    pub fn refresh_recent(self: Pin<&mut Self>) {
+        self.publish(true);
+    }
+
+    pub fn remove_recent(self: Pin<&mut Self>, path: &QString) {
+        let p = path.to_string();
+        self.edit(true, |l| l.remove_recent(&p));
+    }
+
+    pub fn create_playlist(self: Pin<&mut Self>, name: &QString) -> bool {
+        let n = name.to_string();
+        self.edit(false, |l| l.sets().create(&n))
+    }
+
+    pub fn rename_playlist(self: Pin<&mut Self>, i: i32, name: &QString) -> bool {
+        let n = name.to_string();
+        self.edit(false, |l| {
+            usize::try_from(i).is_ok_and(|i| l.sets().rename(i, &n))
+        })
+    }
+
+    pub fn delete_playlist(self: Pin<&mut Self>, i: i32) {
+        if let Ok(i) = usize::try_from(i) {
+            self.edit(false, |l| l.sets().delete(i));
+        }
+    }
+
+    pub fn select_playlist(self: Pin<&mut Self>, i: i32) {
+        if let Ok(i) = usize::try_from(i) {
+            self.edit(false, |l| l.sets().select(i));
+        }
+    }
+
+    pub fn add_recent_to(self: Pin<&mut Self>, i: i32, path: &QString) -> bool {
+        let p = path.to_string();
+        self.edit(false, |l| {
+            usize::try_from(i).is_ok_and(|i| l.add_recent_to(i, &p))
+        })
+    }
+
+    pub fn add_track(self: Pin<&mut Self>, url: &QString) {
+        if let Some(p) = local_path(&url.to_string()) {
+            self.edit(false, |l| l.sets().add_active(&p));
+        }
+    }
+
+    pub fn remove_track(self: Pin<&mut Self>, i: i32) {
+        if let Ok(i) = usize::try_from(i) {
+            self.edit(false, |l| l.sets().remove_track(i));
+        }
+    }
+
+    pub fn move_track(self: Pin<&mut Self>, from: i32, to: i32) {
+        if let (Ok(f), Ok(t)) = (usize::try_from(from), usize::try_from(to)) {
+            self.edit(false, |l| l.sets().move_track(f, t));
+        }
+    }
+
+    pub fn import_playlist(self: Pin<&mut Self>, url: &QString) -> bool {
+        let Some(p) = local_path(&url.to_string()) else {
+            return false;
+        };
+        self.edit(false, |l| l.sets().import(&p))
+    }
+
+    pub fn play_track(self: Pin<&mut Self>, i: i32) -> QString {
+        let Ok(i) = usize::try_from(i) else {
+            return QString::default();
+        };
+        path_text(self.edit(false, |l| l.sets().play_track(i)))
+    }
+
+    pub fn step(self: Pin<&mut Self>, forward: bool) -> QString {
+        path_text(self.edit(false, |l| l.sets().step(forward)))
+    }
+
+    pub fn note_opened(self: Pin<&mut Self>, path: &QString) {
+        let p = PathBuf::from(path.to_string());
+        self.edit(true, |l| l.sets().note_opened(&p));
+    }
+
+    pub fn audio_globs(&self) -> QString {
+        let g: Vec<String> = AUDIO_EXTS.iter().map(|e| format!("*.{e}")).collect();
+        QString::from(&g.join(" "))
+    }
+
+    pub fn local_path(&self, url: &QString) -> QString {
+        path_text(local_path(&url.to_string()))
+    }
+
+    pub fn drop_urls(self: Pin<&mut Self>, urls: &QString) -> QString {
+        let u = urls.to_string();
+        path_text(self.edit(false, |l| l.drop_urls(&u)))
     }
 }

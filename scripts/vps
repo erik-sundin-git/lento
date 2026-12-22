@@ -68,10 +68,10 @@ check) [ $# -eq 2 ] || die "usage: check <worktree> <tag>"
   start check "$1" "$2" 'inshell cargo xtask check' ;;
 snap) [ $# -ge 2 ] || die "usage: snap <worktree> <tag> [filter]"
   wt=$1; tag=$2; filter=${3:+$(printf %q "$3")}
-  snaps='apps/gui/tests/snapshots'
+  snaps='apps/gui/tests/gui/snapshots'
   lst="(cd $snaps 2>/dev/null && find . -name \"*.png\" ! -name \"*.old.png\" ! -name \"*.new.png\" ! -name \"*.diff.png\" | sort | xargs -r md5sum)"
   start snap "$wt" "$tag" "$lst > \$R/before
-inshell env UPDATE_SNAPSHOTS=1 cargo test -q --no-fail-fast -p lento-gui ${filter:-}
+inshell xvfb-run -a -s \"-screen 0 1920x1080x24 -dpi 96\" env LENTO_QT_TEST_PLATFORM=xcb QSG_RHI_BACKEND=vulkan LENTO_QT_UPDATE_SNAPSHOTS=1 cargo nextest run --no-fail-fast -p lento-gui -E \"test(golden)\" ${filter:-}
 rc0=\$?
 find $snaps \\( -name \"*.old.png\" -o -name \"*.new.png\" -o -name \"*.diff.png\" \\) -delete
 $lst > \$R/after

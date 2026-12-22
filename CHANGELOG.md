@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+- The GUI is now Qt 6 / QML (`lento-gui`, ADR 0012). The egui GUI is removed, with its font
+  notices. The `lento-gui` release tarball bundles Qt; the plain `lento` tarball holds only the
+  terminal program. `nix run .#lento-gui` starts the Qt GUI.
+
 ## 1.0.0-rc3 (2026-12-21)
 Fixes from testing rc2.
 

@@ -1,9 +1,9 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "apps/*", "xtask"]
-# `apps/gui-qt` builds only when asked (`-p lento-gui-qt`, `cargo xtask check`): cold, its
-# Qt C++ costs minutes (ADR 0012).
-default-members = ["crates/*", "apps/cli", "apps/gui"]
+# `apps/gui` (the Qt GUI) builds only when asked (`-p lento-gui`, `cargo xtask check`): cold,
+# its Qt C++ costs minutes (ADR 0012).
+default-members = ["crates/*", "apps/cli"]
 exclude = ["spikes"]
 
 [workspace.package]
@@ -21,7 +21,7 @@ dbg_macro = "deny"
 todo = "warn"
 unwrap_used = "warn"
 
-# Faster tests (owner, 2026-12-02): dependencies (egui, wgpu, symphonia, encoders) are
+# Faster tests (owner, 2026-12-02): dependencies (symphonia, encoders) are
 # optimised, our own crates build fast; line tables only keep backtraces and shrink linking.
 [profile.dev]
 debug = "line-tables-only"
@@ -40,7 +40,7 @@ opt-level = 2
 
 # The Qt GUI's own C++ (moc, qmlcachegen, bridges) follows this package's profile; at -O0
 # glibc warns `_FORTIFY_SOURCE requires compiling with optimization` for every unit.
-[profile.dev.package.lento-gui-qt]
+[profile.dev.package.lento-gui]
 opt-level = 1
 
 [profile.release]

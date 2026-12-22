@@ -42,11 +42,10 @@ pub fn write_sha256sums(dir: &Path) -> Result<(), String> {
 /// Name of the per-crate files `cargo cyclonedx` writes next to each manifest.
 const PART: &str = "lento-sbom-part.json";
 
-/// Write the CycloneDX 1.5 SBOMs into `dir`: with `egui`, `lento-<v>.cdx.json` (the CLI and egui
-/// GUI SBOMs merged); with `qt`, `lento-gui-qt-<v>.cdx.json` (the Qt GUI's crates plus the
+/// Write the CycloneDX 1.5 SBOMs into `dir`: with `cli`, `lento-<v>.cdx.json` (the CLI's); with `qt`, `lento-gui-<v>.cdx.json` (the Qt GUI's crates plus the
 /// bundled Qt modules, added by hand: cargo-cyclonedx does not see native libraries). All
 /// features on, so the optional encoders are listed.
-pub fn write_sbom(dir: &Path, v: &str, egui: bool, qt: bool) -> Result<(), String> {
+pub fn write_sbom(dir: &Path, v: &str, cli: bool, qt: bool) -> Result<(), String> {
     let root = root();
     sh(Command::new("cargo")
         .args(["cyclonedx", "--format", "json", "--spec-version", "1.5"])
@@ -69,8 +68,8 @@ pub fn write_sbom(dir: &Path, v: &str, egui: bool, qt: bool) -> Result<(), Strin
         }
     };
     let mut result = Ok(());
-    if egui {
-        result = jq(&["-s", MERGE_FILTER], &["gui", "cli"]).and_then(|json| {
+    if cli {
+        result = jq(&["-s", MERGE_FILTER], &["cli"]).and_then(|json| {
             std::fs::write(dir.join(format!("lento-{v}.cdx.json")), json).map_err(|e| e.to_string())
         });
     }
@@ -80,8 +79,8 @@ pub fn write_sbom(dir: &Path, v: &str, egui: bool, qt: bool) -> Result<(), Strin
             let sums = std::fs::read_to_string(root.join("packaging/qt/sources.sha256"))
                 .map_err(|e| e.to_string())?;
             let comps = super::qtdist::qt_components(&qt_v, &super::qtdist::parse_sources(&sums));
-            let json = jq(&["--argjson", "qt", &comps, QT_FILTER], &["gui-qt"])?;
-            std::fs::write(dir.join(format!("lento-gui-qt-{v}.cdx.json")), json)
+            let json = jq(&["--argjson", "qt", &comps, QT_FILTER], &["gui"])?;
+            std::fs::write(dir.join(format!("lento-gui-{v}.cdx.json")), json)
                 .map_err(|e| e.to_string())
         })();
     }
@@ -98,12 +97,9 @@ pub fn write_sbom(dir: &Path, v: &str, egui: bool, qt: bool) -> Result<(), Strin
 }
 
 const QT_FILTER: &str = r#".components = ((.components + $qt) | unique_by(."bom-ref"))
-  | .metadata.component.name = "lento-gui-qt""#;
+  | .metadata.component.name = "lento-gui""#;
 
-const MERGE_FILTER: &str = r#".[0] as $g | .[1] as $c | $g
-  | .components = ((.components + $c.components) | unique_by(."bom-ref"))
-  | .dependencies = (((.dependencies // []) + ($c.dependencies // [])) | unique_by(.ref))
-  | .metadata.component.name = "lento""#;
+const MERGE_FILTER: &str = r#".[0] | .metadata.component.name = "lento""#;
 
 /// Check that `changelog` has a `## <version>` heading and `metainfo` a matching `<release>`.
 pub fn validate_release(version: &str, changelog: &str, metainfo: &str) -> Result<(), String> {

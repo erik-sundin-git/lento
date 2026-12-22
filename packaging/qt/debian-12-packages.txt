@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Debian 12 / Ubuntu 22.04 packages the lento-gui-qt tarball needs from the system (most
+# Debian 12 / Ubuntu 22.04 packages the lento-gui tarball needs from the system (most
 # desktops have them all). Kept in step with QT_SYSTEM_LIBS in xtask/src/qtdist.rs and
 # docs/user/install.md; the release smoke test installs exactly these (packaging/qt/smoke.sh).
 libasound2

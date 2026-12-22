@@ -152,7 +152,7 @@ Times are always seconds of the original song, never of the stretched output. Sp
 - **Signals:** `lento-testkit` makes test signals in code and measures them; prefer it to committed audio. Committed audio must be CC0, public domain, CC-BY or CC-BY-SA and listed in the fixtures manifest.
 - **Real-time:** wrap `rt-critical` code in `assert_no_alloc`.
 - **Golden renders:** compared within tolerances, never bit for bit. References are in `crates/render/tests/golden/`; regenerate with `cargo xtask golden-update` (the PR needs the `golden-update` label).
-- **GUI snapshots:** `egui_kittest`, rendered in software: `VK_DRIVER_FILES=$LAVAPIPE_ICD cargo test -p lento-gui`. Snapshots are re-recorded once per merged batch, not per branch.
+- **GUI tests:** the Qt GUI (`apps/gui`, not in `default-members`) is checked with `cargo xtask check --part qt` (clippy, `qmllint`, tests on Qt's `offscreen` platform; goldens under Xvfb with lavapipe). Goldens are re-recorded once per merged batch, not per branch.
 - **Flaky tests:** a short owner-approved list in `.config/nextest.toml` gets one retry (a pass on retry shows as FLAKY). Add to it only with the owner's OK.
 - **Commands:** `cargo xtask check` runs fmt, clippy, nextest plus doctests, `cargo deny` and the vendor-name grep, as CI does. `cargo xtask check --changed` runs only changed crates and their dependents. Build plus tests should stay at about 10 to 15 minutes. Use `nix develop -c <cmd>` outside direnv. Keep output small (`-q`, `| tail`).
 
@@ -165,7 +165,7 @@ Architecture decision records (`docs/adr/`):
 | 0001 time-stretch | Rubber Band through our own C-API bindings; R3 default, R3 short-window for drags and low CPU; pitch held within 0.05 cents. |
 | 0002 decoder | Symphonia by default, FFmpeg optional; Opus via `symphonia-adapter-libopus`. |
 | 0003 audio output | cpal 0.18 behind `AudioOutput`; PipeWire host first, ALSA fallback; fixed 1024-frame buffer; latency from timestamps; two xrun detectors. |
-| 0004 GUI | egui/eframe on wgpu; mesh-drawn waveform from a lock-free peak pyramid; `egui_kittest` tests. |
+| 0004 GUI | egui/eframe on wgpu (superseded by Qt 6 / QML, ADR 0012). |
 | 0005 sessions and terminal UI | BLAKE3 `fast_id` session key; JSON store; ratatui and crossterm terminal player. |
 | 0006 GUI, control, packaging | `apps/gui` crates, the shared `control` crate, `toml_edit` config writer, Rust 1.95 minimum. |
 | 0007 export encoders | Ogg Vorbis, Opus (shared libopus) and optional LGPL MP3 (`mp3` feature); no FFmpeg for video. |

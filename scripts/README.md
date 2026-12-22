@@ -3,7 +3,7 @@
 
 ## `scripts/vps` (detached runs on the vps; one run at a time via `~/vps.lock`)
 - `vps check <worktree> <tag>`: `cargo xtask check`.
-- `vps snap <worktree> <tag> [filter]`: record GUI snapshots (`UPDATE_SNAPSHOTS=1`), list changed PNGs.
+- `vps snap <worktree> <tag> [filter]`: record the Qt GUI goldens (Xvfb + lavapipe, `LENTO_QT_UPDATE_SNAPSHOTS=1`; filter = nextest args), list changed PNGs.
 - `vps run <worktree> <tag> -- <cmd...>`: any command in the dev shell.
 - `vps status [tag]`, `vps log <tag> [n]`, `vps wait <tag>` (polls every 20 s, prints the filtered log tail).
 - `vps fetch <tag> <worktree>`: copy snapshots back, print the changed list.

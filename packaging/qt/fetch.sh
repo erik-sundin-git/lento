@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Fetch the pinned Qt for the lento-gui-qt tarball (ADR 0012, amendment Q17) into <dest>:
+# Fetch the pinned Qt for the lento-gui tarball (ADR 0012, amendment Q17) into <dest>:
 #   <dest>/qt/<QT_VERSION>/gcc_64   official binaries through aqtinstall (pip, pinned version);
 #   <dest>/src/*.tar.xz             the matching Qt source tarballs, checked against sources.sha256.
 # Prints the two env lines `cargo xtask dist` reads (LENTO_QT_DIR, LENTO_QT_SRC).

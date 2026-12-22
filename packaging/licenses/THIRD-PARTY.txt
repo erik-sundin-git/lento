@@ -20,13 +20,3 @@ the system's libasound, libpipewire and libstdc++.
 Symphonia (audio decoding) is MPL-2.0. Its source is in vendor/ of the
 source tarball (lento-<version>-src.tar.gz), together with the source of
 every other Rust dependency; each crate carries its own licence file there.
-
-Fonts
------
-The GUI embeds the default fonts of the egui toolkit (crate
-epaint_default_fonts). Their licence texts are in the fonts/ directory next
-to this file:
-  - Ubuntu-Light: Ubuntu Font Licence 1.0 (UFL.txt)
-  - NotoEmoji, Hack: SIL Open Font License 1.1 (OFL.txt), Hack-Regular.txt
-  - emoji-icon-font: MIT (emoji-icon-font-mit-license.txt)
-  - egui-icons: see egui-icons.txt

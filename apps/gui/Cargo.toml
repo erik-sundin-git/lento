@@ -1,6 +1,7 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 [package]
 name = "lento-gui"
-description = "Desktop GUI for lento"
+description = "Desktop GUI for lento in Qt 6 / QML (ADR 0012)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -10,35 +11,40 @@ publish = false
 [lib]
 path = "src/lib.rs"
 
+# The library holds the code; tests link it (see src/lib.rs).
 [[bin]]
 name = "lento-gui"
 path = "src/main.rs"
 
+# cxx-qt is pinned exactly: its API still moves between releases; upgrade on purpose (ADR 0012).
 [dependencies]
-lento-engine = { path = "../../crates/engine", default-features = false }
-lento-control = { path = "../../crates/control", default-features = false, features = ["onnx"] }
+cxx = "1.0.206"
+cxx-qt = "=0.10.0"
+cxx-qt-lib = { version = "=0.10.0", features = ["qt_gui", "qt_qml", "qt_quickcontrols"] }
 lento-config = { path = "../../crates/config" }
-lento-session = { path = "../../crates/session" }
+lento-control = { path = "../../crates/control", default-features = false }
+lento-engine = { path = "../../crates/engine", default-features = false }
 lento-render = { path = "../../crates/render" }
+lento-session = { path = "../../crates/session" }
 lento-types = { path = "../../crates/types" }
-eframe = { version = "0.37.0", default-features = false, features = ["wgpu", "wayland", "x11", "default_fonts", "accesskit"] }
-egui = "0.37.0"
-rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal"] }
 
 [features]
 default = ["pipewire", "pulseaudio"]
-# Desktop audio backends (cpal). `cargo xtask dist` builds the tarball without `pipewire`.
+# Desktop audio backends (cpal), as in `apps/gui`.
 pipewire = ["lento-engine/pipewire", "lento-control/pipewire"]
 pulseaudio = ["lento-engine/pulseaudio", "lento-control/pulseaudio"]
-# MP3 export (the Export tab hides MP3 without it).
-mp3 = ["lento-render/mp3"]
+
+# Tests drive the engine on the null audio backend (a wall clock, no sound card; CLAUDE.md).
+[dev-dependencies]
+hound = "3.5.1"
+# Decodes exported FLAC and Ogg files in the S14 test (test-only; the app never decodes).
+lento-decode = { path = "../../crates/decode" }
+lento-audio-out = { path = "../../crates/audio-out" }
+# Snapshot tests decode PNGs; `png` is already in Cargo.lock (egui side), no new crate.
+png = "0.18"
+
+[build-dependencies]
+cxx-qt-build = { version = "=0.10.0", features = ["link_qt_object_files"] }
 
 [lints]
 workspace = true
-
-[dev-dependencies]
-hound = "3.5.1"
-# Decodes exported files in the scenario tests (a test-only edge; the app itself never decodes).
-lento-decode = { path = "../../crates/decode" }
-tempfile = "3"
-egui_kittest = { version = "0.37.0", features = ["wgpu", "snapshot"] }

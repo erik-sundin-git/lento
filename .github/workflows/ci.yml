@@ -50,14 +50,14 @@ jobs:
       - name: cargo xtask check --part ${{ matrix.part }} (inside the flake dev shell)
         env:
           LENTO_REQUIRE_FIXTURES: "1"
-        run: nix develop -c bash -c 'VK_DRIVER_FILES=$LAVAPIPE_ICD cargo xtask check --part ${{ matrix.part }}'
+        run: nix develop -c bash -c 'cargo xtask check --part ${{ matrix.part }}'
       - uses: actions/cache/save@v4
         if: always()
         with:
           path: /home/runner/.cache/sccache
           key: sccache-${{ matrix.part }}-${{ hashFiles('Cargo.lock', 'flake.lock') }}-${{ github.sha }}
   qt:
-    # The Qt GUI (ADR 0012): qmllint, clippy and headless tests of `apps/gui-qt`, apart from the
+    # The Qt GUI (ADR 0012): qmllint, clippy and headless tests of `apps/gui`, apart from the
     # main jobs so they never build Qt. Not a required check yet (owner adds it).
     name: linux (qt)
     runs-on: ubuntu-24.04
@@ -78,7 +78,7 @@ jobs:
         run: |
           if [ "${{ github.event_name }}" = pull_request ]; then base="${{ github.event.pull_request.base.sha }}"; else base="${{ github.event.before }}"; fi
           if ! git cat-file -e "$base^{commit}" 2>/dev/null; then echo "qt=true" >> "$GITHUB_OUTPUT"; exit 0; fi
-          if git diff --name-only "$base" "${{ github.sha }}" | grep -qE '^(apps/gui-qt/|flake\.(nix|lock)$|Cargo\.lock$|xtask/|\.github/workflows/ci\.yml$)'; then
+          if git diff --name-only "$base" "${{ github.sha }}" | grep -qE '^(apps/gui/|flake\.(nix|lock)$|Cargo\.lock$|xtask/|\.github/workflows/ci\.yml$)'; then
             echo "qt=true" >> "$GITHUB_OUTPUT"
           else
             echo "qt=false" >> "$GITHUB_OUTPUT"

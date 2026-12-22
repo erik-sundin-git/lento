@@ -1,295 +1,448 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The settings window (SPEC-GUI-015 `[MVP]` items). Every change applies at once and is saved
-//! to the config file by a writer thread, so the UI never waits for the disk.
+//! The settings dialog and the first-run hint (Q11; SPEC-GUI-015, SPEC-GUI-030, SPEC-GUI-031).
+//! `SettingsModel` holds the values the dialog shows; QML applies theme, scale and language
+//! live (`LentoStyle`, `Tr`) and calls `save()`, which writes the config file on a short
+//! thread through `lento_config::write_edits`, so the UI never waits for the disk.
 //!
-//! DEFERRED: buffer size (the engine does not expose it), switching the output device without
-//! a restart, and the offset test click (the engine has no click output outside the count-in).
+//! Q21: the playback section (default quality, loop crossfade, nudge step, pre-roll, count-in,
+//! playhead offset; rewind on stop goes through `PlayerModel::setRewindOnStop`) is `PlayValues`:
+//! `savePlayback()` writes it, `PlayerModel::applyPlayback` applies one value at run time.
+//! Not ported: buffer size (the engine does not expose it; the dialog shows egui's hint).
 
 use std::path::PathBuf;
-use std::sync::mpsc;
+use std::sync::{Mutex, OnceLock, mpsc};
 
-use lento_config::{Config, Edit, EditValue, write_edits};
-use lento_control::{Quality, Tab};
+use lento_config::{Edit, EditValue};
+use lento_types::Quality;
 
-use crate::theme::{ThemeChoice, clamp_scale};
+/// The themes of `[gui] theme`.
+pub const THEMES: [&str; 4] = ["system", "light", "dark", "high-contrast"];
+/// The languages of `[gui] language`.
+pub const LANGUAGES: [&str; 3] = ["auto", "en", "sv"];
+/// UI scale limits (SPEC-GUI-030 AC3).
+pub const SCALE_RANGE: (f64, f64) = (0.75, 2.0);
 
-/// One setting changed in the window.
+/// What the dialog edits.
 #[derive(Debug, Clone, PartialEq)]
-pub enum Change {
-    Theme(ThemeChoice),
-    Scale(f32),
-    OffsetMs(i32),
-    Quality(Quality),
-    CrossfadeMs(f64),
-    NudgeMs(u32),
-    PreRoll(f64),
-    CountIn(u8),
-    /// Seconds to go back when playback stops (`[playback] rewind_on_stop`).
-    RewindOnStop(f64),
-    Device(Option<String>),
-    /// Panel state of the window shell (M4-14): saved, applied by `App` itself.
-    Sidebar(bool),
-    Drawer(bool),
-    DrawerTab(Tab),
-    /// The trainer strip is shown (`true`) or hidden (M4-30).
-    TrainerStrip(bool),
-    /// "Don't show again" on the first-run hint (M6-14): saved as `gui.first_run_hint = false`.
-    DismissFirstRunHint,
-    /// Panel widths in logical px, saved when a resize ends (M7-13).
-    SidebarWidth(f32),
-    DrawerWidth(f32),
-    /// A user EQ preset stored in slot 1..=10 (SPEC-DSP-012 AC2): `[eq.presets.<slot>]`.
-    Preset(u8, lento_control::mix::UserPreset),
+pub struct Values {
+    pub theme: String,
+    pub scale: f64,
+    pub language: String,
+    /// `[gui] style`: `auto` or a Qt Quick Controls style name (applies after a restart).
+    pub style: String,
+    /// `[audio] device`; empty is the system default (applies after a restart).
+    pub device: String,
 }
 
-fn open_closed(open: bool) -> EditValue {
-    EditValue::Str(if open { "open" } else { "closed" }.into())
-}
+impl Values {
+    /// Unknown themes and languages fall back to `system` and `auto`, the scale is clamped to
+    /// 0.75..=2.0 and rounded to 1 %, text is trimmed.
+    pub fn normalised(&self) -> Values {
+        let pick = |v: &str, all: &[&str], d: &str| {
+            all.iter().find(|a| **a == v).unwrap_or(&d).to_string()
+        };
+        let style = self.style.trim();
+        Values {
+            theme: pick(&self.theme, &THEMES, "system"),
+            scale: ((if self.scale.is_finite() {
+                self.scale
+            } else {
+                1.0
+            })
+            .clamp(SCALE_RANGE.0, SCALE_RANGE.1)
+                * 100.0)
+                .round()
+                / 100.0,
+            language: pick(&self.language, &LANGUAGES, "auto"),
+            style: if style.is_empty() { "auto" } else { style }.to_owned(),
+            device: self.device.trim().to_owned(),
+        }
+    }
 
-impl Change {
-    /// The config key this change is saved under.
-    pub fn edit(&self) -> Edit {
-        let (section, key, value) = match self {
-            Change::Theme(t) => ("gui", "theme", EditValue::Str(t.name().into())),
-            Change::Scale(s) => (
-                "gui",
-                "ui_scale",
-                EditValue::Float((f64::from(*s) * 100.0).round() / 100.0),
-            ),
-            Change::OffsetMs(ms) => ("gui", "playhead_offset_ms", EditValue::Int(i64::from(*ms))),
-            Change::Quality(q) => ("defaults", "quality", EditValue::Str(q.name().into())),
-            Change::CrossfadeMs(ms) => ("practice", "crossfade_ms", EditValue::Float(*ms)),
-            Change::NudgeMs(ms) => ("practice", "nudge_ms", EditValue::Int(i64::from(*ms))),
-            Change::PreRoll(s) => ("practice", "pre_roll", EditValue::Float(*s)),
-            Change::CountIn(n) => ("practice", "count_in", EditValue::Int(i64::from(*n))),
-            Change::RewindOnStop(s) => ("playback", "rewind_on_stop", EditValue::Float(*s)),
-            Change::Sidebar(on) => ("gui", "sidebar", open_closed(*on)),
-            Change::Drawer(on) => ("gui", "drawer", open_closed(*on)),
-            Change::TrainerStrip(on) => (
-                "gui",
-                "trainer_strip",
-                EditValue::Str(if *on { "shown" } else { "hidden" }.into()),
-            ),
-            Change::SidebarWidth(w) => (
-                "gui",
-                "sidebar_width",
-                EditValue::Float(f64::from(w.round())),
-            ),
-            Change::DrawerWidth(w) => (
-                "gui",
-                "drawer_width",
-                EditValue::Float(f64::from(w.round())),
-            ),
-            Change::DismissFirstRunHint => ("gui", "first_run_hint", EditValue::Bool(false)),
-            Change::DrawerTab(t) => ("gui", "drawer_tab", EditValue::Str(t.name().into())),
-            Change::Preset(n, p) => {
-                let bands: Vec<f64> = p.bands.iter().map(|b| f64::from(*b)).collect();
-                return Edit::preset(*n, &p.name, f64::from(p.preamp_db), &bands);
-            }
-            Change::Device(d) => (
+    /// The config edits for these values.
+    pub fn edits(&self) -> Vec<Edit> {
+        let v = self.normalised();
+        vec![
+            Edit::new("gui", "theme", EditValue::Str(v.theme)),
+            Edit::new("gui", "ui_scale", EditValue::Float(v.scale)),
+            Edit::new("gui", "language", EditValue::Str(v.language)),
+            Edit::new("gui", "style", EditValue::Str(v.style)),
+            Edit::new(
                 "audio",
                 "device",
-                d.clone().map_or(EditValue::Remove, EditValue::Str),
+                if v.device.is_empty() {
+                    EditValue::Remove
+                } else {
+                    EditValue::Str(v.device)
+                },
             ),
-        };
-        Edit::new(section, key, value)
+        ]
     }
 }
 
-/// The window state: the values as shown, and the writer thread.
-#[derive(Debug)]
-pub struct Settings {
-    pub open: bool,
-    pub theme: ThemeChoice,
-    pub scale: f32,
-    pub offset_ms: i32,
+/// The playback settings (egui's `Change::{OffsetMs, Quality, CrossfadeMs, NudgeMs, PreRoll,
+/// CountIn}`, same ranges).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlayValues {
+    /// `[defaults] quality`.
     pub quality: Quality,
+    /// `[practice] crossfade_ms`, 5..=20.
     pub crossfade_ms: f64,
+    /// `[practice] nudge_ms`, 1..=100.
     pub nudge_ms: u32,
+    /// `[practice] pre_roll` seconds, 0..=10.
     pub pre_roll: f64,
+    /// `[practice] count_in` beats, 0..=8.
     pub count_in: u8,
-    pub rewind: f64,
-    pub device: String,
-    writer: Option<mpsc::Sender<Vec<Edit>>>,
-    /// Save failures from the writer thread, for the status line.
-    errors: Option<mpsc::Receiver<String>>,
+    /// `[gui] playhead_offset_ms`, -500..=500.
+    pub offset_ms: i32,
 }
 
-impl Default for Settings {
+impl Default for PlayValues {
     fn default() -> Self {
         Self {
-            open: false,
-            theme: ThemeChoice::default(),
-            scale: 1.0,
-            offset_ms: 0,
             quality: Quality::default(),
             crossfade_ms: 10.0,
             nudge_ms: 10,
             pre_roll: 0.0,
             count_in: 0,
-            rewind: 0.0,
-            device: String::new(),
-            writer: None,
-            errors: None,
+            offset_ms: 0,
         }
     }
 }
 
-impl Settings {
-    /// Saves to `path` from now on, with a thread that writes the edits in order.
-    pub fn save_to(&mut self, path: PathBuf) {
-        let (tx, rx) = mpsc::channel::<Vec<Edit>>();
-        let (etx, erx) = mpsc::channel::<String>();
-        let spawned = std::thread::Builder::new()
+impl PlayValues {
+    /// The names `with` and `PlayerModel::applyPlayback` know.
+    pub const KEYS: [&'static str; 6] = [
+        "quality",
+        "crossfade",
+        "nudge",
+        "preroll",
+        "countin",
+        "offset",
+    ];
+
+    /// The config's values; unset keys keep the defaults.
+    pub fn from_config(c: &lento_config::Config) -> Self {
+        let d = Self::default();
+        Self {
+            quality: c.file.quality.unwrap_or(d.quality),
+            crossfade_ms: c.practice.crossfade_ms.unwrap_or(d.crossfade_ms),
+            nudge_ms: c.practice.nudge_ms.unwrap_or(d.nudge_ms),
+            pre_roll: c.practice.pre_roll.unwrap_or(d.pre_roll),
+            count_in: c.practice.count_in.unwrap_or(d.count_in),
+            offset_ms: c.playhead_offset_ms(),
+        }
+        .normalised()
+    }
+
+    /// Everything clamped to its range.
+    pub fn normalised(&self) -> Self {
+        let f = |v: f64, lo: f64, hi: f64, d: f64| if v.is_finite() { v.clamp(lo, hi) } else { d };
+        Self {
+            quality: self.quality,
+            crossfade_ms: f(self.crossfade_ms, 5.0, 20.0, 10.0),
+            nudge_ms: self.nudge_ms.clamp(1, 100),
+            pre_roll: f(self.pre_roll, 0.0, 10.0, 0.0),
+            count_in: self.count_in.min(8),
+            offset_ms: self.offset_ms.clamp(-500, 500),
+        }
+    }
+
+    /// These values with `key` set from a number (`quality`: 0 best, 1 fast); `None` for an
+    /// unknown key or a value that is not a number.
+    pub fn with(&self, key: &str, value: f64) -> Option<Self> {
+        if !value.is_finite() {
+            return None;
+        }
+        let mut v = self.clone();
+        match key {
+            "quality" => {
+                v.quality = if value >= 0.5 {
+                    Quality::Fast
+                } else {
+                    Quality::Best
+                }
+            }
+            "crossfade" => v.crossfade_ms = value,
+            "nudge" => v.nudge_ms = value.round().max(0.0) as u32,
+            "preroll" => v.pre_roll = value,
+            "countin" => v.count_in = value.round().clamp(0.0, 255.0) as u8,
+            "offset" => v.offset_ms = value.round().clamp(-1000.0, 1000.0) as i32,
+            _ => return None,
+        }
+        Some(v.normalised())
+    }
+
+    /// The config edits, as egui's `Change::edit`.
+    pub fn edits(&self) -> Vec<Edit> {
+        let v = self.normalised();
+        vec![
+            Edit::new(
+                "defaults",
+                "quality",
+                EditValue::Str(v.quality.name().into()),
+            ),
+            Edit::new("practice", "crossfade_ms", EditValue::Float(v.crossfade_ms)),
+            Edit::new(
+                "practice",
+                "nudge_ms",
+                EditValue::Int(i64::from(v.nudge_ms)),
+            ),
+            Edit::new("practice", "pre_roll", EditValue::Float(v.pre_roll)),
+            Edit::new(
+                "practice",
+                "count_in",
+                EditValue::Int(i64::from(v.count_in)),
+            ),
+            Edit::new(
+                "gui",
+                "playhead_offset_ms",
+                EditValue::Int(i64::from(v.offset_ms)),
+            ),
+        ]
+    }
+}
+
+/// The edit for "Don't show again" on the first-run hint.
+pub fn dismiss_edit() -> Edit {
+    Edit::new("gui", "first_run_hint", EditValue::Bool(false))
+}
+
+type Pending = (PathBuf, Vec<Edit>, Box<dyn FnOnce(String) + Send>);
+
+/// Writes `edits` to `path` on the one `settings-writer` thread. Writes land in submit order;
+/// pending writes to the same file are merged (later edits win), so a burst of saves is one
+/// write with the newest values. A failed save is reported through `on_error` (on that thread).
+pub fn write_async(
+    path: PathBuf,
+    edits: Vec<Edit>,
+    on_error: impl FnOnce(String) + Send + 'static,
+) {
+    static WRITER: OnceLock<Option<Mutex<mpsc::Sender<Pending>>>> = OnceLock::new();
+    let tx = WRITER.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<Pending>();
+        std::thread::Builder::new()
             .name("settings-writer".into())
             .spawn(move || {
-                while let Ok(edits) = rx.recv() {
-                    if let Err(e) = write_edits(&path, &edits) {
-                        let _ = etx.send(e.to_string());
+                while let Ok(first) = rx.recv() {
+                    let mut batch = vec![first];
+                    batch.extend(rx.try_iter());
+                    // One write per file, files in first-submitted order.
+                    let mut jobs: Vec<Pending> = Vec::new();
+                    for (path, edits, err) in batch {
+                        if let Some(j) = jobs.iter_mut().find(|j| j.0 == path) {
+                            j.1.extend(edits);
+                            let prev = std::mem::replace(&mut j.2, err);
+                            drop(prev);
+                        } else {
+                            jobs.push((path, edits, err));
+                        }
+                    }
+                    for (path, edits, on_error) in jobs {
+                        if let Err(e) = lento_config::write_edits(&path, &edits) {
+                            on_error(e.to_string());
+                        }
                     }
                 }
-            });
-        self.writer = spawned.ok().map(|_| tx);
-        self.errors = Some(erx);
-    }
-
-    /// The last save failure since the previous call, if any.
-    pub fn take_error(&mut self) -> Option<String> {
-        self.errors.as_ref().and_then(|r| r.try_iter().last())
-    }
-
-    /// Takes the values from a loaded config; unset keys keep the defaults.
-    pub fn load(&mut self, c: &Config) {
-        if let Some(t) = c.gui.theme.as_deref().and_then(ThemeChoice::from_name) {
-            self.theme = t;
-        }
-        if let Some(s) = c.gui.ui_scale {
-            self.scale = clamp_scale(s as f32);
-        }
-        self.offset_ms = c.playhead_offset_ms();
-        self.quality = c.file.quality.unwrap_or_default();
-        self.crossfade_ms = c.practice.crossfade_ms.unwrap_or(self.crossfade_ms);
-        self.nudge_ms = c.practice.nudge_ms.unwrap_or(self.nudge_ms);
-        self.pre_roll = c.practice.pre_roll.unwrap_or(self.pre_roll);
-        self.count_in = c.practice.count_in.unwrap_or(self.count_in);
-        self.rewind = c.playback.rewind_on_stop.unwrap_or(self.rewind);
-        self.device = c.file.device.clone().unwrap_or_default();
-    }
-
-    /// Queues the changes for the writer thread.
-    pub fn persist(&self, changes: &[Change]) {
-        if let (Some(tx), false) = (&self.writer, changes.is_empty()) {
-            drop(tx.send(changes.iter().map(Change::edit).collect()));
-        }
-    }
-
-    /// Draws the window when open and returns what changed. Sliders report on release.
-    pub fn show(&mut self, ctx: &egui::Context) -> Vec<Change> {
-        let mut out = Vec::new();
-        let mut open = self.open;
-        egui::Window::new(tr!("settings-title"))
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .show(ctx, |ui| self.body(ui, &mut out));
-        self.open = open;
-        out
-    }
-
-    fn body(&mut self, ui: &mut egui::Ui, out: &mut Vec<Change>) {
-        ui.heading(tr!("settings-appearance"));
-        ui.horizontal(|ui| {
-            ui.label(tr!("settings-theme"));
-            for (t, name) in [
-                (ThemeChoice::System, tr!("settings-theme-system")),
-                (ThemeChoice::Dark, tr!("settings-theme-dark")),
-                (ThemeChoice::Light, tr!("settings-theme-light")),
-                (
-                    ThemeChoice::HighContrast,
-                    tr!("settings-theme-high-contrast"),
-                ),
-            ] {
-                if ui.selectable_label(self.theme == t, &name).clicked() && self.theme != t {
-                    self.theme = t;
-                    out.push(Change::Theme(t));
-                }
-            }
-        });
-        let mut s = self.scale;
-        let r = ui.add(egui::Slider::new(&mut s, 0.75..=2.0).text(tr!("settings-ui-scale")));
-        if done(&r) {
-            self.scale = clamp_scale(s);
-            out.push(Change::Scale(self.scale));
-        }
-        ui.separator();
-        ui.heading(tr!("settings-playback"));
-        ui.horizontal(|ui| {
-            ui.label(tr!("settings-quality"));
-            for (q, name) in [
-                (Quality::Best, tr!("settings-quality-best")),
-                (Quality::Fast, tr!("settings-quality-fast")),
-            ] {
-                if ui.selectable_label(self.quality == q, &name).clicked() && self.quality != q {
-                    self.quality = q;
-                    out.push(Change::Quality(q));
-                }
-            }
-        });
-        let mut v = self.crossfade_ms;
-        if done(&ui.add(egui::Slider::new(&mut v, 5.0..=20.0).text(tr!("settings-crossfade")))) {
-            self.crossfade_ms = v;
-            out.push(Change::CrossfadeMs(v));
-        }
-        let mut v = self.nudge_ms;
-        if done(&ui.add(egui::Slider::new(&mut v, 1..=100).text(tr!("settings-nudge")))) {
-            self.nudge_ms = v;
-            out.push(Change::NudgeMs(v));
-        }
-        let mut v = self.pre_roll;
-        if done(&ui.add(egui::Slider::new(&mut v, 0.0..=10.0).text(tr!("settings-pre-roll")))) {
-            self.pre_roll = v;
-            out.push(Change::PreRoll(v));
-        }
-        let mut v = self.count_in;
-        if done(&ui.add(egui::Slider::new(&mut v, 0..=8).text(tr!("settings-count-in")))) {
-            self.count_in = v;
-            out.push(Change::CountIn(v));
-        }
-        let mut v = self.rewind;
-        if done(&ui.add(egui::Slider::new(&mut v, 0.0..=10.0).text(tr!("settings-rewind")))) {
-            self.rewind = v;
-            out.push(Change::RewindOnStop(v));
-        }
-        ui.separator();
-        ui.heading(tr!("settings-output"));
-        ui.horizontal(|ui| {
-            let label = ui.label(tr!("settings-device"));
-            let r = ui.text_edit_singleline(&mut self.device);
-            let r = r.labelled_by(label.id);
-            if r.lost_focus() {
-                let d = self.device.trim();
-                out.push(Change::Device((!d.is_empty()).then(|| d.to_owned())));
-            }
-        });
-        ui.weak(tr!("settings-device-hint"));
-        ui.weak(tr!("settings-buffer-hint"));
-        ui.horizontal(|ui| {
-            ui.label(tr!("settings-offset", "ms" => self.offset_ms));
-            for (label, d) in [
-                (tr!("settings-offset-minus"), -5),
-                (tr!("settings-offset-plus"), 5),
-            ] {
-                if ui.button(&label).clicked() {
-                    self.offset_ms = (self.offset_ms + d).clamp(-500, 500);
-                    out.push(Change::OffsetMs(self.offset_ms));
-                }
-            }
-        });
-        ui.weak(tr!("settings-offset-hint"));
+            })
+            .ok()
+            .map(|_| Mutex::new(tx))
+    });
+    if let Some(tx) = tx {
+        let tx = tx.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _ = tx.send((path, edits, Box::new(on_error)));
     }
 }
 
-/// A value was committed: released after a drag, or changed by keyboard.
-fn done(r: &egui::Response) -> bool {
-    r.drag_stopped() || (r.changed() && !r.dragged())
+/// The values the config holds now.
+pub fn initial() -> Values {
+    let gui = crate::style::gui_config();
+    let device = lento_config::load(&lento_config::Overrides::default())
+        .ok()
+        .and_then(|l| l.config.file.device)
+        .unwrap_or_default();
+    Values {
+        theme: gui.theme.clone().unwrap_or_else(|| "system".into()),
+        scale: gui.ui_scale.unwrap_or(1.0),
+        language: gui.language.clone().unwrap_or_else(|| "auto".into()),
+        style: gui.style.clone().unwrap_or_else(|| "auto".into()),
+        device,
+    }
+    .normalised()
+}
+
+/// Whether the first-run hint is wanted (not dismissed for good).
+pub fn hint_wanted() -> bool {
+    crate::style::gui_config().first_run_hint != Some(false)
+}
+
+#[cxx_qt::bridge]
+pub mod qobject {
+    // SAFETY: only declares `QString` as cxx-qt-lib's own type; no foreign function here.
+    unsafe extern "C++" {
+        include!("cxx-qt-lib/qstring.h");
+        type QString = cxx_qt_lib::QString;
+    }
+
+    // Creating a QObject from Rust (presenter tests).
+    // SAFETY: cxx-qt-lib's `make_unique` takes no arguments and returns an owned object.
+    #[namespace = "rust::cxxqtlib1"]
+    unsafe extern "C++" {
+        include!("cxx-qt-lib/common.h");
+        #[cxx_name = "make_unique"]
+        fn new_settings_model() -> UniquePtr<SettingsModel>;
+    }
+
+    extern "RustQt" {
+        /// The settings dialog's values, seen by QML as `SettingsModel { }`. `save()` writes
+        /// them to the config; `firstRunPending` is the first-run hint's "not dismissed".
+        #[qobject]
+        #[qml_element]
+        #[qproperty(QString, theme)]
+        #[qproperty(f64, scale, cxx_name = "uiScale")]
+        #[qproperty(QString, language)]
+        #[qproperty(QString, style)]
+        #[qproperty(QString, device)]
+        #[qproperty(bool, hint_pending, cxx_name = "firstRunPending")]
+        // Q21: the playback section (`quality`: 0 best, 1 fast; `rewind` is shown only, the
+        // player saves it).
+        #[qproperty(i32, quality)]
+        #[qproperty(f64, crossfade_ms, cxx_name = "crossfadeMs")]
+        #[qproperty(i32, nudge_ms, cxx_name = "nudgeMs")]
+        #[qproperty(f64, pre_roll, cxx_name = "preRoll")]
+        #[qproperty(i32, count_in, cxx_name = "countIn")]
+        #[qproperty(i32, offset_ms, cxx_name = "offsetMs")]
+        #[qproperty(f64, rewind)]
+        type SettingsModel = super::SettingsModelRust;
+
+        /// Normalise the values (clamp, fall back) and write the config file.
+        #[qinvokable]
+        fn save(self: Pin<&mut SettingsModel>);
+
+        /// Q21: normalise the playback values and write them to the config.
+        #[qinvokable]
+        #[cxx_name = "savePlayback"]
+        fn save_playback(self: Pin<&mut SettingsModel>);
+
+        /// "Don't show again": the hint is off for good (`[gui] first_run_hint = false`).
+        #[qinvokable]
+        #[cxx_name = "dismissFirstRunHint"]
+        fn dismiss_first_run_hint(self: Pin<&mut SettingsModel>);
+    }
+
+    impl cxx_qt::Initialize for SettingsModel {}
+}
+
+use core::pin::Pin;
+use cxx_qt::CxxQtType;
+use cxx_qt_lib::QString;
+
+/// Rust state behind `SettingsModel`.
+#[derive(Debug)]
+pub struct SettingsModelRust {
+    theme: QString,
+    scale: f64,
+    language: QString,
+    style: QString,
+    device: QString,
+    hint_pending: bool,
+    quality: i32,
+    crossfade_ms: f64,
+    nudge_ms: i32,
+    pre_roll: f64,
+    count_in: i32,
+    offset_ms: i32,
+    rewind: f64,
+}
+
+impl Default for SettingsModelRust {
+    fn default() -> Self {
+        let v = initial();
+        let (p, rewind) = lento_config::load(&lento_config::Overrides {
+            config: crate::style::config_path(),
+            ..Default::default()
+        })
+        .map(|l| {
+            (
+                PlayValues::from_config(&l.config),
+                l.config.playback.rewind_on_stop.unwrap_or(0.0),
+            )
+        })
+        .unwrap_or_default();
+        Self {
+            theme: QString::from(&v.theme),
+            scale: v.scale,
+            language: QString::from(&v.language),
+            style: QString::from(&v.style),
+            device: QString::from(&v.device),
+            hint_pending: hint_wanted(),
+            quality: i32::from(p.quality == Quality::Fast),
+            crossfade_ms: p.crossfade_ms,
+            nudge_ms: p.nudge_ms as i32,
+            pre_roll: p.pre_roll,
+            count_in: i32::from(p.count_in),
+            offset_ms: p.offset_ms,
+            rewind: rewind.clamp(0.0, 10.0),
+        }
+    }
+}
+
+impl cxx_qt::Initialize for qobject::SettingsModel {
+    fn initialize(self: Pin<&mut Self>) {}
+}
+
+impl qobject::SettingsModel {
+    fn values(&self) -> Values {
+        let r = self.rust();
+        Values {
+            theme: r.theme.to_string(),
+            scale: r.scale,
+            language: r.language.to_string(),
+            style: r.style.to_string(),
+            device: r.device.to_string(),
+        }
+    }
+
+    pub fn save(mut self: Pin<&mut Self>) {
+        let v = self.values().normalised();
+        self.as_mut().set_theme(QString::from(&v.theme));
+        self.as_mut().set_scale(v.scale);
+        self.as_mut().set_language(QString::from(&v.language));
+        self.as_mut().set_style(QString::from(&v.style));
+        self.as_mut().set_device(QString::from(&v.device));
+        if let Some(path) = crate::style::config_path() {
+            // A failed save is not fatal: the values stay for this run.
+            write_async(path, v.edits(), |_| {});
+        }
+    }
+
+    pub fn save_playback(mut self: Pin<&mut Self>) {
+        let r = self.rust();
+        let v = PlayValues::default()
+            .with("quality", f64::from(r.quality))
+            .and_then(|v| v.with("crossfade", r.crossfade_ms))
+            .and_then(|v| v.with("nudge", f64::from(r.nudge_ms)))
+            .and_then(|v| v.with("preroll", r.pre_roll))
+            .and_then(|v| v.with("countin", f64::from(r.count_in)))
+            .and_then(|v| v.with("offset", f64::from(r.offset_ms)))
+            .unwrap_or_default();
+        self.as_mut()
+            .set_quality(i32::from(v.quality == Quality::Fast));
+        self.as_mut().set_crossfade_ms(v.crossfade_ms);
+        self.as_mut().set_nudge_ms(v.nudge_ms as i32);
+        self.as_mut().set_pre_roll(v.pre_roll);
+        self.as_mut().set_count_in(i32::from(v.count_in));
+        self.as_mut().set_offset_ms(v.offset_ms);
+        if let Some(path) = crate::style::config_path() {
+            write_async(path, v.edits(), |_| {});
+        }
+    }
+
+    pub fn dismiss_first_run_hint(mut self: Pin<&mut Self>) {
+        self.as_mut().set_hint_pending(false);
+        if let Some(path) = crate::style::config_path() {
+            write_async(path, vec![dismiss_edit()], |_| {});
+        }
+    }
 }
