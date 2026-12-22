@@ -6,10 +6,12 @@
 pub mod bridge;
 pub mod keys;
 pub mod keys_help;
+pub mod mix;
 pub mod player;
 pub mod style;
 pub mod tick;
 pub mod tr;
+pub mod trainer;
 pub mod wave;
 pub mod wave_input;
 pub mod worker;

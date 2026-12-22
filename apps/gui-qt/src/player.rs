@@ -17,7 +17,7 @@ use lento_control::i18n::now_args;
 use lento_control::session::{
     Init, SessionCtx, apply, new_view, param_commands, restore, send_counted,
 };
-use lento_control::{Action, PlayheadEstimator, View, plan};
+use lento_control::{Action, PlayheadEstimator, TrainerDriver, View, plan};
 use lento_engine::{Command, Engine, EngineConfig, EngineWarning, Event, PlayState, Receiver};
 use lento_session::{Session, Store};
 
@@ -50,6 +50,8 @@ pub struct Player {
     drive: FrameTick,
     shown: Shown,
     drained: u64,
+    driver: TrainerDriver,
+    chimes_sent: u32,
 }
 
 impl Player {
@@ -75,6 +77,8 @@ impl Player {
             drive: FrameTick::default(),
             shown: Shown::default(),
             drained: 0,
+            driver: TrainerDriver::default(),
+            chimes_sent: 0,
         }
     }
 
@@ -262,6 +266,10 @@ impl Player {
             now,
         );
         self.view.take_pos(self.head.at(now));
+        for c in self.driver.observe(&mut self.view) {
+            self.send(c);
+        }
+        self.send_chimes();
         if !self.view.msg.is_empty() {
             self.status = std::mem::take(&mut self.view.msg);
         }
@@ -308,7 +316,12 @@ impl Player {
                 self.pending = None;
                 self.status = e.to_string();
             }
-            Event::LoopWrapped { .. } => self.head.wrapped(now),
+            Event::LoopWrapped { .. } => {
+                self.head.wrapped(now);
+                for c in self.driver.on_wrap(&mut self.view) {
+                    self.send(c);
+                }
+            }
             Event::Decoded { .. } => self.analyse(),
             _ => {}
         }
@@ -377,6 +390,44 @@ impl Player {
     fn clock(&mut self) {
         self.view.aux.clock = self.t0.elapsed().as_secs_f64();
     }
+
+    // Q9: the trainer and mix pages (`trainer.rs`, `mix.rs`).
+    pub fn driver(&self) -> &TrainerDriver {
+        &self.driver
+    }
+
+    /// Run `f` on the trainer driver and the view; send the commands it returns.
+    pub fn run_driver(&mut self, f: impl FnOnce(&mut TrainerDriver, &mut View) -> Vec<Command>) {
+        self.clock();
+        for c in f(&mut self.driver, &mut self.view) {
+            self.send(c);
+        }
+    }
+
+    /// Change the view directly (settings that have no command, saved with the session).
+    pub fn edit_view(&mut self, f: impl FnOnce(&mut View)) {
+        f(&mut self.view);
+    }
+
+    /// One chime cue per target reached (TRAIN-002 AC4); the driver checks the setting.
+    fn send_chimes(&mut self) {
+        while self.driver.take_chime() {
+            self.chimes_sent += 1;
+            self.send(lento_control::trainer_ui::chime());
+        }
+    }
+
+    /// Chime cues sent to the engine so far (tests).
+    pub fn chimes_sent(&self) -> u32 {
+        self.chimes_sent
+    }
+
+    /// An engine event as `tick` handles it (tests send `LoopWrapped` this way).
+    pub fn handle_event(&mut self, ev: Event, now: Instant) {
+        self.on_event(ev, now);
+        self.send_chimes();
+    }
+    // End Q9.
 
     /// Run a player action through the planner (a key, a button).
     pub fn apply_action(&mut self, a: Action) {
@@ -469,6 +520,16 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "setBAtPlayhead"]
         fn set_b_at_playhead(self: Pin<&mut PlayerModel>);
+
+        // Q9: the drawer pages' commands (`trainer::apply`, `mix::apply`); true when the
+        // name is known.
+        #[qinvokable]
+        #[cxx_name = "trainerAct"]
+        fn trainer_act(self: Pin<&mut PlayerModel>, name: &QString, value: f64) -> bool;
+        #[qinvokable]
+        #[cxx_name = "mixAct"]
+        fn mix_act(self: Pin<&mut PlayerModel>, name: &QString, value: f64) -> bool;
+        // End Q9.
         /// A key press (`QKeyEvent` key, modifiers, text) from the window-level filter: runs
         /// the bound player action and returns "act"; a window-level action returns its name
         /// (`keys::ui_name`); "" when the key is not bound (SPEC-GUI-020).
@@ -687,6 +748,22 @@ impl qobject::PlayerModel {
     pub fn set_b_at_playhead(self: Pin<&mut Self>) {
         self.with(|p| p.apply_action(Action::SetB));
     }
+
+    // Q9:
+    pub fn trainer_act(self: Pin<&mut Self>, name: &QString, value: f64) -> bool {
+        let name = name.to_string();
+        let mut ok = false;
+        self.with(|p| ok = crate::trainer::apply(p, &name, value));
+        ok
+    }
+
+    pub fn mix_act(self: Pin<&mut Self>, name: &QString, value: f64) -> bool {
+        let name = name.to_string();
+        let mut ok = false;
+        self.with(|p| ok = crate::mix::apply(p, &name, value));
+        ok
+    }
+    // End Q9.
 
     pub fn handle_key(
         self: Pin<&mut Self>,

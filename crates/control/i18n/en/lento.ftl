@@ -806,3 +806,6 @@ qt-transport-stop = Stop
 qt-transport-time = Position and duration
 qt-sidebar-resize = Resize the library sidebar
 qt-drawer-resize = Resize the drawer
+mix-preamp-badge = not 0 dB
+mix-balance-badge = off centre
+mix-volume-badge = not 0 dB

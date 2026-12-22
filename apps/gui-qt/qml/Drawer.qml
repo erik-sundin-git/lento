@@ -10,6 +10,7 @@ Rectangle {
     id: root
 
     property alias currentIndex: tabs.currentIndex
+    property PlayerModel player: null
 
     color: LentoStyle.panel
     Accessible.role: Accessible.Pane
@@ -56,8 +57,12 @@ Rectangle {
             currentIndex: tabs.currentIndex
 
             Item {}
-            Item {}
-            Item {}
+            MixPage {
+                player: root.player
+            }
+            TrainerPage {
+                player: root.player
+            }
             Item {}
         }
     }

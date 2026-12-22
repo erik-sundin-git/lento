@@ -97,7 +97,11 @@ pub fn compare(actual: &Rgba, golden: &Rgba) -> Option<Diff> {
 }
 
 fn within_tolerance(d: &Diff) -> bool {
-    (d.differing as f64) <= (d.total as f64) * TOLERANCE
+    within(d, TOLERANCE)
+}
+
+fn within(d: &Diff, tolerance: f64) -> bool {
+    (d.differing as f64) <= (d.total as f64) * tolerance
 }
 
 fn out_dir() -> PathBuf {
@@ -111,6 +115,13 @@ fn out_dir() -> PathBuf {
 /// Run the app with `args` (a `--shot` to `<name>.png` is appended) and compare with the golden
 /// `snapshots/<name>.png`. Skips with a message unless the platform is xcb.
 pub fn assert_snapshot(name: &str, args: &[&str]) {
+    assert_snapshot_tol(name, args, TOLERANCE);
+}
+
+/// [`assert_snapshot`] with a looser share of differing pixels, for small text-heavy scenes:
+/// glyph edges jitter by a few dozen pixels from run to run (the shell snapshot does too), which
+/// is over 0.01 % of a 360x760 image.
+pub fn assert_snapshot_tol(name: &str, args: &[&str], tolerance: f64) {
     if !is_xcb() {
         eprintln!(
             "SKIPPED snapshot `{name}`: needs the RHI path; run under Xvfb with \
@@ -159,7 +170,7 @@ pub fn assert_snapshot(name: &str, args: &[&str]) {
             actual_path.display()
         );
     };
-    if !within_tolerance(&diff) {
+    if !within(&diff, tolerance) {
         let diff_path = dir.join(format!("{name}.diff.png"));
         if let Some(img) = &diff.image {
             save_png(&diff_path, img);
@@ -168,7 +179,7 @@ pub fn assert_snapshot(name: &str, args: &[&str]) {
             "snapshot `{name}`: {} of {} pixels differ (limit {:.2} %); actual {}, diff {}",
             diff.differing,
             diff.total,
-            TOLERANCE * 100.0,
+            tolerance * 100.0,
             actual_path.display(),
             diff_path.display()
         );
