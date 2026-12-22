@@ -21,6 +21,7 @@ mod q11_view;
 mod qmltest;
 mod smoke;
 mod snapshot;
+mod stage;
 mod tr_style;
 mod wave;
 mod wave_input;

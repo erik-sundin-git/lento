@@ -210,6 +210,9 @@ TestCase {
     }
 
     function test_9_alt_drag_pans_without_touching_the_loop_or_the_playhead() {
+        // A running playhead would move between the two reads below.
+        player.pause()
+        tryVerify(function() { return !player.playing })
         wf.model.zoomAt(400, 0.25)
         const s = wf.model.viewStart
         const a = player.loopA

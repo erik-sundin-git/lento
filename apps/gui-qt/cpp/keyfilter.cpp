@@ -42,9 +42,12 @@ QObject *findNamed(QQuickWindow *w, const QString &name)
     return nullptr;
 }
 
-bool textFieldFocused()
+// The focus checks ask the window that got the key, not `QGuiApplication::focusObject()`: that
+// is null until the window is the application's focus window, and a key arriving then would be
+// taken for a player action although an item in the window owns it.
+bool textFieldFocused(QQuickWindow *win)
 {
-    QObject *fo = QGuiApplication::focusObject();
+    QObject *fo = win->activeFocusItem();
     if (!fo)
         return false;
     QInputMethodQueryEvent q(Qt::ImEnabled);
@@ -54,9 +57,9 @@ bool textFieldFocused()
 
 // Whether the focused item sits in an open popup (Dialog, Menu, ComboBox list): there Tab, the
 // arrows, Space and Enter are for focus navigation, so only the help key is ours.
-bool focusInPopup()
+bool focusInPopup(QQuickWindow *win)
 {
-    auto *item = qobject_cast<QQuickItem *>(QGuiApplication::focusObject());
+    QQuickItem *item = win->activeFocusItem();
     for (; item; item = item->parentItem())
         if (item->inherits("QQuickPopupItem"))
             return true;
@@ -65,9 +68,9 @@ bool focusInPopup()
 
 // Whether the focused item (QML property `ownsKeys: true`, e.g. a panel's resize edge) wants the
 // keys itself: the window-level actions stay out of its way.
-bool focusOwnsKeys()
+bool focusOwnsKeys(QQuickWindow *win)
 {
-    auto *item = qobject_cast<QQuickItem *>(QGuiApplication::focusObject());
+    QQuickItem *item = win->activeFocusItem();
     return item && item->property("ownsKeys").toBool();
 }
 
@@ -83,13 +86,13 @@ public:
         if (ev->type() != QEvent::KeyPress)
             return false;
         auto *win = qobject_cast<QQuickWindow *>(obj);
-        if (!win || textFieldFocused())
+        if (!win || textFieldFocused(win))
             return false;
         QObject *model = findModel(win);
         if (!model)
             return false;
         auto *ke = static_cast<QKeyEvent *>(ev);
-        if ((focusInPopup() || focusOwnsKeys()) && ke->key() != Qt::Key_Question)
+        if ((focusInPopup(win) || focusOwnsKeys(win)) && ke->key() != Qt::Key_Question)
             return false;
         QString answer;
         const bool called = QMetaObject::invokeMethod(
@@ -108,8 +111,11 @@ public:
                 return true;
             }
         }
-        // Q11: the window actions that open a dialog or a page go through `lentoActions`.
-        if (answer == QLatin1String("settings") || answer == QLatin1String("export") || answer == QLatin1String("open")) {
+        // Q11: the window actions that open a dialog or a page go through `lentoActions`; Shell
+        // owns the file dialog (Q12) and stage mode (Q13) and gets those names from it.
+        if (answer == QLatin1String("settings") || answer == QLatin1String("export")
+            || answer == QLatin1String("open") || answer == QLatin1String("toggleStage")
+            || answer == QLatin1String("leaveStage")) {
             if (QObject *actions = findNamed(win, QStringLiteral("lentoActions"))) {
                 if (!ke->isAutoRepeat())
                     QMetaObject::invokeMethod(actions, "trigger", Q_ARG(QVariant, QVariant(answer)));

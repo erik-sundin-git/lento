@@ -15,6 +15,12 @@ TestCase {
         id: model
     }
 
+    // Stands in for Main.qml's `lentoActions` (the key filter finds it by name).
+    QtObject {
+        objectName: "lentoActions"
+        function trigger(name) { Actions.trigger(name) }
+    }
+
     Component {
         id: shellComp
         Shell {
@@ -72,6 +78,8 @@ TestCase {
         const s = shell()
         const edge = find(s, "sidebarEdge")
         edge.forceActiveFocus()
+        // Under load the window activates late and the first key would go nowhere.
+        tryVerify(() => edge.activeFocus, 5000)
         const before = s.sidebarWidth
         keyClick(Qt.Key_Right)
         compare(s.sidebarWidth, Math.min(s.sidebarMax, before + 16))
@@ -83,6 +91,7 @@ TestCase {
         compare(s.sidebarWidth, s.sidebarMin)
         const dedge = find(s, "drawerEdge")
         dedge.forceActiveFocus()
+        tryVerify(() => dedge.activeFocus, 5000)
         for (let i = 0; i < 100; i++)
             keyClick(Qt.Key_Right) // right shrinks the drawer
         compare(s.drawerWidth, s.drawerMin)
@@ -98,5 +107,59 @@ TestCase {
         verify(speed !== null)
         compare(speed.display, "100%")
         compare(find(s, "time").text, "0:00.000 / 0:00.000")
+    }
+
+    function test_stage_mode_hides_the_panels() {
+        const s = shell()
+        const sidebar = find(s, "sidebar")
+        const drawer = find(s, "drawer")
+        const readout = find(s, "stageReadout")
+        verify(sidebar.visible && drawer.visible && !readout.visible)
+        s.stageMode = true
+        verify(!sidebar.visible)
+        verify(!drawer.visible)
+        verify(!find(s, "sidebarEdge").visible)
+        verify(!find(s, "drawerEdge").visible)
+        verify(readout.visible)
+        // The waveform starts under the readouts and spans the full width.
+        const wave = find(s, "waveArea")
+        compare(wave.y, readout.y + readout.height)
+        compare(wave.width, s.width)
+        s.stageMode = false
+        verify(sidebar.visible && drawer.visible && !readout.visible)
+    }
+
+    function test_stage_transport_targets_are_at_least_64px() {
+        const s = shell()
+        s.stageMode = true
+        const play = find(s, "playPause")
+        // The row lays out on the next polish: wait for the new sizes.
+        tryVerify(() => play.width >= 64 && play.height >= 64, 2000)
+        const stop = find(s, "stop")
+        tryVerify(() => stop.width >= 64 && stop.height >= 64, 2000)
+        s.stageMode = false
+        tryVerify(() => play.width < 64, 2000)
+    }
+
+    function test_stage_readouts_are_named_and_big() {
+        const s = shell()
+        s.stageMode = true
+        const speed = find(s, "stageSpeed")
+        verify(speed.Accessible.name !== "")
+        compare(speed.text, "100%")
+        verify(speed.font.pixelSize >= 32 && speed.font.pixelSize <= 72)
+        compare(find(s, "stagePitch").text, "0 st")
+        verify(!find(s, "stageLoop").visible)
+    }
+
+    function test_f11_toggles_and_escape_leaves_stage_mode() {
+        const s = shell()
+        verify(!s.stageMode)
+        keyClick(Qt.Key_F11)
+        verify(s.stageMode)
+        keyClick(Qt.Key_Escape)
+        verify(!s.stageMode)
+        keyClick(Qt.Key_Escape) // off already: nothing to leave
+        verify(!s.stageMode)
     }
 }

@@ -13,6 +13,7 @@ fn main() {
             .qml_file("qml/Drawer.qml")
             .qml_file("qml/ResizeEdge.qml")
             .qml_file("qml/Transport.qml")
+            .qml_file("qml/StageReadout.qml")
             .qml_file("qml/ValueControl.qml")
             .qml_file("qml/Help.qml")
             .qml_file("qml/Waveform.qml")
