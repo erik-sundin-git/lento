@@ -51,6 +51,7 @@ Rectangle {
         }
     }
 
+    onPlayerChanged: stems.sync(root.player)
     Component.onCompleted: stems.sync(root.player)
 
     Flow {

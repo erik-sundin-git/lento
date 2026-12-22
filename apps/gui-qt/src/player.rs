@@ -531,6 +531,9 @@ impl Player {
             return;
         };
         let lookup = matches!(kind, Kind::Lookup);
+        if lookup && self.stems.busy {
+            return; // never replace a split the user started
+        }
         let resplit = match &kind {
             Kind::Resplit { parent, .. } => Some(parent.clone()),
             _ => None,

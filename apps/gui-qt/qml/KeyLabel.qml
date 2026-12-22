@@ -30,5 +30,6 @@ Label {
         }
     }
 
+    onPlayerChanged: keys.sync(root.player)
     Component.onCompleted: keys.sync(root.player)
 }

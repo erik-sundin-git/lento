@@ -13,7 +13,7 @@ TestCase {
     when: windowShown
 
     PlayerModel {
-        id: model
+        id: pm
     }
 
     readonly property string rows: JSON.stringify([
@@ -26,7 +26,7 @@ TestCase {
         id: stripComp
         StemStrip {
             width: 1000
-            player: model
+            player: pm
         }
     }
     Component {
@@ -34,13 +34,13 @@ TestCase {
         StemsPanel {
             width: 340
             height: 600
-            player: model
+            player: pm
         }
     }
     Component {
         id: keyComp
         KeyLabel {
-            player: model
+            player: pm
         }
     }
 
@@ -113,6 +113,7 @@ TestCase {
         compare(find(p, "stemsStatus").text, Tr.t("stems-open-song"))
         compare(find(p, "stemsBackend").Accessible.name, Tr.t("stems-choose-model"))
         compare(find(p, "stemsSplit").Accessible.name, Tr.t("stems-split"))
+
         verify(find(p, "stemsBackend").count > 0)
         verify(!find(p, "stemsProgress").visible)
         verify(!find(p, "stemsCancel").visible)
