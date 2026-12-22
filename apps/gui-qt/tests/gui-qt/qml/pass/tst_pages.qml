@@ -95,7 +95,7 @@ TestCase {
         verify(!p.model.eqOn)
         mouseClick(find(p, "mode-3"))
         compare(p.model.mode, 3)
-        p.act("volume", -60)
+        p.act("volume", -61)
         verify(p.model.muted)
         p.act("volume", -6)
         verify(!p.model.muted)

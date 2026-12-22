@@ -20,8 +20,10 @@ pub const BAND_RANGE: (f64, f64) = (-12.0, 12.0);
 pub const BAND_STEP: f64 = 0.5;
 /// Preamp range and step, dB.
 pub const PREAMP_RANGE: (f64, f64) = (-12.0, 6.0);
-/// Volume floor (mute) and ceiling, dB.
+/// Volume range, dB; below the floor the volume is muted (as `put_volume`).
 pub const VOLUME_RANGE: (f64, f64) = (-60.0, 12.0);
+/// What `MixState::volume` shows while muted: one step below the floor.
+pub const MUTE_DB: f64 = -61.0;
 /// The gain-reduction meter's full scale, dB.
 pub const METER_MAX_DB: f64 = 12.0;
 
@@ -67,7 +69,7 @@ pub struct MixState {
     pub limiter: bool,
     pub preamp: f64,
     pub balance: f64,
-    /// dB; the floor (-60) when muted.
+    /// dB; [`MUTE_DB`] when muted.
     pub volume: f64,
     pub muted: bool,
     /// Index into `MODES`.
@@ -92,7 +94,7 @@ pub fn state(p: &Player) -> MixState {
         limiter: v.aux.mix.limiter,
         preamp: f64::from(eq.preamp_db),
         balance: f64::from(v.balance()),
-        volume: if vol.is_finite() { vol } else { VOLUME_RANGE.0 },
+        volume: if vol.is_finite() { vol } else { MUTE_DB },
         muted: !vol.is_finite(),
         mode: MODES
             .iter()
@@ -105,8 +107,8 @@ pub fn state(p: &Player) -> MixState {
 }
 
 /// One page command. Toggles: `eqOn`, `bypass`, `formant`, `mono`, `limiter` (value
-/// ignored). Absolute: `band<i>`, `preamp`, `balance`, `volume` (at or below the floor:
-/// mute). Steps by `value`: `preampStep`, `balanceStep`, `volumeStep`. `preset` and `mode`
+/// ignored). Absolute: `band<i>`, `preamp`, `balance`, `volume` (below -60 dB: mute).
+/// Steps by `value`: `preampStep`, `balanceStep`, `volumeStep`. `preset` and `mode`
 /// take an index; `autoPreamp` has no value. Returns false for an unknown name or index.
 pub fn apply(p: &mut Player, name: &str, value: f64) -> bool {
     let v = value as f32;
@@ -119,7 +121,6 @@ pub fn apply(p: &mut Player, name: &str, value: f64) -> bool {
         "autoPreamp" => MixAction::AutoPreamp,
         "preamp" => MixAction::Preamp(v),
         "balance" => MixAction::Balance(v),
-        "volume" if value <= VOLUME_RANGE.0 => MixAction::Volume(f32::NEG_INFINITY),
         "volume" => MixAction::Volume(v),
         "preampStep" => MixAction::PreampStep(v),
         "balanceStep" => MixAction::BalanceStep(v),
@@ -169,7 +170,7 @@ pub mod qobject {
 
     extern "RustQt" {
         /// The EQ & Mix page's state, seen by QML as `MixModel { }`. Call `sync(player)` from
-        /// `PlayerModel.ticked` and `act(player, name, value)` for every change.
+        /// `PlayerModel.ticked`; changes go through `PlayerModel`'s `trainerAct`/`mixAct`.
         #[qobject]
         #[qml_element]
         #[qproperty(bool, eq_on, cxx_name = "eqOn", READ, WRITE, NOTIFY)]
@@ -194,18 +195,6 @@ pub mod qobject {
         /// itself, synchronously, on the GUI thread, not from inside one of its own calls).
         #[qinvokable]
         unsafe fn sync(self: Pin<&mut MixModel>, player: *mut PlayerModel);
-
-        /// One command (see [`apply`](super::apply)); true when the name is known.
-        ///
-        /// # Safety
-        /// As `sync`.
-        #[qinvokable]
-        unsafe fn act(
-            self: Pin<&mut MixModel>,
-            player: *mut PlayerModel,
-            name: &QString,
-            value: f64,
-        ) -> bool;
 
         /// `31.5 Hz`, `1 kHz` (constant text, by band index).
         #[qinvokable]
@@ -325,24 +314,5 @@ impl qobject::MixModel {
         };
         let s = state(p);
         self.show(&s);
-    }
-
-    /// # Safety
-    /// See the bridge.
-    pub unsafe fn act(
-        self: Pin<&mut Self>,
-        player: *mut crate::player::qobject::PlayerModel,
-        name: &QString,
-        value: f64,
-    ) -> bool {
-        // SAFETY: as `sync`; the exclusive borrow lives for this call only.
-        let ok = unsafe {
-            crate::player::with_model_player(player, |p| apply(p, &name.to_string(), value))
-        };
-        if ok == Some(true) {
-            // SAFETY: as above, shared again.
-            unsafe { self.sync(player) };
-        }
-        ok == Some(true)
     }
 }

@@ -167,7 +167,7 @@ pub mod qobject {
 
     extern "RustQt" {
         /// The Trainer page's state, seen by QML as `TrainerModel { }`. Call `sync(player)`
-        /// from `PlayerModel.ticked` and `act(player, name, value)` for every change.
+        /// from `PlayerModel.ticked`; changes go through `PlayerModel`'s `trainerAct`/`mixAct`.
         #[qobject]
         #[qml_element]
         #[qproperty(f64, start, READ, WRITE, NOTIFY)]
@@ -193,18 +193,6 @@ pub mod qobject {
         /// itself, synchronously, on the GUI thread, not from inside one of its own calls).
         #[qinvokable]
         unsafe fn sync(self: Pin<&mut TrainerModel>, player: *mut PlayerModel);
-
-        /// One command (see [`apply`](super::apply)); true when the name is known.
-        ///
-        /// # Safety
-        /// As `sync`.
-        #[qinvokable]
-        unsafe fn act(
-            self: Pin<&mut TrainerModel>,
-            player: *mut PlayerModel,
-            name: &QString,
-            value: f64,
-        ) -> bool;
     }
 }
 
@@ -283,24 +271,5 @@ impl qobject::TrainerModel {
         };
         let s = state(p);
         self.show(&s);
-    }
-
-    /// # Safety
-    /// See the bridge.
-    pub unsafe fn act(
-        self: Pin<&mut Self>,
-        player: *mut crate::player::qobject::PlayerModel,
-        name: &QString,
-        value: f64,
-    ) -> bool {
-        // SAFETY: as `sync`; the exclusive borrow lives for this call only.
-        let ok = unsafe {
-            crate::player::with_model_player(player, |p| apply(p, &name.to_string(), value))
-        };
-        if ok == Some(true) {
-            // SAFETY: as above, shared again.
-            unsafe { self.sync(player) };
-        }
-        ok == Some(true)
     }
 }

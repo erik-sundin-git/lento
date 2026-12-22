@@ -8,7 +8,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
 use lento_audio_out::{NullOutput, SystemClock};
-use lento_engine::{AudioPlayback, Engine, EngineConfig};
+use lento_engine::{AudioPlayback, Engine, EngineConfig, Event};
 use lento_gui_qt::mix::{self, qobject as mix_q};
 use lento_gui_qt::player::{Player, Setup};
 use lento_gui_qt::trainer::{self, qobject as trainer_q};
@@ -16,8 +16,8 @@ use lento_gui_qt::worker::Done;
 
 use crate::snapshot::assert_snapshot_tol;
 
-/// 0.1 %: about 270 of 273600 pixels; the observed glyph jitter is under 80.
-const PAGE_TOLERANCE: f64 = 0.001;
+/// 0.03 %: about 80 of 273600 pixels (the observed glyph jitter is under 80).
+const PAGE_TOLERANCE: f64 = 0.0003;
 
 fn rig() -> (Player, Receiver<Done>) {
     let clock = Arc::new(SystemClock::default());
@@ -84,10 +84,13 @@ fn mix_values_go_through_the_planner() {
 #[test]
 fn mix_volume_floor_mutes_and_steps_come_back() {
     let mut p = player();
+    // -60 dB itself is not mute (as `put_volume`); below it is.
     assert!(mix::apply(&mut p, "volume", -60.0));
+    assert!(!mix::state(&p).muted);
+    assert!(mix::apply(&mut p, "volume", -61.0));
     let s = mix::state(&p);
     assert!(s.muted);
-    assert_eq!(s.volume, -60.0);
+    assert_eq!(s.volume, mix::MUTE_DB);
     assert!(mix::apply(&mut p, "volume", -6.0));
     assert!(!mix::state(&p).muted);
     assert!(mix::apply(&mut p, "volumeStep", 0.5));
@@ -181,16 +184,7 @@ fn page_models_have_constant_texts_and_ignore_a_missing_player() {
     // SAFETY: a null player is allowed.
     unsafe { m.pin_mut().sync(std::ptr::null_mut()) };
     assert!(m.eq_on());
-    let mut t = trainer_q::new_trainer_model();
-    // SAFETY: as above.
-    let ok = unsafe {
-        t.pin_mut().act(
-            std::ptr::null_mut(),
-            &cxx_qt_lib::QString::from("start"),
-            60.0,
-        )
-    };
-    assert!(!ok);
+    let t = trainer_q::new_trainer_model();
     assert_eq!(*t.every(), 2);
 }
 
@@ -217,4 +211,40 @@ fn mix_page_matches_golden() {
         &["--qml", &page_url(), "--page", "mix"],
         PAGE_TOLERANCE,
     );
+}
+
+#[test]
+fn trainer_gate_steps_on_a_loop_wrap_and_the_chime_reaches_the_engine() {
+    let (mut p, done) = rig();
+    p.open(song("gate"));
+    let end = Instant::now() + Duration::from_secs(20);
+    while p.view().duration < 5.0 {
+        while let Ok(d) = done.try_recv() {
+            p.done(d);
+        }
+        p.tick(Instant::now());
+        assert!(Instant::now() < end, "song did not load");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    p.set_loop(1.0, 3.0);
+    for (n, v) in [
+        ("gate", 1.0),
+        ("start", 95.0),
+        ("target", 100.0),
+        ("step", 5.0),
+        ("every", 1.0),
+    ] {
+        assert!(trainer::apply(&mut p, n, v));
+    }
+    assert!(trainer::apply(&mut p, "toggle", 0.0));
+    assert_eq!(trainer::state(&p).gate_speed, 95.0);
+    assert_eq!(p.chimes_sent(), 0);
+    // A pass without a confirmed clean pass does not step.
+    p.handle_event(Event::LoopWrapped { pass: 1 }, Instant::now());
+    assert_eq!(trainer::state(&p).gate_speed, 95.0);
+    assert!(trainer::apply(&mut p, "confirm", 0.0));
+    p.handle_event(Event::LoopWrapped { pass: 2 }, Instant::now());
+    assert_eq!(trainer::state(&p).gate_speed, 100.0);
+    // The target is reached: one chime cue went to the engine.
+    assert_eq!(p.chimes_sent(), 1);
 }

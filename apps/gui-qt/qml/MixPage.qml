@@ -15,7 +15,8 @@ Item {
     readonly property MixModel model: mix
 
     function act(name: string, value: real): void {
-        mix.act(root.player, name, value)
+        if (root.player && root.player.mixAct(name, value))
+            mix.sync(root.player)
     }
 
     // `+3.5` / `0` / `-6`.
@@ -220,7 +221,7 @@ Item {
                         objectName: "volume"
                         name: Tr.t("mix-volume")
                         value: mix.volume
-                        from: -60
+                        from: -61 // one step below -60 dB is mute
                         to: 12
                         step: 1
                         fineStep: 0.5

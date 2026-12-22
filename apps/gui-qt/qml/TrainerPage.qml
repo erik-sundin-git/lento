@@ -15,7 +15,8 @@ Item {
     readonly property TrainerModel model: trainer
 
     function act(name: string, value: real): void {
-        trainer.act(root.player, name, value)
+        if (root.player && root.player.trainerAct(name, value))
+            trainer.sync(root.player)
     }
 
     Accessible.role: Accessible.Pane

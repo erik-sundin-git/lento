@@ -51,6 +51,7 @@ pub struct Player {
     shown: Shown,
     drained: u64,
     driver: TrainerDriver,
+    chimes_sent: u32,
 }
 
 impl Player {
@@ -77,6 +78,7 @@ impl Player {
             shown: Shown::default(),
             drained: 0,
             driver: TrainerDriver::default(),
+            chimes_sent: 0,
         }
     }
 
@@ -242,7 +244,7 @@ impl Player {
         for c in self.driver.observe(&mut self.view) {
             self.send(c);
         }
-        while self.driver.take_chime() {} // no chime sound yet
+        self.send_chimes();
         if !self.view.msg.is_empty() {
             self.status = std::mem::take(&mut self.view.msg);
         }
@@ -381,6 +383,25 @@ impl Player {
     pub fn edit_view(&mut self, f: impl FnOnce(&mut View)) {
         f(&mut self.view);
     }
+
+    /// One chime cue per target reached (TRAIN-002 AC4); the driver checks the setting.
+    fn send_chimes(&mut self) {
+        while self.driver.take_chime() {
+            self.chimes_sent += 1;
+            self.send(lento_control::trainer_ui::chime());
+        }
+    }
+
+    /// Chime cues sent to the engine so far (tests).
+    pub fn chimes_sent(&self) -> u32 {
+        self.chimes_sent
+    }
+
+    /// An engine event as `tick` handles it (tests send `LoopWrapped` this way).
+    pub fn handle_event(&mut self, ev: Event, now: Instant) {
+        self.on_event(ev, now);
+        self.send_chimes();
+    }
     // End Q9.
 
     /// Run a player action through the planner (a key, a button).
@@ -458,6 +479,15 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "setDragging"]
         fn set_dragging(self: Pin<&mut PlayerModel>, on: bool);
+        // Q9: the drawer pages' commands (`trainer::apply`, `mix::apply`); true when the
+        // name is known.
+        #[qinvokable]
+        #[cxx_name = "trainerAct"]
+        fn trainer_act(self: Pin<&mut PlayerModel>, name: &QString, value: f64) -> bool;
+        #[qinvokable]
+        #[cxx_name = "mixAct"]
+        fn mix_act(self: Pin<&mut PlayerModel>, name: &QString, value: f64) -> bool;
+        // End Q9.
         /// A key press (`QKeyEvent` key, modifiers, text) from the window-level filter: runs
         /// the bound player action and returns "act"; a window-level action returns its name
         /// (`keys::ui_name`); "" when the key is not bound (SPEC-GUI-020).
@@ -509,22 +539,6 @@ impl PlayerModelRust {
     pub fn player(&self) -> Option<&Player> {
         self.player.as_ref()
     }
-}
-
-/// Run `f` on the player behind `model` (null or no engine: `None`).
-///
-/// # Safety
-/// `model` is null or points to a live `PlayerModel`, on the GUI thread, with no other
-/// borrow of it live (QML calls from its own handlers, never from inside `PlayerModel`).
-pub unsafe fn with_model_player<R>(
-    model: *mut qobject::PlayerModel,
-    f: impl FnOnce(&mut Player) -> R,
-) -> Option<R> {
-    // SAFETY: the caller's contract.
-    let m = unsafe { model.as_mut() }?;
-    // SAFETY: the object is not moved out of the pin.
-    let mut pin = unsafe { Pin::new_unchecked(m) };
-    pin.as_mut().rust_mut().player.as_mut().map(f)
 }
 
 impl Default for PlayerModelRust {
@@ -671,6 +685,22 @@ impl qobject::PlayerModel {
     pub fn set_dragging(self: Pin<&mut Self>, on: bool) {
         self.with(|p| p.set_dragging(on));
     }
+
+    // Q9:
+    pub fn trainer_act(self: Pin<&mut Self>, name: &QString, value: f64) -> bool {
+        let name = name.to_string();
+        let mut ok = false;
+        self.with(|p| ok = crate::trainer::apply(p, &name, value));
+        ok
+    }
+
+    pub fn mix_act(self: Pin<&mut Self>, name: &QString, value: f64) -> bool {
+        let name = name.to_string();
+        let mut ok = false;
+        self.with(|p| ok = crate::mix::apply(p, &name, value));
+        ok
+    }
+    // End Q9.
 
     pub fn handle_key(
         self: Pin<&mut Self>,
