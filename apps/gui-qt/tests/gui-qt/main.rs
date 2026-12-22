@@ -22,6 +22,7 @@ mod qmltest;
 mod smoke;
 mod snapshot;
 mod stage;
+mod stems;
 mod tr_style;
 mod wave;
 mod wave_input;

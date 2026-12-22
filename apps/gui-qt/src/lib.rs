@@ -15,6 +15,7 @@ pub mod mix;
 pub mod player;
 pub mod playlist;
 pub mod settings;
+pub mod stems;
 pub mod style;
 pub mod tick;
 pub mod tr;

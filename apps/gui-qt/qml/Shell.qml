@@ -190,8 +190,22 @@ Item {
         anchors.right: root.drawerShown ? drawerEdge.left : parent.right
 
         Waveform {
-            anchors.fill: parent
+            anchors.top: parent.top
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: stemStrip.top
             playerModel: root.player
+        }
+
+        // Q10: the stem mixer strip (no height without stems).
+        StemStrip {
+            id: stemStrip
+            objectName: "stemStrip"
+            player: root.player
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            height: implicitHeight
         }
     }
 

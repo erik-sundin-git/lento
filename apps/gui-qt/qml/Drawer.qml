@@ -50,6 +50,13 @@ Rectangle {
                 font.pixelSize: LentoStyle.fontSize
                 Accessible.name: text.replace("&&", "&")
             }
+            // Q10:
+            TabButton {
+                text: Tr.t("drawer-tab-stems").replace("&", "&&")
+                implicitHeight: LentoStyle.minControl
+                font.pixelSize: LentoStyle.fontSize
+                Accessible.name: text.replace("&&", "&")
+            }
         }
 
         StackLayout {
@@ -68,6 +75,9 @@ Rectangle {
                 player: root.player
             }
             ExportPage {}
+            StemsPanel {
+                player: root.player
+            }
         }
     }
 

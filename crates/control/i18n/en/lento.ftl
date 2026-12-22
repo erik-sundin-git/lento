@@ -852,3 +852,26 @@ qt-settings-style = Controls style
 qt-settings-style-hint = auto, Fusion, Material, ... Applies after a restart.
 qt-settings-saved-hint = Changes apply at once and are saved to the config file.
 qt-settings-scale-value = { $percent } %
+
+# Q10: stems panel, mixer strip, key label
+stems-no-cache = There is no stem cache directory.
+stems-no-split = There are no stems of this song to split again; split the song first.
+stems-state-none = No stems for this song yet
+stems-state-cached = Stems loaded from the cache ({ $model })
+stems-state-ready = Stems ready ({ $model })
+stems-backend-builtin = Built-in model { $model }
+stems-backend-demucs = Demucs (external tool)
+stems-backend-audio-separator = audio-separator (external tool)
+stems-choose-model = Model for the split
+stems-resplit-stem = Stem to split again
+stems-resplit-profile = Profile for the second pass
+stems-resplit = Split again
+stems-resplitting = Splitting { $stem } again, { $percent }%
+stems-presets = Presets
+stem-lead = lead
+stem-backing = backing
+qt-stems-strip = Stem mixer
+key-major = { $note } major
+key-minor = { $note } minor
+key-label = Key: { $key }
+key-label-shifted = Key: { $key } → { $shifted }

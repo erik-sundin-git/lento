@@ -30,6 +30,9 @@ fn main() {
             .qml_file("qml/MixPage.qml")
             .qml_file("qml/ToggleButton.qml")
             .qml_file("qml/ExportPage.qml")
+            .qml_file("qml/StemsPanel.qml")
+            .qml_file("qml/StemStrip.qml")
+            .qml_file("qml/KeyLabel.qml")
             .qml_file("qml/SettingsForm.qml")
             .qml_file("qml/SettingsDialog.qml")
             .qml_file("qml/FirstRun.qml")
@@ -59,7 +62,7 @@ fn main() {
     .file("src/wave.rs")
     .file("src/loops.rs")
     .file("src/files.rs")
-    .files(["src/trainer.rs", "src/mix.rs"])
+    .files(["src/trainer.rs", "src/mix.rs", "src/stems.rs"])
     .cpp_files(["cpp/waveformitem.h", "cpp/waveformitem.cpp"])
     .build();
 }

@@ -38,6 +38,12 @@ fn file(root: &Path, fast_id: &str) -> Option<PathBuf> {
     ok.then(|| root.join(fast_id).join(format!("algo-{ALGO_VERSION}.json")))
 }
 
+/// The detected key as `(tonic, minor)`: pitch class 0 = C .. 11 = B, and whether it is minor
+/// (the GUI shows it and transposes it with the pitch shift).
+pub fn key_of(a: &Analysis) -> Option<(u8, bool)> {
+    a.key.map(|k| (k.tonic % 12, k.mode == Mode::Minor))
+}
+
 /// The cached analysis of `fast_id` for this algorithm version, if any.
 pub fn cached(root: &Path, fast_id: &str) -> Option<Analysis> {
     let v: Value = serde_json::from_slice(&std::fs::read(file(root, fast_id)?).ok()?).ok()?;
