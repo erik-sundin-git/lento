@@ -31,6 +31,7 @@ Item {
 
     // The Help dialog is Q6's: it listens to this.
     signal helpRequested
+    signal saveRequested // Q20: Ctrl+S / File > Save, before `player.saveSession()`
 
     function clampWidth(w: real, lo: real, hi: real): real {
         return Math.max(lo, Math.min(hi, w))
@@ -83,8 +84,10 @@ Item {
         function onRequested(name) {
             if (name === "open")
                 openDialog.open()
-            else if (name === "save")
-                root.player.saveSession() // Q20
+            else if (name === "save") {
+                root.saveRequested() // Q20
+                root.player.saveSession()
+            }
         }
     }
 

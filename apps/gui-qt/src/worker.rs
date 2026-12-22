@@ -27,16 +27,51 @@ use lento_render::background::{Request, Running as ExportRun, Update};
 use lento_session::Store;
 
 /// Q20: a song's session target, shared by the worker (saves) and the GUI thread (the last save).
-pub type SharedCtx = Arc<std::sync::Mutex<SessionCtx>>;
+pub type SharedCtx = Arc<Shared>;
 
-/// Q20: writes the session through `ctx` and clears what that write consumed (the relink and the
-/// set-aside of a corrupt file).
-pub fn write_session(ctx: &SharedCtx, session: &lento_session::Session) -> Result<(), String> {
-    let mut c = ctx
+/// Q20: the target and the order of its writes. A snapshot gets a number when it is taken
+/// ([`Shared::stamp`]); a write of a snapshot older than the last one written is skipped, so a
+/// queued autosave can never land after the final save.
+#[derive(Debug)]
+pub struct Shared {
+    /// The target and the number of the newest snapshot written.
+    inner: std::sync::Mutex<(SessionCtx, u64)>,
+    next: std::sync::atomic::AtomicU64,
+}
+
+impl Shared {
+    pub fn new(ctx: SessionCtx) -> Self {
+        Self {
+            inner: std::sync::Mutex::new((ctx, 0)),
+            next: std::sync::atomic::AtomicU64::new(1),
+        }
+    }
+
+    /// The number for a snapshot taken now.
+    pub fn stamp(&self) -> u64 {
+        self.next.fetch_add(1, Ordering::SeqCst)
+    }
+}
+
+/// Q20: writes snapshot `seq` of the session through `ctx` and clears what that write consumed
+/// (the relink and the set-aside of a corrupt file). A snapshot older than the last one
+/// written is skipped (`Ok`).
+pub fn write_session(
+    ctx: &SharedCtx,
+    seq: u64,
+    session: &lento_session::Session,
+) -> Result<(), String> {
+    let mut g = ctx
+        .inner
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if seq < g.1 {
+        return Ok(());
+    }
+    let (c, last) = &mut *g;
     c.save(session)?;
     (c.relink, c.corrupt, c.existed) = (None, false, true);
+    *last = seq;
     Ok(())
 }
 
@@ -69,6 +104,9 @@ pub enum Job {
     // itself on quit (`SharedCtx`).
     Save {
         ctx: SharedCtx,
+        seq: u64,
+        /// The engine's song counter when the snapshot was taken.
+        song: u64,
         session: Box<lento_session::Session>,
         manual: bool,
     },
@@ -112,6 +150,7 @@ pub enum Done {
     /// Q20: a save finished.
     Saved {
         manual: bool,
+        song: u64,
         result: Result<(), String>,
     },
     Analysed {
@@ -145,7 +184,7 @@ impl std::fmt::Debug for Done {
                 .finish(),
             Done::Analysed { song, .. } => f.debug_struct("Analysed").field("song", song).finish(),
             Done::Relink { path, .. } => f.debug_struct("Relink").field("path", path).finish(),
-            Done::Saved { manual, result } => f
+            Done::Saved { manual, result, .. } => f
                 .debug_struct("Saved")
                 .field("manual", manual)
                 .field("ok", &result.is_ok())
@@ -351,12 +390,18 @@ fn handle(job: Job, running: &mut Running) -> Option<Done> {
         // Q20:
         Job::Save {
             ctx,
+            seq,
+            song,
             session,
             manual,
         } => {
-            let result = catch_unwind(AssertUnwindSafe(|| write_session(&ctx, &session)))
+            let result = catch_unwind(AssertUnwindSafe(|| write_session(&ctx, seq, &session)))
                 .unwrap_or_else(|e| Err(panic_text("save", &*e)));
-            Some(Done::Saved { manual, result })
+            Some(Done::Saved {
+                manual,
+                song,
+                result,
+            })
         }
         Job::Call { what, f } => catch_unwind(AssertUnwindSafe(f))
             .unwrap_or_else(|e| Some(Done::Failed(panic_text(&what, &*e)))),

@@ -51,6 +51,8 @@ pub struct Player {
     song: Option<(PathBuf, Option<SharedCtx>)>,
     /// Q20: the autosave debounce (SPEC-SESS-021).
     auto: Autosave,
+    /// Q20: the engine's song counter for the loaded song (what a save's result is matched to).
+    song_id: u64,
     /// Q12: a changed file waiting for the "same song?" answer (`yes`, `no` sessions).
     ask: Option<(PathBuf, Box<SessionCtx>, Box<SessionCtx>)>,
     /// Q12: the playlists (shared with `LibraryModel`). The active list's `Nav` is swapped into
@@ -93,6 +95,7 @@ impl Player {
             pending: None,
             song: None,
             auto: Autosave::new(),
+            song_id: 0,
             ask: None,
             status: String::new(),
             drive: FrameTick::default(),
@@ -189,14 +192,21 @@ impl Player {
             }
             Done::Analysed { .. } => {} // a song replaced meanwhile
             // Q20:
-            Done::Saved { manual, result } => match result {
+            Done::Saved {
+                manual,
+                song,
+                result,
+            } => match result {
                 Ok(()) => {
                     if manual {
                         self.status = now("files-session-saved");
                     }
                 }
                 Err(e) => {
-                    self.auto.failed(self.view.aux.clock);
+                    // The old song's failure is a status line only: the autosave is the new song's.
+                    if song == self.song_id {
+                        self.auto.failed(self.view.aux.clock);
+                    }
                     self.status = now_args("files-session-not-saved", &[("error", e)]);
                 }
             },
@@ -526,9 +536,10 @@ impl Player {
         }
         self.song = Some((
             path,
-            ctx.map(|c| std::sync::Arc::new(std::sync::Mutex::new(*c))),
+            ctx.map(|c| std::sync::Arc::new(crate::worker::Shared::new(*c))),
         ));
         self.auto = Autosave::new(); // Q20
+        self.song_id = self.engine.snapshot().song;
     }
 
     /// The song is fully decoded: analyse it on the worker (tempo grid), if analyses are on.
@@ -696,8 +707,12 @@ impl Player {
             return;
         };
         let session = Box::new(self.session_now());
+        let seq = ctx.stamp();
+        let song = self.song_id;
         let ok = self.worker.submit(Job::Save {
             ctx,
+            seq,
+            song,
             session,
             manual,
         });
@@ -728,11 +743,12 @@ impl Player {
             return;
         };
         let session = self.session_now();
+        let seq = ctx.stamp(); // newer than every queued snapshot: none of them lands after it
         let (tx, rx) = std::sync::mpsc::channel();
         let spawned = std::thread::Builder::new()
             .name("final-save".into())
             .spawn(move || {
-                let _ = tx.send(write_session(&ctx, &session));
+                let _ = tx.send(write_session(&ctx, seq, &session));
             });
         if spawned.is_err() {
             return;

@@ -321,6 +321,11 @@ fn switching_songs_saves_the_old_songs_session() {
     r.until("a loaded", |p| p.shown().duration > 7.9);
     r.player.set_speed(70.0);
     settle(&mut r);
+    // The session is not on disk yet (the autosave has not run): only the switch can write it.
+    assert!(
+        !std::fs::read_dir(dir.join("sessions")).is_ok_and(|mut d| d.next().is_some()),
+        "saved before the switch"
+    );
     // Another file: it has its own (different) content key only if the bytes differ.
     let mut bytes = std::fs::read(&b).expect("read");
     let n = bytes.len();
@@ -337,5 +342,39 @@ fn switching_songs_saves_the_old_songs_session() {
     r2.until("restored", |p| p.shown().duration > 7.9);
     settle(&mut r2);
     assert!((r2.player.shown().speed - 70.0).abs() < 1e-6);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn an_old_snapshot_written_after_the_final_one_is_skipped() {
+    use lento_control::session::{SessionCtx, Target};
+    use lento_gui_qt::worker::{Shared, write_session};
+    let dir = temp_dir("q20-order");
+    let store = lento_session::Store::new(dir.join("sessions"));
+    let key = "k".to_string();
+    let ctx = SessionCtx::new(
+        Target::Key {
+            store: store.clone(),
+            key: key.clone(),
+        },
+        Default::default(),
+        false,
+        vec![],
+        None,
+        false,
+    );
+    let shared = std::sync::Arc::new(Shared::new(ctx));
+    let (old, last) = (shared.stamp(), shared.stamp());
+    let snap = |pos: f64| lento_session::Session {
+        position_s: pos,
+        ..Default::default()
+    };
+    write_session(&shared, last, &snap(7.0)).expect("final");
+    write_session(&shared, old, &snap(1.0)).expect("stale is skipped, not an error");
+    let on_disk = store.open(&key).expect("open");
+    assert!(
+        (on_disk.session.position_s - 7.0).abs() < 1e-9,
+        "{on_disk:?}"
+    );
     let _ = std::fs::remove_dir_all(dir);
 }
