@@ -147,6 +147,38 @@ impl Player {
         &self.view
     }
 
+    // Q26:
+    /// Load the user EQ preset slots `[eq.presets.1..10]` from `c` (egui `apply_config`).
+    pub fn load_user_presets(&mut self, c: &lento_config::Config) {
+        for (i, slot) in self.view.aux.mix.presets.iter_mut().enumerate() {
+            *slot = c
+                .eq_preset(&(i + 1).to_string())
+                .map(|p| lento_control::mix::UserPreset {
+                    name: p.name,
+                    bands: p.bands,
+                    preamp_db: p.preamp_db,
+                });
+        }
+    }
+
+    /// Save the slots stored since the last call into the config file `path` (written off the
+    /// GUI thread; nothing without a path or a stored slot).
+    pub fn save_user_presets(&mut self, path: Option<PathBuf>) {
+        let stored = self.view.aux.mix.take_stored();
+        let Some(path) = path.filter(|_| !stored.is_empty()) else {
+            return;
+        };
+        let edits = stored
+            .iter()
+            .map(|(n, p)| {
+                let bands: Vec<f64> = p.bands.iter().map(|b| f64::from(*b)).collect();
+                lento_config::Edit::preset(*n, &p.name, f64::from(p.preamp_db), &bands)
+            })
+            .collect();
+        crate::settings::write_async(path, edits, |_| {});
+    }
+    // End Q26.
+
     pub fn shown(&self) -> &Shown {
         &self.shown
     }
@@ -1136,6 +1168,7 @@ impl cxx_qt::Initialize for qobject::PlayerModel {
                     &crate::settings::PlayValues::from_config(&c.config),
                     c.config.file.quality.is_some(),
                 );
+                p.load_user_presets(&c.config); // Q26
             }
             self.as_mut().rust_mut().player = Some(p);
         }

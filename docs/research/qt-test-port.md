@@ -19,9 +19,9 @@ Names are abbreviated; "tst_x" is a QML file under `tests/gui-qt/qml/`.
 | loops_panel | `loops.rs` rows, edits, undo flag; `tst_loops`; golden | `control::loop_edit`, `undo` | snapshots | Ctrl+Z / Ctrl+Shift+Z: `tst_loops::test_zz1` (Q23) |
 | markers | `loops.rs` hit test, click seek, drag, rename, esc.; `tst_loops` 1-6 | `control::actions` | labels drawn (golden) | key map to marker actions, next/prev, go-to: **ported** |
 | menu | `tst_shell` menus, greyed entries | `control::menu` | snapshot | - |
-| mix | `pages.rs` mix values/toggles/presets; `tst_pages` | `control::mix` | meter drawing, snapshots | user preset slot store/recall, meter + clip light: left |
+| mix | `pages.rs` mix values/toggles/presets; `tst_pages` | `control::mix` | snapshots | user preset slot store/recall (`pages.rs`, `tst_pages`), meter + clip light (`tst_pages`): **ported** |
 | mouse | `wave_input.rs`, `tst_wave_input`, `wave.rs` | `control::mouse` | cursor shape, pinch (egui touch) | - |
-| panels | `tst_shell` regions, resize, widths; `presenter.rs` widths saved | - | sheet/drawer 800 px layout (egui adaptive) | user EQ presets file: left |
+| panels | `tst_shell` regions, resize, widths; `presenter.rs` widths saved | - | sheet/drawer 800 px layout (egui adaptive) | user EQ presets file: **ported** (mix row) |
 | playlists | `files.rs` list ops, `player.rs` auto-advance, missing grey, step; `tst_sidebar` | `control::playlist` | - | - |
 | scenario / scenario_m4 | pieces: `player.rs`, `files.rs`, `loops.rs`, `stems.rs` | - | whole-window scripts | S14 loop x4 export: **ported (wav, FLAC, Ogg)**; S1-S7 and S9-S13 reopen: **gap** (no session save) |
 | settings | `q11.rs` values clamped, config edits, async save; `tst_pages` dialog | `config` crate | - | quality, crossfade, pre-roll, count-in, nudge step, offset **reach the engine**: **gap** (no Qt path; see Gaps) |
@@ -66,4 +66,4 @@ Names are abbreviated; "tst_x" is a QML file under `tests/gui-qt/qml/`.
 
 ## Left (not ported, in value order)
 
-user EQ presets (config file), mix meter and clip light, sheet layout at 800 px (egui-specific).
+Only the sheet layout at 800 px (egui-specific) is left; Q23-Q26 closed the rest.

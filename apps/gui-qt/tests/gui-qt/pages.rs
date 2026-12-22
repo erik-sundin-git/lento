@@ -170,6 +170,66 @@ fn trainer_runs_with_a_loop_and_resets() {
     assert_eq!(p.view().speed.percent(), 50.0);
 }
 
+/// Q26 (egui panels.rs `user_eq_presets_load_from_the_config_and_a_store_reaches_the_file`).
+#[test]
+fn user_eq_presets_load_from_the_config_and_a_store_reaches_the_file() {
+    let dir = std::env::temp_dir().join(format!("lento-gui-qt-presets-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("dir");
+    let path = dir.join("config.toml");
+    std::fs::write(
+        &path,
+        "[eq.presets.2]\nname = \"Warm\"\npreamp_db = -1.5\nbands = [3,2,1,0,0,0,0,0,0,0]\n",
+    )
+    .expect("config");
+    let flags = lento_config::Overrides {
+        config: Some(path.clone()),
+        ..Default::default()
+    };
+    let c = lento_config::load(&flags).expect("load").config;
+    let mut p = player();
+    p.load_user_presets(&c);
+    let s = mix::state(&p);
+    assert_eq!(s.slots.split('\n').nth(1), Some("Warm"));
+    assert_eq!(s.slots.split('\n').count(), 10);
+    // Recall slot 2, then store slot 3: both slots are in the file.
+    assert!(mix::apply_with(
+        &mut p,
+        "recallPreset",
+        2.0,
+        Some(path.clone())
+    ));
+    assert_eq!(mix::state(&p).bands[0], 3.0);
+    assert!(mix::apply_with(
+        &mut p,
+        "storePreset",
+        3.0,
+        Some(path.clone())
+    ));
+    assert!(!mix::apply_with(&mut p, "storePreset", 11.0, None));
+    let end = Instant::now() + Duration::from_secs(5);
+    let text = loop {
+        let t = std::fs::read_to_string(&path).expect("read");
+        if t.contains("[eq.presets.3]") || Instant::now() > end {
+            break t;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(
+        text.contains("[eq.presets.3]") && text.contains("[eq.presets.2]"),
+        "{text}"
+    );
+    // A restart: a fresh player loads both from the file.
+    let c = lento_config::load(&flags).expect("reload").config;
+    let mut q = player();
+    q.load_user_presets(&c);
+    let names = mix::state(&q).slots;
+    assert!(
+        names.split('\n').nth(2).is_some_and(|n| !n.is_empty()),
+        "{names}"
+    );
+}
+
 #[test]
 fn page_models_have_constant_texts_and_ignore_a_missing_player() {
     let mut m = mix_q::new_mix_model();

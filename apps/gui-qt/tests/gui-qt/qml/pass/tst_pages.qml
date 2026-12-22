@@ -104,6 +104,34 @@ TestCase {
         compare(p.model.balance, 100)
     }
 
+    // Q26 (egui mix.rs `the_meter_shows_the_given_gain_reduction_and_the_clip_light_...`).
+    function test_mix_meter_and_clip_light_show_the_model_values() {
+        const p = createTemporaryObject(mixComp, tc)
+        p.model.gr = 3.5
+        p.model.clip = false
+        compare(find(p, "meter").Accessible.name.indexOf("3.5") >= 0, true)
+        compare(find(p, "clip").Accessible.name, Tr.t("mix-clip-off"))
+        p.model.gr = 7
+        p.model.clip = true
+        compare(find(p, "meter").Accessible.name.indexOf("7.0") >= 0, true)
+        compare(find(p, "clip").Accessible.name, Tr.t("mix-clip-on"))
+    }
+
+    // Q26 (egui mix.rs `user_slot_stores_and_recalls_through_the_menu`).
+    function test_mix_user_slot_stores_and_recalls() {
+        const p = createTemporaryObject(mixComp, tc)
+        p.act("preset", 2)
+        const bass = Array.from(p.model.bands)
+        const slot = () => String(p.model.slots).split("\n")[1]
+        compare(slot(), "")
+        p.act("storePreset", 2)
+        compare(slot(), "Preset 2")
+        p.act("preset", 0)
+        compare(p.model.bands[0], 0)
+        p.act("recallPreset", 2)
+        compare(Array.from(p.model.bands), bass)
+    }
+
     function test_mix_controls_have_accessible_names() {
         checkNames(createTemporaryObject(mixComp, tc), "mix")
     }
