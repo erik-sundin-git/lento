@@ -302,9 +302,9 @@ pub fn release(version: &str) -> Result<(), String> {
         return Err("working tree is not clean".into());
     }
     let branch = capture(&["git", "rev-parse", "--abbrev-ref", "HEAD"])?;
-    if branch.trim() != "main" {
+    if branch.trim() != "master" {
         return Err(format!(
-            "on branch `{}`, releases are cut from main",
+            "on branch `{}`, releases are cut from master",
             branch.trim()
         ));
     }
@@ -328,7 +328,9 @@ pub fn release(version: &str) -> Result<(), String> {
         .args(["commit", "-a", "-m", &format!("release: {version}")])
         .current_dir(&root))?;
     eprintln!("release: committed {version}. Tag it yourself (owner step):");
-    eprintln!("  git tag -s v{version} -m \"Lento {version}\" && git push origin main v{version}");
+    eprintln!(
+        "  git tag -s v{version} -m \"Lento {version}\" && git push origin master v{version}"
+    );
     Ok(())
 }
 

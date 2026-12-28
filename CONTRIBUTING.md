@@ -33,7 +33,7 @@ the CLA; please read them.
 
 ## 3. Workflow
 
-- Branch from `main`, one issue per PR, about 400 changed lines or fewer.
+- Branch from `master`, one issue per PR, about 400 changed lines or fewer.
 - Write tests first, from the issue's acceptance criteria.
 - Every new source file gets an SPDX header (`SPDX-License-Identifier: GPL-3.0-or-later`).
 - If you change a crate's public API, update its summary in `docs/api/<crate>.md` in the same PR.

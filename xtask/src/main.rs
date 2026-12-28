@@ -513,7 +513,7 @@ fn check_changed(args: &[String]) -> Result<(), String> {
     }
     let base = match base {
         Some(b) => b,
-        None => capture(&["git", "merge-base", "HEAD", "main"])?
+        None => capture(&["git", "merge-base", "HEAD", "master"])?
             .trim()
             .to_string(),
     };

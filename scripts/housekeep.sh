@@ -7,7 +7,7 @@ YES=0
 act() { if [ $YES = 1 ]; then "$@"; fi; }
 here=$(git rev-parse --show-toplevel)
 main_wt=$(git worktree list --porcelain | awk '/^worktree /{print $2; exit}')
-merged=$(git branch --merged main --format='%(refname:short)')
+merged=$(git branch --merged master --format='%(refname:short)')
 echo "== worktrees ($([ $YES = 1 ] && echo ACTING || echo dry run))"
 
 check() {
@@ -17,7 +17,7 @@ check() {
   # A detached HEAD may hold commits on no branch: never remove it automatically.
   if [ -z "$br" ]; then echo "skip $wt (detached HEAD)"; return 0
   elif ! git show-ref -q --verify "refs/heads/$br"; then why="branch gone"
-  elif [ "$br" != main ] && grep -qxF "$br" <<<"$merged"; then why="merged"
+  elif [ "$br" != master ] && grep -qxF "$br" <<<"$merged"; then why="merged"
   else return 0; fi
   if [ ! -d "$wt" ]; then echo "skip $wt (missing dir, run git worktree prune)"; return 0; fi
   if [ -n "$(git -C "$wt" status --porcelain 2>/dev/null)" ]; then echo "skip $wt (uncommitted)"; return 0; fi
@@ -39,7 +39,7 @@ while read -r k v; do
 done < <(git worktree list --porcelain; echo)
 
 echo "== merged branches without a worktree (agent leftovers)"
-for b in $(git branch --merged main --format='%(refname:short)' | grep -E '^(worktree-agent-|agent/)'); do
+for b in $(git branch --merged master --format='%(refname:short)' | grep -E '^(worktree-agent-|agent/)'); do
   git worktree list --porcelain | grep -qxF "branch refs/heads/$b" && continue
   echo "branch $b"; act git branch -d "$b"
 done

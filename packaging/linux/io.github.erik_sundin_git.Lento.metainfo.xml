@@ -39,7 +39,7 @@
   <!-- Screenshot images are left work: add them under packaging/linux/screenshots/. -->
   <screenshots>
     <screenshot type="default">
-      <image>https://raw.githubusercontent.com/erik-sundin-git/lento/main/packaging/linux/screenshots/main.png</image>
+      <image>https://raw.githubusercontent.com/erik-sundin-git/lento/master/packaging/linux/screenshots/main.png</image>
     </screenshot>
   </screenshots>
   <releases>

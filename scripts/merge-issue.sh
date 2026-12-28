@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Merge an agent branch into main with the routine conflict handling.
+# Merge an agent branch into master with the routine conflict handling.
 # Usage: scripts/merge-issue.sh [--no-check] <branch>
 set -euo pipefail
 
@@ -16,7 +16,7 @@ done
 [ -n "$branch" ] || { echo "usage: $0 [--no-check] <branch>" >&2; exit 2; }
 
 cd "$(git rev-parse --show-toplevel)"
-[ "$(git branch --show-current)" = main ] || { echo "not on main" >&2; exit 1; }
+[ "$(git branch --show-current)" = master ] || { echo "not on master" >&2; exit 1; }
 [ -z "$(git status --porcelain)" ] || { echo "working tree is not clean" >&2; exit 1; }
 
 note=""
@@ -49,4 +49,4 @@ if [ "$check" = 1 ]; then
         exit 1
     fi
 fi
-echo "merged $branch into main at $(git rev-parse --short HEAD)$note: $result"
+echo "merged $branch into master at $(git rev-parse --short HEAD)$note: $result"

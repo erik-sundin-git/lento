@@ -23,7 +23,7 @@ covered by lower-crate test Y). Grep `docs/milestones/*ac-audit*.md` for each re
 those rows **AUDIT** so the leader updates the audits. Do not edit the audits yourself.
 
 ## Rules
-Branch `agent/test-cuts-<crate>` from main. Commit WIP every ~100 lines. Check with
+Branch `agent/test-cuts-<crate>` from master. Commit WIP every ~100 lines. Check with
 `nix develop -c cargo xtask check --changed` (output small). Report test counts before/after
 (`cargo nextest list -p <pkg> 2>/dev/null | wc -l`).
 

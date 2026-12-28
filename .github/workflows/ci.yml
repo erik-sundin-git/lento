@@ -2,7 +2,7 @@
 name: ci
 on:
   push:
-    branches: [main]
+    branches: [master]
     # Docs-only commits (handoffs, packs) build nothing.
     paths-ignore: ['docs/**', '**.md']
   pull_request:
@@ -10,7 +10,7 @@ on:
     types: [opened, synchronize, reopened, labeled, unlabeled]
     paths-ignore: ['docs/**', '**.md']
 
-# A newer push to the same PR cancels the older run; runs on main always finish.
+# A newer push to the same PR cancels the older run; runs on master always finish.
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -113,7 +113,7 @@ jobs:
           path: /home/runner/.cache/sccache
           key: sccache-qt-${{ steps.qt.outputs.version }}-${{ hashFiles('Cargo.lock', 'flake.lock') }}-${{ github.sha }}
   bench:
-    # Release-mode budgets: on main only, not on every PR push.
+    # Release-mode budgets: on master only, not on every PR push.
     if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     steps:

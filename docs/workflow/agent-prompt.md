@@ -6,7 +6,7 @@ Agents read this file once; the orchestrator does not repeat it in prompts.
 
 ## Slots (the orchestrator fills these)
 - **Issue:** `<M#-NN title>` and its text (ACs as a numbered list).
-- **Branch:** `agent/<issue>-<slug>` from `main`.
+- **Branch:** `agent/<issue>-<slug>` from `master`.
 - **Read:** `<spec IDs>`, `<ADR §>`, the `## Summary` of `docs/api/<crate>.md` for each crate you use.
 - **Change:** `<exact files and functions, grepped by the orchestrator>`. Do not explore beyond them.
 - **Do not touch:** `<files other running agents own (collision rule)>`.
