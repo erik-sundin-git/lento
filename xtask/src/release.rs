@@ -265,6 +265,11 @@ fn join_lines(lines: Vec<String>, original: &str) -> String {
     s
 }
 
+/// Releases are cut from `master` or a maintenance branch such as `release/1.0`.
+fn is_release_branch(branch: &str) -> bool {
+    branch == "master" || branch.starts_with("release/")
+}
+
 /// `cargo xtask release <version>`: validate, bump, commit, print the tag command.
 pub fn release(version: &str) -> Result<(), String> {
     if !is_version(version) {
@@ -278,10 +283,10 @@ pub fn release(version: &str) -> Result<(), String> {
         return Err("working tree is not clean".into());
     }
     let branch = capture(&["git", "rev-parse", "--abbrev-ref", "HEAD"])?;
-    if branch.trim() != "main" {
+    let branch = branch.trim();
+    if !is_release_branch(branch) {
         return Err(format!(
-            "on branch `{}`, releases are cut from main",
-            branch.trim()
+            "on branch `{branch}`, releases are cut from master or release/*"
         ));
     }
     let read = |p: &str| std::fs::read_to_string(root.join(p)).map_err(|e| format!("{p}: {e}"));
@@ -304,7 +309,9 @@ pub fn release(version: &str) -> Result<(), String> {
         .args(["commit", "-a", "-m", &format!("release: {version}")])
         .current_dir(&root))?;
     eprintln!("release: committed {version}. Tag it yourself (owner step):");
-    eprintln!("  git tag -s v{version} -m \"Lento {version}\" && git push origin main v{version}");
+    eprintln!(
+        "  git tag -s v{version} -m \"Lento {version}\" && git push origin {branch} v{version}"
+    );
     Ok(())
 }
 
@@ -439,6 +446,12 @@ mod tests {
         let got = bump_cargo_toml(t, "0.4.0").unwrap();
         assert_eq!(got, t.replace("0.3.0", "0.4.0"));
         assert!(bump_cargo_toml("x = 1\n", "0.4.0").is_err());
+    }
+
+    #[test]
+    fn releases_are_cut_from_master_or_a_release_branch() {
+        assert!(is_release_branch("master") && is_release_branch("release/1.0"));
+        assert!(!is_release_branch("main") && !is_release_branch("agent/release/1.0"));
     }
 
     #[test]
