@@ -266,3 +266,118 @@ fn right_click_on_a_recent_file_adds_it_to_the_playlist() {
     assert_eq!(h.get_all_by_label("Blue Moon").count(), 2);
     assert!(h.query_by_label("a.wav").is_none());
 }
+
+/// `n` recent songs ("Song 1" the newest) in the sidebar, an empty playlist.
+fn recents(n: usize) -> (tempfile::TempDir, Harness<'static, App>) {
+    let d = tempfile::tempdir().unwrap();
+    let sessions = d.path().join("sessions");
+    let store = Store::new(&sessions);
+    for i in (1..=n).rev() {
+        let p = d.path().join(format!("{i}.wav"));
+        std::fs::write(&p, b"x").unwrap();
+        store.touch_recent(&p, Some(&format!("Song {i}"))).unwrap();
+    }
+    let mut h = harness(&sessions);
+    until(&mut h, "the recent list", |s| s.files().recent().len() == n);
+    h.run_steps(3);
+    (d, h)
+}
+
+fn button(h: &mut Harness<'static, App>, pos: egui::Pos2, pressed: bool) {
+    h.event(egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    });
+    h.run_steps(2);
+}
+
+/// Presses at `from` and moves to `to` in steps; the button stays down.
+fn drag(h: &mut Harness<'static, App>, from: egui::Pos2, to: egui::Pos2) {
+    h.event(egui::Event::PointerMoved(from));
+    h.run_steps(2);
+    button(h, from, true);
+    for k in 1..=8 {
+        h.event(egui::Event::PointerMoved(from.lerp(to, k as f32 / 8.0)));
+        h.run_steps(1);
+    }
+}
+
+/// The centre of the recent row `label` (the menu bar has no such label while closed).
+fn row(h: &Harness<'static, App>, label: &str) -> egui::Pos2 {
+    h.get_by_label(label).rect().center()
+}
+
+#[test]
+fn dragging_a_recent_song_onto_the_playlist_adds_it() {
+    let (_d, mut h) = recents(2);
+    let (from, to) = (row(&h, "Song 2"), row(&h, "Playlists"));
+    drag(&mut h, from, to);
+    assert!(names(&h).is_empty(), "nothing is added before the release");
+    button(&mut h, to, false);
+    assert_eq!(names(&h), ["2.wav"]);
+    // With its title, once, and the drag did not count as a click (which opens the song).
+    assert_eq!(h.get_all_by_label("Song 2").count(), 2);
+    h.run_steps(5);
+    assert_eq!(names(&h), ["2.wav"]);
+    assert_eq!(h.state().view().aux.nav.current, None);
+}
+
+#[test]
+fn a_recent_song_dropped_outside_the_playlist_is_not_added() {
+    let (_d, mut h) = recents(2);
+    let from = row(&h, "Song 2");
+    for to in [row(&h, "Song 1"), egui::pos2(900.0, 400.0)] {
+        drag(&mut h, from, to);
+        button(&mut h, to, false);
+        assert!(names(&h).is_empty());
+    }
+    // The drag is over: a later release over the playlist adds nothing.
+    let to = row(&h, "Playlists");
+    button(&mut h, to, true);
+    button(&mut h, to, false);
+    assert!(names(&h).is_empty());
+}
+
+#[test]
+fn a_missing_recent_song_cannot_be_dragged() {
+    let (d, mut h) = recents(2);
+    std::fs::remove_file(d.path().join("2.wav")).unwrap();
+    drop(h);
+    h = harness(&d.path().join("sessions"));
+    until(&mut h, "the missing mark", |s| {
+        s.files().recent().iter().any(|r| r.missing)
+    });
+    h.run_steps(3);
+    let (from, to) = (row(&h, "Song 2"), row(&h, "Playlists"));
+    drag(&mut h, from, to);
+    button(&mut h, to, false);
+    assert!(names(&h).is_empty());
+}
+
+/// A full recent list pushes the playlist below the fold: holding the song at the bottom edge
+/// scrolls it into view.
+#[test]
+fn dragging_to_the_bottom_edge_scrolls_to_the_playlist() {
+    let (_d, mut h) = recents(20);
+    let from = row(&h, "Song 1");
+    assert!(
+        row(&h, "Playlists").y > 700.0,
+        "the playlist starts out of view"
+    );
+    let edge = egui::pos2(from.x, 675.0);
+    drag(&mut h, from, edge);
+    h.run_steps(120);
+    let y = row(&h, "Playlists").y;
+    assert!(y < 640.0, "still at {y}");
+    // Away from the edge it stops scrolling; the song drops on the section now in view.
+    let to = row(&h, "Playlists");
+    h.event(egui::Event::PointerMoved(to));
+    h.run_steps(3);
+    let to = row(&h, "Playlists");
+    h.event(egui::Event::PointerMoved(to));
+    h.run_steps(2);
+    button(&mut h, to, false);
+    assert_eq!(names(&h), ["1.wav"]);
+}

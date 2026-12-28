@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- Drag a song from Recent files onto the playlist section to add it to the open playlist.
+
 ## 1.0.0-rc3 (2026-12-21)
 Fixes from testing rc2.
 
