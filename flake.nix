@@ -26,7 +26,7 @@
         let
           lento = pkgs.rustPlatform.buildRustPackage {
             pname = "lento";
-            version = "1.0.0-rc1";
+            version = "master"; # store name `lento-master`; `cargo xtask release` writes the release version, set it back to "master" after the tag
             src = pkgs.lib.cleanSourceWith {
               src = ./.;
               filter = path: type:
