@@ -176,12 +176,12 @@ impl PlaylistSet {
     }
 
     /// Adds `path` to the active list, creating "Playlist" when there is none.
-    pub fn add_active(&mut self, path: &Path) {
+    pub fn add_active(&mut self, path: &Path, title: Option<String>) -> bool {
         if self.lists.is_empty() {
             self.create("Playlist");
         }
         let a = self.active;
-        self.add(a, path, None);
+        self.add(a, path, title)
     }
 
     pub fn remove_track(&mut self, t: usize) {

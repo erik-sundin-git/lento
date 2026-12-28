@@ -5,8 +5,9 @@ import QtQuick.Controls
 import org.lento.app
 
 // The recent songs (SPEC-GUI-012): click or Enter opens, right click (or the Menu key) offers
-// "Add to playlist" with a choice of playlist, and "Remove from the list". A song whose file is
-// gone is dimmed and does not open.
+// "Add to playlist" with a choice of playlist, and "Remove from the list". Dragging a song onto
+// the playlist adds it there (`Playlists`). A song whose file is gone is dimmed and does not
+// open or drag.
 ListView {
     id: root
 
@@ -17,11 +18,16 @@ ListView {
 
     property alias contextMenu: ctxMenu
 
+    // The dragged song's path, "" when none is (read by the drop area in `Playlists`).
+    readonly property alias dragPath: ghost.path
+
     signal openRequested(string path)
 
     model: rows
     clip: true
     boundsBehavior: Flickable.StopAtBounds
+    // A mouse drag moves a song, not the list (the wheel and touch still scroll it).
+    acceptedButtons: Qt.NoButton
     Accessible.role: Accessible.List
     Accessible.name: Tr.t("qt-recent-list")
 
@@ -37,6 +43,71 @@ ListView {
         color: LentoStyle.textDim
         font.pixelSize: LentoStyle.fontSize
         wrapMode: Text.Wrap
+    }
+
+    // On the list, not the rows: a refresh of the list replaces the rows, also mid-drag.
+    DragHandler {
+        id: dragger
+        target: null
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
+        cursorShape: active ? Qt.DragMoveCursor : undefined
+        onActiveChanged: {
+            if (active)
+                ghost.begin(centroid.scenePressPosition)
+            else
+                ghost.finish()
+        }
+        onCanceled: ghost.cancel()
+    }
+
+    // The name that follows the pointer; it lives in the window, the list clips.
+    Rectangle {
+        id: ghost
+        objectName: "dragGhost"
+        property string path: ""
+        property string title: ""
+
+        function begin(press: point): void {
+            const p = root.contentItem.mapFromItem(null, press)
+            const row = root.rows[root.indexAt(p.x, p.y)]
+            if (!row || row.missing)
+                return
+            path = row.path
+            title = row.title
+            Drag.start()
+        }
+        function finish(): void {
+            if (path !== "")
+                Drag.drop()
+            path = ""
+        }
+        function cancel(): void {
+            Drag.cancel()
+            path = ""
+        }
+
+        parent: root.Window.contentItem
+        z: 1000
+        visible: path !== ""
+        x: dragger.centroid.scenePosition.x + 12 * LentoStyle.scale
+        y: dragger.centroid.scenePosition.y + 12 * LentoStyle.scale
+        width: Math.min(name.implicitWidth + 2 * LentoStyle.spacing, 240 * LentoStyle.scale)
+        height: name.implicitHeight + LentoStyle.spacing
+        color: LentoStyle.surface
+        border.color: LentoStyle.accent
+        Drag.keys: ["lento/recent"]
+        Drag.source: root
+        Drag.hotSpot: Qt.point(-12 * LentoStyle.scale, -12 * LentoStyle.scale)
+
+        Label {
+            id: name
+            anchors.centerIn: parent
+            width: parent.width - 2 * LentoStyle.spacing
+            text: ghost.title
+            elide: Text.ElideRight
+            color: LentoStyle.text
+            font.pixelSize: LentoStyle.fontSize
+        }
     }
 
     delegate: ItemDelegate {

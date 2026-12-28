@@ -6,7 +6,8 @@ import QtQuick.Layouts
 import org.lento.app
 
 // Playlists (SPEC-GUI-012): choose, create, rename and delete a playlist; add, remove and
-// reorder its tracks; previous and next track. A click on a track plays it.
+// reorder its tracks; previous and next track. A click on a track plays it. A recent song
+// dropped here (`RecentList`) joins the active playlist.
 Item {
     id: root
 
@@ -251,6 +252,28 @@ Item {
             font.pixelSize: LentoStyle.fontSize
             Layout.minimumHeight: LentoStyle.minControl
             onClicked: root.importRequested()
+        }
+    }
+
+    DropArea {
+        id: songDrop
+        objectName: "songDrop"
+        anchors.fill: parent
+        keys: ["lento/recent"]
+        onDropped: drop => {
+            const from = drop.source as RecentList
+            if (from && root.library.addRecent(from.dragPath)) {
+                drop.accept()
+                Qt.callLater(tracks.positionViewAtEnd) // show the new last row
+            }
+        }
+
+        Rectangle {
+            anchors.fill: parent
+            visible: songDrop.containsDrag
+            color: Qt.rgba(LentoStyle.accent.r, LentoStyle.accent.g, LentoStyle.accent.b, 0.18)
+            border.color: LentoStyle.accent
+            border.width: 2 * LentoStyle.scale
         }
     }
 

@@ -13,7 +13,7 @@ From top to bottom:
 5. **Practice controls:** speed (circular dial with ± buttons and 50/75/100% quick buttons), pitch semitones, pitch cents, and a trainer card (start → target, step, progress).
 6. **Status line:** audio device, sample rate, output latency, CPU use, quality mode.
 
-[v1] A collapsible **library sidebar** on the left (recent files, playlists; folders after 1.0) and a tabbed **drawer** on the right (Loops & Markers, EQ & Mix, Trainer, Export). Both can be resized by dragging their inner edge, within limits, and keep their width across runs. Right-click on a recent file offers "Add to playlist" with the existing playlists. (Owner, 2026-12-21: folders hidden for 1.0.) In MVP, recent files are in the open menu and named loops are in the header; from M4-14b they are under File > Open Recent.
+[v1] A collapsible **library sidebar** on the left (recent files, playlists; folders after 1.0) and a tabbed **drawer** on the right (Loops & Markers, EQ & Mix, Trainer, Export). Both can be resized by dragging their inner edge, within limits, and keep their width across runs. Right-click on a recent file offers "Add to playlist" with the existing playlists; dragging it onto the playlist section adds it to the open playlist (owner, 2026-12-28). (Owner, 2026-12-21: folders hidden for 1.0.) In MVP, recent files are in the open menu and named loops are in the header; from M4-14b they are under File > Open Recent.
 
 [v1] A **menu bar** above the header bar: File, Edit, View, Playback, Help. Each entry runs a `control` action and shows its keyboard shortcut. There is no icon toolbar.
 

@@ -172,15 +172,26 @@ impl Library {
         }
     }
 
-    /// Adds a recent song (with its stored title) to playlist `i`.
-    pub fn add_recent_to(&mut self, i: usize, path: &str) -> bool {
-        let title = self
-            .store
+    /// The stored title of a recent song.
+    fn recent_title(&self, path: &str) -> Option<String> {
+        self.store
             .as_ref()
             .and_then(|s| s.recent().ok())
             .and_then(|v| v.into_iter().find(|r| r.path == path))
-            .and_then(|r| r.title);
+            .and_then(|r| r.title)
+    }
+
+    /// Adds a recent song (with its stored title) to playlist `i`.
+    pub fn add_recent_to(&mut self, i: usize, path: &str) -> bool {
+        let title = self.recent_title(path);
         self.sets().add(i, Path::new(path), title)
+    }
+
+    /// Adds a recent song (with its stored title) to the active playlist, made when there is
+    /// none.
+    pub fn add_recent(&mut self, path: &str) -> bool {
+        let title = self.recent_title(path);
+        self.sets().add_active(Path::new(path), title)
     }
 
     /// A drop of `urls` (newline-separated): playlist files are imported, audio files after
@@ -194,7 +205,7 @@ impl Library {
                 if first.is_none() {
                     first = Some(p);
                 } else {
-                    self.sets().add_active(&p);
+                    self.sets().add_active(&p, None);
                 }
             }
         }
@@ -247,6 +258,10 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "addRecentTo"]
         fn add_recent_to(self: Pin<&mut LibraryModel>, i: i32, path: &QString) -> bool;
+        /// Adds a recent song to the active playlist (made when there is none).
+        #[qinvokable]
+        #[cxx_name = "addRecent"]
+        fn add_recent(self: Pin<&mut LibraryModel>, path: &QString) -> bool;
         /// Adds a file (path or URL) to the active playlist (made when there is none).
         #[qinvokable]
         #[cxx_name = "addTrack"]
@@ -413,9 +428,14 @@ impl qobject::LibraryModel {
         })
     }
 
+    pub fn add_recent(self: Pin<&mut Self>, path: &QString) -> bool {
+        let p = path.to_string();
+        self.edit(false, |l| l.add_recent(&p))
+    }
+
     pub fn add_track(self: Pin<&mut Self>, url: &QString) {
         if let Some(p) = local_path(&url.to_string()) {
-            self.edit(false, |l| l.sets().add_active(&p));
+            self.edit(false, |l| l.sets().add_active(&p, None));
         }
     }
 

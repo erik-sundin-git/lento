@@ -34,6 +34,28 @@ TestCase {
         }
     }
 
+    // As in the shell: the sidebar with the window's file drop area on top.
+    Component {
+        id: shellComp
+        Item {
+            property alias side: side
+            property alias files: files
+            width: 300
+            height: 650
+            Sidebar {
+                id: side
+                anchors.fill: parent
+                player: model
+                library: lib
+            }
+            FileDrop {
+                id: files
+                anchors.fill: parent
+                library: lib
+            }
+        }
+    }
+
     Component {
         id: dropComp
         FileDrop {
@@ -154,6 +176,66 @@ TestCase {
         compare(spy.signalArguments[0][0], "/nonexistent/one.wav")
         compare(JSON.parse(lib.tracks).filter(t => t.title === "two.flac").length, 1)
         d.handle(["file:///x/notes.txt"])
+        compare(spy.count, 1)
+    }
+
+    // Presses on `row` and moves to the middle of `target`; the button stays down.
+    function dragTo(row, target) {
+        const a = row.mapToItem(tc, row.width / 2, row.height / 2)
+        const b = target.mapToItem(tc, target.width / 2, target.height / 2)
+        mousePress(tc, a.x, a.y)
+        for (let k = 1; k <= 8; k++)
+            mouseMove(tc, a.x + (b.x - a.x) * k / 8, a.y + (b.y - a.y) * k / 8, 10, Qt.LeftButton)
+        return b
+    }
+
+    // Named to run after the tests above (they run in name order and share `lib`).
+    function test_8_a_recent_song_dragged_onto_the_playlist_is_added() {
+        while (lib.active >= 0)
+            lib.deletePlaylist(lib.active)
+        const c = createTemporaryObject(shellComp, tc)
+        const s = c.side
+        const spy = createTemporaryObject(spyComp, tc, { target: s })
+        const list = find(s, "recentList")
+        const pl = find(s, "playlists")
+        const zone = find(s, "songDrop")
+        tryVerify(() => find(list, "recentRow1") !== null)
+        const count = () => JSON.parse(lib.tracks).length
+
+        // With no playlist yet the drop makes one.
+        let b = dragTo(find(list, "recentRow1"), pl)
+        verify(list.dragPath.endsWith("seed-a.wav"))
+        tryVerify(() => zone.containsDrag)
+        verify(!c.files.containsDrag) // not a file from outside
+        compare(JSON.parse(lib.playlists).length, 0)
+        mouseRelease(tc, b.x, b.y)
+        compare(JSON.parse(lib.playlists).length, 1)
+        compare(count(), 1)
+        compare(JSON.parse(lib.tracks)[0].title, "Seed A")
+        compare(list.dragPath, "")
+        verify(!zone.containsDrag)
+        compare(spy.count, 0) // a drag is not a click
+
+        // Dropped back on the recent list: nothing.
+        b = dragTo(find(list, "recentRow1"), find(list, "recentRow0"))
+        mouseRelease(tc, b.x, b.y)
+        compare(count(), 1)
+
+        // A missing song does not drag.
+        b = dragTo(find(list, "recentRow0"), pl)
+        compare(list.dragPath, "")
+        mouseRelease(tc, b.x, b.y)
+        compare(count(), 1)
+
+        // It joins the active playlist, and a click still opens.
+        lib.createPlaylist("Other")
+        lib.selectPlaylist(1)
+        b = dragTo(find(list, "recentRow1"), pl)
+        mouseRelease(tc, b.x, b.y)
+        compare(count(), 1)
+        lib.selectPlaylist(0)
+        compare(count(), 1)
+        mouseClick(find(list, "recentRow1"))
         compare(spy.count, 1)
     }
 

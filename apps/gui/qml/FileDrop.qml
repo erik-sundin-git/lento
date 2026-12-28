@@ -8,6 +8,9 @@ import org.lento.app
 DropArea {
     id: root
 
+    // Files only: a recent song dragged inside the window belongs to the playlist.
+    keys: ["text/uri-list"]
+
     required property LibraryModel library
 
     signal openRequested(string path)

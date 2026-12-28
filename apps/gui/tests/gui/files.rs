@@ -106,7 +106,7 @@ fn tracks_reorder_remove_and_step_through_the_list() {
     l.sets().create("L");
     for n in ["a.wav", "b.wav", "c.wav"] {
         let p = file(&d, n);
-        l.sets().add_active(&p);
+        l.sets().add_active(&p, None);
     }
     l.sets().move_track(2, 0);
     assert_eq!(
@@ -129,7 +129,7 @@ fn a_missing_track_is_greyed_and_refused() {
     let d = temp("missing");
     let (l, _) = lib(&d);
     l.sets().create("L");
-    l.sets().add_active(&d.join("gone.wav"));
+    l.sets().add_active(&d.join("gone.wav"), None);
     assert_eq!(
         rows(&l.sets().tracks_json()),
         vec![("gone.wav".to_owned(), true)]

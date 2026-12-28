@@ -514,7 +514,7 @@ fn list_rig(tracks: &[PathBuf]) -> (Rig, lento_gui::files::Shared) {
         let mut s = shared.lock().expect("lock");
         s.create("L");
         for t in tracks {
-            s.add_active(t);
+            s.add_active(t, None);
         }
     }
     let r = Rig::new(Setup {
