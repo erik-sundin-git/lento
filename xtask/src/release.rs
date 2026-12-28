@@ -77,6 +77,11 @@ const MERGE_FILTER: &str = r#".[0] as $g | .[1] as $c | $g
   | .dependencies = (((.dependencies // []) + ($c.dependencies // [])) | unique_by(.ref))
   | .metadata.component.name = "lento""#;
 
+/// The AppStream spelling of a version: `1.0.0~rc1` sorts before `1.0.0`, `1.0.0-rc1` after it.
+pub fn appstream_version(version: &str) -> String {
+    version.replacen('-', "~", 1)
+}
+
 /// Check that `changelog` has a `## <version>` heading and `metainfo` a matching `<release>`.
 pub fn validate_release(version: &str, changelog: &str, metainfo: &str) -> Result<(), String> {
     let has_heading = changelog
@@ -86,6 +91,7 @@ pub fn validate_release(version: &str, changelog: &str, metainfo: &str) -> Resul
     if !has_heading {
         return Err(format!("CHANGELOG.md has no `## {version}` heading"));
     }
+    let version = appstream_version(version);
     if !metainfo.contains(&format!("<release version=\"{version}\"")) {
         return Err(format!(
             "metainfo.xml has no <release version=\"{version}\">"

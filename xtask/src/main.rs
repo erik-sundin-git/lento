@@ -983,6 +983,7 @@ mod tests {
             .collect();
         assert!(!versions.is_empty());
         for v in versions {
+            let v = super::release::appstream_version(v);
             assert!(
                 metainfo.contains(&format!("<release version=\"{v}\"")),
                 "metainfo.xml has no <release> for CHANGELOG.md {v}"
