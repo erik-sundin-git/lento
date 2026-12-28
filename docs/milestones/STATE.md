@@ -5,18 +5,17 @@ One row per open branch or run; the leader updates it on every state change. Dec
 follow-ups: `M7.md` (newest at the end). Closed rows: `M7-archive.md`, `M4-archive.md`.
 
 _2026-12-28 handover._ Qt switch Q18 merged. M7-28 landed on master (Qt) and release/1.0 (egui).
-**Concurrent work:** Codex owns Q19 in `/home/erik/lento` (Flatpak, xtask Flatpak tests, Linux
-screenshot, README, M7 notes). Claude handles release/1.0 in `/home/erik/lento-wt/M7-13`.
-Use separate checkouts. Handoff: Codex commits all of Q19 and writes "ready to merge" in row 47;
-Claude then merges and pushes `master`. Until then neither moves `master` without a note here. Share updates in `/home/erik/lento/docs/milestones/STATE.md`.
+**Concurrent work:** Codex merged Q19 into `master` in `/home/erik/lento`.
+Claude handles `release/1.0` in `/home/erik/lento-wt/M7-13`. Keep separate checkouts and share
+updates in `/home/erik/lento/docs/milestones/STATE.md`.
 Check `$XDG_RUNTIME_DIR/lento-progress/*.txt` before starting another heavy build.
 
 | # | Item | Where | Next step |
 |---|---|---|---|
-| 34 | **Qt 6 GUI rewrite (M7 priority 1)** | master | Through Q18 merged. Q19 in row 47. Plan: `docs/research/qt6-rewrite-plan.md` §9 |
+| 34 | **Qt 6 GUI rewrite (M7 priority 1)** | master | Through Q19 merged. Plan: `docs/research/qt6-rewrite-plan.md` §9 |
 | 46 | M7-28 recent song drag | master 818c27b, release/1.0 932da5e | Claude. egui: owner test passed 2026-12-28. Qt: CI run 52390502140; owner tests later. |
-| 47 | Q19 KDE Flatpak and M7-13 screenshot | `agent/M7-Q19-flatpak` | **ready to merge**. Claude merges and pushes master. Includes 3041908. Full check green under Xvfb (7m43s), offline Cargo resolution verified. Flatpak build deferred per M6-04. |
-| 48 | M7-29 Qt GUI follows the desktop palette (qt6ct/Stylix) | **master moved to it** (one commit after 818c27b) | Claude: landed; CI run 52394115621 finished. Merged into Q19 in b0c9c1d. |
+| 47 | Q19 KDE Flatpak and M7-13 screenshot | master | Merged Q19 (8e647c7) including M7-29. Full check green under Xvfb (7m43s), offline Cargo resolution verified. Flatpak build deferred per M6-04. |
+| 48 | M7-29 Qt GUI follows the desktop palette (qt6ct/Stylix) | master 3041908 | Claude: landed; CI run 52394115621 finished. Merged into Q19 in b0c9c1d. |
 | 43 | Owner checks later | — | S4 Orca/Accerciser (`docs/research/qt-a11y-checklist.md`, approved for now); portal FileDialog on a real desktop; S7 native styles |
 | 6 | batch checks | master | `m7b8` green 2026-12-22; `m7b10b` green 2026-12-22 (after Q23-Q26); CI `linux (qt)` green again (PR #3). After each batch also check CI on master |
 | 19 | Public repo | — | ruleset `main` (targets the default branch): CI `linux (lint|test|qt)` required; admin bypass (direct pushes OK) |
