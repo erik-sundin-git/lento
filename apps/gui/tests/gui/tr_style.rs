@@ -121,3 +121,10 @@ fn kde_style_is_found_only_when_its_qmldir_exists() {
     .expect("test io");
     assert!(kde_style_in(&[dir]));
 }
+
+#[test]
+fn an_empty_platform_theme_counts_as_none() {
+    use lento_gui::style::platform_theme_set;
+    assert!(platform_theme_set(Some("qt6ct")));
+    assert!(!platform_theme_set(None) && !platform_theme_set(Some("")));
+}

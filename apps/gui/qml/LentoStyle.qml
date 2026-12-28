@@ -7,7 +7,9 @@ import org.lento.app
 
 // Sizes, spacing, focus ring and colours (SPEC-GUI-030). The palettes are the egui GUI's tokens.
 // `theme` and `uiScale` start from `[gui] theme` / `ui_scale`; `system` follows the desktop
-// colour scheme (QStyleHints::colorScheme), dark when the desktop does not say.
+// colour scheme (QStyleHints::colorScheme), dark when the desktop does not say. With a Qt
+// platform theme that brings its own palette (qt6ct, as Stylix sets it up) `system` takes its
+// colours from that palette.
 QtObject {
     id: root
 
@@ -21,8 +23,15 @@ QtObject {
     readonly property string resolved: {
         if (theme === "dark" || theme === "light" || theme === "high-contrast")
             return theme
+        if (followsDesktop)
+            return luminance(desktop.window) < luminance(desktop.windowText) ? "dark" : "light"
         return Application.styleHints.colorScheme === Qt.Light ? "light" : "dark"
     }
+    // The application palette, not the window's (`ThemedWindow` sets that one from the tokens).
+    readonly property SystemPalette desktop: SystemPalette {}
+    readonly property bool followsDesktop: theme !== "dark" && theme !== "light"
+        && theme !== "high-contrast" && config.platformTheme && !isQtDefault(desktop)
+
     readonly property bool dark: resolved !== "light"
     readonly property bool highContrast: resolved === "high-contrast"
 
@@ -58,7 +67,58 @@ QtObject {
             waveFill: "#ffffff", playhead: "#ffd700", loopFill: "#66ffd700"
         }
     })
-    readonly property var colors: palette[resolved]
+    readonly property var colors: followsDesktop ? fromDesktop(desktop) : palette[resolved]
+
+    // Qt's built-in palette: the platform theme has no colours of its own or did not load.
+    function isQtDefault(p: var): bool {
+        return Qt.colorEqual(p.highlight, "#308cc6")
+    }
+
+    // WCAG relative luminance and contrast ratio.
+    function luminance(c: color): real {
+        const f = v => v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)
+        return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b)
+    }
+    function contrast(a: color, b: color): real {
+        const x = luminance(a), y = luminance(b)
+        return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05)
+    }
+    function mix(a: color, b: color, t: real): color {
+        return Qt.rgba(a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t, 1)
+    }
+    // `c` moved towards `to` until it has the contrast `min` on every colour in `on`.
+    function readable(c: color, to: color, on: var, min: real): color {
+        for (let t = 0; t < 1; t += 0.1) {
+            const m = mix(c, to, t)
+            if (on.every(b => contrast(m, b) >= min))
+                return m
+        }
+        return to
+    }
+
+    // The tokens from a desktop palette `p`. Such palettes often use one colour for several
+    // roles and do not promise contrast, so missing steps are mixed and text is kept readable.
+    function fromDesktop(p: var): var {
+        const bg = p.window
+        const ink = contrast("#ffffff", bg) > contrast("#000000", bg) ? "#ffffff" : "#000000"
+        const surface = contrast(p.button, bg) >= 1.1 ? p.button : mix(bg, ink, 0.12)
+        const panel = contrast(p.alternateBase, bg) >= 1.05 && contrast(p.alternateBase, surface) >= 1.05
+                    ? p.alternateBase : mix(bg, surface, 0.4)
+        const on = [bg, panel, surface]
+        const text = readable(p.windowText, ink, on, 4.5)
+        const accent = readable(p.highlight, text, [bg, panel], 3)
+        const inkOnAccent = contrast("#ffffff", accent) > contrast("#000000", accent) ? "#ffffff" : "#000000"
+        return {
+            bg: bg, panel: panel, surface: surface, text: text,
+            textDim: readable(p.placeholderText, text, on, 4.5),
+            border: contrast(p.mid, surface) >= 1.5 && contrast(p.mid, panel) >= 1.5
+                    ? p.mid : mix(surface, text, 0.3),
+            accent: accent,
+            onAccent: readable(p.highlightedText, inkOnAccent, [accent], 4.5),
+            waveFill: mix(accent, bg, 0.3), playhead: text,
+            loopFill: Qt.rgba(accent.r, accent.g, accent.b, 0.2)
+        }
+    }
 
     readonly property color bg: colors.bg
     readonly property color panel: colors.panel
