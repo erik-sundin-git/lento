@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 1.0.0 (2026-12-28)
+The first stable release. It is 1.0.0-rc3 plus one addition; the release candidates below list
+everything that is new since 0.3.0.
+
 - Drag a song from Recent files onto the playlist section to add it to the open playlist.
 
 ## 1.0.0-rc3 (2026-12-21)
