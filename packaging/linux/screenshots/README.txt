@@ -1,4 +1,10 @@
 SPDX-License-Identifier: GPL-3.0-or-later
 
-Placeholder: the screenshots referenced by io.github.erik_sundin_git.Lento.metainfo.xml
-(main.png) are left work (late M7, owner 2026-12-17). Add 1600x900 PNGs here before the Flathub submission.
+From the repository root in nix develop (Qt, Xvfb, lavapipe and FFmpeg):
+
+    cargo build -p lento-gui
+    bash packaging/linux/screenshots/capture.sh
+
+The script renders main.png at 1600x900 for the README and AppStream. It creates
+a synthetic song, playlist and session in a temporary directory. Check the
+waveform, loop and marker labels before committing a new screenshot.

@@ -15,13 +15,11 @@ It comes as a window program (`lento-gui`) and a command-line program (`lento`) 
 - Sessions remember your loops, markers and settings per song
 - Terminal player and batch rendering in the `lento` CLI
 
-## Screenshots
-<!-- screenshots: taken for M6-09b before rc1 -->
-<!-- Screenshot (packaging/linux/screenshots/main.png) comes in late M7 (owner, 2026-12-17). -->
+![Lento with a chorus loop selected at 75% speed, saved loops and markers](packaging/linux/screenshots/main.png)
 
 ## Install
 - **Flathub** and **AUR**: later.
-- **Release tarball**: download `lento-<version>-linux-x86_64.tar.gz` and `SHA256SUMS` from the releases page, check it with `sha256sum --ignore-missing -c SHA256SUMS`, unpack it and run `lento-gui` or `lento`.
+- **Release tarballs** give you a choice of `lento-gui-<version>-linux-x86_64.tar.gz` (Qt app) or `lento-<version>-linux-x86_64.tar.gz` (CLI). Download the archive and `SHA256SUMS` from the releases page, check it with `sha256sum --ignore-missing -c SHA256SUMS`, then unpack and run `lento-gui` or `lento`.
 - **Nix**: `nix run github:erik-sundin-git/lento#lento-gui` (or `#lento` for the CLI).
 
 More detail in [docs/user/install.md](docs/user/install.md).

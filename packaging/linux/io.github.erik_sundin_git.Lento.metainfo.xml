@@ -36,7 +36,6 @@
   <url type="homepage">https://github.com/erik-sundin-git/lento</url>
   <url type="bugtracker">https://github.com/erik-sundin-git/lento/issues</url>
   <content_rating type="oars-1.1"/>
-  <!-- Screenshot images are left work: add them under packaging/linux/screenshots/. -->
   <screenshots>
     <screenshot type="default">
       <image>https://raw.githubusercontent.com/erik-sundin-git/lento/master/packaging/linux/screenshots/main.png</image>
