@@ -53,6 +53,44 @@ mod tests {
     }
 
     #[test]
+    fn manifest_uses_kde_runtime_and_sdk() {
+        let text = manifest();
+        for line in [
+            "runtime: org.kde.Platform",
+            "sdk: org.kde.Sdk",
+            "command: lento-gui",
+        ] {
+            assert!(text.lines().any(|l| l == line), "missing {line}");
+        }
+    }
+
+    #[test]
+    fn offline_crates_match_lockfile() {
+        // Both files are machine-generated. Compare archive checksums, including removals.
+        let root = crate::root();
+        let lock = std::fs::read_to_string(root.join("Cargo.lock")).unwrap();
+        let sources =
+            std::fs::read_to_string(root.join("packaging/flatpak/cargo-sources.json")).unwrap();
+        let mut expected: Vec<_> = lock
+            .lines()
+            .filter_map(|l| l.strip_prefix("checksum = "))
+            .map(|v| v.trim_matches('"'))
+            .collect();
+        let archives = crate::changed::parse_json(&sources).expect("valid cargo-sources.json");
+        let mut actual: Vec<_> = archives
+            .arr()
+            .iter()
+            .filter_map(|entry| entry.get("sha256")?.str())
+            .collect();
+        expected.sort_unstable();
+        actual.sort_unstable();
+        assert!(
+            !expected.is_empty() && actual == expected,
+            "run cargo xtask flatpak-sources"
+        );
+    }
+
+    #[test]
     fn manifest_finish_args_are_sandboxed() {
         let args = finish_args(&manifest());
         for want in ["--share=network", "--socket=pulseaudio", "--device=dri"] {

@@ -4,9 +4,10 @@
 #     packaging/flatpak/io.github.erik_sundin_git.Lento.yml
 # `cargo-sources.json` is generated: `cargo xtask flatpak-sources` (run after Cargo.lock changes).
 app-id: io.github.erik_sundin_git.Lento
-runtime: org.freedesktop.Platform
-runtime-version: '26.08'
-sdk: org.freedesktop.Sdk
+runtime: org.kde.Platform
+runtime-version: '6.12'
+sdk: org.kde.Sdk
+# KDE 6.12 uses Freedesktop 26.08 SDK extensions.
 sdk-extensions:
   - org.freedesktop.Sdk.Extension.rust-stable
   - org.freedesktop.Sdk.Extension.llvm23 # libclang for bindgen (dsp)
@@ -23,7 +24,7 @@ finish-args:
   # Music folder read-write: export writes next to the song by default, loops are saved as
   # `<song>.loops.json` beside it, M3U playlists resolve relative entries, and the CLI reads
   # paths given on the command line. Files elsewhere come through the portal file chooser
-  # (rfd `xdg-portal`). No home or host access.
+  # (Qt Quick Dialogs). No home or host access.
   - --filesystem=xdg-music
   - --env=ORT_DYLIB_PATH=/app/lib/libonnxruntime.so
 
@@ -78,9 +79,12 @@ modules:
   - name: lento
     buildsystem: simple
     build-commands:
-      - cargo --offline build --release -p lento-gui -p lento-cli --features lento-cli/mp3,lento-gui/mp3
+      # One build enables MP3 in the shared lento-render crate for both frontends.
+      - cargo build --frozen --release -p lento-gui -p lento-cli --features lento-cli/mp3
       - install -Dm755 target/release/lento-gui /app/bin/lento-gui
       - install -Dm755 target/release/lento /app/bin/lento
+      # Exercise QML registration and imports without a display or audio device in the SDK.
+      - QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QUICK_CONTROLS_STYLE=Fusion LENTO_QT_NO_AUDIO=1 /app/bin/lento-gui --smoke
       - install -Dm644 packaging/linux/io.github.erik_sundin_git.Lento.desktop /app/share/applications/io.github.erik_sundin_git.Lento.desktop
       - install -Dm644 packaging/linux/io.github.erik_sundin_git.Lento.metainfo.xml /app/share/metainfo/io.github.erik_sundin_git.Lento.metainfo.xml
       - install -Dm644 packaging/icons/lento.svg /app/share/icons/hicolor/scalable/apps/io.github.erik_sundin_git.Lento.svg
@@ -93,4 +97,10 @@ modules:
           - .git
           - .direnv
           - .claude
+          - .agents
+          - .aws
+          - .codex
+          - .flatpak-builder
+          - build-dir
+          - result
       - cargo-sources.json
