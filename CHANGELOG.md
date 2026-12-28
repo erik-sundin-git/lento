@@ -5,6 +5,8 @@
   notices. The `lento-gui` release tarball bundles Qt; the plain `lento` tarball holds only the
   terminal program. `nix run .#lento-gui` starts the Qt GUI.
 - Drag a song from Recent files onto the playlist section to add it to the open playlist.
+- `theme = "system"` takes its colours from qt6ct (Stylix, for example) when `QT_QPA_PLATFORMTHEME`
+  is set.
 
 ## 1.0.0-rc3 (2026-12-21)
 Fixes from testing rc2.

@@ -89,6 +89,12 @@ pub fn startup_style() -> Option<String> {
     )
 }
 
+/// Whether the user chose a Qt platform theme (`QT_QPA_PLATFORMTHEME`: qt6ct, kde, ...), whose
+/// palette the `system` theme then follows (`LentoStyle.followsDesktop`).
+pub fn platform_theme_set(env: Option<&str>) -> bool {
+    env.is_some_and(|e| !e.trim().is_empty())
+}
+
 #[cxx_qt::bridge]
 pub mod qobject {
     unsafe extern "C++" {
@@ -102,6 +108,7 @@ pub mod qobject {
         #[qml_element]
         #[qproperty(QString, theme)]
         #[qproperty(f64, scale, cxx_name = "uiScale")]
+        #[qproperty(bool, platform_theme, cxx_name = "platformTheme")]
         #[qproperty(f64, sidebar_width, cxx_name = "sidebarWidth")]
         #[qproperty(f64, drawer_width, cxx_name = "drawerWidth")]
         type StyleConfig = super::StyleConfigRust;
@@ -121,6 +128,7 @@ use cxx_qt_lib::QString;
 pub struct StyleConfigRust {
     theme: QString,
     scale: f64,
+    platform_theme: bool,
     sidebar_width: f64,
     drawer_width: f64,
 }
@@ -175,6 +183,9 @@ impl Default for StyleConfigRust {
         Self {
             theme: QString::from(gui.theme.as_deref().unwrap_or("system")),
             scale: gui.ui_scale.unwrap_or(1.0),
+            platform_theme: platform_theme_set(
+                std::env::var("QT_QPA_PLATFORMTHEME").ok().as_deref(),
+            ),
             sidebar_width: gui
                 .sidebar_width
                 .unwrap_or(SIDEBAR_DEFAULT)

@@ -115,7 +115,7 @@ Output device, buffer size, quality mode, loop crossfade, nudge steps, pre-roll 
 ## Look and accessibility
 
 ### SPEC-GUI-030 [MVP] Themes and sizes
-- AC1: dark (deep grey, not black), light and high-contrast themes; the default follows the desktop colour-scheme setting.
+- AC1: dark (deep grey, not black), light and high-contrast themes; the default follows the desktop colour-scheme setting, and takes its colours from the palette of a Qt platform theme (qt6ct) when one is set, keeping text at 4.5:1 contrast (owner, 2026-12-28).
 - AC2: colours come from named tokens; state is never shown by colour alone (loop: tint plus A/B flags; markers: diamond plus label). No red/green pair carries state.
 - AC3: primary controls are at least 44 px. UI scale 75–200%, HiDPI aware.
 - AC4: no animation except the playhead and trainer progress; reduced-motion settings are honoured.
