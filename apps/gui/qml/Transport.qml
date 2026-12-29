@@ -173,7 +173,8 @@ Rectangle {
             step: 5
             fineStep: 1
             defaultValue: 100
-            decimals: 0
+            decimals: 1
+            compactDecimals: true
             suffix: "%"
             xFactor: 100
             badge: Tr.t("value-speed-badge")
