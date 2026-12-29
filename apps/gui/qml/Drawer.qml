@@ -32,7 +32,12 @@ Rectangle {
 
         TabBar {
             id: tabs
+            objectName: "drawerTabs"
             Layout.fillWidth: true
+            // Some styles (Fusion) derive the bar's implicit width from its children's
+            // actual widths. Those widths in turn depend on the bar's allocated width.
+            // Use the natural tab widths as the independent layout hint instead.
+            implicitWidth: root.tabsNeed
             Accessible.role: Accessible.PageTabList
 
             TabButton {
