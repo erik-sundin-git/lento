@@ -67,13 +67,19 @@ fn rhythm() {
         beat_f / n,
         bar_f / n
     );
-    assert!(f64::from(strict) / n >= 0.70 && f64::from(relaxed) / n >= 0.85);
-    assert!(beat_f / n >= 0.65 && bar_f / n >= 0.50);
+    assert_eq!(strict, count);
+    assert!(beat_f / n >= 0.95 && bar_f / n >= 0.95);
 }
 
 #[test]
 #[ignore = "manual M7 accuracy report"]
 fn keys() {
+    for cents in [0.0, -30.0, 30.0] {
+        assert_eq!(measure_keys(cents), 24);
+    }
+}
+
+fn measure_keys(cents: f64) -> usize {
     let mut exact = 0;
     let mut score = 0.0;
     for (base, mode, cadence) in [(0, Mode::Major, C_MAJOR), (9, Mode::Minor, A_MINOR)] {
@@ -81,7 +87,7 @@ fn keys() {
             let tonic = (base + shift) % 12;
             let notes = cadence.map(|chord| chord.iter().map(|n| n + shift).collect::<Vec<_>>());
             let seq: Vec<_> = notes.iter().map(Vec::as_slice).cycle().take(16).collect();
-            let a = run(&chords(&seq, 1.0, RATE, 0.0), 1, RATE);
+            let a = run(&chords(&seq, 1.0, RATE, cents), 1, RATE);
             let Some(k) = a.key else {
                 eprintln!("{tonic} {mode:?}: no key");
                 continue;
@@ -103,6 +109,9 @@ fn keys() {
             }
         }
     }
-    eprintln!("Key exact {exact}/24, weighted {:.4}", score / 24.0);
-    assert!(score / 24.0 >= 0.65);
+    eprintln!(
+        "{cents} cents: key exact {exact}/24, weighted {:.4}",
+        score / 24.0
+    );
+    exact
 }

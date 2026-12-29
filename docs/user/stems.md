@@ -22,11 +22,26 @@ Splitting takes a while; the result is cached in `$XDG_CACHE_HOME/lento/stems/`
 shows what is cached. You can use another engine with `--backend demucs` or
 `--backend audio-separator` if that tool is on your `PATH`.
 
+## Separate lead and backing vocals
+First split the song as above. The second pass needs `audio-separator` on your `PATH`
+and a model you install through that tool. Check the model licence before using it.
+Lento does not ship the vocal separation models for this step.
+
+1. In **Stems**, choose **vocals** under **Stem to split again**.
+2. Choose **Lead and backing vocals** or the faster, lower-quality profile.
+3. Press **Split again**. When it finishes, look for the lead and backing parts under vocals.
+
+In the terminal, run `lento stems split song.flac --stem vocals`. To practise the lead
+with the backing vocals still audible, export the cached mix with the lead muted.
+
+```sh
+lento render song.flac -o practice.wav --stems "vocals/lead=off"
+```
+
 ## Mix the stems
-Once split, the tab becomes a mixer with one row per stem: **M** mutes it, **S** solos it, a
-fader sets its level, **Reset** puts everything back, and preset buttons (for example "no bass",
-"bass only", "no drums", "drums + bass") set a mix in one click. Speed, pitch, loops and the
-trainer work as usual on the mix.
+The mixer appears under the waveform. Use **M** to mute a part, **S** to solo it and the
+slider to set its level. Double-click the slider to return to 0 dB. The **Stems** tab
+has **Reset** and mix presets. Speed, pitch, loops and the trainer work on the mix.
 
 Terminal player: `f` turns the mixer on and off (`Esc` also leaves it). While it is on:
 

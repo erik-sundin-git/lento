@@ -34,3 +34,4 @@
 | 48 | M7-29 Qt desktop palette | master 3041908 | CI 52394115621 green. |
 | 49 | Q19 follow-up: Qt Fusion width binding loops | master a32bc3d | PR #4 merged; full Qt 6.12 checks and goldens green on retry (existing waveform gesture test failed once). |
 | 50 | Q10/M7-08 Swedish key names | master 39e1668 | PR #5 merged, CI green. |
+| 51 | Q7 typed speed syntax and precision | master 84ec0cc | PR #6 merged, CI 52451362411 green. |

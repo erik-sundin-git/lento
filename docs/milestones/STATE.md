@@ -10,13 +10,13 @@ Check `$XDG_RUNTIME_DIR/lento-progress/*.txt` before starting another heavy buil
 
 | # | Item | Where | Next step |
 |---|---|---|---|
-| 52 | M7-30 Qt dialogs and drawer bounds | `agent/M7-30-qt-layout` | Ready for review on 39e1668. Changed checks green under Xvfb (153 tests). Both en and sv layout runs passed. |
+| 52 | M7-30 Qt dialogs and drawer bounds | `agent/M7-30-qt-layout` | Integrated PR #6 at b4a0c60. All 153 GUI tests and QML lint passed under Xvfb. |
 | 34 | **Qt 6 GUI rewrite (M7 priority 1)** | master | Through Q19 merged. Plan: `docs/research/qt6-rewrite-plan.md` §9 |
 | 46 | M7-28 drag to playlist | master 818c27b, release/1.0 932da5e | Owner tested egui. Qt check pending. |
 | 43 | Owner checks later | — | S4 Orca/Accerciser (`docs/research/qt-a11y-checklist.md`, approved for now); portal FileDialog on a real desktop; S7 native styles |
-| 6 | batch checks | master | CI 52434554853 green after PR #5. Check CI after each merged batch. |
+| 6 | batch checks | master | CI 52451362411 green after PR #6. Check CI after each merged batch. |
 | 19 | Public repo | — | ruleset `main` (targets the default branch): CI `linux (lint|test|qt)` required; admin bypass (direct pushes OK) |
-| 51 | Q7 typed speed syntax and precision | `agent/Q7-typed-speed-ratio` | PR #6 open. CI 52443206014 green including Qt. |
+| 53 | M7-14 acceptance audit | `agent/M7-14-acceptance-audit` on M7-30 | See [exit checklist](M7-ac-audit.md). Full workspace and Qt checks green locally, generated report passed. VPS SSH rejected the key. |
 | 40 | `release/1.0` | c831bbc | v1.0.0 release run 52397551146 green. Release metadata still needs integrating into master. Keep the Qt GUI and master flake label. |
 | 16 | M6-04b onnxruntime from source | `agent/M6-04b-onnxruntime-src` | deferred to M8+ (owner) |
 | 17 | M6-10 AUR publishing | master | deferred to M8+ (owner) |
