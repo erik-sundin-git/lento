@@ -22,6 +22,7 @@ Check `$XDG_RUNTIME_DIR/lento-progress/*.txt` before starting another heavy buil
 | 40 | `release/1.0` | origin | Claude (since 2026-12-28), in `lento-wt/M7-13`; 1.0.0 at c831bbc pushed; full check and dry run 52393999153 finished (see chat result); next: the owner tags `v1.0.0`. Not merged into master since rc3: `flake.nix` conflicts there, keep `"master"` |
 | 16 | M6-04b onnxruntime from source | `agent/M6-04b-onnxruntime-src` | deferred to M8+ (owner) |
 | 17 | M6-10 AUR publishing | master | deferred to M8+ (owner) |
+| 50 | Q10/M7-08 Swedish key names | `agent/M7-08-swedish-key-names` | Implementation and tests committed; check CI before merging. |
 
 **Known flakes** (`.config/nextest.toml`): `export_playback` no-xrun (vps); render
 `progress_comes_at_least_once_a_second`; `snapshot_light` lavapipe crash; control `playhead_live`.

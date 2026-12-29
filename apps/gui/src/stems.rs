@@ -666,13 +666,25 @@ pub fn apply(p: &mut Player, name: &str, row: i32, value: f64) -> bool {
     true
 }
 
-const NOTES: [&str; 12] = [
-    "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+// One localized spelling per chromatic pitch class: the analyser detects no enharmonic spelling.
+const NOTE_IDS: [&str; 12] = [
+    "key-note-c",
+    "key-note-c-sharp",
+    "key-note-d",
+    "key-note-d-sharp",
+    "key-note-e",
+    "key-note-f",
+    "key-note-f-sharp",
+    "key-note-g",
+    "key-note-g-sharp",
+    "key-note-a",
+    "key-note-a-sharp",
+    "key-note-b",
 ];
 
-/// "C major", "F# minor" in the current language.
+/// "C major", "F# minor", "H-dur", etc. in the current language.
 pub fn key_name(tonic: u8, minor: bool) -> String {
-    let note = NOTES[usize::from(tonic) % 12].to_owned();
+    let note = now(NOTE_IDS[usize::from(tonic) % 12]);
     now_args(
         if minor { "key-minor" } else { "key-major" },
         &[("note", note)],
