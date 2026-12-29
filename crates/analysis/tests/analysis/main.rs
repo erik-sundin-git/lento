@@ -3,6 +3,7 @@
 
 #![allow(clippy::unwrap_used)] // Tests panic on purpose.
 
+mod accuracy;
 mod beats;
 mod key;
 mod robust;

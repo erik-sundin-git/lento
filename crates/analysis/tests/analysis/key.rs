@@ -17,13 +17,13 @@ fn key_of(seq: &[&[u8]], rate: u32, cents: f64) -> Key {
     k
 }
 
-const C_MAJOR: [&[u8]; 4] = [
+pub(super) const C_MAJOR: [&[u8]; 4] = [
     &[48, 60, 64, 67],
     &[53, 60, 65, 69],
     &[43, 59, 62, 67],
     &[48, 60, 64, 67],
 ];
-const A_MINOR: [&[u8]; 4] = [
+pub(super) const A_MINOR: [&[u8]; 4] = [
     &[45, 60, 64, 69],
     &[50, 62, 65, 69],
     &[40, 59, 64, 68],
