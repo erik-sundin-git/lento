@@ -19,6 +19,7 @@ Check `$XDG_RUNTIME_DIR/lento-progress/*.txt` before starting another heavy buil
 | 43 | Owner checks later | — | S4 Orca/Accerciser (`docs/research/qt-a11y-checklist.md`, approved for now); portal FileDialog on a real desktop; S7 native styles |
 | 6 | batch checks | master | `m7b8` green 2026-12-22; `m7b10b` green 2026-12-22 (after Q23-Q26); CI `linux (qt)` green again (PR #3). After each batch also check CI on master |
 | 19 | Public repo | — | ruleset `main` (targets the default branch): CI `linux (lint|test|qt)` required; admin bypass (direct pushes OK) |
+| 51 | Q7 typed speed syntax and precision | `agent/Q7-typed-speed-ratio` | Isolated Qt probe green; full CI and goldens pending. |
 | 40 | `release/1.0` | origin | Claude (since 2026-12-28), in `lento-wt/M7-13`; 1.0.0 at c831bbc pushed; full check and dry run 52393999153 finished (see chat result); next: the owner tags `v1.0.0`. Not merged into master since rc3: `flake.nix` conflicts there, keep `"master"` |
 | 16 | M6-04b onnxruntime from source | `agent/M6-04b-onnxruntime-src` | deferred to M8+ (owner) |
 | 17 | M6-10 AUR publishing | master | deferred to M8+ (owner) |

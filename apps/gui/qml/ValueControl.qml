@@ -20,12 +20,15 @@ RowLayout {
     property real fineStep: step
     property real defaultValue: 0
     property int decimals: 0
+    // Keep fractional precision, but omit a redundant decimal part (speed: 75% or 75.5%).
+    property bool compactDecimals: false
     // Appended to the number when shown ("%", " st"); stripped when typed.
     property string suffix: ""
     property bool showSign: false
     // Shown while the value differs from the default.
     property string badge: ""
-    // A typed trailing `x` multiplies by this (speed: 100, `0.75x` is 75 %); 0 = not accepted.
+    // Speed ratios (a trailing `x` or a bare number below 5) multiply by this;
+    // 0 disables ratio syntax for the other controls.
     property real xFactor: 0
 
     // Q24: a value that can be absent (BPM without a grid): shown as `--` at or below 0, not
@@ -48,7 +51,9 @@ RowLayout {
     function format(v: real): string {
         if (optional && v <= 0)
             return "--"
-        const s = v.toFixed(decimals)
+        let s = v.toFixed(decimals)
+        if (compactDecimals && decimals > 0)
+            s = s.replace(/0+$/, "").replace(/\.$/, "")
         return (showSign && v > 0 ? "+" : "") + s + suffix
     }
 
@@ -67,20 +72,23 @@ RowLayout {
         requested(clamp(defaultValue))
     }
 
-    // Typed entry: `75`, `75%`, `+3 st`, `0.75x`. Returns false for text that is not a number.
+    // Typed entry: `75`, `75%`, `+3 st`, `0.75x` or `0.75` (speed). Reject other text.
+    // SPEC-PLAY-020 AC4: an explicit unit wins; a bare speed below 5 is a ratio.
     function commitText(text: string): bool {
         let t = text.trim().toLowerCase()
-        let mult = 1
-        if (xFactor !== 0 && t.endsWith("x")) {
-            mult = xFactor
+        const unit = suffix.trim().toLowerCase()
+        const hasX = xFactor !== 0 && t.endsWith("x")
+        const hasUnit = !hasX && unit !== "" && t.endsWith(unit)
+        if (hasX)
             t = t.slice(0, -1)
-        }
-        if (suffix.trim() !== "" && t.endsWith(suffix.trim().toLowerCase()))
-            t = t.slice(0, t.length - suffix.trim().length)
+        else if (hasUnit)
+            t = t.slice(0, t.length - unit.length)
         const m = /^[+-]?\d+([.,]\d+)?$/.exec(t.trim())
         if (!m)
             return false
-        requested(clamp(parseFloat(t.replace(",", ".")) * mult))
+        const n = parseFloat(t.replace(",", "."))
+        const ratio = hasX || (xFactor !== 0 && !hasUnit && n < 5)
+        requested(clamp(n * (ratio ? xFactor : 1)))
         return true
     }
 
