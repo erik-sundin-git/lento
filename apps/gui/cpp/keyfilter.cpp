@@ -119,6 +119,13 @@ public:
             || answer == QLatin1String("toggleStage")
             || answer == QLatin1String("leaveStage")) {
             if (QObject *actions = findNamed(win, QStringLiteral("lentoActions"))) {
+                // Esc only belongs to the stage shortcut while this window is actually staged.
+                // Otherwise leave it to the focused item (Q13 follow-up).
+                if (answer == QLatin1String("leaveStage")) {
+                    QObject *shell = findNamed(win, QStringLiteral("lentoShell"));
+                    if (!shell || !shell->property("stageMode").toBool())
+                        return false;
+                }
                 if (!ke->isAutoRepeat())
                     QMetaObject::invokeMethod(actions, "trigger", Q_ARG(QVariant, QVariant(answer)));
                 return true;

@@ -155,15 +155,39 @@ TestCase {
         verify(!find(s, "stageLoop").visible)
     }
 
+    Component {
+        id: escapeComp
+        Item {
+            id: escapeSink
+            width: 1
+            height: 1
+            property int escapes: 0
+            Keys.onEscapePressed: event => {
+                escapeSink.escapes++
+                event.accepted = true
+            }
+        }
+    }
+
     function test_f11_toggles_and_escape_leaves_stage_mode() {
         const s = shell()
+        const sink = createTemporaryObject(escapeComp, tc)
+        verify(sink !== null)
+        sink.forceActiveFocus()
+        tryVerify(() => sink.activeFocus, 5000)
         verify(!s.stageMode)
+        // Outside stage mode the focused item receives Esc.
+        keyClick(Qt.Key_Escape)
+        compare(sink.escapes, 1)
         keyClick(Qt.Key_F11)
         verify(s.stageMode)
+        // While staged Esc is consumed by the window action.
         keyClick(Qt.Key_Escape)
         verify(!s.stageMode)
-        keyClick(Qt.Key_Escape) // off already: nothing to leave
+        compare(sink.escapes, 1)
+        keyClick(Qt.Key_Escape)
         verify(!s.stageMode)
+        compare(sink.escapes, 2)
     }
 
     // Q23 (egui `ctrl_b_and_ctrl_d_are_inert_in_stage_mode`): the panel keys work outside stage

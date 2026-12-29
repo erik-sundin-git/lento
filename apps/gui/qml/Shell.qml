@@ -10,6 +10,7 @@ import org.lento.app
 // bar at the bottom. It lives inside the root's `scene` item so snapshots include it.
 Item {
     id: root
+    objectName: "lentoShell" // The key filter queries this window's stage mode before handling Esc.
 
     required property PlayerModel player
 
