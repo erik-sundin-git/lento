@@ -16,13 +16,15 @@ Check `$XDG_RUNTIME_DIR/lento-progress/*.txt` before starting another heavy buil
 | 46 | M7-28 recent song drag | master 818c27b, release/1.0 932da5e | Claude. egui: owner test passed 2026-12-28. Qt: CI run 52390502140; owner tests later. |
 | 47 | Q19 KDE Flatpak and M7-13 screenshot | master | Merged Q19 (8e647c7) including M7-29. Full check green under Xvfb (7m43s), offline Cargo resolution verified. Flatpak build deferred per M6-04. |
 | 48 | M7-29 Qt GUI follows the desktop palette (qt6ct/Stylix) | master 3041908 | Claude: landed; CI run 52394115621 finished. Merged into Q19 in b0c9c1d. |
-| 49 | Q19 follow-up: Qt Fusion width binding loops | `agent/Q19-fusion-width-bindings` | Drawer and confirmation dialog fixed; isolated Qt 6.8.2 probe green, full Qt 6.12 CI and goldens pending. |
+| 49 | Q19 follow-up: Qt Fusion width binding loops | master a32bc3d | PR #4 merged; full Qt 6.12 checks and goldens green on retry (existing waveform gesture test failed once). |
 | 43 | Owner checks later | — | S4 Orca/Accerciser (`docs/research/qt-a11y-checklist.md`, approved for now); portal FileDialog on a real desktop; S7 native styles |
 | 6 | batch checks | master | `m7b8` green 2026-12-22; `m7b10b` green 2026-12-22 (after Q23-Q26); CI `linux (qt)` green again (PR #3). After each batch also check CI on master |
 | 19 | Public repo | — | ruleset `main` (targets the default branch): CI `linux (lint|test|qt)` required; admin bypass (direct pushes OK) |
+| 51 | Q7 typed speed syntax and precision | `agent/Q7-typed-speed-ratio` | Isolated Qt probe green; full CI and goldens pending. |
 | 40 | `release/1.0` | origin | Claude (since 2026-12-28), in `lento-wt/M7-13`; 1.0.0 at c831bbc pushed; full check and dry run 52393999153 finished (see chat result); next: the owner tags `v1.0.0`. Not merged into master since rc3: `flake.nix` conflicts there, keep `"master"` |
 | 16 | M6-04b onnxruntime from source | `agent/M6-04b-onnxruntime-src` | deferred to M8+ (owner) |
 | 17 | M6-10 AUR publishing | master | deferred to M8+ (owner) |
+| 50 | Q10/M7-08 Swedish key names | `agent/M7-08-swedish-key-names` | Implementation and tests committed; check CI before merging. |
 
 **Known flakes** (`.config/nextest.toml`): `export_playback` no-xrun (vps); render
 `progress_comes_at_least_once_a_second`; `snapshot_light` lavapipe crash; control `playhead_live`.
