@@ -4,7 +4,7 @@ import QtQuick.Controls
 import QtTest
 import org.lento.app
 
-// Q27: at the largest UI scale (2.0) nothing in the transport row or the Loops page lies
+// Q27: at the largest UI scale (2.0) nothing in the transport or drawer pages lies
 // beyond its parent's right edge, the menu bar follows `LentoStyle.fontSize`, and the window
 // palette carries LentoStyle's tokens (dark theme).
 TestCase {
@@ -16,7 +16,7 @@ TestCase {
     when: windowShown
 
     PlayerModel {
-        id: model
+        id: playerModel
     }
 
     Component {
@@ -24,7 +24,7 @@ TestCase {
         Shell {
             width: 1920
             height: 1000
-            player: model
+            player: playerModel
         }
     }
     Component {
@@ -32,7 +32,7 @@ TestCase {
         LoopsPage {
             width: 340 * 2 * 1.2
             height: 1200
-            player: model
+            player: playerModel
         }
     }
     Component {
@@ -94,6 +94,66 @@ TestCase {
         verify(page !== null)
         wait(50)
         checkInside(page, page, "loops")
+    }
+
+    function test_drawer_pages_fit_at_200() {
+        failOnWarning(/Binding loop detected/)
+        const s = createTemporaryObject(shellComp, tc)
+        const drawer = find(s, "drawer")
+        const tabs = find(drawer, "drawerTabs")
+        const pages = find(drawer, "drawerPages")
+        compare(tabs.count, 5)
+        compare(pages.count, tabs.count)
+        for (let i = 0; i < tabs.count; i++) {
+            drawer.currentIndex = i
+            tryCompare(pages, "currentIndex", i)
+            waitForRendering(drawer)
+            // Measure the buttons themselves. The style's animated highlight moves
+            // independently while a tab change is in progress.
+            const tab = tabs.itemAt(i)
+            const x = tab.mapToItem(drawer, 0, 0).x
+            verify(tab.width >= tab.implicitWidth - 0.5, tab.text)
+            verify(x >= -0.5 && x + tab.width <= drawer.width + 0.5, tab.text)
+            checkInside(pages, drawer, tab.text)
+        }
+    }
+
+    Component {
+        id: confirmComp
+        ConfirmDialog { title: Tr.t("qt-playlist-delete") }
+    }
+
+    function test_long_playlist_name_wraps_at_200() {
+        failOnWarning(/Binding loop detected/)
+        const dialog = createTemporaryObject(confirmComp, tc)
+        dialog.message = "Practice"
+        dialog.open()
+        tryCompare(dialog, "opened", true)
+        const height = dialog.contentItem.implicitHeight
+        dialog.message = "<b>" + "LongName".repeat(24) + "</b>"
+        tryVerify(() => dialog.contentItem.implicitHeight > height)
+        compare(dialog.contentItem.textFormat, Text.PlainText)
+        verify(dialog.width <= dialog.parent.width)
+        dialog.close()
+    }
+
+    Component {
+        id: relinkComp
+        Relink { player: playerModel }
+    }
+
+    function test_relink_wraps_changed_filename_at_200() {
+        failOnWarning(/Binding loop detected/)
+        const dialog = createTemporaryObject(relinkComp, tc)
+        dialog.name = "Practice.wav"
+        dialog.open()
+        tryCompare(dialog, "opened", true)
+        const height = dialog.contentItem.implicitHeight
+        dialog.name = "<b>" + "LongName".repeat(12) + "</b>.wav"
+        tryVerify(() => dialog.contentItem.implicitHeight > height)
+        verify(dialog.width <= dialog.parent.width)
+        verify(dialog.height <= dialog.parent.height)
+        dialog.close()
     }
 
     function test_menu_bar_uses_style_font() {

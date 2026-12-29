@@ -6,7 +6,7 @@ import QtQuick.Layouts
 import org.lento.app
 
 // The tabbed drawer on the right (SPEC-GUI-001, SPEC-GUI-014): Loops & Markers, EQ & Mix,
-// Trainer, Export. The panels come with their own issues; each tab is an empty page for now.
+// Trainer, Export and Stems.
 Rectangle {
     id: root
 
@@ -84,6 +84,7 @@ Rectangle {
         }
 
         StackLayout {
+            objectName: "drawerPages"
             Layout.fillWidth: true
             Layout.fillHeight: true
             currentIndex: tabs.currentIndex

@@ -25,3 +25,21 @@ fn missing_qml_root_exits_non_zero() {
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+#[test]
+fn window_with_playlist_has_no_binding_loops() {
+    // A nonempty playlist name exercises the delete confirmation's implicit size.
+    let dir = std::env::temp_dir().join(format!("lento-smoke-playlists-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("create playlist directory");
+    std::fs::write(dir.join("Practice.m3u8"), "practice.wav\n").expect("seed playlist");
+    let out = crate::harness::run_app_env(
+        &["--smoke"],
+        &[
+            ("LENTO_PLAYLIST_DIR", dir.as_os_str()),
+            ("QT_QUICK_CONTROLS_STYLE", "Fusion".as_ref()),
+        ],
+    );
+    let log = crate::harness::text(&out);
+    assert!(out.status.success(), "{log}");
+    assert!(!log.contains("Binding loop detected"), "{log}");
+}

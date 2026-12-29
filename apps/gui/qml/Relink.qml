@@ -15,6 +15,7 @@ Dialog {
     parent: Overlay.overlay
     anchors.centerIn: parent
     modal: true
+    implicitWidth: Math.min(360 * LentoStyle.scale, parent.width)
     title: Tr.t("dialog-relink-title")
     closePolicy: Popup.CloseOnEscape
 
@@ -40,12 +41,12 @@ Dialog {
     onRejected: answer(false)
 
     contentItem: Item {
-        implicitWidth: 360 * LentoStyle.scale
         implicitHeight: question.implicitHeight
         Label {
             id: question
-            width: parent.width
+            width: Math.max(0, root.implicitWidth - root.leftPadding - root.rightPadding)
             text: Tr.t("dialog-relink-text", { name: root.name })
+            textFormat: Text.PlainText
             wrapMode: Text.Wrap
             color: LentoStyle.text
             font.pixelSize: LentoStyle.fontSize

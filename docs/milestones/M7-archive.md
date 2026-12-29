@@ -30,3 +30,7 @@
 | 18 | M6-09b README | main | merged 2026-12-17; screenshot moved to late M7 (owner 2026-12-17); README image commented out |
 | 13 | M6-07a i18n plumbing (ADR 0010) | main | merged 2026-12-17; batch check `m6b2` running (vps) |
 | 11 | M6-09c CLA + CONTRIBUTING | main | merged 2026-12-17 (CLA 1.0, owner) |
+| 47 | Q19 KDE Flatpak and M7-13 screenshot | master | Merged Q19 (8e647c7) including M7-29. Full check green under Xvfb (7m43s), offline Cargo resolution verified. Flatpak build deferred per M6-04. |
+| 48 | M7-29 Qt desktop palette | master 3041908 | CI 52394115621 green. |
+| 49 | Q19 follow-up: Qt Fusion width binding loops | master a32bc3d | PR #4 merged; full Qt 6.12 checks and goldens green on retry (existing waveform gesture test failed once). |
+| 50 | Q10/M7-08 Swedish key names | master 39e1668 | PR #5 merged, CI green. |
