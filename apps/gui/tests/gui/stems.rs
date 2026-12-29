@@ -299,7 +299,43 @@ fn ac3_key_label_text_en_and_sv() {
             stems::key_label(Some((2, true)), 2.0),
             "Tonart: D-moll → E-moll"
         );
+        assert_eq!(
+            stems::key_label(Some((10, false)), 1.0),
+            "Tonart: B-dur → H-dur"
+        );
+        assert_eq!(
+            stems::key_label(Some((11, true)), 1.0),
+            "Tonart: H-moll → C-moll"
+        );
+        assert_eq!(
+            stems::key_label(Some((0, false)), -1.0),
+            "Tonart: C-dur → H-dur"
+        );
+        assert_eq!(stems::key_label(Some((10, true)), -12.0), "Tonart: B-moll");
     });
+}
+
+#[test]
+fn ac3_every_pitch_class_uses_the_localised_note_name() {
+    let en = [
+        "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+    ];
+    let sv = [
+        "C", "Ciss", "D", "Ess", "E", "F", "Fiss", "G", "Ass", "A", "B", "H",
+    ];
+    for (lang, notes) in [("en", en), ("sv", sv)] {
+        with_scoped(Arc::new(I18n::new(lang)), || {
+            for (tonic, note) in (0u8..12).zip(notes) {
+                let (major, minor) = if lang == "sv" {
+                    (format!("{note}-dur"), format!("{note}-moll"))
+                } else {
+                    (format!("{note} major"), format!("{note} minor"))
+                };
+                assert_eq!(stems::key_name(tonic, false), major, "{lang}: {tonic}");
+                assert_eq!(stems::key_name(tonic, true), minor, "{lang}: {tonic}");
+            }
+        });
+    }
 }
 
 fn root_url() -> String {
