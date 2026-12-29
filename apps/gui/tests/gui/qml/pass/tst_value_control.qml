@@ -22,6 +22,8 @@ TestCase {
             step: 5
             fineStep: 1
             defaultValue: 100
+            decimals: 1
+            compactDecimals: true
             suffix: "%"
             xFactor: 100
         }
@@ -100,9 +102,20 @@ TestCase {
         verify(c.commitText("75"))
         verify(c.commitText("75%"))
         verify(c.commitText("0.75x"))
+        verify(c.commitText("0.75"))
+        verify(c.commitText("0,75"))
+        verify(c.commitText("1"))
+        verify(c.commitText("4.9"))
+        verify(c.commitText("5"))
+        verify(c.commitText("0.75%"))
+        verify(c.commitText("0.755"))
+        verify(c.commitText("120.5 %"))
+        verify(c.commitText("1.5X"))
         verify(c.commitText("500"))
         verify(!c.commitText("fast"))
-        compare(tc.asked, [75, 75, 75, 200])
+        verify(!c.commitText("75%x"))
+        verify(!c.commitText("75x%"))
+        compare(tc.asked, [75, 75, 75, 75, 75, 100, 200, 20, 20, 75.5, 120.5, 150, 200])
         const p = make(pitchComp)
         verify(p.commitText("+3 st"))
         verify(p.commitText("-2"))
@@ -117,6 +130,11 @@ TestCase {
         c.value = 80
         verify(!c.isDefault)
         compare(c.display, "80%")
+        c.value = 75.5
+        compare(c.display, "75.5%")
+        c.value = 99.9
+        verify(!c.isDefault)
+        compare(c.display, "99.9%")
         const p = make(pitchComp)
         p.value = 2
         compare(p.display, "+2 st")
